@@ -34,14 +34,24 @@ only with the bootstrap and LIR gates green.
 
 ```sh
 make -C bootstrap seed0       # build the C stage-0 compiler
-make gates-fast               # routine compiler, safety and tooling gates
-make gates                    # fast gates plus r8, self-host and seedbuild
+make gates-smoke              # docs/spec/budget/surface audit
+make gates-fast               # core compiler corpus + surface, shared toolchain
+make gates-broad              # complete behavior matrix, no R8/self-host
+make gates                    # gates-full: broad + cold chain + R8 + self-host + seedbuild
+make cold-chain               # explicit cc -> seed0 -> S1 rebuild and self-check
 make docs                     # language/spec/corpus consistency
 make budget                   # language surface + target ABI budget
 make surface-audit            # who consumes each target ABI name
 make install-check            # install in a temporary prefix and run a program
 make libs                     # optional sibling library tests and CLI consumer
 ```
+
+`gates-fast` and `gates-broad` build `seed0`/`seedc` once through the
+`toolchain` target and export `SEED0`, `SEEDC`, `SEEDC_SELF` and
+`SEEDC_NATIVE`. The behavior tests reuse those binaries. The `cold-chain` target
+is the only one that rebuilds from `cc -> seed0 -> S1`; `gates-full` runs it, so
+the bootstrap validation is not lost. `JOBS=N` can run independent broad gates in
+parallel; the default is 1 for deterministic logs.
 
 The primary gate groups are:
 

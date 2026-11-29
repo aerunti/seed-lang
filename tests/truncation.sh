@@ -17,6 +17,7 @@ if ! TMP="$(mktemp -d)"; then
   exit 1
 fi
 trap 'rm -rf "$TMP"' EXIT
+. "$ROOT/tests/lib/prebuilt.sh"
 
 # check_one <compiler> <source>: 0 = refused or accepted, 1 = crashed/timed out
 check_one() {
@@ -41,20 +42,24 @@ if check_one "$TMP/segv" "$TMP/cut.sd" 2>/dev/null; then
 fi
 echo "truncation: ok — control: a dying compiler is detected"
 
-echo "truncation: building the compiler from the cold chain"
-if ! "$CC" -std=c11 -O2 -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
-     -o "$TMP/seed0" 2>"$TMP/stage0.err"; then
-  echo "truncation: FAIL — stage-0 build failed" >&2
-  sed 's/^/  /' "$TMP/stage0.err" >&2
-  exit 1
+if prebuilt_seedc; then
+  echo "truncation: using prebuilt compiler"
+else
+  echo "truncation: building the compiler from the cold chain"
+  if ! "$CC" -std=c11 -O2 -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
+       -o "$TMP/seed0" 2>"$TMP/stage0.err"; then
+    echo "truncation: FAIL — stage-0 build failed" >&2
+    sed 's/^/  /' "$TMP/stage0.err" >&2
+    exit 1
+  fi
+  if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- \
+         compiler/seedc.sd "$TMP/seedc") 2>"$TMP/self.err"; then
+    echo "truncation: FAIL — seedc did not compile under seed0" >&2
+    sed 's/^/  /' "$TMP/self.err" >&2
+    exit 1
+  fi
+  chmod +x "$TMP/seedc"
 fi
-if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- \
-       compiler/seedc.sd "$TMP/seedc") 2>"$TMP/self.err"; then
-  echo "truncation: FAIL — seedc did not compile under seed0" >&2
-  sed 's/^/  /' "$TMP/self.err" >&2
-  exit 1
-fi
-chmod +x "$TMP/seedc"
 
 fail=0
 cases=0

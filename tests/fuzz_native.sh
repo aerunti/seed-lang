@@ -26,22 +26,39 @@ if ! TMP="$(mktemp -d)"; then
   exit 1
 fi
 trap 'rm -rf "$TMP"' EXIT
-SEEDC="$ROOT/compiler/seedc.sd"
+SEEDC_SOURCE="$ROOT/compiler/seedc.sd"
 
-if ! "$CC" $STAGE0_CFLAGS -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
-     -o "$TMP/seed0" 2>"$TMP/stage0.err"; then
-  echo "fuzz-native: FAIL — stage-0 build failed:"
-  sed 's/^/  /' "$TMP/stage0.err"
-  exit 1
+if [ -n "${SEEDC:-}" ] && [ -x "${SEEDC}" ] && [ "${COLD_CHAIN_ONLY:-0}" != "1" ]; then
+  cp "$SEEDC" "$TMP/S1"
+  chmod +x "$TMP/S1"
+  if [ -n "${SEED0:-}" ] && [ -x "${SEED0}" ]; then
+    cp "$SEED0" "$TMP/seed0"
+    chmod +x "$TMP/seed0"
+  else
+    if ! "$CC" $STAGE0_CFLAGS -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
+         -o "$TMP/seed0" 2>"$TMP/stage0.err"; then
+      echo "fuzz-native: FAIL — stage-0 build failed:"
+      sed 's/^/  /' "$TMP/stage0.err"
+      exit 1
+    fi
+  fi
+  echo "fuzz-native: using prebuilt compiler"
+else
+  if ! "$CC" $STAGE0_CFLAGS -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
+       -o "$TMP/seed0" 2>"$TMP/stage0.err"; then
+    echo "fuzz-native: FAIL — stage-0 build failed:"
+    sed 's/^/  /' "$TMP/stage0.err"
+    exit 1
+  fi
+  if ! (cd "$ROOT" && timeout "$SELF_TIMEOUT" "$TMP/seed0" "$SEEDC_SOURCE" -- "$SEEDC_SOURCE" "$TMP/S1" \
+        2>"$TMP/self.err"); then
+    echo "fuzz-native: FAIL — seedc did not compile under seed0:"
+    sed 's/^/  /' "$TMP/self.err"
+    exit 1
+  fi
+  chmod +x "$TMP/S1"
+  echo "fuzz-native: compiler from the cold chain (cc -> seed0 -> S1), no Python"
 fi
-if ! (cd "$ROOT" && timeout "$SELF_TIMEOUT" "$TMP/seed0" "$SEEDC" -- "$SEEDC" "$TMP/S1" \
-      2>"$TMP/self.err"); then
-  echo "fuzz-native: FAIL — seedc did not compile under seed0:"
-  sed 's/^/  /' "$TMP/self.err"
-  exit 1
-fi
-chmod +x "$TMP/S1"
-echo "fuzz-native: compiler from the cold chain (cc -> seed0 -> S1), no Python"
 
 # Phase A: token soup — random programs from the language vocabulary.
 awk -v seed="$SEEDA" -v n="$NT" 'BEGIN {

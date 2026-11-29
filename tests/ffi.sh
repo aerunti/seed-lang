@@ -6,8 +6,13 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 fail() { echo "ffi: FAIL $*" >&2; exit 1; }
 
-bash "$ROOT/tools/seed_compile.sh" "$ROOT/compiler/seedc.sd" \
-  -o "$TMP/seedc" --cache "$TMP/cache" >/dev/null
+if [ -n "${SEEDC:-}" ] && [ -x "$SEEDC" ]; then
+  cp "$SEEDC" "$TMP/seedc"
+  chmod +x "$TMP/seedc"
+else
+  bash "$ROOT/tools/seed_compile.sh" "$ROOT/compiler/seedc.sd" \
+    -o "$TMP/seedc" --cache "${SEED_BUILD_CACHE:-$TMP/cache}" >/dev/null
+fi
 
 cat >"$TMP/native.c" <<'EOF'
 #include <stdint.h>

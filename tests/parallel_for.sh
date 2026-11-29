@@ -20,6 +20,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+. "$ROOT/tests/lib/prebuilt.sh"
 
 N=$(nproc 2>/dev/null || echo 1)
 if [ "$N" -lt 2 ]; then
@@ -27,19 +28,23 @@ if [ "$N" -lt 2 ]; then
   exit 1
 fi
 
-if ! cc -O2 -o "$TMP/seed0" "$ROOT"/bootstrap/*.c 2>"$TMP/cc.err"; then
-  echo "parallel-for: FAIL — seed0 did not build" >&2
-  sed 's/^/  /' "$TMP/cc.err" >&2
-  exit 1
+if prebuilt_seedc; then
+  echo "parallel-for: using prebuilt compiler"
+else
+  if ! cc -O2 -o "$TMP/seed0" "$ROOT"/bootstrap/*.c 2>"$TMP/cc.err"; then
+    echo "parallel-for: FAIL — seed0 did not build" >&2
+    sed 's/^/  /' "$TMP/cc.err" >&2
+    exit 1
+  fi
+  if ! (cd "$ROOT" && timeout 1800 "$TMP/seed0" "$ROOT/compiler/seedc.sd" -- \
+        "$ROOT/compiler/seedc.sd" "$TMP/seedc") 2>"$TMP/build.err"; then
+    echo "parallel-for: FAIL — the compiler did not build" >&2
+    sed 's/^/  /' "$TMP/build.err" >&2
+    exit 1
+  fi
+  chmod +x "$TMP/seedc"
+  echo "parallel-for: compiler from the cold chain"
 fi
-if ! (cd "$ROOT" && timeout 1800 "$TMP/seed0" "$ROOT/compiler/seedc.sd" -- \
-      "$ROOT/compiler/seedc.sd" "$TMP/seedc") 2>"$TMP/build.err"; then
-  echo "parallel-for: FAIL — the compiler did not build" >&2
-  sed 's/^/  /' "$TMP/build.err" >&2
-  exit 1
-fi
-chmod +x "$TMP/seedc"
-echo "parallel-for: compiler from the cold chain"
 
 prog() {  # $1 = name
   cat >"$TMP/$1.sd"

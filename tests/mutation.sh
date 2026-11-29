@@ -25,31 +25,38 @@ if ! TMP="$(mktemp -d)"; then
 fi
 trap 'rm -rf "$TMP"' EXIT
 
-echo "mutation: building both compilers (cc -> seed0 -> native seedc)"
-if ! "$CC" -std=c11 -O2 -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
-     -o "$TMP/seed0" 2>"$TMP/stage0.err"; then
-  echo "mutation: FAIL — stage-0 build failed" >&2
-  sed 's/^/  /' "$TMP/stage0.err" >&2
-  exit 1
+if [ -n "${SEEDC:-}" ] && [ -x "$SEEDC" ] && [ -n "${SEEDC_SELF:-}" ] && [ -x "$SEEDC_SELF" ]; then
+  cp "$SEEDC" "$TMP/native"
+  cp "$SEEDC_SELF" "$TMP/stage0c"
+  chmod +x "$TMP/native" "$TMP/stage0c"
+  echo "mutation: using prebuilt compiler pair"
+else
+  echo "mutation: building both compilers (cc -> seed0 -> native seedc)"
+  if ! "$CC" -std=c11 -O2 -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
+       -o "$TMP/seed0" 2>"$TMP/stage0.err"; then
+    echo "mutation: FAIL — stage-0 build failed" >&2
+    sed 's/^/  /' "$TMP/stage0.err" >&2
+    exit 1
+  fi
+  # Two compilers, one source: seedc compiled by seed0 (the C bootstrap) and seedc
+  # compiled natively by itself. seed0 is NOT a general Seed compiler -- it only
+  # handles the bootstrap dialect seedc.sd is written in, so comparing seed0
+  # against native *on examples* would compare two different languages.
+  if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- \
+         compiler/seedc.sd "$TMP/native") 2>"$TMP/self.err"; then
+    echo "mutation: FAIL — seedc did not compile under seed0" >&2
+    sed 's/^/  /' "$TMP/self.err" >&2
+    exit 1
+  fi
+  chmod +x "$TMP/native"
+  if ! (cd "$ROOT" && timeout 600 "$TMP/native" compiler/seedc.sd \
+         "$TMP/stage0c") 2>"$TMP/stage0c.err"; then
+    echo "mutation: FAIL — the native seedc did not compile seedc.sd" >&2
+    sed 's/^/  /' "$TMP/stage0c.err" >&2
+    exit 1
+  fi
+  chmod +x "$TMP/stage0c"
 fi
-# Two compilers, one source: seedc compiled by seed0 (the C bootstrap) and seedc
-# compiled natively by itself. seed0 is NOT a general Seed compiler -- it only
-# handles the bootstrap dialect seedc.sd is written in, so comparing seed0
-# against native *on examples* would compare two different languages.
-if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- \
-       compiler/seedc.sd "$TMP/native") 2>"$TMP/self.err"; then
-  echo "mutation: FAIL — seedc did not compile under seed0" >&2
-  sed 's/^/  /' "$TMP/self.err" >&2
-  exit 1
-fi
-chmod +x "$TMP/native"
-if ! (cd "$ROOT" && timeout 600 "$TMP/native" compiler/seedc.sd \
-       "$TMP/stage0c") 2>"$TMP/stage0c.err"; then
-  echo "mutation: FAIL — the native seedc did not compile seedc.sd" >&2
-  sed 's/^/  /' "$TMP/stage0c.err" >&2
-  exit 1
-fi
-chmod +x "$TMP/stage0c"
 # Control hook: MUTATION_B replaces the native side with another compiler. The
 # control run builds one from a patched tree and requires this gate to go red.
 B="${MUTATION_B:-$TMP/native}"

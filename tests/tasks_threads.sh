@@ -20,6 +20,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+. "$ROOT/tests/lib/prebuilt.sh"
 
 N=$(nproc 2>/dev/null || echo 1)
 if [ "$N" -lt 2 ]; then
@@ -28,6 +29,9 @@ if [ "$N" -lt 2 ]; then
 fi
 
 build() {
+  if prebuilt_seedc; then
+    return 0
+  fi
   if ! cc -O2 -o "$TMP/seed0" "$ROOT"/bootstrap/*.c 2>"$TMP/cc.err"; then
     echo "tasks-threads: FAIL — seed0 did not build" >&2
     sed 's/^/  /' "$TMP/cc.err" >&2
@@ -71,7 +75,7 @@ best_ms() {
 }
 
 build || exit 1
-echo "tasks-threads: compiler from the cold chain"
+echo "tasks-threads: compiler ready"
 
 WORK='fn work(n: int) -> int {
   let s = 0;

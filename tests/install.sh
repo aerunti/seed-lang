@@ -13,7 +13,7 @@ trap 'if [ "${KEEP_INSTALL_TMP:-0}" = 1 ]; then echo "install: preserved $TMP"; 
 fail=0
 fail_case() { echo "FAIL $*"; fail=$((fail + 1)); }
 
-bash "$ROOT/tools/seed_install.sh" "$TMP/prefix" --cache "$TMP/cache" \
+bash "$ROOT/tools/seed_install.sh" "$TMP/prefix" --cache "${SEED_BUILD_CACHE:-$TMP/cache}" \
   >"$TMP/install.out" 2>"$TMP/install.err" \
   || { echo "install: FAIL — the install step failed"; sed 's/^/  /' "$TMP/install.err"; exit 1; }
 [ -x "$TMP/prefix/bin/seed" ] || fail_case "bin/seed missing or not executable"

@@ -24,7 +24,9 @@ while [ $# -gt 0 ]; do
     *) echo "seed_install: unknown argument $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$CACHE" ] || CACHE="${TMPDIR:-/tmp}/seed-install-cache"
+# A fixed /tmp cache is shared by every user and breaks when another account
+# created it. Keep the default in the invoking user's profile.
+[ -n "$CACHE" ] || CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/seed"
 
 mkdir -p "$DEST/bin" "$DEST/lib/seed" || exit 1
 

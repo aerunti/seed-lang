@@ -34,14 +34,21 @@ The compiler emits static x86-64 Linux ELF by default. A program that declares
 ### Tests on Linux
 
 ```sh
-make docs budget surface-audit   # documentation, language budget, target ABI
-make gates-fast                  # routine compiler, safety and tooling gates
-make gates                       # fast gates + r8, self-host and seedbuild
+make gates-smoke                 # documentation, language budget, target ABI
+make gates-fast                  # core compiler corpus + surface-exists
+make gates-broad                 # complete behavior matrix
+make gates-full                  # broad + cold chain + R8 + self-host + seedbuild
+make gates                       # alias for gates-full
+make cold-chain                  # explicit cc -> seed0 -> S1 rebuild
 make libs                        # optional: needs ../seed-libs
 ```
 
-`make gates` is the full suite. The HTTPS/TLS gates also need OpenSSL 3. The
-library-dependent gates need the sibling `../seed-libs` checkout.
+`gates-fast` and `gates-broad` reuse the `toolchain` target (`seed0`, `seedc`,
+`seedc-self`) through `SEED0`/`SEEDC`/`SEEDC_SELF`/`SEEDC_NATIVE`. `gates-full`
+adds the cold-chain bootstrap, R8, self-host and the seedbuild cache-integrity
+gate. `JOBS=N` can parallelize independent broad gates; the default is 1. The
+HTTPS/TLS gates also need OpenSSL 3, and library-dependent gates need the sibling
+`../seed-libs` checkout.
 
 ## Windows x86-64
 
@@ -137,9 +144,11 @@ symlinked to the current library checkout for the library-dependent cases:
 | `seedbuild.sh build compiler/seedc.sd` | 3,492,664-byte `seedc` (cold cache) | **57.25 s** |
 | `seedc --check examples/01_hello.sd` | exit 0 | **0.001 s** |
 | Compile/run `01_hello.sd` | ELF, `hello, world` | **0.001 s** |
-| `make docs budget surface-audit` | ok | **3.74 s** |
-| `make test-native` | **293/293 pass** | **55.30 s** |
-| `make gates-fast` | interrupted at `tasks_threads.sh`; no failure recorded | **>15 min** |
+| `make gates-smoke` | docs/budget/surface ok | **3.74 s** |
+| `make test-native` (cold chain) | **293/293 pass** | **55.30 s** |
+| `make gates-fast` (warm toolchain) | **293/293**, `gates-fast: ok` | **113 s** |
+| `make gates-broad` | `gates-broad: ok` | **796 s (13.3 min)** |
+| `make gates-full` | not run in this session | — |
 
 ### Windows x86-64
 
@@ -161,11 +170,11 @@ only the three `gcc` cases and those two session-specific cases remained. The
 junction was removed after the run; it is a test fixture, not a tracked or
 permanent checkout.
 
-`make gates-fast` was also attempted on Linux. It passed `test-native`,
-`surface-exists`, `install-check`, `intersections`, `runtime-limits`,
-`truncation`, `mutation`, `limits`, `symbols`, `arena-reclaim`, `task-arena` and
-`task-allocator`, then was interrupted at `tasks_threads.sh` when the 15-minute
-SSH session limit closed. No failure was recorded before the interruption; it is
-not a completed gate. The full `make gates` run was not executed. `make gates`
-remains the authoritative Linux suite; the Windows corpus is the authoritative
-Windows PE suite.
+`gates-broad` completed on this host in **796 s** (~13.3 min) and reported
+`gates-broad: ok`, including mutation, truncation, fuzz, tasks, network/IO,
+installation and packaging. The previous broad gate was interrupted after
+>15 min when every test rebuilt the compiler; the shared `toolchain` is the
+difference. A cold `gates-fast` adds the ~57 s compiler build; with the toolchain
+warm it is **113 s**. The full `gates-full` (cold chain + R8 + self-host +
+seedbuild) was not run in this session. `make gates` remains the authoritative
+Linux suite; the Windows corpus is the authoritative Windows PE suite.

@@ -39,6 +39,7 @@ if ! TMP="$(mktemp -d)"; then
   exit 1
 fi
 trap 'rm -rf "$TMP"' EXIT
+. "$ROOT/tests/lib/prebuilt.sh"
 
 run_one() { # run_one <compiler> <src> <want-output>
   rm -f "$TMP/p.elf"
@@ -61,18 +62,22 @@ gen_parens 1000 "$TMP/p1000.sd"
 gen_parens 1200 "$TMP/p1200.sd"
 gen_chain 5000 "$TMP/c5000.sd"
 
-echo "limits: building the compiler from the cold chain"
-if ! "$CC" -std=c11 -O2 -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c -o "$TMP/seed0" 2>"$TMP/s0.err"; then
-  echo "limits: FAIL — stage-0 build failed" >&2
-  sed 's/^/  /' "$TMP/s0.err" >&2
-  exit 1
+if prebuilt_seedc; then
+  echo "limits: using prebuilt compiler"
+else
+  echo "limits: building the compiler from the cold chain"
+  if ! "$CC" -std=c11 -O2 -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c -o "$TMP/seed0" 2>"$TMP/s0.err"; then
+    echo "limits: FAIL — stage-0 build failed" >&2
+    sed 's/^/  /' "$TMP/s0.err" >&2
+    exit 1
+  fi
+  if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- compiler/seedc.sd "$TMP/seedc") 2>"$TMP/self.err"; then
+    echo "limits: FAIL — seedc did not compile under seed0" >&2
+    sed 's/^/  /' "$TMP/self.err" >&2
+    exit 1
+  fi
+  chmod +x "$TMP/seedc"
 fi
-if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- compiler/seedc.sd "$TMP/seedc") 2>"$TMP/self.err"; then
-  echo "limits: FAIL — seedc did not compile under seed0" >&2
-  sed 's/^/  /' "$TMP/self.err" >&2
-  exit 1
-fi
-chmod +x "$TMP/seedc"
 
 fail=0
 # Control: the accepted side asserts the *output*. Run the same program with an

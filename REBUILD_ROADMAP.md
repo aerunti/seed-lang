@@ -32,12 +32,12 @@ still names the older workspace paths is the rename table above.
 The current history records how the tree was developed, including corrections,
 reverts and experiments. The rebuild records the resulting architecture and its
 final naming as a short sequence of reviewable stages. A reader can understand
-the project in nine commits instead of replaying the archaeology.
+the project in ten commits instead of replaying the archaeology.
 
 ## Invariants
 
-- The final file set equals the source-of-truth file set plus this roadmap and
-  the requirements/build guide.
+- The final file set equals the source-of-truth file set plus
+  `tests/lib/prebuilt.sh`, the requirements/build guide and this roadmap.
 - Every source file equals the source-of-truth file after the naming migration
   above. No unrelated edits are allowed.
 - Only source, tests, documentation and scripts are committed. Build artifacts
@@ -64,6 +64,7 @@ the project in nine commits instead of replaying the archaeology.
 | 6 | `v0.0.7-examples` | `examples: add the language examples` | `examples/` | `seedc examples/01_hello.sd /tmp/hello && /tmp/hello` prints the recorded output; a representative set of examples builds. |
 | 7 | `v0.1.0-alpha` | `release: record the alpha reconstruction` | this roadmap's execution record | The file set matches the source plus this roadmap; the naming grep is empty outside this file; the artifact check is empty; tag list and commit count are recorded. |
 | 8 | `v0.1.1-alpha` | `docs: add requirements and per-platform build guide` | `REQUIREMENTS.md`, `BUILDING.md`, `README.md`, `REBUILD_ROADMAP.md` | The requirements and platform matrix are accurate; Linux, Windows and macOS status are explicit; the measured build/test times are recorded; naming and artifact checks still pass. |
+| 9 | `v0.1.2-alpha` | `build: split gate tiers and reuse the toolchain` | `tests/lib/prebuilt.sh`, gate-tier Makefile targets, per-user install cache, `SEED0`/`SEEDC`/`SEEDC_SELF`/`SEEDC_NATIVE` test contract | `gates-smoke` and `gates-fast` pass; `gates-broad` completes; `gates-full` keeps the cold chain, R8, self-host and seedbuild; no artifact or naming regression. |
 
 ## Artifact policy
 
@@ -95,12 +96,13 @@ clone, and after every stage:
 git grep -nE 'seed/(lang|libs)|\.\./(libs|lang)' -- . ':(exclude)REBUILD_ROADMAP.md'
 # must print nothing
 
-# The file set is the source file set plus the requirements/build guide and this roadmap.
+# The file set is the source file set plus tests/lib/prebuilt.sh, the
+# requirements/build guide and this roadmap.
 git ls-files | grep -E '^(build|\.build|\.seed-cache|\.qoder|bin|target|dist)/'
-git rev-list --count HEAD   # 9
+git rev-list --count HEAD   # 10
 
 # Every source path exists with the migrated content; the extra paths are
-# REQUIREMENTS.md, BUILDING.md and REBUILD_ROADMAP.md.
+# tests/lib/prebuilt.sh, REQUIREMENTS.md, BUILDING.md and REBUILD_ROADMAP.md.
 ```
 
 After the final tag, delete the source branch and remotes, expire the reflog and
@@ -110,26 +112,26 @@ run `git gc --prune=now` so the new `.git` contains only this history.
 
 - Source of truth: `d43735b55474cc4196f821aa0561220eb2ecc5ac`
   (tree `a2de3eea4b5242939c0fddd455839e398de72483`, 1,668 tracked files).
-- Reconstruction: 9 commits, one per stage.
+- Reconstruction: 10 commits, one per stage.
 - Tags: `v0.0.1-scaffold`, `v0.0.2-bootstrap`, `v0.0.3-compiler`,
   `v0.0.4-tooling`, `v0.0.5-tests`, `v0.0.6-docs`, `v0.0.7-examples`,
-  `v0.1.0-alpha`, `v0.1.1-alpha`.
-- Final index: 1,671 tracked files (the source file set plus this roadmap and
-  the requirements/build guide).
+  `v0.1.0-alpha`, `v0.1.1-alpha`, `v0.1.2-alpha`.
+- Final index: 1,672 tracked files (the source file set plus
+  `tests/lib/prebuilt.sh`, the requirements/build guide and this roadmap).
 - Naming: the migration table was applied to every stage. The check
   `git grep -nE 'seed/(lang|libs)|\.\./(libs|lang)' -- . ':(exclude)REBUILD_ROADMAP.md'`
   is empty.
 - Artifact check: empty. No `build/`, `.build/`, `.seed-cache/`, `.qoder/`,
   `bin/`, `target/` or `dist/` path is tracked.
-- Measurements: Linux `seed0` 1.08 s and `seedc` 57.25 s; `test-native` 293/293
-  in 55.30 s; `docs budget surface-audit` 3.74 s. Windows `seedc` self-host
-  99.12 s; Windows corpus 36.95 s without the library sibling and 71.50 s with a
-  temporary `../seed-libs` junction (113/119 ok, 1 expected refusal, 5
-  environment/tooling breaks). `gates-fast` was interrupted at
-  `tasks_threads.sh` after the 15-minute session limit, with no failure recorded;
-  the full `make gates` was not run. Details in `BUILDING.md`.
+- Measurements: Linux `seed0` 1.08 s and `seedc` 57.25 s; cold `test-native`
+  293/293 in 55.30 s; `gates-fast` (warm toolchain) 293/293 in 113 s;
+  `gates-broad` complete in 796 s (~13.3 min), including mutation, truncation,
+  fuzz, tasks, network/IO and packaging. `gates-full` was not run. Windows
+  `seedc` self-host 99.12 s; Windows corpus 36.95 s without the library sibling
+  and 71.50 s with a temporary `../seed-libs` junction (113/119 ok, 1 expected
+  refusal, 5 environment/tooling breaks). Details in `BUILDING.md`.
 - History: the old commits, tags and remotes were removed; after
-  `git gc --prune=now` the repository keeps only this nine-commit history.
+  `git gc --prune=now` the repository keeps only this ten-commit history.
 
 ## Non-goals
 

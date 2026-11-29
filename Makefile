@@ -1,4 +1,33 @@
 CC ?= cc
+JOBS ?= 1
+
+# One toolchain build shared by the gate tiers. The cold chain is still a
+# separate gate (cold-chain); the behavior gates reuse these binaries.
+BUILD_DIR := .build
+SEED0_BIN := $(abspath $(BUILD_DIR)/seed0)
+SEEDC_BIN := $(abspath $(BUILD_DIR)/seedc)
+SEEDC_SELF := $(abspath $(BUILD_DIR)/seedc-self)
+SEED_BUILD_CACHE := $(abspath $(BUILD_DIR)/seedc-cache)
+GATE_ENV = SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDC_NATIVE=$(SEEDC_BIN) SEED_NATIVE_CACHE=$(SEED_BUILD_CACHE)
+
+$(SEED0_BIN): bootstrap/Makefile $(wildcard bootstrap/*.c) $(wildcard bootstrap/*.h)
+	@mkdir -p $(BUILD_DIR)
+	$(MAKE) -C bootstrap seed0
+	cp bootstrap/seed0 $(SEED0_BIN)
+
+$(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) tools/seedbuild.sh
+	@mkdir -p $(BUILD_DIR)
+	@mkdir -p -m 700 $(SEED_BUILD_CACHE)
+	@chmod 700 $(SEED_BUILD_CACHE)
+	bash tools/seedbuild.sh build compiler/seedc.sd --out $(SEEDC_BIN) --cache $(SEED_BUILD_CACHE)
+
+$(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	cd compiler && $(SEEDC_BIN) seedc.sd $(SEEDC_SELF)
+	chmod +x $(SEEDC_SELF)
+
+toolchain: $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
+	@echo "toolchain: ready ($(SEEDC_BIN))"
 
 symbols:
 	bash tests/symbols.sh
@@ -61,7 +90,7 @@ llm-refs:
 llm-baseline:
 	./tools/llm_baseline.sh
 
-.PHONY: symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native surface-exists install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native gates gates-fast r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
+.PHONY: symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native surface-exists install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
 
 test-native:
 	bash tests/run_tests_native.sh
@@ -90,22 +119,31 @@ limits:
 boot:
 	bash tests/boot.sh
 
-# Aggregate gate: everything cheap enough to run on every change.
-# The prototype-era legs (test, control, parser, fuzz, simt-opencl,
-# thread-errors) were retired with Python removal slice N9-P7: the native
-# twins run_tests_native.sh, negative_control_native.sh and fuzz_native.sh
-# cover the same contracts, codegen_division.sh holds the division bytes
-# claims, and the codegen invariants sit in tests/codegen_*.sh.
-gates-fast:
-	+@$(MAKE) --no-print-directory -j1 test-native surface-exists install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc ffi codegen-native r8-control seed-deps
+# Gate tiers. smoke is documentation/spec only; fast is the core compiler
+# corpus with a shared toolchain; broad is the complete behavior matrix; full
+# adds the cold-chain bootstrap, R8 and self-host validation. The cold chain is
+# still a gate, but it runs once in full instead of in every test.
+gates-smoke:
+	+@$(MAKE) --no-print-directory -j1 docs budget surface-audit
+	@echo "gates-smoke: ok"
+
+gates-fast: gates-smoke toolchain
+	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) test-native surface-exists
 	@echo "gates-fast: ok"
 
-# Full gate: includes R8 and self-host, both compiled by the native seedc
-# built from this tree (cache hit: a few minutes; cold build: the chain
-# cc -> seed0 -> S1 runs in seconds, not the old Python cocoon).
-gates: gates-fast
-	+@$(MAKE) --no-print-directory -j1 r8 r8h5 seedbuild
-	@echo "gates: ok"
+gates-broad: gates-fast
+	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc ffi codegen-native r8-control seed-deps
+	@echo "gates-broad: ok"
+
+cold-chain:
+	+@env -u SEED0 -u SEEDC -u SEEDC_SELF -u SEEDC_NATIVE COLD_CHAIN_ONLY=1 $(MAKE) --no-print-directory -j1 test-native
+	@echo "cold-chain: ok"
+
+gates-full: gates-broad
+	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) cold-chain r8 r8h5 seedbuild
+	@echo "gates-full: ok"
+
+gates: gates-full
 
 fuzz-native:
 	bash tests/fuzz_native.sh
