@@ -1,0 +1,41 @@
+// positive structs: literals, fields, ref params, recursion, lists of structs
+struct Point {
+    x: int;
+    y: int;
+}
+
+struct Box {
+    label: string;
+    n: int;
+}
+
+fn bump(ref p: Point, k: int) {
+    p.x = p.x + k;
+    p.y = p.y * 2;
+}
+
+fn sum_x(ref ps: List[Point], i: int) -> int {
+    if i >= len(ps) {
+        return 0;
+    }
+    let p = get(ref ps, i);
+    return p.x + sum_x(ref ps, i + 1)
+}
+
+fn make_point(x: int, y: int) -> Point {
+    let p = Point { x: x, y: y };
+    return p
+}
+
+fn main() {
+    let av = args();
+    let q = make_point(3, 4);
+    bump(ref q, 7);
+    let b = Box { label: "b", n: q.x + q.y };
+    let pts = List[Point]();
+    push(ref pts, q);
+    push(ref pts, make_point(1, 1));
+    let s = sum_x(ref pts, 0);
+    write_file(get(ref av, 0), b.label + ":" + str(q.x) + ":" + str(q.y) + ":" +
+        str(b.n) + ":" + str(s))
+}

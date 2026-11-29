@@ -1,0 +1,25 @@
+// positive containers: List and Map through the std borrow interface
+fn main() {
+    let av = args();
+    let xs = List[int]();
+    push(ref xs, 10);
+    push(ref xs, 20);
+    push(ref xs, get(ref xs, 0) + 5);
+    let third = pop(ref xs);
+    let m = Map[string, int]();
+    set(ref m, "alpha", 1);
+    set(ref m, "beta", 2);
+    set(ref m, "alpha", get(ref m, "alpha") + 40);
+    let ok = has(ref m, "beta") && !has(ref m, "gamma");
+    let bonus = 0;
+    if ok {
+        bonus = 1000;
+    }
+    let acc = get(ref xs, 0) + get(ref xs, 1) + third + get(ref m, "alpha") +
+        get(ref m, "beta") + bonus;
+    let note = "no";
+    if ok {
+        note = "yes";
+    }
+    write_file(get(ref av, 0), str(acc) + "|" + note)
+}

@@ -1,0 +1,5 @@
+fn main() {
+    let av = args();
+    let z = 1 / 0
+    write_file(get(ref av, 0), str(z))
+}

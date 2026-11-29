@@ -1,0 +1,15 @@
+// library side of the import flattening test: pub fn, a private helper
+// and a module-global, all consumed from positive/p_import.sd
+let k_off = 2
+
+pub fn soma(a: int, b: int) -> int {
+    return a + b
+}
+
+fn dobro(x: int) -> int {
+    return x + x
+}
+
+pub fn soma_com_off(a: int, b: int) -> int {
+    return dobro(soma(a, b) + k_off)
+}

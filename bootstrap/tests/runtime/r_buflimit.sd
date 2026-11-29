@@ -1,0 +1,5 @@
+fn main() {
+    let av = args();
+    let z = buffer(3000000000)
+    write_file(get(ref av, 0), str(len(z)))
+}

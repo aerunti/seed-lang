@@ -1,0 +1,6 @@
+fn main() {
+    let av = args();
+    let xs = List[int]()
+    let v = pop(ref xs)
+    write_file(get(ref av, 0), str(v))
+}

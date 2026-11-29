@@ -1,0 +1,9 @@
+// import flattening: library functions and globals resolve across files
+// (soma(3,4)=7; +k_off=9; dobro=18)
+import "../import_libs/p_import_math.sd"
+
+fn main() {
+    let av = args();
+    let v = soma_com_off(3, 4)
+    write_file(get(ref av, 0), str(v))
+}

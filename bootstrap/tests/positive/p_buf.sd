@@ -1,0 +1,27 @@
+// positive byte buffers: buffer(), Buf(), growth, bytes round-trips
+fn main() {
+    let av = args();
+    let z = buffer(4);
+    let acc = 0;
+    let i = 0;
+    while i < len(z) {
+        acc = acc + z[i];
+        i = i + 1;
+    }
+    let b = Buf();
+    append_u8(ref b, 72);
+    append_u8(ref b, 105);
+    append_bytes(ref b, bytes("!"));
+    let s: string = str(u8(65)) + "-" + str(len(b));
+    write_file(get(ref av, 0), s + z2s(z) + str(acc))
+}
+
+fn z2s(x: bytes) -> string {
+    let i = 0;
+    let out = "";
+    while i < len(x) {
+        out = out + str(x[i]);
+        i = i + 1;
+    }
+    return out
+}

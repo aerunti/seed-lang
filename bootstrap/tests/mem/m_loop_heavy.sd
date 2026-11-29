@@ -1,0 +1,28 @@
+// allocation-heavy loop: temporaries must not accumulate (P2 exit
+// criterion: memory proportional to live values, not to iteration count)
+fn build(n: int) -> List[int] {
+    let xs = List[int]();
+    let i = 0;
+    while i < n {
+        push(ref xs, i * 3);
+        i = i + 1;
+    }
+    return xs
+}
+
+fn main() {
+    let av = args();
+    let total = 0;
+    let round = 0;
+    while round < 200000 {
+        let xs = build(8);
+        let m = Map[string, int]();
+        set(ref m, "k", round);
+        let b = Buf();
+        append_bytes(ref b, bytes("payload payload payload"));
+        append_u8(ref b, 7);
+        total = total + get(ref xs, round % 8) + get(ref m, "k") + len(b);
+        round = round + 1;
+    }
+    write_file(get(ref av, 0), str(total))
+}

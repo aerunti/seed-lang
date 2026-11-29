@@ -1,0 +1,19 @@
+// positive arithmetic: values are written to get(ref av, 0) as a single number
+fn scale(x: int, k: int) -> int {
+    return x * k
+}
+
+fn main() {
+    let av = args();
+    let q0: int = 7 / 2
+    let b: int = -7 / 2
+    let c: int = -7 % 2
+    let d: int = 1 << 10
+    let e: int = 1024 >> 3
+    let f: int = u8(300)
+    let g: int = 7 % 3 * 2
+    let h: int = 0 - (2 * 3 + 4)
+    let total: int = scale(q0, 100000) + scale(b, 10000) + scale(c, 1000) +
+        scale(d, 1) + scale(e, 100) + scale(f, 10) + scale(g, 1) + h
+    write_file(get(ref av, 0), str(total))
+}

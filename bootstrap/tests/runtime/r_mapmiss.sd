@@ -1,0 +1,6 @@
+fn main() {
+    let av = args();
+    let m = Map[string, int]()
+    let v = get(ref m, "nope")
+    write_file(get(ref av, 0), str(v))
+}

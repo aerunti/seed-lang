@@ -1,0 +1,8 @@
+fn main() {
+    let av = args();
+    let b = bytes("ab")
+    b[0] = 65
+    let z = buffer(2)
+    z[1] = 66
+    write_file(get(ref av, 0), str(b[0]) + "," + str(z[1]))
+}

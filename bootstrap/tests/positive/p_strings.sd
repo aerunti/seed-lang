@@ -1,0 +1,14 @@
+// positive strings: int() parsing, str(), slices on rune boundaries
+fn main() {
+    let av = args();
+    let n1 = int(" +1_000 ")
+    let b = int("-42")
+    let s = "aá€z"
+    let w = s[0..1]     // 'a'
+    let x = s[1..3]     // 2-byte 'á'
+    let y = s[3..6]     // 3-byte '€'
+    let zc = s[6..7]    // 'z'
+    let bb = byte_at(s, 0) + byte_at(s, 6)
+    let total = n1 + b + len(s) + len(w) + len(x) + len(y) + len(zc) + bb
+    write_file(get(ref av, 0), str(total) + "|" + w + x + y + zc)
+}
