@@ -1,0 +1,21 @@
+// 67_ref_field_borrow.sd — a List field of a struct passed by `ref` is mutated
+// through the borrow: the callee grows the caller's list without a copy, and
+// the field's offset in the struct is used, not assumed to be zero.
+struct H { n: int; l: List[int]; }
+
+fn grow(ref h: H, value: int) {
+  push(ref h.l, value);
+  push(ref h.l, value * 2);
+}
+
+fn main() {
+  let a = H { n: 42, l: List[int]() };
+  grow(ref a, 5);
+  print(a.n);
+  print(len(a.l));
+  print(get(ref a.l, 0));
+  print(get(ref a.l, 1));
+  set(ref a.l, 0, 99);
+  print(get(ref a.l, 0));
+  print(mem_live());
+}

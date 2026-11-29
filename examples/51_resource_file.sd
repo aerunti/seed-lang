@@ -1,0 +1,26 @@
+// resource_file.sd — a user resource owns its file fields and drops them at
+// scope end; a `ref` parameter borrows it.
+resource File {
+  f: file;
+}
+
+fn make(p: string) -> File {
+  return File { f: open(p, "w") };
+}
+
+fn put(ref x: File, s: string) -> int {
+  return write(x.f, s);
+}
+
+fn main() {
+  {
+    let a = File { f: open("resource_a.tmp", "w") };
+    put(ref a, "hi");
+    print(mem_live());
+
+    let b = make("resource_b.tmp");
+    put(ref b, "x");
+    print(mem_live());
+  }
+  print(mem_live());
+}

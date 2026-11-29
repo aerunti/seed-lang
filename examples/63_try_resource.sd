@@ -1,0 +1,39 @@
+// 63_try_resource.sd — `?` moving a user-resource payload out of a Result. The
+// record owns the handles the payload was built with; `?` transfers that hold
+// to the local, which releases it once at scope end. The error path returns
+// before any handle exists.
+resource FsOut { f: file; }
+
+fn mk(p: string) -> Result[FsOut, string] {
+  return Result.Ok(FsOut { f: open(p, "w") });
+}
+
+fn fail(p: string) -> Result[FsOut, string] {
+  return Result.Err("none");
+}
+
+fn prop(p: string) -> Result[FsOut, string] {
+  let o = mk(p)?;
+  write(o.f, "x");
+  return Result.Ok(o);
+}
+
+fn chain(p: string) -> Result[FsOut, string] {
+  let o = fail(p)?;
+  return Result.Ok(o);
+}
+
+fn main() {
+  print(mem_live());
+  match prop("try_resource.tmp") {
+    Result.Ok(o) => { print(mem_live()); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match chain("try_resource.tmp") {
+    Result.Ok(o) => { print(mem_live()); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

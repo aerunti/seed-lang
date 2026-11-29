@@ -1,0 +1,31 @@
+// 57_result_annotated.sd — a construction whose expected type comes from its
+// own `let` annotation, with two Result instantiations already registered by
+// the calls above. Before the fix the bare `Result.Ok` resolved by base and
+// the file was refused as "ambiguous instantiation of 'Result'".
+fn number() -> Result[int, string] { return Result.Ok(1); }
+fn handle() -> Result[file, string] {
+  return Result.Ok(open("result_annotated.tmp", "w"));
+}
+
+fn main() {
+  match number() {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+  match handle() {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+  let r: Result[int, string] = Result.Ok(7);
+  match r {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+  let s: Result[string, string] = Result.Err("none");
+  match s {
+    Result.Ok(t) => { print(t); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

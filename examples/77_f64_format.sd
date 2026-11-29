@@ -1,0 +1,17 @@
+// 77_f64_format.sd — the emitted f64 format is DECLARED, not incidental:
+// integer part, then '.' and up to three decimals with rounding, trailing zeros
+// trimmed, and a carry into the integer part when the fraction rounds to 1000.
+// Two bugs lived here: 0.9995 printed "0.1" (no carry) and 0.05 printed "0.5"
+// (trailing zeros trimmed without remembering the width — a factor of ten).
+fn main() {
+  print(0.1);
+  print(1.0 / 3.0);
+  print(2.0 / 3.0);
+  print(-0.5);
+  print(0.0);
+  print(0.05);        // 0.05, not 0.5
+  print(0.0005);      // 0.001: three decimals, rounded
+  print(2.9995);      // 2.999
+  print(100.9999);    // 101: the carry reaches the integer part
+  print(1.5 + 0.25);
+}

@@ -1,0 +1,8 @@
+fn main() {
+  let before = clock_monotonic_ms();
+  let after = clock_monotonic_ms();
+  if before < 0 || after < before {
+    die("monotonic clock failed");
+  }
+  print("clock ok");
+}

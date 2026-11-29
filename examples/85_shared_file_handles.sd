@@ -1,0 +1,17 @@
+fn main() {
+  match try_open("shared_handles.tmp", "w") {
+    Result.Ok(first) => {
+      match try_open("shared_handles.tmp", "w") {
+        Result.Ok(second) => {
+          print(is_open(first));
+          print(is_open(second));
+          write(first, "a");
+          write(second, "b");
+        }
+        Result.Err(e) => { print("second failed"); }
+      }
+    }
+    Result.Err(e) => { print("first failed"); }
+  }
+  print(mem_live());
+}

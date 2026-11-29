@@ -1,0 +1,5 @@
+// try_open_bind.sd — a result holding a handle is consumed, not stored.
+fn main() {
+  let r = try_open("/tmp/a2_try.tmp", "w");
+  print(mem_live());
+}

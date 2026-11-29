@@ -1,0 +1,20 @@
+// enums.sd — enum with payload and exhaustive match.
+enum Shape {
+  Point;
+  Circle(int);
+  Rect(int, int);
+}
+
+fn area(s: Shape) -> int {
+  match s {
+    Shape.Point => { return 0; }
+    Shape.Circle(r) => { return r * r; }
+    Shape.Rect(w, h) => { return w * h; }
+  }
+}
+
+fn main() {
+  print(area(Shape.Point));
+  print(area(Shape.Circle(3)));
+  print(area(Shape.Rect(2, 5)));
+}

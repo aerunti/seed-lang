@@ -1,0 +1,6 @@
+// file_move.sd — a file is a resource: move, not copy.
+fn main() {
+  let f = open("tmp_seed_core_move.txt", "w");
+  let g = f;
+  write(g, "moved\n");
+}

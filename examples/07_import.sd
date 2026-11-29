@@ -1,0 +1,7 @@
+// import.sd — libraries are files with pub.
+import "lib/math.sd";
+
+fn main() {
+  print(soma(2, 3));
+  print(quadrado(7));
+}

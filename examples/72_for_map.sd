@@ -1,0 +1,19 @@
+// 72_for_map.sd — `for k in m` yields the keys in insertion order (the Map's
+// documented order). The consumer is ../seed-libs' `sortfield --count`, which
+// counts how many lines carry each value of a field.
+fn main() {
+  let m = Map[string, int]();
+  set(ref m, "z", 1);
+  set(ref m, "a", 2);
+  set(ref m, "m", 3);
+  for k in m { print(k); }
+
+  let total = 0;
+  for k in m { total = total + get(ref m, k); }
+  print(total);
+
+  let empty = Map[string, int]();
+  for k in empty { print("never"); }
+  print(len(empty));
+  print(mem_live());
+}

@@ -1,0 +1,15 @@
+// ptr T + & / * only inside unsafe (R10)
+fn bump(p: ptr int) {
+  unsafe { *p = *p + 1; }
+}
+
+fn main() {
+  let x = 41;
+  unsafe {
+    let p: ptr int = &x;
+    *p = *p + 1;
+    print(*p);
+    bump(p);
+    print(x);
+  }
+}

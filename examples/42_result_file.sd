@@ -1,0 +1,56 @@
+// result_file.sd — Result/Option can carry a file handle; the arm owns it and
+// closes it at the end of the arm.
+fn openit(p: string) -> Result[file, string] {
+  return Result.Ok(open(p, "w"));
+}
+
+fn checked(p: string) -> Result[file, string] {
+  let f = open(p, "w");
+  return Result.Ok(f);            // the local moves into the result
+}
+
+fn compose(p: string) -> Result[file, string] {
+  let f = openit(p)?;             // `?` moves the handle out
+  write(f, "x");
+  return Result.Ok(f);
+}
+
+fn fail() -> Result[file, string] {
+  return Result.Err("no handle");
+}
+
+fn maybe(p: string) -> Option[file] {
+  return Option.Some(open(p, "w"));
+}
+
+fn main() {
+  match openit("result_file_a.tmp") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match checked("result_file_b.tmp") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match compose("result_file_c.tmp") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match fail() {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match maybe("result_file_d.tmp") {
+    Option.Some(f) => { print(is_open(f)); }
+    Option.None => { print("none"); }
+  }
+  print(mem_live());
+}

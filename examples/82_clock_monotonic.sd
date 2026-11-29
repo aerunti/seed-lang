@@ -1,0 +1,15 @@
+fn task_time() -> int {
+  return clock_monotonic_ms();
+}
+
+fn main() {
+  let start = clock_monotonic_ms();
+  if start < 0 { die("monotonic clock syscall failed"); }
+  let task = spawn task_time();
+  let task_time_ms = join(task);
+  let current = clock_monotonic_ms();
+  if task_time_ms < start || current < task_time_ms {
+    die("monotonic time moved backwards");
+  }
+  print("ok");
+}

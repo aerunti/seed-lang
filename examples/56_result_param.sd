@@ -1,0 +1,24 @@
+// 56_result_param.sd — a by-value result holding a handle is consumed in the
+// callee's top-level match; the arm owns the payload and drops it, so
+// `mem_live` returns to zero.
+fn consume(r: Result[file, string]) -> int {
+  match r {
+    Result.Ok(f) => {
+      write(f, "x");
+      if is_open(f) { return 1; }
+      return 0;
+    }
+    Result.Err(e) => {
+      print(e);
+      return 0;
+    }
+  }
+}
+
+fn main() {
+  let f = open("result_param.tmp", "w");
+  print(consume(Result.Ok(f)));
+  print(mem_live());
+  print(consume(Result.Err("none")));
+  print(mem_live());
+}

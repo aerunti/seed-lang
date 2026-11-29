@@ -1,0 +1,48 @@
+// 65_alloc_baseline.sd — N4 starting point: what allocates and what does not,
+// measured with mem_live (bytes). Each group prints one number, so a change in
+// the allocation behaviour of these operations fails the golden.
+struct P { x: int; y: int; }
+
+const K = 3;
+
+fn add(a: int, b: int) -> int { return a + b; }
+
+fn bump(ref n: int) { n = n + 1; }
+
+fn field(p: P) -> int { return p.y; }
+
+fn main() {
+  print(mem_live());
+
+  // integer arithmetic, comparison and a scalar call: no allocation.
+  let a = 7;
+  let b = add(a, K);
+  if b > a && b != 0 { print(mem_live()); }
+
+  // a ref parameter and a struct field read: no allocation.
+  bump(ref a);
+  print(mem_live());
+  let p = P { x: a, y: b };
+  print(field(p));
+  print(mem_live());
+
+  // string/bytes queries: no allocation.
+  let s = "hello";
+  print(len(s));
+  print(byte_at(s, 0));
+  print(mem_live());
+
+  // a string concatenation allocates its result.
+  let t = s + "!";
+  print(t);
+  print(mem_live());
+
+  // a bytes copy of a string allocates.
+  let raw = bytes("abc");
+  print(mem_live());
+
+  // a slice copies the region (the N3 view gap).
+  let head = raw[0..2];
+  print(len(head));
+  print(mem_live());
+}

@@ -1,0 +1,27 @@
+// list_return.sd — a function returns a List by moving the descriptor to the
+// heap; the caller's let owns the data and releases it.
+fn make(n: int) -> List[int] {
+  let l = List[int]();
+  let i = 0;
+  while i < n {
+    push(ref l, i * i);
+    i = i + 1;
+  }
+  return l;
+}
+
+fn relay(n: int) -> List[int] {
+  return make(n);
+}
+
+fn main() {
+  {
+    let a = make(3);
+    print(len(a));
+    print(get(ref a, 2));
+    let b = relay(2);
+    print(len(b));
+    print(get(ref b, 1));
+  }
+  print(mem_live());
+}

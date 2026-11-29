@@ -1,0 +1,27 @@
+// 69_for_list_field.sd — `for v in h.l` iterates a List field of a local or
+// `ref` struct: the loop borrows the field's address instead of copying it.
+struct H { l: List[int]; n: int; }
+
+fn sum(ref h: H) -> int {
+  let t = 0;
+  for v in h.l {
+    t = t + v;
+  }
+  return t;
+}
+
+fn main() {
+  let a = H { l: List[int](), n: 42 };
+  push(ref a.l, 3);
+  push(ref a.l, 4);
+
+  let t = 0;
+  for v in a.l {
+    t = t + v;
+  }
+  print(t);
+  print(sum(ref a));
+  print(a.n);
+  print(len(a.l));
+  print(mem_live());
+}

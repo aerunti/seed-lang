@@ -1,0 +1,41 @@
+// return_drops.sd — every exit destroys what the scope owns: a return closes
+// the locals it does not move out, and a moved handle belongs to the callee.
+fn open_one(p: string) -> file {
+  let f = open(p, "w");
+  print(is_open(f));
+  return f;                 // the handle moves to the caller
+}
+
+fn consume(f: file) -> int {
+  print(is_open(f));
+  return 7;                 // the callee owns f and closes it here
+}
+
+fn leaves(p: string) -> int {
+  let f = open(p, "w");
+  print(mem_live());        // 1
+  return 3;                 // the return closes f
+}
+
+fn main() {
+  print(mem_live());
+  let h = open_one("return_drops_a.tmp");
+  print(is_open(h));
+  print(mem_live());
+  close(h);
+  print(mem_live());
+
+  let f = open("return_drops_b.tmp", "w");
+  let x = consume(f);
+  print(x);
+  print(mem_live());
+
+  let y = leaves("return_drops_c.tmp");
+  print(y);
+  print(mem_live());
+
+  let z = open("return_drops_d.tmp", "w");
+  print(mem_live());
+  close(z);
+  print(mem_live());
+}

@@ -1,0 +1,20 @@
+let value = 10;
+
+fn read_global() -> int {
+  return value;
+}
+
+fn call_with_shadow(value: int) -> int {
+  return read_global();
+}
+
+fn increment(ref value: int) {
+  value = value + 1;
+}
+
+fn main() {
+  print(call_with_shadow(99));
+  let local = 4;
+  increment(ref local);
+  print(local);
+}

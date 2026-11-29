@@ -1,0 +1,14 @@
+// 81_string_slice_copies.sd — A3: a slice of a `ref string` is a COPY, not a view
+// (strings are immutable). Only a slice of a borrowed `bytes` is a view. The
+// mem_live numbers are the evidence: 2 bytes allocated inside `cut`.
+fn cut(ref s: string) -> int {
+  let v = s[1..3];
+  print(mem_live());
+  return len(v);
+}
+fn main() {
+  let t = "abcd";
+  print(mem_live());
+  print(cut(ref t));
+  print(mem_live());
+}

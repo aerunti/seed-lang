@@ -1,0 +1,39 @@
+// 78_view.sd — B3: a slice of a *borrowed* buffer is a non-escapable view.
+//
+// The rule is the one `ref` already had: a borrow lives only during the call, so
+// a view can be printed, measured, indexed, or passed to another `ref` parameter
+// — and the checker refuses every position that would store it. Nothing is copied
+// and nothing is allocated: mem_live does not move.
+fn total(ref b: bytes, from: int, to: int) -> int {
+  let t = 0;
+  let i = from;
+  while i < to {
+    t = t + b[i];
+    i = i + 1;
+  }
+  return t;
+}
+
+fn first_field_len(ref b: bytes) -> int {
+  // The view is consumed by len() in the same expression: no copy, no slot.
+  return len(b[0..3]);
+}
+
+fn peek(ref b: bytes) {
+  print(b[2..5]);
+}
+
+fn delegate(ref b: bytes) -> int {
+  // A view travels to another `ref` parameter (both live only for the call).
+  return first_field_len(ref b[2..5]);
+}
+
+fn main() {
+  let text = bytes("abcdefgh");
+  print(mem_live());          // 8
+  print(total(ref text, 2, 5));
+  print(first_field_len(ref text));
+  peek(ref text);
+  print(delegate(ref text));
+  print(mem_live());          // 8: the views allocated nothing
+}

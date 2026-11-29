@@ -1,0 +1,10 @@
+// const.sd — compile-time constant.
+const LIMITE = 3;
+
+fn main() {
+  let i = 0;
+  while i < LIMITE {
+    print(i);
+    i = i + 1;
+  }
+}

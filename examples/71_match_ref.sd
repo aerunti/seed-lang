@@ -1,0 +1,29 @@
+// 71_match_ref.sd — `match` on an enum passed by `ref` reads through the
+// pointer. It used to take the address of the parameter slot and pick the wrong
+// arm (E.B(5) matched E.A and returned 0).
+enum E { A; B(int); }
+
+fn by_value(e: E) -> int {
+  match e {
+    E.A => { return 0; }
+    E.B(n) => { return n; }
+  }
+}
+
+fn by_ref(ref e: E) -> int {
+  match e {
+    E.A => { return 0; }
+    E.B(n) => { return n; }
+  }
+}
+
+fn main() {
+  let x = E.B(5);
+  print(by_value(x));
+  print(by_ref(ref x));
+  print(by_value(x));
+  match x {
+    E.A => { print("a"); }
+    E.B(n) => { print(n); }
+  }
+}

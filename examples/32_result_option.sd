@@ -1,0 +1,43 @@
+// result_option.sd — Result/Option and propagation with `?`.
+fn parse(x: int) -> Result[int, string] {
+  if x < 0 {
+    return Result.Err("neg");
+  }
+  return Result.Ok(x);
+}
+
+fn twice(x: int) -> Result[int, string] {
+  let y = parse(x)?;
+  return Result.Ok(y * 2);
+}
+
+fn maybe(x: int) -> Option[int] {
+  if x == 0 {
+    return Option.None;
+  }
+  return Option.Some(x);
+}
+
+fn use_maybe(x: int) -> Option[int] {
+  let y = maybe(x)?;
+  return Option.Some(y + 1);
+}
+
+fn main() {
+  match twice(3) {
+    Result.Ok(v) => { print(v); }
+    Result.Err(e) => { print(e); }
+  }
+  match twice(-1) {
+    Result.Ok(v) => { print(v); }
+    Result.Err(e) => { print(e); }
+  }
+  match use_maybe(0) {
+    Option.Some(v) => { print(v); }
+    Option.None => { print("none"); }
+  }
+  match use_maybe(4) {
+    Option.Some(v) => { print(v); }
+    Option.None => { print("none"); }
+  }
+}

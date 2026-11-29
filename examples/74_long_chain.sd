@@ -1,0 +1,24 @@
+// 74_long_chain.sd — a long arithmetic chain and a long string concatenation.
+//
+// Two things are pinned here. A chain is *linear* to check: computing each
+// binary node's operand tags once (not twice) took a 26-term sum from "does not
+// finish in 30 s" to instant, and 2000 terms check in milliseconds.
+//
+// The compile limit is the frame: a frame is a fixed 32 KiB, so a left-deep chain
+// overflows the compiler's own guarded stack somewhere between 200 and 250 terms
+// (measured 2026-11-12: 200 compiles, 250 is refused with `seedc: stack
+// overflow`). 60 terms is comfortably inside the limit and is what this case
+// exercises; the limit itself is recorded in docs/DEVELOPMENT.md.
+fn main() {
+  let x = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10
+        + 11 + 12 + 13 + 14 + 15 + 16 + 17 + 18 + 19 + 20
+        + 21 + 22 + 23 + 24 + 25 + 26 + 27 + 28 + 29 + 30
+        + 31 + 32 + 33 + 34 + 35 + 36 + 37 + 38 + 39 + 40
+        + 41 + 42 + 43 + 44 + 45 + 46 + 47 + 48 + 49 + 50
+        + 51 + 52 + 53 + 54 + 55 + 56 + 57 + 58 + 59 + 60;
+  print(x);
+  let s = "a" + "b" + "c" + "d" + "e" + "f" + "g" + "h" + "i" + "j"
+        + "k" + "l" + "m" + "n" + "o" + "p" + "q" + "r" + "s" + "t";
+  print(len(s));
+  print(s);
+}

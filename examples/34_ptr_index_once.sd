@@ -1,0 +1,12 @@
+let count = 0;
+fn idx() -> int { count = count + 1; return count - 1; }
+fn main() {
+  let a: [2]int = [0, 0];
+  unsafe {
+    let p: ptr int = &a[idx()];
+    *p = 9;
+  }
+  print(count);
+  print(a[0]);
+  print(a[1]);
+}

@@ -1,0 +1,16 @@
+// return_scope.sd — return moves the resource and destroys the rest.
+fn make() -> bytes {
+  let b = buffer(4);
+  b[0] = 9;
+  {
+    let tmp = buffer(8);
+    tmp[0] = 1;
+  }
+  return b;
+}
+
+fn main() {
+  let b = make();
+  print(b[0]);
+  print(mem_live());
+}

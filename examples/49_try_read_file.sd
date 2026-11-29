@@ -1,0 +1,14 @@
+// try_read_file.sd — recoverable reading: a missing file is an Err, the
+// process keeps running. `read_file` keeps its fatal contract.
+fn main() {
+  match try_read_file("/no/such/dir/try_read_file.txt") {
+    Result.Ok(s) => { print(len(s)); }
+    Result.Err(e) => { print(e); }
+  }
+
+  write_file("try_read_file.tmp", "um\ndois\n");
+  match try_read_file("try_read_file.tmp") {
+    Result.Ok(s) => { print(len(s)); print(s); }
+    Result.Err(e) => { print(e); }
+  }
+}

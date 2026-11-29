@@ -1,0 +1,16 @@
+// unsafe_mmio.sd — raw memory only inside unsafe; `unsafe fn` is the
+// function boundary.
+// Run with: bash tools/seedbuild.sh build examples/06_unsafe_mmio.sd --out bin/mmio && ./bin/mmio
+unsafe fn poke_byte(addr: int, value: u8) {
+  poke8(addr, value);
+}
+
+fn main() {
+  unsafe {
+    poke_byte(0x1000, 65);
+    let v = peek8(0x1000);
+    print(v);
+    poke64(0x2000, 0x1122334455667788);
+    print(peek64(0x2000));
+  }
+}

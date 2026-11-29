@@ -1,0 +1,18 @@
+// 59_resource_nested.sd — a resource field whose type is another resource.
+// The nested resource is stored inline; the drop walks the fields in
+// declaration order and releases every handle it owns, and `close` consumes
+// the outer wrapper.
+resource Inner { f: file; }
+resource Outer { i: Inner; g: file; }
+
+fn main() {
+  let o = Outer { i: Inner { f: open("nested_a.tmp", "w") }, g: open("nested_b.tmp", "w") };
+  print(mem_live());
+  {
+    let p = Outer { i: Inner { f: open("nested_c.tmp", "w") }, g: open("nested_d.tmp", "w") };
+    print(mem_live());
+  }
+  print(mem_live());
+  close(o);
+  print(mem_live());
+}

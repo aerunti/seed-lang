@@ -1,0 +1,14 @@
+const BASE = 10;
+
+fn read_base() -> int {
+  return BASE;
+}
+
+fn worker(BASE: int) -> int {
+  return read_base();
+}
+
+fn main() {
+  let task = spawn worker(99);
+  print(join(task));
+}

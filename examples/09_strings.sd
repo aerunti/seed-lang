@@ -1,0 +1,11 @@
+// strings.sd — string is immutable text; bytes is mutable.
+fn main() {
+  let s = "hello";
+  print(len(s));
+  print(byte_at(s, 0));
+  let t = s + " world";
+  print(t);
+  let b = bytes(t);
+  b[0] = 72;
+  print(str(b));
+}

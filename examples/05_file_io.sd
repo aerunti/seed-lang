@@ -1,0 +1,12 @@
+// file_io.sd — a file is a resource: it closes when leaving the scope.
+fn main() {
+  {
+    let f = open("tmp_seed_core_file.txt", "w");
+    write(f, "hello file\n");
+  }
+  let text = read_file("tmp_seed_core_file.txt");
+  print(text);
+  write_file("tmp_seed_core_out.txt", "written\n");
+  let out = read_file("tmp_seed_core_out.txt");
+  print(out);
+}

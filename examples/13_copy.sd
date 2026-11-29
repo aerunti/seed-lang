@@ -1,0 +1,14 @@
+// copy.sd — values copy; clone is an explicit copy.
+fn main() {
+  let a = buffer(4);
+  a[0] = 1;
+  let b = a;
+  b[0] = 2;
+  print(a[0]);
+  print(b[0]);
+  let c = clone(a);
+  c[0] = 3;
+  print(a[0]);
+  print(c[0]);
+  print(mem_live());
+}

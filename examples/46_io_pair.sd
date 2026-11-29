@@ -1,0 +1,21 @@
+// io_pair.sd — `try_open` and `try_close` in one program: the match arms are
+// bound against the scrutinee, so two `Result` instantiations can coexist.
+fn main() {
+  match try_open("io_pair_a.tmp", "w") {
+    Result.Ok(f) => {
+      write(f, "x");
+      match try_close(f) {
+        Result.Ok(n) => { print(n); }
+        Result.Err(e) => { print(e); }
+      }
+    }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match try_open("/no/such/dir/io_pair.tmp", "w") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

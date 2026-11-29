@@ -1,0 +1,23 @@
+enum Choice { First; Second; }
+fn take(f: file) { print(is_open(f)); }
+fn by_if(stop: bool) {
+  let f = open("resource_branch.tmp", "w");
+  if stop { take(f); return; }
+  print(is_open(f));
+  close(f);
+}
+fn by_match(choice: Choice) {
+  let f = open("resource_branch.tmp", "w");
+  match choice {
+    Choice.First => { take(f); return; }
+    Choice.Second => { }
+  }
+  print(is_open(f));
+  close(f);
+}
+fn main() {
+  by_if(true);
+  by_if(false);
+  by_match(Choice.First);
+  by_match(Choice.Second);
+}

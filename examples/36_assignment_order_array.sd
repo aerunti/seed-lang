@@ -1,0 +1,9 @@
+fn mark(x: int) -> int { print(x); return x; }
+fn main() {
+  let a: [2]int = [0, 0];
+  a[mark(0)] = mark(1);
+  print(a[0]);
+  let m: [2][2]int = [[0, 0], [0, 0]];
+  m[mark(0)][mark(1)] = mark(2);
+  print(m[0][1]);
+}

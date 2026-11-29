@@ -1,0 +1,13 @@
+// 73_string_order.sd — `<`, `<=`, `>`, `>=` on `string` are byte order: the first
+// differing byte decides and a prefix is less. The consumer is ../seed-libs'
+// sortfield, whose sort no longer needs a comparator function.
+fn main() {
+  print("abc" < "abd");
+  print("abd" > "abc");
+  print("abc" >= "abc");
+  print("b" <= "a");
+  print("ab" < "abc");
+  print("" < "a");
+  print("" == "");
+  print("ação" < "z");
+}

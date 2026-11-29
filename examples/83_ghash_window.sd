@@ -1,0 +1,162 @@
+// ghash_table_rows_xor_window: the fold it promises is the XOR of the 32
+// nibble-table rows selected by the accumulator, applied after each window
+// block is XORed in, and one fold alone when the block count is zero. The
+// table here is arbitrary pseudo-random data, so the Seed oracle below is an
+// independent implementation of that promise rather than a second call to the
+// same built table.
+
+fn lcg(ref st: int) -> int {
+  st = (st * 1103515245 + 12345) & 0x7fffffff;
+  return (st >> 16) & 255;
+}
+
+fn fill(ref d: bytes, hi: int, ref st: int) {
+  let i = 0;
+  while i < hi { d[i] = lcg(ref st); i = i + 1; }
+}
+
+fn fold_rows(ref acc: bytes, ref tab: bytes, ref out: bytes) {
+  let i = 0;
+  while i < 16 { out[i] = 0; i = i + 1; }
+  let pos = 0;
+  while pos < 16 {
+    let v = acc[pos];
+    let hi_row = pos * 512 + ((v >> 4) & 15) * 16;
+    let lo_row = pos * 512 + 256 + (v & 15) * 16;
+    let k = 0;
+    while k < 16 {
+      out[k] = out[k] ^ tab[hi_row + k] ^ tab[lo_row + k];
+      k = k + 1;
+    }
+    pos = pos + 1;
+  }
+}
+
+fn xor_block(ref acc: bytes, ref win: bytes, off: int) {
+  let i = 0;
+  while i < 16 { acc[i] = acc[i] ^ win[off + i]; i = i + 1; }
+}
+
+fn copy16(ref src: bytes, ref dst: bytes) {
+  let i = 0;
+  while i < 16 { dst[i] = src[i]; i = i + 1; }
+}
+
+fn eq16(ref a: bytes, ref b: bytes) -> bool {
+  let i = 0;
+  while i < 16 { if a[i] != b[i] { return false; } i = i + 1; }
+  return true;
+}
+
+// Reference shape: one fold per window block, after that block is XORed in.
+fn ref_window(ref seed: bytes, ref tab: bytes, ref win: bytes, n: int,
+              ref dst: bytes) {
+  copy16(ref seed, ref dst);
+  let tmp = buffer(16);
+  let k = 0;
+  while k < n {
+    xor_block(ref dst, ref win, k * 16);
+    fold_rows(ref dst, ref tab, ref tmp);
+    copy16(ref tmp, ref dst);
+    k = k + 1;
+  }
+  if n == 0 {
+    fold_rows(ref dst, ref tab, ref tmp);
+    copy16(ref tmp, ref dst);
+  }
+}
+
+fn got_window(ref seed: bytes, ref tab: bytes, ref win: bytes, n: int,
+              ref sc: bytes, ref dst: bytes) -> bool {
+  copy16(ref seed, ref dst);
+  return ghash_table_rows_xor_window(ref dst, ref sc, ref tab, 0,
+                                     ref win, 0, n);
+}
+
+fn sum16(ref d: bytes) -> int {
+  let s = 0;
+  let i = 0;
+  while i < 16 { s = s * 7 + d[i]; i = i + 1; }
+  return s;
+}
+
+fn main() {
+  let st = 20261125;
+  let tab = buffer(8192);
+  let win = buffer(16 * 12);
+  let seed = buffer(16);
+  let acc_ref = buffer(16);
+  let acc_win = buffer(16);
+  let sc = buffer(16);
+  fill(ref tab, 8192, ref st);
+  fill(ref win, 16 * 12, ref st);
+  fill(ref seed, 16, ref st);
+
+  let n = 0;
+  while n <= 12 {
+    ref_window(ref seed, ref tab, ref win, n, ref acc_ref);
+    if !got_window(ref seed, ref tab, ref win, n, ref sc, ref acc_win) {
+      die("window fold rejected");
+    }
+    if !eq16(ref acc_ref, ref acc_win) {
+      print("window != oracle at n=" + str(n));
+      die("window fold disagrees with the row model");
+    }
+    n = n + 1;
+  }
+
+  // Non-zero window and table offsets: the same blocks reached from a different
+  // base must give the same fold.
+  let shifted = buffer(16 * 20);
+  fill(ref shifted, 16 * 20, ref st);
+  copy16(ref seed, ref acc_ref);
+  copy16(ref seed, ref acc_win);
+  let k = 0;
+  while k < 5 {
+    xor_block(ref acc_ref, ref shifted, 3 * 16 + k * 16);
+    let tmp = buffer(16);
+    fold_rows(ref acc_ref, ref tab, ref tmp);
+    copy16(ref tmp, ref acc_ref);
+    k = k + 1;
+  }
+  copy16(ref seed, ref acc_win);
+  if !ghash_table_rows_xor_window(ref acc_win, ref sc, ref tab, 0,
+                                  ref shifted, 3 * 16, 5) {
+    die("offset window rejected");
+  }
+  if !eq16(ref acc_ref, ref acc_win) { die("offset window != row model"); }
+
+  // Refusals: false, and the accumulator untouched.
+  copy16(ref seed, ref acc_win);
+  if ghash_table_rows_xor_window(ref acc_win, ref sc, ref tab, 0,
+                                 ref shifted, 0, 21) {
+    die("accepted blocks past the window");
+  }
+  if !eq16(ref seed, ref acc_win) { die("refusal mutated the accumulator"); }
+  if ghash_table_rows_xor_window(ref acc_win, ref sc, ref tab, 512,
+                                 ref shifted, 0, 1) {
+    die("accepted table offset past the table");
+  }
+  if !eq16(ref seed, ref acc_win) { die("table offset refusal mutated acc"); }
+  let short_tab = buffer(8191);
+  copy16(ref seed, ref acc_win);
+  if ghash_table_rows_xor_window(ref acc_win, ref sc, ref short_tab, 0,
+                                 ref shifted, 0, 1) {
+    die("accepted a table shorter than 8 KiB");
+  }
+  if !eq16(ref seed, ref acc_win) { die("short table refusal mutated acc"); }
+  copy16(ref seed, ref acc_win);
+  if ghash_table_rows_xor_window(ref acc_win, ref sc, ref tab, 0,
+                                 ref acc_win, 0, 1) {
+    die("accepted the accumulator as its own window");
+  }
+  if !eq16(ref seed, ref acc_win) { die("alias refusal mutated the accumulator"); }
+  copy16(ref seed, ref acc_win);
+  if ghash_table_rows_xor_window(ref acc_win, ref sc, ref tab, 0,
+                                 ref shifted, 0, 0 - 1) {
+    die("accepted a negative block count");
+  }
+  if !eq16(ref seed, ref acc_win) { die("negative count mutated the accumulator"); }
+
+  print("ok " + str(sum16(ref acc_win)) + " " + str(sum16(ref acc_ref)));
+}

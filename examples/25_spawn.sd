@@ -1,0 +1,14 @@
+// spawn.sd — two independent tasks; the scope waits for the one not joined.
+fn soma(t: int) -> int {
+  return t * (t - 1) / 2;
+}
+
+fn main() {
+  let a = spawn soma(10);
+  let b = spawn soma(100);
+  print("main");
+  print(join(a));
+  print(join(b));
+  let c = spawn soma(5);
+  print("fim");
+}

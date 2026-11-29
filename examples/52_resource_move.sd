@@ -1,0 +1,31 @@
+// resource_move.sd — a user resource moves, crosses a by-value parameter and
+// a return; each owner drops it once.
+resource File { f: file; }
+
+fn make(p: string) -> File {
+  return File { f: open(p, "w") };
+}
+
+fn take(x: File) -> int {
+  return write(x.f, "x");
+}
+
+fn pass(p: string) -> File {
+  let a = make(p);
+  return a;
+}
+
+fn main() {
+  {
+    let a = File { f: open("resource_move_a.tmp", "w") };
+    let b = a;
+    print(mem_live());
+
+    print(take(b));
+    print(mem_live());
+
+    let c = pass("resource_move_b.tmp");
+    print(mem_live());
+  }
+  print(mem_live());
+}

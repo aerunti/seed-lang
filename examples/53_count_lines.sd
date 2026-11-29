@@ -1,0 +1,49 @@
+// count_lines.sd — beginner task 10 end to end: read a file, count lines,
+// write the result back. `?` propagates where the enum matches the return;
+// `match` handles the step whose payload type differs. The arm owns the
+// returned handle and closes it at the end of the arm.
+fn read_text(p: string) -> Result[string, string] {
+  return Result.Ok(try_read_file(p)?);
+}
+
+fn count_lines(p: string) -> Result[int, string] {
+  match read_text(p) {
+    Result.Ok(t) => {
+      let n = 0;
+      for r in t {
+        if r == '\n' {
+          n = n + 1;
+        }
+      }
+      return Result.Ok(n);
+    }
+    Result.Err(e) => { return Result.Err(e); }
+  }
+}
+
+fn write_count(p: string, n: int) -> Result[file, string] {
+  let f = try_open(p, "w")?;
+  write(f, str(n));
+  return Result.Ok(f);
+}
+
+fn main() {
+  write_file("count_lines_in.tmp", "um\ndois\ntres\n");
+  match count_lines("count_lines_in.tmp") {
+    Result.Ok(n) => {
+      print(n);
+      match write_count("count_lines_out.tmp", n) {
+        Result.Ok(f) => { print(is_open(f)); }
+        Result.Err(e) => { print(e); }
+      }
+    }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match count_lines("/no/such/dir/count_lines.tmp") {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print("error"); }
+  }
+  print(mem_live());
+}

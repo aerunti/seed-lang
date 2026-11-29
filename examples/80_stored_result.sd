@@ -1,0 +1,29 @@
+// 80_stored_result.sd — N2/A2: a Result that owns a file can be kept.
+// The local (and a struct field) owns the payload and drops it at scope exit, so
+// mem_live returns to zero without a match in the binding scope.
+struct Box {
+  r: Result[file, string];
+}
+
+fn openit(p: string) -> Result[file, string] {
+  return Result.Ok(open(p, "w"));
+}
+
+fn keep() {
+  let r = openit("/tmp/stored_result.tmp");
+  let b = Box { r: openit("/tmp/stored_result2.tmp") };
+  print(mem_live());
+}
+
+fn main() {
+  keep();
+  print(mem_live());
+  let r = openit("/tmp/stored_result3.tmp");
+  let n = 0;
+  match r {
+    Result.Ok(f) => { close(f); n = 1; }
+    Result.Err(e) => { n = 0; }
+  }
+  print(n);
+  print(mem_live());
+}

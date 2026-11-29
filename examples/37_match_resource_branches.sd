@@ -1,0 +1,12 @@
+enum Choice { First; Second; }
+fn use_file(choice: Choice) {
+  let f = open("match_resource.tmp", "w");
+  match choice {
+    Choice.First => { let owned = f; print(is_open(owned)); }
+    Choice.Second => { let owned = f; print(is_open(owned)); }
+  }
+}
+fn main() {
+  use_file(Choice.First);
+  use_file(Choice.Second);
+}

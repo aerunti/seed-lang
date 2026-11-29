@@ -1,0 +1,11 @@
+// memory_scope.sd — the scope releases; there is no manual free.
+fn main() {
+  print(mem_live());
+  {
+    let b = buffer(8);
+    b[0] = 65;
+    print(mem_live());
+    print(b[0]);
+  }
+  print(mem_live());
+}

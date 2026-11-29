@@ -1,0 +1,21 @@
+// 66_field_borrow.sd — a List field of a local struct is mutated through the
+// borrow: the struct is not copied per operation, and the field stays in place.
+// Only a local struct base is allowed; Buf/Map/bytes fields stay refused.
+struct H { l: List[int]; s: List[string]; }
+
+fn main() {
+  let a = H { l: List[int](), s: List[string]() };
+  push(ref a.l, 10);
+  push(ref a.l, 20);
+  print(len(a.l));
+  print(get(ref a.l, 1));
+  set(ref a.l, 0, 99);
+  print(get(ref a.l, 0));
+  print(pop(ref a.l));
+  print(len(a.l));
+
+  push(ref a.s, "oi");
+  print(get(ref a.s, 0));
+  print(len(a.s));
+  print(mem_live());
+}

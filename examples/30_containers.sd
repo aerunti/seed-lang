@@ -1,0 +1,45 @@
+// containers.sd — builtin List, Map and Buf (R1).
+fn main() {
+  print(mem_live());
+  {
+    let tmp = List[int]();
+    push(ref tmp, 1);
+    print(mem_live());
+  }
+  print(mem_live());
+
+  let l = List[int]();
+  push(ref l, 1);
+  push(ref l, 2);
+  print(len(l));
+  print(get(ref l, 0));
+  set(ref l, 0, 9);
+  print(get(ref l, 0));
+  print(pop(ref l));
+
+  let m = Map[string, int]();
+  set(ref m, "a", 1);
+  set(ref m, "b", 2);
+  print(len(m));
+  print(has(ref m, "a"));
+  print(get(ref m, "b"));
+  print(key_at(ref m, 0));
+  print(value_at(ref m, 0));
+
+  let b = Buf();
+  append_u8(ref b, 65);
+  append_bytes(ref b, "BC");
+  print(len(b));
+  print(bytes(b));
+  print(str(bytes(b)));
+
+  let l2 = l;
+  push(ref l2, 7);
+  print(len(l));
+  print(len(l2));
+
+  let b2 = b;
+  append_u8(ref b2, 68);
+  print(str(bytes(b)));
+  print(str(bytes(b2)));
+}

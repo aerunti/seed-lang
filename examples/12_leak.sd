@@ -1,0 +1,12 @@
+// leak.sd — the iteration's buffer dies at the end of each turn.
+fn main() {
+  print(mem_live());
+  let i = 0;
+  while i < 1000 {
+    let b = buffer(8);
+    b[0] = i;
+    i = i + 1;
+  }
+  print(mem_live());
+  print(mem_peak());
+}

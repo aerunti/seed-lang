@@ -1,0 +1,12 @@
+// arrays.sd — arrays fixos, for e len.
+fn main() {
+  let a: [5]int = [1, 2, 3, 4, 5];
+  let total = 0;
+  for i in 0..5 {
+    total = total + a[i];
+  }
+  print(total);
+  let b = [10, 20, 30];
+  print(b[1]);
+  print(len(b));
+}

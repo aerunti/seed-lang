@@ -1,0 +1,31 @@
+// 68_for_list.sd — `for v in someList` walks the container: a scalar element
+// (int, string, bool, rune, numeric width) binds by value. A struct element is
+// multi-word and needs a structured binding, so the loop refuses it.
+
+fn main() {
+  let l = List[int]();
+  push(ref l, 3);
+  push(ref l, 4);
+  let t = 0;
+  for v in l {
+    t = t + v;
+  }
+  print(t);
+  print(len(l));
+
+  let s = List[string]();
+  push(ref s, "um");
+  push(ref s, "dois");
+  let n = 0;
+  for v in s {
+    n = n + len(v);
+  }
+  print(n);
+
+  let empty = List[int]();
+  for v in empty {
+    print(99);
+  }
+  print(len(empty));
+  print(mem_live());
+}

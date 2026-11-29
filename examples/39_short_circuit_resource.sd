@@ -1,0 +1,11 @@
+fn consume(f: file) -> bool { return true; }
+fn main() {
+  let first = open("short_circuit_1.tmp", "w");
+  let second = open("short_circuit_2.tmp", "w");
+  print(false && consume(first));
+  print(true || consume(second));
+  print(is_open(first));
+  print(is_open(second));
+  close(first);
+  close(second);
+}

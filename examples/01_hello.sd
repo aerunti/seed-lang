@@ -1,0 +1,4 @@
+// hello.sd — the smallest possible program.
+fn main() {
+  print("hello, world");
+}

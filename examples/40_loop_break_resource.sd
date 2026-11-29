@@ -1,0 +1,12 @@
+// A resource moved in a loop body that always breaks is valid: the body runs
+// at most once, so the move is never seen by a second iteration.
+fn consume(f: file) { }
+fn main() {
+  let f = open("/dev/null", "w");
+  let c = true;
+  while c {
+    consume(f);
+    break;
+  }
+  print(7);
+}

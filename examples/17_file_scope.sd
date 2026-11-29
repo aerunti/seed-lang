@@ -1,0 +1,10 @@
+// file_scope.sd — mem_live counts open files.
+fn main() {
+  print(mem_live());
+  {
+    let f = open("tmp_seed_core_scope.txt", "w");
+    write(f, "x");
+    print(mem_live());
+  }
+  print(mem_live());
+}

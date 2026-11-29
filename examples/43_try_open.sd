@@ -1,0 +1,26 @@
+// try_open.sd — recoverable opening: the caller sees the failure instead of
+// the process dying. The fatal `open` keeps its contract.
+fn open_or(p: string) -> Result[file, string] {
+  let f = try_open(p, "w")?;
+  return Result.Ok(f);
+}
+
+fn main() {
+  match try_open("try_open_ok.tmp", "w") {
+    Result.Ok(f) => { print(is_open(f)); write(f, "x"); }
+    Result.Err(e) => { print("error"); }
+  }
+  print(mem_live());
+
+  match try_open("/no/such/dir/try_open.tmp", "w") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match open_or("try_open_ok2.tmp") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print("error"); }
+  }
+  print(mem_live());
+}

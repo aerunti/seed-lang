@@ -1,0 +1,17 @@
+// 55_vowels.sd — beginner task 8: count vowels in text. `for r in s` yields
+// `rune`, so a multi-byte character is one iteration, not two.
+fn is_vowel(r: rune) -> bool {
+  return r == 'a' || r == 'e' || r == 'i' || r == 'o' || r == 'u';
+}
+
+fn main() {
+  let texto = "programar em ação";
+  let n = 0;
+  for r in texto {
+    if is_vowel(r) {
+      n = n + 1;
+    }
+  }
+  print(n);
+  print(len(texto));
+}

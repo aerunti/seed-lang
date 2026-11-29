@@ -1,0 +1,33 @@
+// 61_try_out.sd — a recoverable constructor for a user resource: the arm of
+// `try_open` moves its handle into the literal, the literal hands it to the
+// Result record, and the arm that matches owns it. No fatal path, no leak.
+resource FsOut { f: file; }
+
+fn open_out(p: string) -> Result[FsOut, string] {
+  match try_open(p, "w") {
+    Result.Ok(f) => {
+      // The literal takes over the counted handle: ownership moves, the live
+      // count does not change.
+      return Result.Ok(FsOut { f: f });
+    }
+    Result.Err(e) => { return Result.Err(e); }
+  }
+}
+
+fn main() {
+  print(mem_live());
+  match open_out("try_out_a.tmp") {
+    Result.Ok(o) => {
+      write(o.f, "hi");
+      print(mem_live());
+    }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match open_out("/no/such/dir/try_out.tmp") {
+    Result.Ok(o) => { print(mem_live()); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

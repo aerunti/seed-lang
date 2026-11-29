@@ -1,0 +1,28 @@
+// enum_copy.sd — an enum is tag + payload words: a let copy and a return of
+// another call keep the payload (the field loop used to copy only the tag).
+fn inner() -> Option[int] {
+  return Option.Some(7);
+}
+
+fn outer() -> Option[int] {
+  return inner();
+}
+
+fn main() {
+  let o: Option[int] = Option.Some(7);
+  match o {
+    Option.Some(v) => { print(v); }
+    Option.None => { print("none"); }
+  }
+
+  match outer() {
+    Option.Some(v) => { print(v); }
+    Option.None => { print("none"); }
+  }
+
+  let r: Result[int, string] = Result.Ok(9);
+  match r {
+    Result.Ok(v) => { print(v); }
+    Result.Err(e) => { print(e); }
+  }
+}

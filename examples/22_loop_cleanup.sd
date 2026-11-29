@@ -1,0 +1,15 @@
+// loop_cleanup.sd — continue/break destroy the iteration's resource.
+fn main() {
+  print(mem_live());
+  for i in 0..3 {
+    let b = buffer(8);
+    b[0] = i;
+    if i == 1 {
+      continue;
+    }
+    if i == 2 {
+      break;
+    }
+  }
+  print(mem_live());
+}

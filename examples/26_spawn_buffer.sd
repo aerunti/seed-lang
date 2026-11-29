@@ -1,0 +1,18 @@
+// spawn_buffer.sd — the buffer is born in the task and moved to the caller.
+// The const is copied into the task; it does not become shared state.
+const BASE = 65;
+
+fn fill(n: int) -> bytes {
+  let b = buffer(n);
+  for i in 0..n {
+    b[i] = BASE + i;
+  }
+  return b;
+}
+
+fn main() {
+  let t = spawn fill(4);
+  let b = join(t);
+  print(b);
+  print(mem_live());
+}

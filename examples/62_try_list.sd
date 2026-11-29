@@ -1,0 +1,62 @@
+// 62_try_list.sd — `?` moving a two-word List payload out of a Result: the
+// record's hold transfers to the local, which releases it at scope end. The
+// error path returns before anything is allocated.
+fn build(n: int) -> Result[List[int], string] {
+  let l = List[int]();
+  let i = 0;
+  while i < n {
+    push(ref l, i * 10);
+    i = i + 1;
+  }
+  return Result.Ok(l);
+}
+
+fn fail() -> Result[List[int], string] {
+  return Result.Err("none");
+}
+
+fn more(n: int) -> Result[List[int], string] {
+  let l = build(n)?;
+  push(ref l, 99);
+  return Result.Ok(l);
+}
+
+fn chain(n: int) -> Result[List[int], string] {
+  let l = fail()?;
+  push(ref l, 1);
+  return Result.Ok(l);
+}
+
+fn names() -> Result[List[string], string] {
+  let l = List[string]();
+  push(ref l, "um");
+  push(ref l, "dois");
+  return Result.Ok(l);
+}
+
+fn with_more() -> Result[List[string], string] {
+  let l = names()?;
+  push(ref l, "tres");
+  return Result.Ok(l);
+}
+
+fn main() {
+  print(mem_live());
+  match more(3) {
+    Result.Ok(l) => { print(len(l)); print(get(ref l, 3)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match chain(3) {
+    Result.Ok(l) => { print(len(l)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match with_more() {
+    Result.Ok(l) => { print(len(l)); print(get(ref l, 2)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

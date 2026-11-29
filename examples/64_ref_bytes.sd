@@ -1,0 +1,36 @@
+// 64_ref_bytes.sd — a `ref bytes` parameter is a borrow: the callee reads and
+// mutates the caller's buffer in place, and the live-byte count does not move.
+// A slice (`b[a..b]`) is a copy instead, which is the N3 view gap.
+fn fill(ref b: bytes, v: u8) {
+  let i = 0;
+  while i < len(b) {
+    b[i] = v;
+    i = i + 1;
+  }
+}
+
+fn read_sum(ref b: bytes) -> int {
+  let t = 0;
+  let i = 0;
+  while i < len(b) {
+    t = t + b[i];
+    i = i + 1;
+  }
+  return t;
+}
+
+fn main() {
+  let b = bytes("abc");
+  print(mem_live());
+  fill(ref b, 90);
+  print(b);
+  print(mem_live());
+  print(read_sum(ref b));
+  print(mem_live());
+
+  let s = b[0..2];
+  s[0] = 65;
+  print(b);
+  print(s);
+  print(mem_live());
+}

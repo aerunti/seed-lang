@@ -1,0 +1,17 @@
+// join_implicit.sd — leaving the scope (including via break) waits for the task.
+fn work(n: int) -> int {
+  print(n);
+  return n;
+}
+
+fn main() {
+  let i = 0;
+  while i < 3 {
+    let t = spawn work(i);
+    i = i + 1;
+    if i == 2 {
+      break;
+    }
+  }
+  print("fim");
+}

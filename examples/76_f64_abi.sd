@@ -1,0 +1,31 @@
+// 76_f64_abi.sd — f64 across a call boundary (N6 ABI slice).
+//
+// Before this slice an f64 could only live in a local: `fn f(x: f64)` and
+// `-> f64` were refused as "unknown struct 'f64'", and when the tag was added
+// the arguments arrived as zero because an f64 expression leaves its value in
+// xmm0 while arguments travel as raw bits in the integer registers.
+//
+// A struct field of type f64 is still refused on purpose: it is read back from
+// the neighbouring word. Local + List[f64] are the supported places.
+fn scale(x: f64, k: int) -> f64 {
+  return x * 100.0;
+}
+
+fn twice(x: f64) -> f64 {
+  return x + x;
+}
+
+fn seven(a: int, b: int, c: int, d: int, e: int, f: int, g: f64) -> f64 {
+  return g * 2.0;
+}
+
+fn main() {
+  let a: f64 = 1.25;
+  print(scale(a, 3));          // 125
+  print(twice(twice(a)));      // 5
+  print(seven(1, 2, 3, 4, 5, 6, 2.25));  // 4.5 — the 7th argument is on the stack
+  let l = List[f64]();
+  push(ref l, 1.5);
+  push(ref l, 2.5);
+  print(get(ref l, 0) + get(ref l, 1));  // 5
+}

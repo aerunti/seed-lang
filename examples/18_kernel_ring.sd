@@ -1,0 +1,43 @@
+// kernel_ring.sd — no heap: struct + fixed array + ref + unused MMIO.
+// Run with --freestanding.
+const CAP = 8;
+
+struct Ring {
+  data: [8]u8;
+  head: int;
+  tail: int;
+}
+
+fn push(ref r: Ring, v: u8) {
+  let next = (r.head + 1) % CAP;
+  if next == r.tail {
+    return;
+  }
+  r.data[r.head] = v;
+  r.head = next;
+}
+
+fn pop(ref r: Ring) -> int {
+  if r.head == r.tail {
+    return -1;
+  }
+  let v = r.data[r.tail];
+  r.tail = (r.tail + 1) % CAP;
+  return v;
+}
+
+fn main() {
+  let r = Ring {
+    data: [0, 0, 0, 0, 0, 0, 0, 0],
+    head: 0,
+    tail: 0,
+  };
+  push(ref r, 65);
+  push(ref r, 66);
+  push(ref r, 67);
+  print(pop(ref r));
+  print(pop(ref r));
+  print(pop(ref r));
+  print(pop(ref r));
+  print(r.head);
+}

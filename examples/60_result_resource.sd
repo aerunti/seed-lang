@@ -1,0 +1,46 @@
+// 60_result_resource.sd — a user resource as a Result payload. The record
+// takes the handles the payload owns; the arm binding owns them and releases
+// them at the end of the arm, or `close` consumes them earlier.
+resource FsOut { f: file; }
+resource Pair { a: FsOut; b: file; }
+
+fn make_out(p: string) -> Result[FsOut, string] {
+  return Result.Ok(FsOut { f: open(p, "w") });
+}
+
+fn make_pair(p: string) -> Result[Pair, string] {
+  return Result.Ok(Pair { a: FsOut { f: open(p, "w") }, b: open("result_resource_b.tmp", "w") });
+}
+
+fn fail() -> Result[FsOut, string] {
+  return Result.Err("none");
+}
+
+fn main() {
+  print(mem_live());
+  match make_out("result_resource_a.tmp") {
+    Result.Ok(o) => {
+      write(o.f, "x");
+      print(mem_live());
+    }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match make_pair("result_resource_c.tmp") {
+    Result.Ok(p) => {
+      write(p.b, "x");
+      print(mem_live());
+      close(p);
+      print(mem_live());
+    }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+
+  match fail() {
+    Result.Ok(o) => { print(mem_live()); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

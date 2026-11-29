@@ -1,0 +1,18 @@
+// fib.sd — recursion and loop.
+fn fib(n: int) -> int {
+  if n <= 1 {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+  let i = 0;
+  let total = 0;
+  while i < 10 {
+    total = total + fib(i);
+    i = i + 1;
+  }
+  print(total);
+  print(fib(25));
+}

@@ -1,0 +1,8 @@
+// result_file_bind.sd — a Result holding a handle cannot be stored in a let.
+fn openit(p: string) -> Result[file, string] {
+  return Result.Ok(open(p, "w"));
+}
+fn main() {
+  let r = openit("/tmp/a2_bind.tmp");
+  print(mem_live());
+}

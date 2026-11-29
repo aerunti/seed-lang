@@ -1,0 +1,23 @@
+// control.sd — break and continue in for/while.
+fn main() {
+  let sum = 0;
+  for i in 0..10 {
+    if i == 3 {
+      continue;
+    }
+    if i == 7 {
+      break;
+    }
+    sum = sum + i;
+  }
+  print(sum);
+
+  let j = 0;
+  while true {
+    j = j + 1;
+    if j == 5 {
+      break;
+    }
+  }
+  print(j);
+}

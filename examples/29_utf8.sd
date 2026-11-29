@@ -1,0 +1,23 @@
+// utf8.sd — string is UTF-8 (index in bytes); rune is a Unicode scalar.
+fn main() {
+  let s = "coração";
+  print(len(s));        // 9 bytes
+  let runes = 0;
+  for r in s {
+    runes = runes + 1;
+  }
+  print(runes);         // 7 runes
+  print(s[0..3]);       // cor
+  print(s[3..9]);       // ação
+  let b = bytes(s);
+  print(len(b));
+  b[0] = 67;            // 'C'
+  print(str(b));
+  print('ç');
+  print(str('ç') + "!");
+  print(u32('ç'));
+  print('ç' == 'ç');
+  for x in [10, 20] {
+    print(x);
+  }
+}

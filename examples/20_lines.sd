@@ -1,0 +1,12 @@
+// lines.sd — beginner task: read a file, count lines, print.
+fn main() {
+  write_file("tmp_seed_core_lines.txt", "um\ndois\ntres\n");
+  let texto = read_file("tmp_seed_core_lines.txt");
+  let linhas = 0;
+  for r in texto {
+    if r == '\n' {
+      linhas = linhas + 1;
+    }
+  }
+  print(linhas);
+}

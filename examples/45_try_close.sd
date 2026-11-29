@@ -1,0 +1,24 @@
+// try_close.sd — explicit closing that reports failure and consumes the
+// handle; `close` keeps its fatal contract.
+fn close_or(f: file) -> Result[int, string] {
+  let st = try_close(f)?;
+  return Result.Ok(st);
+}
+
+fn main() {
+  let f = open("try_close_a.tmp", "w");
+  write(f, "x");
+  match try_close(f) {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print("error"); }
+  }
+  print(mem_live());
+
+  let g = open("try_close_b.tmp", "w");
+  write(g, "x");
+  match close_or(g) {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print("error"); }
+  }
+  print(mem_live());
+}

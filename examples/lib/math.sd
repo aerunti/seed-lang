@@ -1,0 +1,8 @@
+// lib/math.sd
+pub fn soma(a: int, b: int) -> int {
+  return a + b;
+}
+
+pub fn quadrado(x: int) -> int {
+  return x * x;
+}

@@ -1,0 +1,14 @@
+// ref_param.sd — ref borrows during the call.
+fn fill(ref b: bytes, v: u8) {
+  let i = 0;
+  while i < len(b) {
+    b[i] = v;
+    i = i + 1;
+  }
+}
+
+fn main() {
+  let b = buffer(4);
+  fill(ref b, 65);
+  print(b);
+}

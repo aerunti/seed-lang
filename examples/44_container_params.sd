@@ -1,0 +1,66 @@
+// container_params.sd — a by-value container parameter is a copy owned by the
+// callee and destroyed at every exit; a `ref` parameter stays borrowed.
+fn take_bytes(b: bytes) -> int {
+  print(len(b));
+  return 1;
+}
+
+fn take_list(l: List[int]) -> int {
+  print(len(l));
+  return 2;
+}
+
+fn take_buf(b: Buf) -> int {
+  print(len(b));
+  return 3;
+}
+
+fn take_map(m: Map[string, int]) -> int {
+  print(len(m));
+  return 4;
+}
+
+fn fail() -> Result[int, string] {
+  return Result.Err("x");
+}
+
+fn early(b: bytes) -> Result[int, string] {
+  let ignored = fail()?;    // the early return destroys b's copy
+  return Result.Ok(len(b));
+}
+
+fn borrow(ref b: bytes) -> int {
+  return len(b);
+}
+
+fn main() {
+  let b = bytes("hello");
+  print(mem_live());
+  print(take_bytes(b));
+  print(mem_live());
+
+  let l = List[int]();
+  push(ref l, 7);
+  push(ref l, 8);
+  print(mem_live());
+  print(take_list(l));
+  print(mem_live());
+
+  let u = Buf();
+  print(mem_live());
+  print(take_buf(u));
+  print(mem_live());
+
+  let m = Map[string, int]();
+  set(ref m, "a", 1);
+  set(ref m, "b", 2);
+  print(mem_live());
+  print(take_map(m));
+  print(mem_live());
+
+  print(borrow(ref b));
+  print(mem_live());
+
+  let r = early(b);
+  print(mem_live());
+}

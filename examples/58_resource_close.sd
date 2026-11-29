@@ -1,0 +1,22 @@
+// 58_resource_close.sd — explicit close of a user resource. `close` consumes
+// the wrapper: every owned handle is released now, and the scope exit is
+// inert (the runtime sets each slot to -1). The value cannot be used after.
+resource FsOut { f: file; }
+
+fn main() {
+  let a = FsOut { f: open("resource_close_a.tmp", "w") };
+  write(a.f, "x");
+  print(mem_live());
+  close(a);
+  print(mem_live());
+
+  let b = FsOut { f: open("resource_close_b.tmp", "w") };
+  print(mem_live());
+  {
+    let c = FsOut { f: open("resource_close_c.tmp", "w") };
+    print(mem_live());
+  }
+  print(mem_live());
+  close(b);
+  print(mem_live());
+}
