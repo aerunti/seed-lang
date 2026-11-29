@@ -104,10 +104,22 @@ git rev-list --count HEAD   # 8
 After the final tag, delete the source branch and remotes, expire the reflog and
 run `git gc --prune=now` so the new `.git` contains only this history.
 
-## Execution record
+## Execution record (2026-11-29)
 
-_To be filled at `v0.1.0-alpha`: final commit, tag list, tracked-file count,
-naming check, artifact check and `.git` size._
+- Source of truth: `d43735b55474cc4196f821aa0561220eb2ecc5ac`
+  (tree `a2de3eea4b5242939c0fddd455839e398de72483`, 1,668 tracked files).
+- Reconstruction: 8 commits, one per stage.
+- Tags: `v0.0.1-scaffold`, `v0.0.2-bootstrap`, `v0.0.3-compiler`,
+  `v0.0.4-tooling`, `v0.0.5-tests`, `v0.0.6-docs`, `v0.0.7-examples`,
+  `v0.1.0-alpha`.
+- Final index: 1,669 tracked files (the source file set plus this roadmap).
+- Naming: the migration table was applied to every stage. The check
+  `git grep -nE 'seed/(lang|libs)|\.\./(libs|lang)' -- . ':(exclude)REBUILD_ROADMAP.md'`
+  is empty.
+- Artifact check: empty. No `build/`, `.build/`, `.seed-cache/`, `.qoder/`,
+  `bin/`, `target/` or `dist/` path is tracked.
+- History: the old commits, tags and remotes were removed; after
+  `git gc --prune=now` the repository keeps only this eight-commit history.
 
 ## Non-goals
 
