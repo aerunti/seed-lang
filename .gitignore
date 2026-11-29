@@ -1,0 +1,48 @@
+# editor and agent workspaces
+.qoder/
+
+# test artifacts (goldens .out/.err/.unsafe/.freestanding are versioned)
+tmp_*
+# scratch files the resource examples write in the working directory when they
+# run (examples/37-39 and tests/negative/match_branch_moved open these names)
+*.tmp
+*.log
+
+# build artifacts
+.build/
+/build/
+bin/
+obj/
+*.o
+*.a
+*.so
+*.elf
+*.img
+*.d
+*.bin
+# standalone experiment binary without an extension
+/timing
+
+# ad-hoc A/B scripts and their caches at the top of the tree. Claims that are
+# worth keeping move into a tracked gate; anything left here is allowed to be lost.
+/scratch/
+/p2.sd
+/p3.sd
+# backstop for the same: `seed build` writes a .seed-cache of hot compiled
+# increments into its working directory, and the harness points it at scratch
+.seed-cache/
+
+# seed0 stage-0 interpreter binary
+bootstrap/seed0
+bootstrap/seed0.exe
+
+# package and toolchain outputs are never source
+/target/
+/dist/
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.obj
+*.lib
+*.exp

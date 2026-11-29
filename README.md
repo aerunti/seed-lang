@@ -1,0 +1,64 @@
+# seed-lang
+
+`seed-lang` is the repository of the **Seed** language: compiler, bootstrap,
+runtime, specification and the target `std` modules. The project prioritizes a
+small language surface, predictable costs, and automatic cleanup of resources.
+It is an alpha; the implementation and its tested subset are still evolving.
+
+The language and the target ABI are counted separately. The language surface is
+[`spec/surface.txt`](spec/surface.txt) (23 keywords, 12 type names, 25 safe
+builtins); the names the compiler implements for one target or instruction set
+are [`spec/target-abi.txt`](spec/target-abi.txt) and do not enter the concept
+budget. See [`std/README.md`](std/README.md) for the boundary.
+
+## Build and run
+
+The compiler is written in Seed and emits static x86-64 Linux ELF programs by
+default. Programs that declare `extern fn` imports use the system ELF loader and
+the named shared libraries.
+The bootstrap compiler is C11; the build and test path uses C, Bash, awk and jq.
+
+```sh
+bash tools/seedbuild.sh build compiler/seedc.sd --out /tmp/seedc
+chmod +x /tmp/seedc
+/tmp/seedc hello.sd /tmp/hello
+chmod +x /tmp/hello
+/tmp/hello
+```
+
+```sd
+fn main() {
+  print("hello world");
+}
+```
+
+For installation, use `bash tools/seed_install.sh PREFIX`. For a guided
+introduction, see [docs/START_HERE.md](docs/START_HERE.md). The installed
+project commands (`seed new`, `check`, `build`, `run`, `test`, `pkg`) are
+documented in [docs/TOOLS.md](docs/TOOLS.md).
+
+## Project references
+
+- [Language reference](docs/LANGUAGE.md): syntax, types, ownership and builtins.
+- [Development guide](docs/DEVELOPMENT.md): compiler layout, builds and gates.
+- [Roadmap](ROADMAP.md): current priorities and open work.
+- [Decisions](docs/DECISIONS.md): current design constraints and rationale.
+- [Benchmarks](docs/BENCHMARKS.md): methods and latest accepted records.
+
+The formal grammar and counted surface are in `spec/grammar.ebnf`,
+`spec/budget.json` and `spec/surface.txt`. `make docs` checks their agreement
+with the language reference.
+
+## Design constraints
+
+- Safe code has automatic scope cleanup; it has no manual `free` or garbage
+  collector.
+- `ref` borrows only for a call. Raw memory, MMIO and FFI require `unsafe`.
+- The core has no traits, generics, closures or inheritance.
+- New language features need a real consumer, a small concept cost and
+  evidence that the implementation can support them.
+
+The compiler's current support is narrower than the language contract in some
+areas. The tests and gates in the development guide describe what is verified
+today; alpha does not imply production readiness or portability beyond the
+documented target.

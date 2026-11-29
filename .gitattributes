@@ -1,0 +1,20 @@
+# Keep the byte-exact gates stable on Windows checkouts.
+# The goldens are reference bytes: never let Git rewrite their line endings.
+* text=auto eol=lf
+
+bootstrap/tests/goldens/** -text
+
+# Binary artifacts and outputs.
+*.elf binary
+*.img binary
+*.bin binary
+*.file binary
+*.o binary
+*.a binary
+*.so binary
+
+# Text artifacts that are compared byte-for-byte.
+*.sha -text
+*.rc -text
+*.err -text
+*.out text eol=lf
