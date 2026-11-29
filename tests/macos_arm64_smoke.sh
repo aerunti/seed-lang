@@ -78,6 +78,34 @@ codesign --force --sign - "$TMP/two" >"$TMP/two-sign.log" 2>&1 \
 printf 'one\ntwo\nthree\n' >"$TMP/two.expected"
 cmp -s "$TMP/two.expected" "$TMP/two.out" || fail "two-print output differs"
 
+"$SEED0" compiler/seedc.sd -- examples/03_structs.sd "$TMP/structs" macos-arm64 \
+  >"$TMP/structs-compile.log" 2>&1 || fail "03_structs did not compile"
+chmod +x "$TMP/structs" || fail "chmod structs failed"
+codesign --force --sign - "$TMP/structs" >"$TMP/structs-sign.log" 2>&1 \
+  || fail "codesign structs failed"
+"$TMP/structs" >"$TMP/structs.out" 2>"$TMP/structs.err" || fail "03_structs did not run"
+cmp -s examples/03_structs.out "$TMP/structs.out" || {
+  echo "macos-arm64-smoke: expected:" >&2
+  sed 's/^/  /' examples/03_structs.out >&2
+  echo "macos-arm64-smoke: got:" >&2
+  sed 's/^/  /' "$TMP/structs.out" >&2
+  fail "03_structs output differs"
+}
+
+"$SEED0" compiler/seedc.sd -- examples/08_arrays.sd "$TMP/arrays" macos-arm64 \
+  >"$TMP/arrays-compile.log" 2>&1 || fail "08_arrays did not compile"
+chmod +x "$TMP/arrays" || fail "chmod arrays failed"
+codesign --force --sign - "$TMP/arrays" >"$TMP/arrays-sign.log" 2>&1 \
+  || fail "codesign arrays failed"
+"$TMP/arrays" >"$TMP/arrays.out" 2>"$TMP/arrays.err" || fail "08_arrays did not run"
+cmp -s examples/08_arrays.out "$TMP/arrays.out" || {
+  echo "macos-arm64-smoke: expected:" >&2
+  sed 's/^/  /' examples/08_arrays.out >&2
+  echo "macos-arm64-smoke: got:" >&2
+  sed 's/^/  /' "$TMP/arrays.out" >&2
+  fail "08_arrays output differs"
+}
+
 "$SEED0" compiler/seedc.sd -- examples/02_fib.sd "$TMP/fib" macos-arm64 \
   >"$TMP/fib-compile.log" 2>&1 || fail "02_fib did not compile"
 chmod +x "$TMP/fib" || fail "chmod fib failed"
@@ -125,4 +153,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, 02_fib, arithmetic, load commands, checker)"

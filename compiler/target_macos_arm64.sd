@@ -1,4 +1,4 @@
-// target_macos_arm64.sd — native macOS arm64 target.
+// target_macos_arm64.sd - native macOS arm64 target.
 //
 // M1 emitted a dynamic Mach-O for `fn main()` with string-literal print.
 // M2 adds the first general arm64 slice: int literals, let/assignment,
@@ -225,15 +225,71 @@ fn m_node_at(ref nodes: List[Node], ref kids: List[int], idx: int) -> Node {
 }
 
 fn m_expr_at(ref nodes: List[Node], ref kids: List[int], idx: int,
-             ref locals: Map[string, int]) {
+             ref locals: Map[string, int], ref ltypes: Map[string, int]) {
   let id = get(ref kids, idx);
-  m_expr(ref nodes, id, ref locals);
+  m_expr(ref nodes, id, ref locals, ref ltypes);
 }
 
 fn m_stmt_at(ref nodes: List[Node], ref kids: List[int], idx: int,
-             ref locals: Map[string, int]) {
+             ref locals: Map[string, int], ref ltypes: Map[string, int]) {
   let id = get(ref kids, idx);
-  m_stmt(ref nodes, id, ref locals);
+  m_stmt(ref nodes, id, ref locals, ref ltypes);
+}
+
+fn m_struct_words(tag: int) -> int {
+  return struct_size(tag);
+}
+
+fn m_field_word(tag: int, field: string) -> int {
+  let sd = struct_def(tag);
+  let offs = sd.foffs;
+  let fi = field_index(tag, field);
+  return get(ref offs, fi);
+}
+
+// 0 = scalar, otherwise the 1-based struct index.
+fn m_expr_type(ref nodes: List[Node], id: int,
+               ref ltypes: Map[string, int]) -> int {
+  let n = get(ref nodes, id);
+  if n.kind == N_STRUCTLIT {
+    return struct_sidx(n.name);
+  }
+  if n.kind == N_ARRAYLIT {
+    return 0 - len(n.kids);
+  }
+  if n.kind == N_VAR && has(ref ltypes, n.name) {
+    return get(ref ltypes, n.name);
+  }
+  return 0;
+}
+
+fn m_address_var(slot: int, reg: int) {
+  if slot > MACHO_MAX_SLOT {
+    die("seedc: macos-arm64 M2: frame slot overflow");
+  }
+  let off = m_slot_offset(slot) & 0xfff;
+  m_emit(0xD1000000 | (off << 10) | (29 << 5) | reg); // sub xreg,x29,#off
+}
+
+fn m_copy_words(dst: int, src: int, words: int) {
+  let i = 0;
+  while i < words {
+    m_load_slot(10, src + i);
+    m_store_slot(10, dst + i);
+    i = i + 1;
+  }
+}
+
+fn m_alloc_words(ref locals: Map[string, int], ref ltypes: Map[string, int],
+                 name: string, tag: int, words: int) -> int {
+  let base = m_next_slot;
+  set(ref locals, name, base);
+  set(ref ltypes, name, tag);
+  m_next_slot = base + words;
+  if m_next_slot > MACHO_MAX_SLOT {
+    die("seedc: macos-arm64 M2: too many locals");
+  }
+  return base;
 }
 
 fn m_slot(ref locals: Map[string, int], name: string) -> int {
@@ -253,42 +309,98 @@ fn m_alloc(ref locals: Map[string, int], name: string) -> int {
   return slot;
 }
 
-fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
+fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
+          ref ltypes: Map[string, int]) {
   let n = get(ref nodes, id);
   if n.kind == N_INT || n.kind == N_BOOL {
     m_emit_imm(n.ival);
     return;
   }
   if n.kind == N_VAR {
+    let tag = 0;
+    if has(ref ltypes, n.name) {
+      tag = get(ref ltypes, n.name);
+    }
+    if tag != 0 {
+      let words = 0;
+      if tag > 0 {
+        words = m_struct_words(tag);
+      } else {
+        words = 0 - tag;
+      }
+      // Frame slots grow downward; aggregates point at the lowest address.
+      m_address_var(m_slot(ref locals, n.name) + words - 1, 0);
+      return;
+    }
     m_load_slot(0, m_slot(ref locals, n.name));
+    return;
+  }
+  if n.kind == N_INDEX {
+    let ks = n.kids;
+    let b = m_node_at(ref nodes, ref ks, 0);
+    if b.kind != N_VAR || !has(ref ltypes, b.name) {
+      die("seedc: macos-arm64 M2: array index base must be an array local");
+    }
+    if get(ref ltypes, b.name) >= 0 {
+      die("seedc: macos-arm64 M2: index base is not an array");
+    }
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
+    m_push_x0();
+    m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
+    m_pop_x1();
+    m_emit(0x8B000C20);                              // add x0,x1,x0,lsl#3
+    m_emit(0xF9400000);                              // ldr x0,[x0]
+    return;
+  }
+  if n.kind == N_FIELD {
+    let ks = n.kids;
+    let b = m_node_at(ref nodes, ref ks, 0);
+    if b.kind != N_VAR || !has(ref ltypes, b.name) {
+      die("seedc: macos-arm64 M2: field base must be a struct local");
+    }
+    let bt = get(ref ltypes, b.name);
+    if bt == 0 {
+      die("seedc: macos-arm64 M2: field base is not a struct");
+    }
+    let fo = m_field_word(bt, n.name);
+    m_load_slot(0, m_slot(ref locals, b.name) + fo);
     return;
   }
   if n.kind == N_NEG {
     let ks = n.kids;
-    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     m_emit(0xCB0003E0);                              // neg x0,x0
     return;
   }
   if n.kind == N_BIN {
     let ks = n.kids;
-    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     m_push_x0();
-    m_expr_at(ref nodes, ref ks, 1, ref locals);
+    m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
     m_pop_x1();
     m_binop(n.op);
     return;
   }
   if n.kind == N_CALL {
+    let args = n.kids;
+    if n.name == "len" && len(args) == 1 {
+      let a = m_node_at(ref nodes, ref args, 0);
+      if a.kind == N_VAR && has(ref ltypes, a.name) &&
+         get(ref ltypes, a.name) < 0 {
+        m_emit_imm(0 - get(ref ltypes, a.name));
+        return;
+      }
+      die("seedc: macos-arm64 M2: len() only supports fixed array locals");
+    }
     if !has(ref m_fn_labels, n.name) {
       die("seedc: macos-arm64 M2: unknown function '" + n.name + "'");
     }
-    let args = n.kids;
     if len(args) > 8 {
       die("seedc: macos-arm64 M2: more than 8 call arguments");
     }
     let i = 0;
     while i < len(args) {
-      m_expr_at(ref nodes, ref args, i, ref locals);
+      m_expr_at(ref nodes, ref args, i, ref locals, ref ltypes);
       m_push_x0();
       i = i + 1;
     }
@@ -334,6 +446,25 @@ fn m_append_text(text: string) -> int {
   return n;
 }
 
+fn m_init_struct(ref nodes: List[Node], n: Node, base: int,
+                 ref locals: Map[string, int],
+                 ref ltypes: Map[string, int]) {
+  let sidx = struct_sidx(n.name);
+  let sd = struct_def(sidx);
+  let offs = sd.foffs;
+  let fnames = n.fields;
+  let kids = n.kids;
+  let i = 0;
+  while i < len(kids) {
+    let fname = get(ref fnames, i);
+    let fi = field_index(sidx, fname);
+    let fo = get(ref offs, fi);
+    m_expr_at(ref nodes, ref kids, i, ref locals, ref ltypes);
+    m_store_slot(0, base + fo);
+    i = i + 1;
+  }
+}
+
 fn m_print_str(text: string) {
   let off = len(m_text_bytes);
   let n = m_append_text(text);
@@ -348,20 +479,66 @@ fn m_print_str(text: string) {
   m_emit(0xD4001001);                  // svc #0x80
 }
 
-fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
+fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
+          ref ltypes: Map[string, int]) {
   let n = get(ref nodes, id);
   if n.kind == N_BLOCK {
     let ks = n.kids;
     let i = 0;
     while i < len(ks) {
-      m_stmt_at(ref nodes, ref ks, i, ref locals);
+      m_stmt_at(ref nodes, ref ks, i, ref locals, ref ltypes);
       i = i + 1;
     }
     return;
   }
   if n.kind == N_LET {
     let ks = n.kids;
-    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    let init_id = get(ref ks, 0);
+    let init = get(ref nodes, init_id);
+    let t = m_expr_type(ref nodes, init_id, ref ltypes);
+    let nf = n.fields;
+    if len(nf) > 0 {
+      let ann = get(ref nf, 0);
+      if is_array_type(ann) {
+        t = 0 - arr_size(ann);
+      } else if has(ref g_sindex, ann) {
+        t = struct_sidx(ann);
+      }
+    }
+    if t > 0 {
+      let words = m_struct_words(t);
+      let base = m_alloc_words(ref locals, ref ltypes, n.name, t, words);
+      if init.kind == N_STRUCTLIT {
+        m_init_struct(ref nodes, init, base, ref locals, ref ltypes);
+      } else if init.kind == N_VAR {
+        m_copy_words(base, m_slot(ref locals, init.name), words);
+      } else {
+        die("seedc: macos-arm64 M2: unsupported struct initializer");
+      }
+      return;
+    }
+    if t < 0 {
+      let words = 0 - t;
+      let base = m_alloc_words(ref locals, ref ltypes, n.name, t, words);
+      if init.kind == N_ARRAYLIT {
+        let elems = init.kids;
+        if len(elems) != words {
+          die("seedc: macos-arm64 M2: array literal length mismatch");
+        }
+        let j = 0;
+        while j < len(elems) {
+          m_expr_at(ref nodes, ref elems, j, ref locals, ref ltypes);
+          m_store_slot(0, base + words - 1 - j);
+          j = j + 1;
+        }
+      } else if init.kind == N_VAR {
+        m_copy_words(base, m_slot(ref locals, init.name), words);
+      } else {
+        die("seedc: macos-arm64 M2: unsupported array initializer");
+      }
+      return;
+    }
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     let slot = m_alloc(ref locals, n.name);
     m_store_slot(0, slot);
     return;
@@ -369,25 +546,40 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
   if n.kind == N_ASSIGN {
     let ks = n.kids;
     let t = m_node_at(ref nodes, ref ks, 0);
-    if t.kind != N_VAR {
-      die("seedc: macos-arm64 M2: assignment target must be a local");
+    if t.kind == N_FIELD {
+      let tks = t.kids;
+      let b = m_node_at(ref nodes, ref tks, 0);
+      if b.kind != N_VAR || !has(ref ltypes, b.name) {
+        die("seedc: macos-arm64 M2: field assignment base must be a struct local");
+      }
+      let bt = get(ref ltypes, b.name);
+      if bt == 0 {
+        die("seedc: macos-arm64 M2: field assignment base is not a struct");
+      }
+      let fo = m_field_word(bt, t.name);
+      m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
+      m_store_slot(0, m_slot(ref locals, b.name) + fo);
+      return;
     }
-    m_expr_at(ref nodes, ref ks, 1, ref locals);
+    if t.kind != N_VAR {
+      die("seedc: macos-arm64 M2: assignment target must be a local or field");
+    }
+    m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
     m_store_slot(0, m_slot(ref locals, t.name));
     return;
   }
   if n.kind == N_IF {
     let ks = n.kids;
-    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     m_emit(0xF100001F);                              // cmp x0,#0
     let otherwise = m_new_label();
     let done = m_new_label();
     m_bcond(0, otherwise);
-    m_stmt_at(ref nodes, ref ks, 1, ref locals);
+    m_stmt_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
     if len(ks) == 3 {
       m_b(done);
       m_bind(otherwise);
-      m_stmt_at(ref nodes, ref ks, 2, ref locals);
+      m_stmt_at(ref nodes, ref ks, 2, ref locals, ref ltypes);
       m_bind(done);
     } else {
       m_bind(otherwise);
@@ -399,10 +591,42 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
     let top = m_new_label();
     let done = m_new_label();
     m_bind(top);
-    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     m_emit(0xF100001F);                              // cmp x0,#0
     m_bcond(0, done);
-    m_stmt_at(ref nodes, ref ks, 1, ref locals);
+    m_stmt_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
+    m_b(top);
+    m_bind(done);
+    return;
+  }
+  if n.kind == N_FOR {
+    let ks = n.kids;
+    if n.ival != 0 || len(ks) < 3 {
+      die("seedc: macos-arm64 M2: only 'for i in a..b' is supported");
+    }
+    let slot = m_alloc(ref locals, n.name);
+    set(ref ltypes, n.name, 0);
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
+    m_store_slot(0, slot);
+    let end_slot = m_next_slot;
+    m_next_slot = end_slot + 1;
+    if m_next_slot > MACHO_MAX_SLOT {
+      die("seedc: macos-arm64 M2: too many locals");
+    }
+    m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
+    m_store_slot(0, end_slot);
+    let top = m_new_label();
+    let done = m_new_label();
+    m_bind(top);
+    m_load_slot(0, slot);
+    m_load_slot(1, end_slot);
+    m_emit(0xEB01001F);                              // cmp x0,x1
+    m_bcond(10, done);                               // b.ge done
+    m_stmt_at(ref nodes, ref ks, 2, ref locals, ref ltypes);
+    m_load_slot(0, slot);
+    m_emit(0xD2800021);                              // movz x1,#1
+    m_emit(0x8B010000);                              // add x0,x0,x1
+    m_store_slot(0, slot);
     m_b(top);
     m_bind(done);
     return;
@@ -410,7 +634,7 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
   if n.kind == N_RETURN {
     let ks = n.kids;
     if len(ks) == 1 {
-      m_expr_at(ref nodes, ref ks, 0, ref locals);
+      m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     } else {
       m_emit(0xD2800000);                            // movz x0,#0
     }
@@ -423,21 +647,21 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
     if ex.kind == N_STR {
       m_print_str(ex.name);
     } else {
-      m_expr_at(ref nodes, ref ks, 0, ref locals);
+      m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
       m_bl(m_print_int_label);
     }
     return;
   }
   if n.kind == N_EXPRSTMT {
     let ks = n.kids;
-    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     return;
   }
   die("seedc: macos-arm64 M2: unsupported statement");
 }
 
 fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
-             ref locals: Map[string, int]) {
+             ref locals: Map[string, int], ref ltypes: Map[string, int]) {
   m_bind(flabel);
   m_next_slot = 0;
   m_epi_label = m_new_label();
@@ -445,18 +669,44 @@ fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
   m_emit(0x910003FD);                 // mov x29,sp
   m_emit(0xD11003FF);                 // sub sp,sp,#1024
   let fp = f.params;
+  let ft = f.ptypes;
   let i = 0;
   while i < f.nparams {
     if i > 7 {
       die("seedc: macos-arm64 M2: more than 8 parameters");
     }
     let pname = get(ref fp, i);
-    set(ref locals, pname, i);
-    m_store_slot(i, i);
+    let ptype = get(ref ft, i);
+    if has(ref g_sindex, ptype) {
+      let tag = struct_sidx(ptype);
+      let words = struct_size(tag);
+      let base = m_next_slot;
+      set(ref locals, pname, base);
+      set(ref ltypes, pname, tag);
+      m_next_slot = base + words;
+      if m_next_slot > MACHO_MAX_SLOT {
+        die("seedc: macos-arm64 M2: too many locals");
+      }
+      // x_i is the caller's pointer; copy the value into this frame.
+      m_emit(0xAA0003E9 | (i << 16));       // mov x9,x_i
+      let j = 0;
+      while j < words {
+        m_emit(0xF940012A);                 // ldr x10,[x9]
+        // The pointer is the lowest frame address; slots grow downward.
+        m_store_slot(10, base + words - 1 - j);
+        m_emit(0x91002129);                 // add x9,x9,#8
+        j = j + 1;
+      }
+    } else {
+      let slot = m_next_slot;
+      m_next_slot = slot + 1;
+      set(ref locals, pname, slot);
+      set(ref ltypes, pname, 0);
+      m_store_slot(i, slot);
+    }
     i = i + 1;
   }
-  m_next_slot = f.nparams;
-  m_stmt(ref nodes, f.body, ref locals);
+  m_stmt(ref nodes, f.body, ref locals, ref ltypes);
   m_bind(m_epi_label);
   m_emit(0x910003BF);                 // mov sp,x29
   m_emit(0xA8C17BFD);                 // ldp x29,x30,[sp],#16
@@ -589,7 +839,8 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   while i < len(fns) {
     let f = get(ref fns, i);
     let locals = Map[string, int]();
-    m_emit_fn(ref nodes, f, get(ref m_fn_labels, f.name), ref locals);
+    let ltypes = Map[string, int]();
+    m_emit_fn(ref nodes, f, get(ref m_fn_labels, f.name), ref locals, ref ltypes);
     i = i + 1;
   }
   m_emit_print_int();
