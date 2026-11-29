@@ -1,0 +1,104 @@
+# Development guide
+
+## Compiler layout
+
+The stage-0 compiler is C11 in `bootstrap/`. It compiles
+`compiler/seedc.sd`, a Seed compiler that emits static x86-64 Linux ELF
+executables by default. `extern fn` imports opt into dynamically linked ELF.
+Compiler modules are imported by `seedc.sd`; imports flatten in
+order, and the bootstrap parser pre-scans the import tree so functions can
+reference later declarations.
+
+| Path | Purpose |
+|---|---|
+| `compiler/seedc.sd` | Compiler state, target setup and driver |
+| `compiler/parser.sd`, `checker.sd` | Front end and semantic checks |
+| `compiler/lower.sd`, `encode.sd`, `types.sd` | Lowering, encoding and layouts |
+| `compiler/codegen.sd` | Emitter facade; imports its parts in source order |
+| `compiler/cg_helpers.sd` | Slots, literals and compiler analyses |
+| `compiler/cg_expr.sd` | Expression lowering and calls |
+| `compiler/cg_memory.sd` | Ownership and scope cleanup |
+| `compiler/cg_aggregates.sd` | Structs, lists, maps and copies |
+| `compiler/cg_io_tasks.sd` | Printing, I/O and task setup |
+| `compiler/cg_control.sd` | Branches, loops and statements |
+| `compiler/cg_function.sd` | Function setup and emission |
+| `bootstrap/` | C stage-0 compiler and its fixtures |
+| `tests/` | Native, safety, bootstrap and optimization gates |
+
+The codegen parts follow their original declaration order. Keep that order:
+function identifiers and generated LIR depend on it. Cross-part helpers are
+exported only where the Seed module checker requires it. Add or reorder a part
+only with the bootstrap and LIR gates green.
+
+## Build and checks
+
+```sh
+make -C bootstrap seed0       # build the C stage-0 compiler
+make gates-fast               # routine compiler, safety and tooling gates
+make gates                    # fast gates plus r8, self-host and seedbuild
+make docs                     # language/spec/corpus consistency
+make budget                   # language surface + target ABI budget
+make surface-audit            # who consumes each target ABI name
+make install-check            # install in a temporary prefix and run a program
+make libs                     # optional sibling library tests and CLI consumer
+```
+
+The primary gate groups are:
+
+- `test-native`, `control-native`, `fuzz-native`: accepted/rejected programs,
+  mutation controls and parser robustness.
+- `intersections`, `limits`, `runtime-limits`, `arena-reclaim`,
+  `task-allocator`: interactions, bounds and memory lifetime.
+- `r8`, `r8h5`, `r8-cold`, `seed0-diff`: stage-0, native, fixed-point and
+  self-host behavior. `seed0-diff` compares the corpus against the recorded
+  sha of the emitted image, so an intentional codegen change must be
+  re-anchored with `bootstrap/tests/record_goldens.sh` (`ONLY=` limits it to the
+  corpus leg); check that the recorded exit codes and stderr stay identical
+  first, because a re-anchor is a promise about byte layout and not about
+  behavior.
+- `codegen-*`: emitted instruction and optimization invariants.
+- `surface-audit`: for every name in `spec/target-abi.txt` (AES-NI, CLMUL,
+  `net_*`, `disk_*`), reports the libraries and tests that consume it. A name
+  with neither is dead surface; `--strict` fails on it. This is the gate that
+  keeps the target ABI from becoming a second, unreviewed language.
+- `seedbuild`, `seed-deps`, `install-check`: reproducible builds, dependencies
+  and installation.
+- `libs`: when the optional sibling `../seed-libs` checkout is present, runs its
+  package tests and validates the `text`/`cli`/`fs` starter set through an
+  installed `sortfield` project. The sibling library README lists package APIs
+  and their current support limits. `seed-libs/crypto` has two gates of its own:
+  `tests/differential.sh` pins output bytes against OpenSSL and
+  `tests/gcm_bench.sh` pins cost in ns per block against the same host, because
+  a fold that is correct and several times too slow still breaks the TLS path.
+
+Use the narrowest gate while iterating, then `make gates` before treating a
+compiler change as complete. `make docs` validates the language surface against
+`spec/grammar.ebnf`, `spec/budget.json`, `spec/surface.txt` and test fixtures.
+
+## Memory and safety contract
+
+The normative rules are in [LANGUAGE.md](LANGUAGE.md). In brief, resources
+move, copyable values copy, and scope exit performs cleanup. The runtime uses
+arena allocation; `mem_live()` measures **live bytes + open files**, not object
+count. Logical release and physical memory reuse are separate properties and
+must be tested separately. Changes to reclamation require lifetime, aliasing,
+task and mutation controls as well as a runtime measurement.
+
+## Benchmark records
+
+The comparative and broad harnesses were retired on 2026-11-25. Their
+historical records remain in [BENCHMARKS.md](BENCHMARKS.md); they are not
+reproducible from this tree.
+
+## Contribution rules
+
+1. Keep the language contract, checker, stage-0 behavior and tests aligned.
+2. Add positive and negative fixtures for a semantic change; retain a mutation
+   control for important refusals and optimizations.
+3. Preserve bootstrap, fixed-point and generated-output invariants unless the
+   behavior change is intentional and its oracle is reviewed.
+4. Attribute performance results to language design, compiler, backend/runtime
+   or workload implementation. Record exact command, host, toolchain, outputs,
+   time and RSS.
+5. Update the small set of current docs; do not add a dated status report when
+   the source, gate or benchmark record is the durable evidence.
