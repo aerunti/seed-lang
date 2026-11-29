@@ -1,6 +1,6 @@
 # macOS arm64 port
 
-**Branch:** `macos-arm64`  
+**Branch:** `main` (host port; native target not started)  
 **Target machine:** Mac mini, macOS 26.6.2, Apple silicon arm64, Xcode CLT 21
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
