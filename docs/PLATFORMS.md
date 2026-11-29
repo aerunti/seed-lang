@@ -44,7 +44,10 @@ consumer pass. A compiler that emits an image is not enough.
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | Planned; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | Planned; NDK, emulator and device |
 | 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | Planned; emulator |
-| 5 | iOS arm64 | `arm64-apple-ios` | AAPCS64, Mach-O + libSystem/UIKit | Planned; macOS + Xcode |
+| 5 | iOS arm64 | `aarch64-ios` | AAPCS64, Mach-O + libSystem/UIKit | Planned; macOS + Xcode |
+
+These are the short target names used in this document; LLVM-style aliases are an
+implementation detail.
 
 Linux arm64 is listed before Android because Android reuses the arm64 backend
 and much of the Linux/POSIX runtime, even though the libc and application model
