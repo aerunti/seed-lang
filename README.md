@@ -14,9 +14,10 @@ budget. See [`std/README.md`](std/README.md) for the boundary.
 ## Build and run
 
 The compiler is written in Seed and emits static x86-64 Linux ELF programs by
-default; the `windows` mode emits PE/COFF. Programs that declare `extern fn`
-imports use the system loader and the named shared libraries. A native arm64
-backend and a Mach-O writer are the next target, not current support.
+default; the `windows` mode emits PE/COFF, and `macos-arm64` emits a dynamic
+Mach-O slice for the M1 hello shape. Programs that declare `extern fn` imports
+use the system loader and the named shared libraries. The general arm64 backend
+is still M2, not current platform support.
 The bootstrap compiler is C11; the build and test path uses C, Bash, awk and jq.
 Platform requirements and commands are in [REQUIREMENTS.md](REQUIREMENTS.md) and
 [BUILDING.md](BUILDING.md).

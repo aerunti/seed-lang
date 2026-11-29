@@ -1,13 +1,30 @@
 # macOS arm64 port
 
-**Branch:** `main` (host port; native target not started)  
+**Branch:** `main` (M1 native hello; core port in progress)
+
 **Target machine:** Mac mini, macOS 26.6.2, Apple silicon arm64, Xcode CLT 21
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
 
-## Current status (host port only)
+## Current status (M1 native hello)
 
-The host side already works on arm64:
+M1 is complete: the compiler-owned writer emits a dynamic arm64 Mach-O that
+prints a string literal and exits. The result was produced on the Mac mini,
+signed ad hoc with `codesign`, and executed:
+
+```text
+$ ./bootstrap/seed0 compiler/seedc.sd -- examples/01_hello.sd /tmp/hello macos-arm64
+$ file /tmp/hello
+/tmp/hello: Mach-O 64-bit executable arm64
+$ codesign --force --sign - /tmp/hello
+$ /tmp/hello
+hello, world
+```
+
+`make macos-arm64-smoke` covers the hello path, a two-`print` program, the
+Mach-O load commands and the checker path.
+
+The host side also works on arm64:
 
 - `make -C bootstrap seed0` builds the C11 stage-0 interpreter with clang in
   ~1 s.
@@ -15,35 +32,37 @@ The host side already works on arm64:
   `--check examples/01_hello.sd`.
 - `seed0` can drive the compiler to emit an **x86-64 Linux ELF**:
   `file hello-x86-64` reports `ELF 64-bit LSB executable, x86-64`.
-- `tools/seedbuild.sh` now uses portable `stat` helpers for macOS (`stat -f%z`,
+- `tools/seedbuild.sh` uses portable `stat` helpers for macOS (`stat -f%z`,
   `stat -f%u`, `stat -f%Lp`), so its cache logic is host-portable.
 - `make toolchain` completed in **22 s** on the Mac mini and produced
   `.build/seedc-cross`, an x86-64 ELF (3,492,664 bytes), while `.build/seed0` is
-  a native Mach-O arm64 executable. This is the host/cross milestone, not a
-  native macOS compiler.
+  a native Mach-O arm64 executable.
 - On Darwin, `make toolchain` builds the stage-0 interpreter and a **cross
   x86-64 `seedc`** (`.build/seedc-cross`) directly with `seed0`; it skips
   `seedc-self` because the generated compiler is an x86-64 ELF and arm64 macOS
   cannot execute it.
 
-This is **not** a native macOS port. The language has no Mach-O arm64 emitter
-yet, and the stage-0 interpreter only executes the bootstrap subset (it rejects
-ordinary programs such as `print` and `for`). A produced ELF cannot run on
-macOS, even under Rosetta.
+This is **M1, not a general native macOS port**. The arm64 writer accepts only
+`fn main()` with `print("literal")` statements and an empty `return`; every
+other statement is refused with a clear diagnostic. The stage-0 interpreter
+still executes only the bootstrap subset. The writer currently reserves the
+`LC_CODE_SIGNATURE` slot and expects `codesign` to fill it; ad-hoc signing in
+the writer itself is the next hardening step.
 
 ## Port decision (2026-11-29)
 
 The release path is a **dynamic Mach-O writer owned by the compiler**, not an
 external clang or `ld` dependency. The writer emits `LC_LOAD_DYLINKER`,
-`LC_LOAD_DYLIB` for libSystem, `LC_SYMTAB`/`LC_DYSYMTAB`, dyld bind metadata and
-an ad-hoc signature. This keeps the promise that a Seed-only macOS desktop
-program builds without Xcode, the same way Go's internal linker does.
+`LC_LOAD_DYLIB` for libSystem and, as the runtime grows,
+`LC_SYMTAB`/`LC_DYSYMTAB` plus dyld bind metadata and an ad-hoc signature. This
+keeps the promise that a Seed-only macOS desktop program builds without Xcode,
+the same way Go's internal linker does.
 
-A clang assembly/C bridge is allowed only as temporary M1 scaffolding to
-validate the arm64 encoder and the first `hello, world`. It is not the product
-backend and it does not replace the writer milestone. `osxcross` is not a
-supported path: it reintroduces the Apple SDK and still needs a Mac for signing
-and notarization.
+M1 does not use clang as a bridge at all. It emits the dynamic load commands,
+the `__TEXT`/`__LINKEDIT` layout and the arm64 code itself; libSystem is loaded
+for platform validity, while the first slice uses XNU `write`/`exit` syscalls.
+`osxcross` is not a supported path: it reintroduces the Apple SDK and still
+needs a Mac for signing and notarization.
 
 macOS signing/notarization and iOS builds do use a macOS host. That is a release
 gate, not a compiler dependency for Seed-only macOS desktop programs. The full
@@ -51,19 +70,20 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 
 ## What is missing for native arm64
 
-1. **arm64 code generation.** The backend is x86-64 only (`target.sd` /
-   `codegen*`). A new target needs AAPCS64 calling convention, arm64
-   instruction encoding, stack frames, calls, aggregates, tasks and atomics.
-2. **Mach-O writer/linker.** The repository emits ELF and PE/COFF. macOS needs
-   Mach-O segments (`__TEXT`, `__DATA`), `LC_MAIN`, load commands, dynamic
-   linking against libSystem, symbol stubs/lazy binding and ad-hoc code signing.
+1. **arm64 code generation.** M1 has a narrow emitter for `main`, string
+   `print` and `exit`. The general backend still needs AAPCS64 calling
+   convention, calls, stack frames, arithmetic, control flow, aggregates,
+   tasks and atomics.
+2. **Mach-O writer/linker.** M1 writes `__PAGEZERO`, `__TEXT`/`__text`,
+   `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`, `LC_UUID`, `LC_MAIN` and
+   `LC_BUILD_VERSION`. The full writer needs `__DATA`, symbols, dyld bindings
+   for libSystem calls, and in-writer ad-hoc signing.
 3. **macOS runtime and ABI.** File I/O, mmap/arena growth, process spawn/join,
    task threads, signals, DNS/network and FFI must use the macOS libSystem/POSIX
    ABI instead of Linux syscalls or Win32.
-4. **Test and gate portability.** Native goldens are x86-64 ELF; the native
-   corpus needs arm64 Mach-O checks. The gate scripts assume GNU `stat`,
-   `objdump`, `flock` and ELF fixtures; macOS has BSD `stat`, `otool`/`nm`, and
-   no `flock` by default.
+4. **Test and gate portability.** M1 has `make macos-arm64-smoke`. The full
+   native corpus still needs arm64 Mach-O goldens and portable gate scripts;
+   macOS has BSD `stat`, `otool`/`nm`, and no `flock` by default.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
    TLS, DNS and task packages need a macOS backend or a documented subset.
 
@@ -73,19 +93,21 @@ A standalone probe (`experiments/macos/macho_arm64_probe.c`) writes a static
 Mach-O arm64 hello with the XNU syscall ABI. On macOS 26.6 arm64 the file is
 recognized and `codesign --verify` succeeds, but execution is killed with
 SIGKILL. `clang -nostdlib` confirms the platform constraint: a dynamic
-executable must link with `libSystem.dylib`. M1 therefore needs a dynamic
-Mach-O writer (`LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` libSystem,
-`LC_SYMTAB`/`LC_DYSYMTAB`, dyld bind metadata). The project chooses that
-dynamic writer for the release path; an arm64 assembly/C bridge may be used
-only for M1 scaffolding. The probe is kept as the header/ABI reference and as
-the negative result, not as a compiler target.
+executable must link with `libSystem.dylib`.
+
+The dynamic probe (`experiments/macos/macho_arm64_dynamic_probe.c`) adds
+`LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` libSystem, `LC_UUID` and `MH_PIE`, and
+executes successfully. The compiler writer uses the same layout. It reserves
+16 bytes for the `LC_CODE_SIGNATURE` command that `codesign` appends, so the
+new load command cannot overwrite the first instruction. The static probe is
+kept as the negative result; the dynamic probe is the layout reference.
 
 ## Milestones
 
 | Milestone | Scope | Exit |
 |---|---|---|
-| M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | `seed0` checks and compiles the front end; toolchain builds on macOS |
-| M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | a signed ad-hoc Mach-O arm64 binary prints `hello, world` |
+| M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
+| M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | the core examples pass as Mach-O arm64 |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | the runtime and `seed-libs` gates have macOS equivalents |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
@@ -97,6 +119,11 @@ the negative result, not as a compiler target.
 cd ~/seed/seed-lang
 make -C bootstrap seed0
 ./bootstrap/seed0 compiler/seedc.sd -- --check examples/01_hello.sd
+./bootstrap/seed0 compiler/seedc.sd -- examples/01_hello.sd /tmp/hello macos-arm64
+chmod +x /tmp/hello
+codesign --force --sign - /tmp/hello
+/tmp/hello
+make macos-arm64-smoke  # hello, two prints, load commands, checker
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 
@@ -105,7 +132,6 @@ The sibling is at `~/seed/seed-libs` (`../seed-libs` from the language tree).
 ## Non-goals
 
 - Running the x86-64 ELF under Rosetta or a Linux VM is not a language port.
-- Claiming native macOS support before M1/M2 produce and execute a Mach-O arm64
-  binary.
+- Claiming general native macOS support from the M1 string-literal slice.
 - Changing the language semantics or the existing Linux/Windows contracts as
-  part of the host milestone.
+  part of the port.

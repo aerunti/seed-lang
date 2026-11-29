@@ -27,12 +27,30 @@ Observed on macOS 26.6.2 arm64:
   `ld: dynamic executables or dylibs must link with libSystem.dylib`
 
 Conclusion: a static, no-libSystem Mach-O is not a valid macOS arm64
-application on this system. M1 needs either:
+application on this system.
 
-1. a dynamic Mach-O writer with `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`
-   (`libSystem`), `LC_SYMTAB`/`LC_DYSYMTAB` and dyld bind/lazy-bind metadata; or
-2. an arm64 assembly/C emitter that invokes the platform clang to assemble and
-   link against libSystem.
+## `macho_arm64_dynamic_probe.c`
 
-The probe remains as a reference for the header/entry/layout and for the
-negative result; it is not used by the compiler.
+The follow-up writes a dynamic Mach-O with `__PAGEZERO`, `__TEXT`/`__text`,
+`__LINKEDIT`, `LC_LOAD_DYLINKER` (`/usr/lib/dyld`), `LC_UUID`,
+`LC_LOAD_DYLIB` (`/usr/lib/libSystem.B.dylib`), `LC_MAIN` and
+`LC_BUILD_VERSION`. It still uses the XNU `write`/`exit` syscalls, but the
+dynamic load commands and `MH_PIE` make it a valid macOS executable.
+
+The important layout detail: `codesign` appends `LC_CODE_SIGNATURE` after the
+existing load commands, so the writer must reserve 16 bytes before the first
+instruction. Without that slot, the signature command overwrites the first
+four arm64 instructions.
+
+Observed on macOS 26.6.2 arm64:
+
+```text
+file: Mach-O 64-bit executable arm64
+codesign: valid on disk
+run: hello, world
+exit: 0
+```
+
+The compiler port uses this layout in `compiler/target_macos_arm64.sd`; the
+probe is the standalone reference. The next slice replaces direct syscalls
+with libSystem bindings and emits the ad-hoc signature in the writer itself.

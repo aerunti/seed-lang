@@ -22,6 +22,7 @@ reference later declarations.
 | `compiler/cg_io_tasks.sd` | Printing, I/O and task setup |
 | `compiler/cg_control.sd` | Branches, loops and statements |
 | `compiler/cg_function.sd` | Function setup and emission |
+| `compiler/target_macos_arm64.sd` | M1 dynamic Mach-O arm64 writer (`main`, string `print`, `exit`) |
 | `bootstrap/` | C stage-0 compiler and its fixtures |
 | `tests/` | Native, safety, bootstrap and optimization gates |
 
@@ -30,7 +31,8 @@ function identifiers and generated LIR depend on it. Cross-part helpers are
 exported only where the Seed module checker requires it. Add or reorder a part
 only with the bootstrap and LIR gates green.
 
-The backend is currently x86-64 with an ELF writer and a PE/COFF writer. A new
+The backend is currently x86-64 with an ELF writer and a PE/COFF writer, plus
+the M1 `macos-arm64` sibling writer for `main`/string `print`/`exit`. A new
 target is a sibling descriptor plus backend and image writer, not a branch in
 the front end. The accepted target order, CI gates and the split between
 compiler runtime primitives and `seed-libs` packages are in

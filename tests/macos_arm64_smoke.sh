@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# macos_arm64_smoke.sh - M1 gate for the compiler-owned Darwin arm64 image.
+#
+# Requires macOS arm64, the C bootstrap toolchain and codesign. It compiles the
+# hello example and a two-print program with seed0, asserts the Mach-O load
+# commands, signs ad hoc, runs both, and compares the output. It is intentionally
+# independent of the x86-64 gate scripts.
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 1
+
+if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+  echo "macos-arm64-smoke: skipped (requires macOS arm64)"
+  exit 0
+fi
+command -v codesign >/dev/null 2>&1 || {
+  echo "macos-arm64-smoke: codesign is required" >&2
+  exit 1
+}
+command -v file >/dev/null 2>&1 || {
+  echo "macos-arm64-smoke: file is required" >&2
+  exit 1
+}
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-m1.XXXXXX") || exit 1
+trap 'rm -rf "$TMP"' EXIT
+
+if ! make -C bootstrap seed0 >"$TMP/bootstrap.log" 2>&1; then
+  echo "macos-arm64-smoke: bootstrap failed" >&2
+  sed 's/^/  /' "$TMP/bootstrap.log" >&2
+  exit 1
+fi
+SEED0="$ROOT/bootstrap/seed0"
+
+fail() {
+  echo "macos-arm64-smoke: FAIL - $1" >&2
+  if [ -f "$TMP/compile.log" ]; then sed 's/^/  /' "$TMP/compile.log" >&2; fi
+  if [ -f "$TMP/run.err" ]; then sed 's/^/  /' "$TMP/run.err" >&2; fi
+  exit 1
+}
+
+"$SEED0" compiler/seedc.sd -- examples/01_hello.sd "$TMP/hello" macos-arm64 \
+  >"$TMP/compile.log" 2>&1 || fail "hello did not compile"
+file "$TMP/hello" | grep -q 'Mach-O 64-bit executable arm64' \
+  || fail "hello is not an arm64 Mach-O"
+otool -l "$TMP/hello" | grep -q 'LC_LOAD_DYLINKER' \
+  || fail "hello has no LC_LOAD_DYLINKER"
+otool -l "$TMP/hello" | grep -q '/usr/lib/libSystem.B.dylib' \
+  || fail "hello does not load libSystem"
+otool -l "$TMP/hello" | grep -q 'LC_MAIN' \
+  || fail "hello has no LC_MAIN"
+
+chmod +x "$TMP/hello" || fail "chmod failed"
+codesign --force --sign - "$TMP/hello" >"$TMP/sign.log" 2>&1 \
+  || fail "codesign failed"
+"$TMP/hello" >"$TMP/hello.out" 2>"$TMP/run.err" || fail "hello did not run"
+cmp -s examples/01_hello.out "$TMP/hello.out" || {
+  echo "macos-arm64-smoke: expected:" >&2
+  sed 's/^/  /' examples/01_hello.out >&2
+  echo "macos-arm64-smoke: got:" >&2
+  sed 's/^/  /' "$TMP/hello.out" >&2
+  fail "hello output differs"
+}
+
+cat >"$TMP/two.sd" <<'EOF'
+fn main() {
+  print("one");
+  print("two\nthree");
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/two.sd" "$TMP/two" macos-arm64 \
+  >"$TMP/two-compile.log" 2>&1 || fail "two-print program did not compile"
+chmod +x "$TMP/two" || fail "chmod two failed"
+codesign --force --sign - "$TMP/two" >"$TMP/two-sign.log" 2>&1 \
+  || fail "codesign two failed"
+"$TMP/two" >"$TMP/two.out" 2>"$TMP/two.err" || fail "two-print program did not run"
+printf 'one\ntwo\nthree\n' >"$TMP/two.expected"
+cmp -s "$TMP/two.expected" "$TMP/two.out" || fail "two-print output differs"
+
+"$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
+  >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
+
+echo "macos-arm64-smoke: ok (hello, two prints, load commands, checker)"

@@ -9,7 +9,7 @@ tests. The commands for each platform are in [BUILDING.md](BUILDING.md).
 |---|---|---|---|
 | Linux x86-64 | yes | static x86-64 Linux ELF by default; PE with `windows` | Supported (reference); primary target |
 | Windows x86-64 | yes | PE/COFF x86-64 with `windows` or `windows-gui`; ELF by default | Supported subset (beta); not full parity |
-| macOS arm64 | partial: `seed0` and x86-64 cross `seedc` | no Mach-O or arm64 backend | Host port only; native target is M1/M2 |
+| macOS arm64 | partial: M1 via `seed0`; x86-64 cross `seedc` | Mach-O arm64 M1 subset (`print("literal")`) | M1 hello; core/self-host pending |
 | macOS x86-64 | not validated as a host | no Mach-O backend | Planned after arm64 |
 | Linux or Windows ARM64 | no | no aarch64 backend | Planned |
 | Android | no | no ELF/bionic + JNI target | Planned vertical slice |
@@ -18,9 +18,10 @@ tests. The commands for each platform are in [BUILDING.md](BUILDING.md).
 
 The compiler has one x86-64 backend with an ELF layout and a PE/COFF layout.
 `seedc` defaults to Linux ELF; pass the `windows` mode word to emit a PE. The
-`bare` target is a freestanding subset, not a desktop/macOS target. A native
-arm64 backend and a Mach-O writer are the next target; the target matrix, CI
-roles and `seed-libs` port plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
+`bare` target is a freestanding subset, not a desktop/macOS target. The M1
+macOS arm64 slice (dynamic Mach-O + `main`/string `print`/`exit`) is the next
+target; the general arm64 backend is M2. The target matrix, CI roles and
+`seed-libs` port plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 The support levels are defined in
 [docs/PLATFORMS.md](docs/PLATFORMS.md#support-levels). "Supported subset (beta)"
@@ -87,16 +88,22 @@ records its current status in `../seed-libs/README.md`.
   general `seed-libs/io` event loop and the `sync`/`channel`/`task` library
   backends are Linux-only; raw syscalls/MMIO are unsupported; Windows ARM64 is
   planned.
-- **macOS:** host port only. `make -C bootstrap seed0` builds a native Mach-O
+- **macOS:** M1 native hello. `make -C bootstrap seed0` builds a native Mach-O
   arm64 stage-0 interpreter and `make toolchain` builds an x86-64 cross `seedc`;
   the self-host step is skipped because arm64 macOS cannot execute the generated
-  ELF. There is no Mach-O or arm64 emitter yet, so a native macOS program cannot
-  be produced. See [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
+  ELF. `seed0 compiler/seedc.sd -- in.sd out macos-arm64` emits a dynamic
+  Mach-O arm64 slice that accepts `fn main()` with string `print` statements;
+  `codesign --force --sign -` is required until the writer signs in-process.
+  `make macos-arm64-smoke` runs hello, a two-print program, the load-command
+  checks and the checker; `codesign` is required until in-writer ad-hoc signing
+  lands. The general arm64 backend is M2. See
+  [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD
   `stat`, `sha256sum` and `jq`.
-- **ARM64:** there is no aarch64 backend. x86-64 is the only code-generation
-  target in this checkout; the macOS arm64 work is host-only until M1/M2.
+- **ARM64:** M1 has a narrow `macos-arm64` emitter for `main`/string `print`/
+  `exit`; there is no general aarch64 backend yet. Other ARM64 targets are
+  still planned.
 - **Android and iOS:** no backend, runtime or packaging path exists. They are
   planned vertical slices after desktop macOS; see
   [docs/PLATFORMS.md](docs/PLATFORMS.md).

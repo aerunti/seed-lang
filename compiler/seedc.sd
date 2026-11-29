@@ -344,6 +344,7 @@ let g_vaddr = 4194304;   // image base: 0x400000 for ELF, 0x8000 for a boot imag
 let g_bare = 0;          // 1 = write a bootable image instead of an ELF             // L2: native LIR dump (mode word "lir")
 let g_windows = 0;       // 1 = PE/COFF + Win32 services (mode word "windows"); sibling of g_bare
 let g_windows_gui = 0;   // 1 = PE GUI subsystem (no automatically-created console)
+let g_macos_arm64 = 0;   // 1 = dynamic Mach-O arm64 (mode word "macos-arm64")
 let g_opt = 0;             // Pillar B: opt-in optimizer passes (mode word "opt")
 let g_lir_seq = 0;         // %v counter, reset per function
 let g_lir_dseq = 0;        // @dstrdata_ ordinal, per program
@@ -585,6 +586,9 @@ import "parser.sd";
 // ------------------------------------------------------------------ runtime
 import "runtime.sd";
 
+// ------------------------------------------------ macOS arm64 Mach-O target
+import "target_macos_arm64.sd";
+
 // ------------------------------------------------------- lowering calls (L3)
 import "lower.sd";
 
@@ -636,6 +640,11 @@ fn main() {
       g_windows = 1;
       g_windows_gui = 1;
       g_vaddr = PE_IMAGE_BASE;
+    } else if w == "macos-arm64" {
+      // M1: a compiler-owned dynamic Mach-O arm64 image. The writer is a
+      // sibling target module, not a branch inside the x86-64 walker.
+      g_macos_arm64 = 1;
+      g_vaddr = 0x100000000;
     } else {
       die("seedc: unknown mode word");
     }

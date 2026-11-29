@@ -113,24 +113,37 @@ with junction/isolated-directory support.
 
 ## macOS and ARM64
 
-**Host port only; native macOS output is not supported yet.** There is no Mach-O
-emitter and no aarch64 backend. The compiler emits x86-64 Linux ELF or Windows
-PE; the tests assume Linux or Windows hosts.
+**M1 native hello; the general arm64 backend is M2.** The compiler can emit a
+dynamic Mach-O arm64 slice for `fn main()` with string `print` statements; all
+other statements are refused. There is still no general aarch64 backend, and
+the macOS runtime/`seed-libs` port is not done.
 
-The arm64 host port is:
+Build the host and run the M1 gate:
 
 ```sh
 make -C bootstrap seed0
+make macos-arm64-smoke
+```
+
+Compile and run one program:
+
+```sh
+./bootstrap/seed0 compiler/seedc.sd -- examples/01_hello.sd /tmp/hello macos-arm64
+chmod +x /tmp/hello
+codesign --force --sign - /tmp/hello   # until the writer signs in-process
+/tmp/hello
+```
+
+The host toolchain also builds `.build/seedc-cross`, an x86-64 ELF, and skips
+self-host because arm64 macOS cannot execute it:
+
+```sh
 make toolchain          # seed0 + x86-64 cross seedc; skips self-host on Darwin
 ```
 
-`seed0` is a native Mach-O arm64 executable, and `.build/seedc-cross` is an
-x86-64 ELF. The self-host step is skipped because arm64 macOS cannot execute the
-generated ELF. Use a Linux or Windows host to run the compiler and its outputs.
-
 The release path is a compiler-owned dynamic Mach-O writer, not `osxcross` or a
-clang dependency. See [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) for the current
-status and [docs/PLATFORMS.md](docs/PLATFORMS.md) for the target matrix, CI
+clang dependency. See [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) for the M1
+result and [docs/PLATFORMS.md](docs/PLATFORMS.md) for the target matrix, CI
 topology and `seed-libs` port plan.
 
 ## Target selection
@@ -140,6 +153,7 @@ topology and `seed-libs` port plan.
 | (omitted) | static x86-64 Linux ELF |
 | `windows` | PE/COFF x86-64 console executable |
 | `windows-gui` | PE/COFF x86-64 GUI subsystem executable |
+| `macos-arm64` | dynamic Mach-O arm64 M1 slice (`main` + string `print` + `exit`) |
 | `bare` | freestanding/bare x86-64 target; experimental |
 
 The target mode is an argument to the compiler program run by `seed0`, or to

@@ -1,0 +1,313 @@
+// target_macos_arm64.sd — M1 native macOS arm64 target.
+//
+// This is the first slice of the compiler-owned Mach-O writer. It accepts the
+// deliberately small M1 program shape:
+//
+//   fn main() {
+//     print("literal");
+//     ...
+//   }
+//
+// and emits a dynamic arm64 Mach-O with __PAGEZERO, __TEXT/__text,
+// __LINKEDIT, LC_LOAD_DYLINKER (/usr/lib/dyld), LC_UUID,
+// LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib), LC_MAIN and
+// LC_BUILD_VERSION. The code uses the XNU arm64 syscall ABI
+// (x16 = number, svc #0x80) for write and exit, so this milestone does not yet
+// need dyld binds. libSystem is loaded, which is what makes the image a valid
+// macOS executable; the next slices replace the raw syscalls with bound
+// libSystem calls.
+//
+// codesign inserts LC_CODE_SIGNATURE after the existing load commands. The
+// writer reserves 16 bytes before the first instruction so that insertion
+// cannot overwrite code. The caller still has to run
+// `codesign --force --sign -` on arm64 until the writer emits its own ad-hoc
+// signature.
+//
+// The writer is intentionally independent of the x86-64 encoder; it is not a
+// branch inside the walker.
+
+const MACHO_MH_MAGIC_64 = 0xfeedfacf;
+const MACHO_CPU_TYPE_ARM64 = 0x0100000c;
+const MACHO_MH_EXECUTE = 2;
+const MACHO_FLAGS = 0x200015;        // NOUNDEFS | DYLDLINK | TWOLEVEL | PIE
+const MACHO_LC_SEGMENT_64 = 0x19;
+const MACHO_LC_LOAD_DYLINKER = 0x0e;
+const MACHO_LC_LOAD_DYLIB = 0x0c;
+const MACHO_LC_UUID = 0x1b;
+const MACHO_LC_MAIN = 0x80000028;
+const MACHO_LC_BUILD_VERSION = 0x32;
+const MACHO_PLATFORM_MACOS = 1;
+const MACHO_TEXT_BASE = 0x100000000;
+const MACHO_TEXT_ALIGN = 16384;      // arm64 page size used by the image
+const MACHO_MINOS = 0x000d0000;      // macOS 13.0
+const MACHO_SDK = 0x001a0000;        // macOS 26.0 SDK
+// The stage-0 binding allows const only for integer literals, so the two
+// Mach-O path strings are ordinary top-level values.
+let macho_dylinker = "/usr/lib/dyld";
+let macho_libsystem = "/usr/lib/libSystem.B.dylib";
+
+fn m_align8(v: int) -> int {
+  return ((v + 7) / 8) * 8;
+}
+
+fn m_align_page(v: int) -> int {
+  return ((v + MACHO_TEXT_ALIGN - 1) / MACHO_TEXT_ALIGN) * MACHO_TEXT_ALIGN;
+}
+
+fn m_put64(ref img: bytes, off: int, v: int) {
+  put32(ref img, off, v);
+  put32(ref img, off + 4, v >> 32);
+}
+
+fn m_put_name(ref img: bytes, off: int, name: string) {
+  let i = 0;
+  while i < 16 {
+    put8(ref img, off + i, 0);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(name) && i < 16 {
+    put8(ref img, off + i, byte_at(name, i));
+    i = i + 1;
+  }
+}
+
+fn m_need_main(ref fns: List[Fn]) -> int {
+  let i = 0;
+  while i < len(fns) {
+    if get(ref fns, i).name == "main" {
+      return i;
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+// Collect print("literal") statements and reject everything outside the M1
+// shape instead of silently emitting a wrong program.
+fn m_collect_prints(ref nodes: List[Node], body_id: int, ref texts: Buf,
+                    ref lengths: List[int], ref offsets: List[int]) {
+  let body = get(ref nodes, body_id);
+  if body.kind != N_BLOCK {
+    die("seedc: macos-arm64 M1: main body must be a block");
+  }
+  let stmts = body.kids;
+  let i = 0;
+  while i < len(stmts) {
+    let st = get(ref nodes, get(ref stmts, i));
+    if st.kind == N_PRINT {
+      let ks = st.kids;
+      if len(ks) != 1 {
+        die("seedc: macos-arm64 M1: print expects one argument");
+      }
+      let ex = get(ref nodes, get(ref ks, 0));
+      if ex.kind != N_STR {
+        die("seedc: macos-arm64 M1: print only accepts a string literal");
+      }
+      let off = len(texts);
+      let n = append_uesc(ref texts, ex.name);
+      append_u8(ref texts, u8(10));      // print adds the newline
+      push(ref lengths, n + 1);
+      push(ref offsets, off);
+    } else if st.kind == N_RETURN {
+      let rk = st.kids;
+      if len(rk) != 0 {
+        die("seedc: macos-arm64 M1: return values are not supported yet");
+      }
+    } else {
+      die("seedc: macos-arm64 M1: unsupported statement in main");
+    }
+    i = i + 1;
+  }
+}
+
+pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
+                        ref fns: List[Fn]) {
+  let mi = m_need_main(ref fns);
+  if mi < 0 {
+    die("seedc: program without 'fn main'");
+  }
+  let func = get(ref fns, mi);
+  let texts = Buf();
+  let lengths = List[int]();
+  let offsets = List[int]();
+  m_collect_prints(ref nodes, func.body, ref texts, ref lengths, ref offsets);
+
+  let nprints = len(lengths);
+  let code_bytes = nprints * 20 + 12;
+  let string_bytes = len(texts);
+
+  // Load commands: PAGEZERO 72 + TEXT 152 + LINKEDIT 72 + DYLINKER 32 +
+  // UUID 24 + DYLIB 56 + MAIN 24 + BUILD 24 = 456.
+  let dylinker_cmd = m_align8(12 + len(macho_dylinker) + 1);
+  let dylib_cmd = m_align8(24 + len(macho_libsystem) + 1);
+  let cmds = 72 + 152 + 72 + dylinker_cmd + 24 + dylib_cmd + 24 + 24;
+  // Reserve 16 bytes for the LC_CODE_SIGNATURE codesign appends.
+  let code_off = m_align8(32 + cmds + 16);
+  let string_base = code_off + code_bytes;
+  let file_size = string_base + string_bytes;
+  let text_file_size = m_align_page(file_size);
+
+  let img = buffer(text_file_size);
+
+  // mach_header_64
+  put32(ref img, 0, MACHO_MH_MAGIC_64);
+  put32(ref img, 4, MACHO_CPU_TYPE_ARM64);
+  put32(ref img, 8, 0);
+  put32(ref img, 12, MACHO_MH_EXECUTE);
+  put32(ref img, 16, 8);
+  put32(ref img, 20, cmds);
+  put32(ref img, 24, MACHO_FLAGS);
+  put32(ref img, 28, 0);
+
+  let off = 32;
+  // __PAGEZERO
+  put32(ref img, off, MACHO_LC_SEGMENT_64);
+  put32(ref img, off + 4, 72);
+  m_put_name(ref img, off + 8, "__PAGEZERO");
+  m_put64(ref img, off + 24, 0);
+  m_put64(ref img, off + 32, 0x100000000);
+  m_put64(ref img, off + 40, 0);
+  m_put64(ref img, off + 48, 0);
+  put32(ref img, off + 56, 0);
+  put32(ref img, off + 60, 0);
+  put32(ref img, off + 64, 0);
+  put32(ref img, off + 68, 0);
+  off = off + 72;
+
+  // __TEXT + __text
+  put32(ref img, off, MACHO_LC_SEGMENT_64);
+  put32(ref img, off + 4, 152);
+  m_put_name(ref img, off + 8, "__TEXT");
+  m_put64(ref img, off + 24, MACHO_TEXT_BASE);
+  m_put64(ref img, off + 32, text_file_size);
+  m_put64(ref img, off + 40, 0);
+  m_put64(ref img, off + 48, text_file_size);
+  put32(ref img, off + 56, 5);                 // R+X
+  put32(ref img, off + 60, 5);
+  put32(ref img, off + 64, 1);                 // one section
+  put32(ref img, off + 68, 0);
+  m_put_name(ref img, off + 72, "__text");
+  m_put_name(ref img, off + 88, "__TEXT");
+  m_put64(ref img, off + 104, MACHO_TEXT_BASE + code_off);
+  m_put64(ref img, off + 112, code_bytes);
+  put32(ref img, off + 120, code_off);
+  put32(ref img, off + 124, 2);                // 2^2 = 4-byte instructions
+  put32(ref img, off + 128, 0);
+  put32(ref img, off + 132, 0);
+  put32(ref img, off + 136, 0x80000400);       // pure instructions
+  put32(ref img, off + 140, 0);
+  put32(ref img, off + 144, 0);
+  put32(ref img, off + 148, 0);
+  off = off + 152;
+
+  // __LINKEDIT: codesign grows it with the signature.
+  put32(ref img, off, MACHO_LC_SEGMENT_64);
+  put32(ref img, off + 4, 72);
+  m_put_name(ref img, off + 8, "__LINKEDIT");
+  m_put64(ref img, off + 24, MACHO_TEXT_BASE + text_file_size);
+  m_put64(ref img, off + 32, 0);
+  m_put64(ref img, off + 40, text_file_size);
+  m_put64(ref img, off + 48, 0);
+  put32(ref img, off + 56, 1);
+  put32(ref img, off + 60, 1);
+  put32(ref img, off + 64, 0);
+  put32(ref img, off + 68, 0);
+  off = off + 72;
+
+  // LC_LOAD_DYLINKER
+  put32(ref img, off, MACHO_LC_LOAD_DYLINKER);
+  put32(ref img, off + 4, dylinker_cmd);
+  put32(ref img, off + 8, 12);
+  let di = 0;
+  while di < len(macho_dylinker) {
+    put8(ref img, off + 12 + di, byte_at(macho_dylinker, di));
+    di = di + 1;
+  }
+  off = off + dylinker_cmd;
+
+  // LC_UUID: stable per image shape; a content hash can replace it later.
+  put32(ref img, off, MACHO_LC_UUID);
+  put32(ref img, off + 4, 24);
+  put32(ref img, off + 8, 0x53454544);       // "SEED"
+  put32(ref img, off + 12, 0x4d41434f);      // "MACO"
+  put32(ref img, off + 16, 0x41524d36);      // "ARM6"
+  put32(ref img, off + 20, 0x00000034);      // "4"
+  off = off + 24;
+
+  // LC_LOAD_DYLIB libSystem
+  put32(ref img, off, MACHO_LC_LOAD_DYLIB);
+  put32(ref img, off + 4, dylib_cmd);
+  put32(ref img, off + 8, 24);
+  put32(ref img, off + 12, 0);               // timestamp
+  put32(ref img, off + 16, 0x00010000);      // current version
+  put32(ref img, off + 20, 0x00010000);      // compatibility version
+  let li = 0;
+  while li < len(macho_libsystem) {
+    put8(ref img, off + 24 + li, byte_at(macho_libsystem, li));
+    li = li + 1;
+  }
+  off = off + dylib_cmd;
+
+  // LC_MAIN
+  put32(ref img, off, MACHO_LC_MAIN);
+  put32(ref img, off + 4, 24);
+  m_put64(ref img, off + 8, code_off);
+  m_put64(ref img, off + 16, 0);
+  off = off + 24;
+
+  // LC_BUILD_VERSION
+  put32(ref img, off, MACHO_LC_BUILD_VERSION);
+  put32(ref img, off + 4, 24);
+  put32(ref img, off + 8, MACHO_PLATFORM_MACOS);
+  put32(ref img, off + 12, MACHO_MINOS);
+  put32(ref img, off + 16, MACHO_SDK);
+  put32(ref img, off + 20, 0);
+  off = off + 24;
+
+  if off != 32 + cmds {
+    die("seedc: macos-arm64: internal load-command size mismatch");
+  }
+  if code_off < 32 + cmds + 16 {
+    die("seedc: macos-arm64: code overlaps the codesign slot");
+  }
+
+  // arm64 code:
+  //   movz x0,#1; adr x1,text; movz x2,len; movz x16,#4; svc
+  //   ...; movz x0,#0; movz x16,#1; svc
+  let ci = 0;
+  while ci < nprints {
+    let at = code_off + ci * 20;
+    put32(ref img, at, 0xd2800020);            // movz x0, #1
+    let pc = at + 4;
+    let target = string_base + get(ref offsets, ci);
+    let imm = target - pc;
+    if imm < 0 || imm > 1048575 {
+      die("seedc: macos-arm64 M1: string is too far for adr");
+    }
+    let insn = 0x10000000 | ((imm & 3) << 29) |
+               (((imm >> 2) & 0x7ffff) << 5) | 1;
+    put32(ref img, at + 4, insn);              // adr x1, text
+    let ln = get(ref lengths, ci);
+    if ln > 65535 {
+      die("seedc: macos-arm64 M1: print literal is too long");
+    }
+    put32(ref img, at + 8, 0xd2800002 | (ln << 5)); // movz x2, #len
+    put32(ref img, at + 12, 0xd2800090);       // movz x16, #4
+    put32(ref img, at + 16, 0xd4001001);       // svc #0x80
+    ci = ci + 1;
+  }
+  let exit_at = code_off + nprints * 20;
+  put32(ref img, exit_at, 0xd2800000);         // movz x0, #0
+  put32(ref img, exit_at + 4, 0xd2800030);     // movz x16, #1
+  put32(ref img, exit_at + 8, 0xd4001001);     // svc #0x80
+
+  let sb = bytes(texts);
+  let bi = 0;
+  while bi < len(sb) {
+    img[string_base + bi] = sb[bi];
+    bi = bi + 1;
+  }
+
+  write_file(out_path, img);
+}
