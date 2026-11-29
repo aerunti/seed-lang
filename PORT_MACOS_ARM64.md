@@ -17,6 +17,10 @@ The host side already works on arm64:
   `file hello-x86-64` reports `ELF 64-bit LSB executable, x86-64`.
 - `tools/seedbuild.sh` now uses portable `stat` helpers for macOS (`stat -f%z`,
   `stat -f%u`, `stat -f%Lp`), so its cache logic is host-portable.
+- `make toolchain` completed in **22 s** on the Mac mini and produced
+  `.build/seedc-cross`, an x86-64 ELF (3,492,664 bytes), while `.build/seed0` is
+  a native Mach-O arm64 executable. This is the host/cross milestone, not a
+  native macOS compiler.
 - On Darwin, `make toolchain` builds the stage-0 interpreter and a **cross
   x86-64 `seedc`** (`.build/seedc-cross`) directly with `seed0`; it skips
   `seedc-self` because the generated compiler is an x86-64 ELF and arm64 macOS
