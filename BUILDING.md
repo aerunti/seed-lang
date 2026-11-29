@@ -116,9 +116,10 @@ with junction/isolated-directory support.
 **M1 hello plus an M2 slice; the general arm64 backend is still in progress.**
 The compiler emits a dynamic Mach-O arm64 image for ints, `let`/assignment,
 arithmetic/comparisons, `if/else`, `while`, `for i in a..b`, calls, recursion,
-`print(int)`/string literals, struct locals/fields/copy and fixed arrays with
-`a[i]`/`len(a)`. Strings beyond literals, bounds panics, ownership and the
-macOS runtime/`seed-libs` port are not done.
+`print(int)`/string literals, struct locals/fields/copy, fixed arrays with
+`a[i]`/`len(a)`/bounds panic, and string locals with `print`/`len`/`byte_at`.
+String concat/`bytes`/`str`, ownership and the macOS runtime/`seed-libs` port
+are not done.
 
 Build the host and run the native gate:
 
@@ -164,7 +165,7 @@ topology and `seed-libs` port plan.
 | (omitted) | static x86-64 Linux ELF |
 | `windows` | PE/COFF x86-64 console executable |
 | `windows-gui` | PE/COFF x86-64 GUI subsystem executable |
-| `macos-arm64` | dynamic Mach-O arm64 M2 slice (ints, control flow, calls, recursion, structs, arrays, print) |
+| `macos-arm64` | dynamic Mach-O arm64 M2 slice (ints, control, calls, recursion, structs, arrays, string locals, print) |
 | `bare` | freestanding/bare x86-64 target; experimental |
 
 The target mode is an argument to the compiler program run by `seed0`, or to

@@ -106,6 +106,40 @@ cmp -s examples/08_arrays.out "$TMP/arrays.out" || {
   fail "08_arrays output differs"
 }
 
+cat >"$TMP/strings.sd" <<'EOF'
+fn main() {
+  let s = "hello";
+  print(s);
+  print(len(s));
+  print(byte_at(s, 0));
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/strings.sd" "$TMP/strings" macos-arm64 \
+  >"$TMP/strings-compile.log" 2>&1 || fail "string-local program did not compile"
+chmod +x "$TMP/strings" || fail "chmod strings failed"
+codesign --force --sign - "$TMP/strings" >"$TMP/strings-sign.log" 2>&1 \
+  || fail "codesign strings failed"
+"$TMP/strings" >"$TMP/strings.out" 2>"$TMP/strings.err" || fail "string-local program did not run"
+printf 'hello\n5\n104\n' >"$TMP/strings.expected"
+cmp -s "$TMP/strings.expected" "$TMP/strings.out" || fail "string-local output differs"
+
+cat >"$TMP/bounds.sd" <<'EOF'
+fn main() {
+  let a: [3]int = [1, 2, 3];
+  print(a[3]);
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/bounds.sd" "$TMP/bounds" macos-arm64 \
+  >"$TMP/bounds-compile.log" 2>&1 || fail "bounds program did not compile"
+chmod +x "$TMP/bounds" || fail "chmod bounds failed"
+codesign --force --sign - "$TMP/bounds" >"$TMP/bounds-sign.log" 2>&1 \
+  || fail "codesign bounds failed"
+"$TMP/bounds" >"$TMP/bounds.out" 2>"$TMP/bounds.err"
+bounds_rc=$?
+[ "$bounds_rc" -eq 1 ] || fail "bounds panic exited $bounds_rc, want 1"
+grep -q 'array index out of bounds' "$TMP/bounds.err" \
+  || fail "bounds panic message missing"
+
 "$SEED0" compiler/seedc.sd -- examples/02_fib.sd "$TMP/fib" macos-arm64 \
   >"$TMP/fib-compile.log" 2>&1 || fail "02_fib did not compile"
 chmod +x "$TMP/fib" || fail "chmod fib failed"
@@ -153,4 +187,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings, bounds panic, 02_fib, arithmetic, load commands, checker)"

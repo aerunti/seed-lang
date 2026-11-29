@@ -22,7 +22,7 @@ reference later declarations.
 | `compiler/cg_io_tasks.sd` | Printing, I/O and task setup |
 | `compiler/cg_control.sd` | Branches, loops and statements |
 | `compiler/cg_function.sd` | Function setup and emission |
-| `compiler/target_macos_arm64.sd` | M1/M2 dynamic Mach-O arm64 writer (ints, control flow, calls, recursion, structs, arrays, print) |
+| `compiler/target_macos_arm64.sd` | M1/M2 dynamic Mach-O arm64 writer (ints, control, calls, recursion, structs, arrays, string locals, print) |
 | `bootstrap/` | C stage-0 compiler and its fixtures |
 | `tests/` | Native, safety, bootstrap and optimization gates |
 
@@ -33,8 +33,8 @@ only with the bootstrap and LIR gates green.
 
 The backend is currently x86-64 with an ELF writer and a PE/COFF writer, plus
 the M2 `macos-arm64` sibling writer for ints, control flow, calls, recursion,
-structs, fixed arrays and print. A new target is a sibling descriptor plus
-backend and image writer, not a branch in the front end. The accepted target order, CI gates and the split between
+structs, fixed arrays, string locals and print. A new target is a sibling
+descriptor plus backend and image writer, not a branch in the front end. The accepted target order, CI gates and the split between
 compiler runtime primitives and `seed-libs` packages are in
 [PLATFORMS.md](PLATFORMS.md).
 
