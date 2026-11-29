@@ -52,5 +52,7 @@ exit: 0
 ```
 
 The compiler port uses this layout in `compiler/target_macos_arm64.sd`; the
-probe is the standalone reference. The next slice replaces direct syscalls
-with libSystem bindings and emits the ad-hoc signature in the writer itself.
+probe is the standalone reference. The same writer now covers the M2
+integer/control/calls slice: `02_fib` runs natively and prints `88` / `75025`.
+The next slices add aggregates/ownership/runtime, replace direct syscalls with
+libSystem bindings, and emit the ad-hoc signature in the writer itself.

@@ -55,7 +55,7 @@ consumer pass. A compiler that emits an image is not enough.
 |---|---|---|---|---|
 | 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
-| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native subset (M1 hello)**; core backend is M2 |
+| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native subset (M2: int/control/calls)**; aggregates/runtime pending |
 | 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Planned**; validated on the Intel MacBook |
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
@@ -71,14 +71,17 @@ Current validation (2026-11-29):
   0 gaps, 0 breaks and 0 skips.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters; macOS, iOS and Android are not validated.
-- macOS arm64: M1 emits and runs a dynamic Mach-O arm64 hello with
-  `print("literal")`; `make macos-arm64-smoke` covers hello, two prints, load
-  commands and the checker. Other statements are refused. The writer reserves
-  the `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
+- macOS arm64: M1 emits and runs a dynamic Mach-O hello; M2 adds int literals,
+  `let`, assignment, arithmetic/comparisons, `if/else`, `while`, calls,
+  recursion and `print(int)`. `make macos-arm64-smoke` covers hello, two prints,
+  `02_fib` and an arithmetic/negative/division program. Structs, arrays,
+  strings beyond literals, ownership and the runtime are refused or pending.
+  The writer reserves the `LC_CODE_SIGNATURE` slot and the test signs with
+  `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
-called **supported subset (beta)**. macOS arm64 is a **native subset (M1
-hello)**, not a supported platform yet. None is a complete platform family:
+called **supported subset (beta)**. macOS arm64 is a **native subset (M2
+int/control/calls)**, not a supported platform yet. None is a complete platform family:
 Linux ARM64 and Windows ARM64 do not exist, and Windows does not have full
 `seed-libs` parity.
 
@@ -263,9 +266,10 @@ slice with their tests, not stubbed to make the target look green.
 ## Sequencing
 
 1. **macOS arm64 core (M1/M2).** M1 is done: target descriptor, dynamic
-   Mach-O writer, arm64 `main`/`print`/`exit`, reserved signature slot and the
-   `macos-arm64-smoke` gate. M2 adds the general arm64 encoder and core
-   examples.
+   Mach-O writer, `main`/`print`/`exit`, reserved signature slot and the
+   `macos-arm64-smoke` gate. M2 is in progress: int/control/calls/recursion and
+   `02_fib` are green; structs, arrays, strings, ownership and the runtime
+   remain.
 2. **macOS runtime (M3).** Files, arena growth, tasks, FFI, network subset.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.

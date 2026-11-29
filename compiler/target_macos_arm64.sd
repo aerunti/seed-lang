@@ -1,30 +1,19 @@
-// target_macos_arm64.sd — M1 native macOS arm64 target.
+// target_macos_arm64.sd — native macOS arm64 target.
 //
-// This is the first slice of the compiler-owned Mach-O writer. It accepts the
-// deliberately small M1 program shape:
+// M1 emitted a dynamic Mach-O for `fn main()` with string-literal print.
+// M2 adds the first general arm64 slice: int literals, let/assignment,
+// arithmetic, comparisons, if/else, while, function calls (including
+// recursion) and print(int). Structs, arrays, strings beyond literals,
+// ownership, tasks and the macOS runtime remain outside this slice and are
+// refused with a diagnostic.
 //
-//   fn main() {
-//     print("literal");
-//     ...
-//   }
-//
-// and emits a dynamic arm64 Mach-O with __PAGEZERO, __TEXT/__text,
+// Layout: a compiler-owned dynamic Mach-O with __PAGEZERO, __TEXT/__text,
 // __LINKEDIT, LC_LOAD_DYLINKER (/usr/lib/dyld), LC_UUID,
 // LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib), LC_MAIN and
-// LC_BUILD_VERSION. The code uses the XNU arm64 syscall ABI
-// (x16 = number, svc #0x80) for write and exit, so this milestone does not yet
-// need dyld binds. libSystem is loaded, which is what makes the image a valid
-// macOS executable; the next slices replace the raw syscalls with bound
-// libSystem calls.
-//
-// codesign inserts LC_CODE_SIGNATURE after the existing load commands. The
-// writer reserves 16 bytes before the first instruction so that insertion
-// cannot overwrite code. The caller still has to run
-// `codesign --force --sign -` on arm64 until the writer emits its own ad-hoc
-// signature.
-//
-// The writer is intentionally independent of the x86-64 encoder; it is not a
-// branch inside the walker.
+// LC_BUILD_VERSION. libSystem is loaded for platform validity; this slice
+// still uses XNU write/exit syscalls. codesign inserts LC_CODE_SIGNATURE after
+// the existing load commands, so the writer reserves 16 bytes before the first
+// instruction. The caller signs ad hoc until in-writer signing lands.
 
 const MACHO_MH_MAGIC_64 = 0xfeedfacf;
 const MACHO_CPU_TYPE_ARM64 = 0x0100000c;
@@ -41,10 +30,25 @@ const MACHO_TEXT_BASE = 0x100000000;
 const MACHO_TEXT_ALIGN = 16384;      // arm64 page size used by the image
 const MACHO_MINOS = 0x000d0000;      // macOS 13.0
 const MACHO_SDK = 0x001a0000;        // macOS 26.0 SDK
+const MACHO_FRAME = 1024;            // per-function frame; 128 eight-byte slots
+const MACHO_MAX_SLOT = 120;
+
 // The stage-0 binding allows const only for integer literals, so the two
 // Mach-O path strings are ordinary top-level values.
 let macho_dylinker = "/usr/lib/dyld";
 let macho_libsystem = "/usr/lib/libSystem.B.dylib";
+
+// Per-program state. The compiler handles one input per process, so these are
+// initialized once and consumed by emit_macho_arm64.
+let m_words = List[int]();           // arm64 instructions, word offsets are labels
+let m_text_bytes = List[int]();      // concatenated print-literal bytes
+let m_labels = List[int]();          // label -> word index
+let m_patches = List[int]();         // site, kind, label, cond
+let m_str_patches = List[int]();     // adr site, text offset
+let m_fn_labels = Map[string, int]();// function -> label
+let m_next_slot = 0;
+let m_epi_label = 0;
+let m_print_int_label = 0;
 
 fn m_align8(v: int) -> int {
   return ((v + 7) / 8) * 8;
@@ -83,41 +87,478 @@ fn m_need_main(ref fns: List[Fn]) -> int {
   return 0 - 1;
 }
 
-// Collect print("literal") statements and reject everything outside the M1
-// shape instead of silently emitting a wrong program.
-fn m_collect_prints(ref nodes: List[Node], body_id: int, ref texts: Buf,
-                    ref lengths: List[int], ref offsets: List[int]) {
-  let body = get(ref nodes, body_id);
-  if body.kind != N_BLOCK {
-    die("seedc: macos-arm64 M1: main body must be a block");
+fn m_emit(insn: int) {
+  push(ref m_words, insn);
+}
+
+fn m_new_label() -> int {
+  push(ref m_labels, 0 - 1);
+  return len(m_labels) - 1;
+}
+
+fn m_bind(label: int) {
+  set(ref m_labels, label, len(m_words));
+}
+
+fn m_patch_add(site: int, kind: int, label: int, cond: int) {
+  push(ref m_patches, site);
+  push(ref m_patches, kind);
+  push(ref m_patches, label);
+  push(ref m_patches, cond);
+}
+
+fn m_b(label: int) {
+  let site = len(m_words);
+  m_emit(0x14000000);
+  m_patch_add(site, 2, label, 0);
+}
+
+fn m_bl(label: int) {
+  let site = len(m_words);
+  m_emit(0x94000000);
+  m_patch_add(site, 1, label, 0);
+}
+
+fn m_bcond(cond: int, label: int) {
+  let site = len(m_words);
+  m_emit(0x54000000);
+  m_patch_add(site, 3, label, cond);
+}
+
+fn m_adr_string(off: int) {
+  let site = len(m_words);
+  m_emit(0x10000000);                 // adr x1, <patched>
+  push(ref m_str_patches, site);
+  push(ref m_str_patches, off);
+}
+
+fn m_emit_imm(v: int) {
+  if v < 0 {
+    m_emit_imm(0 - v);
+    m_emit(0xCB0003E0);               // neg x0, x0
+    return;
   }
-  let stmts = body.kids;
-  let i = 0;
-  while i < len(stmts) {
-    let st = get(ref nodes, get(ref stmts, i));
-    if st.kind == N_PRINT {
-      let ks = st.kids;
-      if len(ks) != 1 {
-        die("seedc: macos-arm64 M1: print expects one argument");
-      }
-      let ex = get(ref nodes, get(ref ks, 0));
-      if ex.kind != N_STR {
-        die("seedc: macos-arm64 M1: print only accepts a string literal");
-      }
-      let off = len(texts);
-      let n = append_uesc(ref texts, ex.name);
-      append_u8(ref texts, u8(10));      // print adds the newline
-      push(ref lengths, n + 1);
-      push(ref offsets, off);
-    } else if st.kind == N_RETURN {
-      let rk = st.kids;
-      if len(rk) != 0 {
-        die("seedc: macos-arm64 M1: return values are not supported yet");
-      }
-    } else {
-      die("seedc: macos-arm64 M1: unsupported statement in main");
+  let shift = 0;
+  let first = 1;
+  while shift < 64 {
+    let chunk = (v >> shift) & 0xffff;
+    if first == 1 {
+      m_emit(0xD2800000 | ((shift / 16) << 21) | (chunk << 5));
+      first = 0;
+    } else if chunk != 0 {
+      m_emit(0xF2800000 | ((shift / 16) << 21) | (chunk << 5));
     }
+    shift = shift + 16;
+  }
+}
+
+fn m_slot_offset(slot: int) -> int {
+  return 16 + 8 * slot;
+}
+
+fn m_store_slot(reg: int, slot: int) {
+  if slot > MACHO_MAX_SLOT {
+    die("seedc: macos-arm64 M2: frame slot overflow");
+  }
+  let off = 0 - m_slot_offset(slot);
+  let imm9 = off & 0x1ff;
+  m_emit(0xF8000000 | (imm9 << 12) | (29 << 5) | reg);  // stur xreg,[x29,#-off]
+}
+
+fn m_load_slot(reg: int, slot: int) {
+  if slot > MACHO_MAX_SLOT {
+    die("seedc: macos-arm64 M2: frame slot overflow");
+  }
+  let off = 0 - m_slot_offset(slot);
+  let imm9 = off & 0x1ff;
+  m_emit(0xF8400000 | (imm9 << 12) | (29 << 5) | reg);  // ldur xreg,[x29,#-off]
+}
+
+fn m_push_x0() {
+  m_emit(0xF81F0FE0);                 // str x0, [sp, #-16]!
+}
+
+fn m_pop_x1() {
+  m_emit(0xF84107E1);                 // ldr x1, [sp], #16
+}
+
+fn m_pop_to(reg: int) {
+  if reg > 7 {
+    die("seedc: macos-arm64 M2: more than 8 call arguments");
+  }
+  m_emit(0xF8410400 | (31 << 5) | reg); // ldr xreg, [sp], #16
+}
+
+fn m_cset(op: int) -> int {
+  if op == OP_EQ { return 0x9A9F17E0; } // cset x0, eq
+  if op == OP_NE { return 0x9A9F07E0; } // cset x0, ne
+  if op == OP_LT { return 0x9A9FA7E0; } // cset x0, lt
+  if op == OP_LE { return 0x9A9FC7E0; } // cset x0, le
+  if op == OP_GT { return 0x9A9FD7E0; } // cset x0, gt
+  if op == OP_GE { return 0x9A9FB7E0; } // cset x0, ge
+  die("seedc: macos-arm64 M2: unsupported comparison");
+  return 0;
+}
+
+fn m_binop(op: int) {
+  if op == OP_ADD { m_emit(0x8B010000); return; }   // add x0,x0,x1
+  if op == OP_SUB { m_emit(0xCB000020); return; }   // sub x0,x1,x0 (left-right)
+  if op == OP_MUL { m_emit(0x9B017C00); return; }   // mul x0,x0,x1
+  if op == OP_DIV { m_emit(0x9AC00C20); return; }   // sdiv x0,x1,x0 (left/right)
+  if op == OP_MOD {
+    m_emit(0x9AC00C22);                              // sdiv x2,x1,x0
+    m_emit(0x9B008440);                              // msub x0,x2,x0,x1
+    return;
+  }
+  if op == OP_EQ || op == OP_NE || op == OP_LT ||
+     op == OP_LE || op == OP_GT || op == OP_GE {
+    m_emit(0xEB00003F);                              // cmp x1,x0 (left-right)
+    m_emit(m_cset(op));
+    return;
+  }
+  die("seedc: macos-arm64 M2: unsupported binary operator");
+}
+
+fn m_node_at(ref nodes: List[Node], ref kids: List[int], idx: int) -> Node {
+  let id = get(ref kids, idx);
+  return get(ref nodes, id);
+}
+
+fn m_expr_at(ref nodes: List[Node], ref kids: List[int], idx: int,
+             ref locals: Map[string, int]) {
+  let id = get(ref kids, idx);
+  m_expr(ref nodes, id, ref locals);
+}
+
+fn m_stmt_at(ref nodes: List[Node], ref kids: List[int], idx: int,
+             ref locals: Map[string, int]) {
+  let id = get(ref kids, idx);
+  m_stmt(ref nodes, id, ref locals);
+}
+
+fn m_slot(ref locals: Map[string, int], name: string) -> int {
+  if !has(ref locals, name) {
+    die("seedc: macos-arm64 M2: unknown local '" + name + "'");
+  }
+  return get(ref locals, name);
+}
+
+fn m_alloc(ref locals: Map[string, int], name: string) -> int {
+  let slot = m_next_slot;
+  set(ref locals, name, slot);
+  m_next_slot = slot + 1;
+  if m_next_slot > MACHO_MAX_SLOT {
+    die("seedc: macos-arm64 M2: too many locals");
+  }
+  return slot;
+}
+
+fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_INT || n.kind == N_BOOL {
+    m_emit_imm(n.ival);
+    return;
+  }
+  if n.kind == N_VAR {
+    m_load_slot(0, m_slot(ref locals, n.name));
+    return;
+  }
+  if n.kind == N_NEG {
+    let ks = n.kids;
+    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_emit(0xCB0003E0);                              // neg x0,x0
+    return;
+  }
+  if n.kind == N_BIN {
+    let ks = n.kids;
+    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_push_x0();
+    m_expr_at(ref nodes, ref ks, 1, ref locals);
+    m_pop_x1();
+    m_binop(n.op);
+    return;
+  }
+  if n.kind == N_CALL {
+    if !has(ref m_fn_labels, n.name) {
+      die("seedc: macos-arm64 M2: unknown function '" + n.name + "'");
+    }
+    let args = n.kids;
+    if len(args) > 8 {
+      die("seedc: macos-arm64 M2: more than 8 call arguments");
+    }
+    let i = 0;
+    while i < len(args) {
+      m_expr_at(ref nodes, ref args, i, ref locals);
+      m_push_x0();
+      i = i + 1;
+    }
+    i = len(args) - 1;
+    while i >= 0 {
+      m_pop_to(i);
+      i = i - 1;
+    }
+    m_bl(get(ref m_fn_labels, n.name));
+    return;
+  }
+  die("seedc: macos-arm64 M2: unsupported expression");
+}
+
+fn m_append_text(text: string) -> int {
+  let i = 0;
+  let n = 0;
+  while i < len(text) {
+    let c = byte_at(text, i);
+    if c == 92 && i + 1 < len(text) {
+      let e = byte_at(text, i + 1);
+      let d = e;
+      if e == 110 {
+        d = 10;
+      } else if e == 116 {
+        d = 9;
+      } else if e == 114 {
+        d = 13;
+      } else if e == 48 {
+        d = 0;
+      } else if e != 34 && e != 39 && e != 92 {
+        die("seedc: macos-arm64 M2: unknown escape in string literal");
+      }
+      push(ref m_text_bytes, d);
+      i = i + 2;
+      n = n + 1;
+      continue;
+    }
+    push(ref m_text_bytes, c);
     i = i + 1;
+    n = n + 1;
+  }
+  return n;
+}
+
+fn m_print_str(text: string) {
+  let off = len(m_text_bytes);
+  let n = m_append_text(text);
+  push(ref m_text_bytes, 10);          // print adds the newline
+  if n + 1 > 65535 {
+    die("seedc: macos-arm64 M2: print literal is too long");
+  }
+  m_emit(0xD2800020);                  // movz x0,#1
+  m_adr_string(off);                   // adr x1,text
+  m_emit(0xD2800002 | ((n + 1) << 5)); // movz x2,#len
+  m_emit(0xD2800090);                  // movz x16,#4
+  m_emit(0xD4001001);                  // svc #0x80
+}
+
+fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_BLOCK {
+    let ks = n.kids;
+    let i = 0;
+    while i < len(ks) {
+      m_stmt_at(ref nodes, ref ks, i, ref locals);
+      i = i + 1;
+    }
+    return;
+  }
+  if n.kind == N_LET {
+    let ks = n.kids;
+    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    let slot = m_alloc(ref locals, n.name);
+    m_store_slot(0, slot);
+    return;
+  }
+  if n.kind == N_ASSIGN {
+    let ks = n.kids;
+    let t = m_node_at(ref nodes, ref ks, 0);
+    if t.kind != N_VAR {
+      die("seedc: macos-arm64 M2: assignment target must be a local");
+    }
+    m_expr_at(ref nodes, ref ks, 1, ref locals);
+    m_store_slot(0, m_slot(ref locals, t.name));
+    return;
+  }
+  if n.kind == N_IF {
+    let ks = n.kids;
+    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_emit(0xF100001F);                              // cmp x0,#0
+    let otherwise = m_new_label();
+    let done = m_new_label();
+    m_bcond(0, otherwise);
+    m_stmt_at(ref nodes, ref ks, 1, ref locals);
+    if len(ks) == 3 {
+      m_b(done);
+      m_bind(otherwise);
+      m_stmt_at(ref nodes, ref ks, 2, ref locals);
+      m_bind(done);
+    } else {
+      m_bind(otherwise);
+    }
+    return;
+  }
+  if n.kind == N_WHILE {
+    let ks = n.kids;
+    let top = m_new_label();
+    let done = m_new_label();
+    m_bind(top);
+    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    m_emit(0xF100001F);                              // cmp x0,#0
+    m_bcond(0, done);
+    m_stmt_at(ref nodes, ref ks, 1, ref locals);
+    m_b(top);
+    m_bind(done);
+    return;
+  }
+  if n.kind == N_RETURN {
+    let ks = n.kids;
+    if len(ks) == 1 {
+      m_expr_at(ref nodes, ref ks, 0, ref locals);
+    } else {
+      m_emit(0xD2800000);                            // movz x0,#0
+    }
+    m_b(m_epi_label);
+    return;
+  }
+  if n.kind == N_PRINT {
+    let ks = n.kids;
+    let ex = m_node_at(ref nodes, ref ks, 0);
+    if ex.kind == N_STR {
+      m_print_str(ex.name);
+    } else {
+      m_expr_at(ref nodes, ref ks, 0, ref locals);
+      m_bl(m_print_int_label);
+    }
+    return;
+  }
+  if n.kind == N_EXPRSTMT {
+    let ks = n.kids;
+    m_expr_at(ref nodes, ref ks, 0, ref locals);
+    return;
+  }
+  die("seedc: macos-arm64 M2: unsupported statement");
+}
+
+fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
+             ref locals: Map[string, int]) {
+  m_bind(flabel);
+  m_next_slot = 0;
+  m_epi_label = m_new_label();
+  m_emit(0xA9BF7BFD);                 // stp x29,x30,[sp,#-16]!
+  m_emit(0x910003FD);                 // mov x29,sp
+  m_emit(0xD11003FF);                 // sub sp,sp,#1024
+  let fp = f.params;
+  let i = 0;
+  while i < f.nparams {
+    if i > 7 {
+      die("seedc: macos-arm64 M2: more than 8 parameters");
+    }
+    let pname = get(ref fp, i);
+    set(ref locals, pname, i);
+    m_store_slot(i, i);
+    i = i + 1;
+  }
+  m_next_slot = f.nparams;
+  m_stmt(ref nodes, f.body, ref locals);
+  m_bind(m_epi_label);
+  m_emit(0x910003BF);                 // mov sp,x29
+  m_emit(0xA8C17BFD);                 // ldp x29,x30,[sp],#16
+  m_emit(0xD65F03C0);                 // ret
+}
+
+fn m_emit_print_int() {
+  m_bind(m_print_int_label);
+  m_emit(0xD100C3FF);                 // sub sp,sp,#48
+  m_emit(0x9100BFE1);                 // add x1,sp,#47
+  m_emit(0xD2800142);                 // movz x2,#10
+  m_emit(0x39000022);                 // strb w2,[x1] (newline at the end)
+  m_emit(0xD2800004);                 // movz x4,#0 (negative flag)
+  m_emit(0xF100001F);                 // cmp x0,#0
+  let neg = m_new_label();
+  let pos = m_new_label();
+  let loop = m_new_label();
+  let zero = m_new_label();
+  let done = m_new_label();
+  let nosign = m_new_label();
+  m_bcond(10, pos);                   // b.ge pos
+  m_emit(0xD2800024);                 // movz x4,#1
+  m_emit(0xCB0003E0);                 // neg x0,x0
+  m_bind(pos);
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(1, loop);                   // b.ne loop
+  m_emit(0xD1000421);                 // sub x1,x1,#1
+  m_emit(0xD2800602);                 // movz x2,#48
+  m_emit(0x39000022);                 // strb w2,[x1]
+  m_b(done);
+  m_bind(loop);
+  m_emit(0xD2800145);                 // movz x5,#10
+  m_emit(0x9AC50806);                 // udiv x6,x0,x5
+  m_emit(0x9B0580C7);                 // msub x7,x6,x5,x0
+  m_emit(0x9100C0E7);                 // add x7,x7,#48
+  m_emit(0xD1000421);                 // sub x1,x1,#1
+  m_emit(0x39000027);                 // strb w7,[x1]
+  m_emit(0xAA0603E0);                 // mov x0,x6
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(1, loop);                   // b.ne loop
+  m_bind(done);
+  m_emit(0xF100009F);                 // cmp x4,#0
+  m_bcond(0, nosign);
+  m_emit(0xD1000421);                 // sub x1,x1,#1
+  m_emit(0xD28005A2);                 // movz x2,#45
+  m_emit(0x39000022);                 // strb w2,[x1]
+  m_bind(nosign);
+  m_emit(0x9100C3E2);                 // add x2,sp,#48
+  m_emit(0xCB010042);                 // sub x2,x2,x1
+  m_emit(0xD2800020);                 // movz x0,#1 (stdout)
+  m_emit(0xD2800090);                 // movz x16,#4 (write)
+  m_emit(0xD4001001);                 // svc #0x80
+  m_emit(0x9100C3FF);                 // add sp,sp,#48
+  m_emit(0xD65F03C0);                 // ret
+}
+
+fn m_patch_code() {
+  let i = 0;
+  while i < len(m_patches) {
+    let site = get(ref m_patches, i);
+    let i1 = i + 1;
+    let kind = get(ref m_patches, i1);
+    let i2 = i + 2;
+    let target = get(ref m_patches, i2);
+    let i3 = i + 3;
+    let cond = get(ref m_patches, i3);
+    let tw = get(ref m_labels, target);
+    if tw < 0 {
+      die("seedc: macos-arm64 M2: unbound label");
+    }
+    let off = tw - site;
+    let insn = 0;
+    if kind == 1 {
+      insn = 0x94000000 | (off & 0x3ffffff);
+    } else if kind == 2 {
+      insn = 0x14000000 | (off & 0x3ffffff);
+    } else if kind == 3 {
+      insn = 0x54000000 | ((off & 0x7ffff) << 5) | cond;
+    } else {
+      die("seedc: macos-arm64 M2: unknown patch kind");
+    }
+    set(ref m_words, site, insn);
+    i = i + 4;
+  }
+}
+
+fn m_patch_strings(code_bytes: int) {
+  let i = 0;
+  while i < len(m_str_patches) {
+    let site = get(ref m_str_patches, i);
+    let i1 = i + 1;
+    let off = get(ref m_str_patches, i1);
+    let target = code_bytes + off;
+    let pc = site * 4;
+    let delta = target - pc;
+    if delta < 0 || delta > 1048575 {
+      die("seedc: macos-arm64 M2: string is too far for adr");
+    }
+    let insn = 0x10000000 | ((delta & 3) << 29) |
+               (((delta >> 2) & 0x7ffff) << 5) | 1;
+    set(ref m_words, site, insn);
+    i = i + 2;
   }
 }
 
@@ -127,30 +568,51 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   if mi < 0 {
     die("seedc: program without 'fn main'");
   }
-  let func = get(ref fns, mi);
-  let texts = Buf();
-  let lengths = List[int]();
-  let offsets = List[int]();
-  m_collect_prints(ref nodes, func.body, ref texts, ref lengths, ref offsets);
 
-  let nprints = len(lengths);
-  let code_bytes = nprints * 20 + 12;
-  let string_bytes = len(texts);
+  let i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    if !has(ref m_fn_labels, f.name) {
+      set(ref m_fn_labels, f.name, m_new_label());
+    }
+    i = i + 1;
+  }
+  m_print_int_label = m_new_label();
 
-  // Load commands: PAGEZERO 72 + TEXT 152 + LINKEDIT 72 + DYLINKER 32 +
-  // UUID 24 + DYLIB 56 + MAIN 24 + BUILD 24 = 456.
+  // Entry stub: call main, then exit 0. LC_MAIN points here.
+  m_bl(get(ref m_fn_labels, "main"));
+  m_emit(0xD2800000);                 // movz x0,#0
+  m_emit(0xD2800030);                 // movz x16,#1
+  m_emit(0xD4001001);                 // svc #0x80 (exit)
+
+  i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    let locals = Map[string, int]();
+    m_emit_fn(ref nodes, f, get(ref m_fn_labels, f.name), ref locals);
+    i = i + 1;
+  }
+  m_emit_print_int();
+  let code_bytes = len(m_words) * 4;
+  m_patch_code();
+  m_patch_strings(code_bytes);
+
   let dylinker_cmd = m_align8(12 + len(macho_dylinker) + 1);
   let dylib_cmd = m_align8(24 + len(macho_libsystem) + 1);
   let cmds = 72 + 152 + 72 + dylinker_cmd + 24 + dylib_cmd + 24 + 24;
-  // Reserve 16 bytes for the LC_CODE_SIGNATURE codesign appends.
-  let code_off = m_align8(32 + cmds + 16);
+  let code_off = m_align8(32 + cmds + 16); // 16 bytes for LC_CODE_SIGNATURE
   let string_base = code_off + code_bytes;
-  let file_size = string_base + string_bytes;
+  let sb = buffer(len(m_text_bytes));
+  let bi = 0;
+  while bi < len(m_text_bytes) {
+    sb[bi] = u8(get(ref m_text_bytes, bi));
+    bi = bi + 1;
+  }
+  let file_size = string_base + len(sb);
   let text_file_size = m_align_page(file_size);
 
   let img = buffer(text_file_size);
 
-  // mach_header_64
   put32(ref img, 0, MACHO_MH_MAGIC_64);
   put32(ref img, 4, MACHO_CPU_TYPE_ARM64);
   put32(ref img, 8, 0);
@@ -161,7 +623,6 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, 28, 0);
 
   let off = 32;
-  // __PAGEZERO
   put32(ref img, off, MACHO_LC_SEGMENT_64);
   put32(ref img, off + 4, 72);
   m_put_name(ref img, off + 8, "__PAGEZERO");
@@ -175,7 +636,6 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, off + 68, 0);
   off = off + 72;
 
-  // __TEXT + __text
   put32(ref img, off, MACHO_LC_SEGMENT_64);
   put32(ref img, off + 4, 152);
   m_put_name(ref img, off + 8, "__TEXT");
@@ -183,25 +643,24 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_put64(ref img, off + 32, text_file_size);
   m_put64(ref img, off + 40, 0);
   m_put64(ref img, off + 48, text_file_size);
-  put32(ref img, off + 56, 5);                 // R+X
+  put32(ref img, off + 56, 5);
   put32(ref img, off + 60, 5);
-  put32(ref img, off + 64, 1);                 // one section
+  put32(ref img, off + 64, 1);
   put32(ref img, off + 68, 0);
   m_put_name(ref img, off + 72, "__text");
   m_put_name(ref img, off + 88, "__TEXT");
   m_put64(ref img, off + 104, MACHO_TEXT_BASE + code_off);
   m_put64(ref img, off + 112, code_bytes);
   put32(ref img, off + 120, code_off);
-  put32(ref img, off + 124, 2);                // 2^2 = 4-byte instructions
+  put32(ref img, off + 124, 2);
   put32(ref img, off + 128, 0);
   put32(ref img, off + 132, 0);
-  put32(ref img, off + 136, 0x80000400);       // pure instructions
+  put32(ref img, off + 136, 0x80000400);
   put32(ref img, off + 140, 0);
   put32(ref img, off + 144, 0);
   put32(ref img, off + 148, 0);
   off = off + 152;
 
-  // __LINKEDIT: codesign grows it with the signature.
   put32(ref img, off, MACHO_LC_SEGMENT_64);
   put32(ref img, off + 4, 72);
   m_put_name(ref img, off + 8, "__LINKEDIT");
@@ -215,7 +674,6 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, off + 68, 0);
   off = off + 72;
 
-  // LC_LOAD_DYLINKER
   put32(ref img, off, MACHO_LC_LOAD_DYLINKER);
   put32(ref img, off + 4, dylinker_cmd);
   put32(ref img, off + 8, 12);
@@ -226,22 +684,20 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   }
   off = off + dylinker_cmd;
 
-  // LC_UUID: stable per image shape; a content hash can replace it later.
   put32(ref img, off, MACHO_LC_UUID);
   put32(ref img, off + 4, 24);
-  put32(ref img, off + 8, 0x53454544);       // "SEED"
-  put32(ref img, off + 12, 0x4d41434f);      // "MACO"
-  put32(ref img, off + 16, 0x41524d36);      // "ARM6"
-  put32(ref img, off + 20, 0x00000034);      // "4"
+  put32(ref img, off + 8, 0x53454544);
+  put32(ref img, off + 12, 0x4d41434f);
+  put32(ref img, off + 16, 0x41524d36);
+  put32(ref img, off + 20, 0x00000034);
   off = off + 24;
 
-  // LC_LOAD_DYLIB libSystem
   put32(ref img, off, MACHO_LC_LOAD_DYLIB);
   put32(ref img, off + 4, dylib_cmd);
   put32(ref img, off + 8, 24);
-  put32(ref img, off + 12, 0);               // timestamp
-  put32(ref img, off + 16, 0x00010000);      // current version
-  put32(ref img, off + 20, 0x00010000);      // compatibility version
+  put32(ref img, off + 12, 0);
+  put32(ref img, off + 16, 0x00010000);
+  put32(ref img, off + 20, 0x00010000);
   let li = 0;
   while li < len(macho_libsystem) {
     put8(ref img, off + 24 + li, byte_at(macho_libsystem, li));
@@ -249,14 +705,12 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   }
   off = off + dylib_cmd;
 
-  // LC_MAIN
   put32(ref img, off, MACHO_LC_MAIN);
   put32(ref img, off + 4, 24);
   m_put64(ref img, off + 8, code_off);
   m_put64(ref img, off + 16, 0);
   off = off + 24;
 
-  // LC_BUILD_VERSION
   put32(ref img, off, MACHO_LC_BUILD_VERSION);
   put32(ref img, off + 4, 24);
   put32(ref img, off + 8, MACHO_PLATFORM_MACOS);
@@ -268,45 +722,16 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   if off != 32 + cmds {
     die("seedc: macos-arm64: internal load-command size mismatch");
   }
-  if code_off < 32 + cmds + 16 {
-    die("seedc: macos-arm64: code overlaps the codesign slot");
-  }
 
-  // arm64 code:
-  //   movz x0,#1; adr x1,text; movz x2,len; movz x16,#4; svc
-  //   ...; movz x0,#0; movz x16,#1; svc
-  let ci = 0;
-  while ci < nprints {
-    let at = code_off + ci * 20;
-    put32(ref img, at, 0xd2800020);            // movz x0, #1
-    let pc = at + 4;
-    let target = string_base + get(ref offsets, ci);
-    let imm = target - pc;
-    if imm < 0 || imm > 1048575 {
-      die("seedc: macos-arm64 M1: string is too far for adr");
-    }
-    let insn = 0x10000000 | ((imm & 3) << 29) |
-               (((imm >> 2) & 0x7ffff) << 5) | 1;
-    put32(ref img, at + 4, insn);              // adr x1, text
-    let ln = get(ref lengths, ci);
-    if ln > 65535 {
-      die("seedc: macos-arm64 M1: print literal is too long");
-    }
-    put32(ref img, at + 8, 0xd2800002 | (ln << 5)); // movz x2, #len
-    put32(ref img, at + 12, 0xd2800090);       // movz x16, #4
-    put32(ref img, at + 16, 0xd4001001);       // svc #0x80
-    ci = ci + 1;
+  let wi = 0;
+  while wi < len(m_words) {
+    put32(ref img, code_off + wi * 4, get(ref m_words, wi));
+    wi = wi + 1;
   }
-  let exit_at = code_off + nprints * 20;
-  put32(ref img, exit_at, 0xd2800000);         // movz x0, #0
-  put32(ref img, exit_at + 4, 0xd2800030);     // movz x16, #1
-  put32(ref img, exit_at + 8, 0xd4001001);     // svc #0x80
-
-  let sb = bytes(texts);
-  let bi = 0;
-  while bi < len(sb) {
-    img[string_base + bi] = sb[bi];
-    bi = bi + 1;
+  let si = 0;
+  while si < len(sb) {
+    img[string_base + si] = sb[si];
+    si = si + 1;
   }
 
   write_file(out_path, img);

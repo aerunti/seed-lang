@@ -1,28 +1,33 @@
 # macOS arm64 port
 
-**Branch:** `main` (M1 native hello; core port in progress)
+**Branch:** `main` (M1 hello + M2 int/control/calls; core port in progress)
 
 **Target machine:** Mac mini, macOS 26.6.2, Apple silicon arm64, Xcode CLT 21
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
 
-## Current status (M1 native hello)
+## Current status (M1 hello + M2 integer/control/calls)
 
 M1 is complete: the compiler-owned writer emits a dynamic arm64 Mach-O that
-prints a string literal and exits. The result was produced on the Mac mini,
-signed ad hoc with `codesign`, and executed:
+prints a string literal and exits. M2 has its first general slice: int
+literals, `let`, assignment, `+ - * / %`, comparisons, `if/else`, `while`,
+function calls with up to eight arguments, recursion and `print(int)`.
+
+The core recursion/loop example now runs natively:
 
 ```text
-$ ./bootstrap/seed0 compiler/seedc.sd -- examples/01_hello.sd /tmp/hello macos-arm64
-$ file /tmp/hello
-/tmp/hello: Mach-O 64-bit executable arm64
-$ codesign --force --sign - /tmp/hello
-$ /tmp/hello
-hello, world
+$ ./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
+$ file /tmp/fib
+/tmp/fib: Mach-O 64-bit executable arm64
+$ codesign --force --sign - /tmp/fib
+$ /tmp/fib
+88
+75025
 ```
 
-`make macos-arm64-smoke` covers the hello path, a two-`print` program, the
-Mach-O load commands and the checker path.
+`make macos-arm64-smoke` covers `01_hello`, a two-`print` program, `02_fib`,
+an arithmetic/negative/division/remainder program, the Mach-O load commands
+and the checker path.
 
 The host side also works on arm64:
 
@@ -42,12 +47,12 @@ The host side also works on arm64:
   `seedc-self` because the generated compiler is an x86-64 ELF and arm64 macOS
   cannot execute it.
 
-This is **M1, not a general native macOS port**. The arm64 writer accepts only
-`fn main()` with `print("literal")` statements and an empty `return`; every
-other statement is refused with a clear diagnostic. The stage-0 interpreter
-still executes only the bootstrap subset. The writer currently reserves the
-`LC_CODE_SIGNATURE` slot and expects `codesign` to fill it; ad-hoc signing in
-the writer itself is the next hardening step.
+This is **M1 + the first M2 slice, not a general native macOS port**. The arm64
+writer still refuses structs, arrays, strings beyond print literals, ownership
+cleanup, `for`/`match`/tasks and the runtime/`seed-libs` surface. The stage-0
+interpreter still executes only the bootstrap subset. The writer currently
+reserves the `LC_CODE_SIGNATURE` slot and expects `codesign` to fill it; ad-hoc
+signing in the writer itself is the next hardening step.
 
 ## Port decision (2026-11-29)
 
@@ -70,20 +75,21 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 
 ## What is missing for native arm64
 
-1. **arm64 code generation.** M1 has a narrow emitter for `main`, string
-   `print` and `exit`. The general backend still needs AAPCS64 calling
-   convention, calls, stack frames, arithmetic, control flow, aggregates,
-   tasks and atomics.
-2. **Mach-O writer/linker.** M1 writes `__PAGEZERO`, `__TEXT`/`__text`,
+1. **arm64 code generation.** M1/M2a cover `main`, int/string `print`,
+   arithmetic, comparisons, `if/else`, `while`, calls and recursion. The full
+   backend still needs structs, arrays, strings beyond literals, ownership
+   cleanup, `for`/`match`, tasks, atomics and the rest of the ABI.
+2. **Mach-O writer/linker.** The writer emits `__PAGEZERO`, `__TEXT`/`__text`,
    `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`, `LC_UUID`, `LC_MAIN` and
    `LC_BUILD_VERSION`. The full writer needs `__DATA`, symbols, dyld bindings
    for libSystem calls, and in-writer ad-hoc signing.
 3. **macOS runtime and ABI.** File I/O, mmap/arena growth, process spawn/join,
    task threads, signals, DNS/network and FFI must use the macOS libSystem/POSIX
    ABI instead of Linux syscalls or Win32.
-4. **Test and gate portability.** M1 has `make macos-arm64-smoke`. The full
-   native corpus still needs arm64 Mach-O goldens and portable gate scripts;
-   macOS has BSD `stat`, `otool`/`nm`, and no `flock` by default.
+4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
+   `02_fib`, arithmetic and load commands. The full native corpus still needs
+   arm64 Mach-O goldens and portable gate scripts; macOS has BSD `stat`,
+   `otool`/`nm`, and no `flock` by default.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
    TLS, DNS and task packages need a macOS backend or a documented subset.
 
@@ -108,7 +114,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 |---|---|---|
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
-| M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | the core examples pass as Mach-O arm64 |
+| M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **in progress**: int/control/calls/recursion done (`02_fib`); structs, arrays, strings, ownership pending |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | the runtime and `seed-libs` gates have macOS equivalents |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
@@ -123,7 +129,11 @@ make -C bootstrap seed0
 chmod +x /tmp/hello
 codesign --force --sign - /tmp/hello
 /tmp/hello
-make macos-arm64-smoke  # hello, two prints, load commands, checker
+./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
+chmod +x /tmp/fib
+codesign --force --sign - /tmp/fib
+/tmp/fib
+make macos-arm64-smoke  # hello, 02_fib, arithmetic, load commands, checker
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 
