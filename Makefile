@@ -4,6 +4,7 @@ JOBS ?= 1
 # One toolchain build shared by the gate tiers. The cold chain is still a
 # separate gate (cold-chain); the behavior gates reuse these binaries.
 BUILD_DIR := .build
+UNAME_S := $(shell uname -s)
 SEED0_BIN := $(abspath $(BUILD_DIR)/seed0)
 SEEDC_BIN := $(abspath $(BUILD_DIR)/seedc)
 SEEDC_SELF := $(abspath $(BUILD_DIR)/seedc-self)
@@ -26,7 +27,16 @@ $(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
 	cd compiler && $(SEEDC_BIN) seedc.sd $(SEEDC_SELF)
 	chmod +x $(SEEDC_SELF)
 
-toolchain: $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
+# macOS arm64 can build the stage-0 interpreter and the x86-64 cross compiler,
+# but it cannot execute the generated x86-64 seedc for the self-host step. A
+# native Mach-O arm64 backend is a port milestone, not a host-toolchain step.
+ifeq ($(UNAME_S),Darwin)
+TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN)
+else
+TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
+endif
+
+toolchain: $(TOOLCHAIN_DEPS)
 	@echo "toolchain: ready ($(SEEDC_BIN))"
 
 symbols:

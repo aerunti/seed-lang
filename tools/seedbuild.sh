@@ -43,11 +43,17 @@ stripped_env() {
 
 hash_stdin() { sha256sum | cut -d' ' -f1; }
 
+# macOS ships BSD stat; Linux ships GNU stat. The build cache uses the same
+# three questions on both: size, owner uid and permission bits.
+file_size() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1"; }
+file_uid()  { stat -c%u "$1" 2>/dev/null || stat -f%u "$1"; }
+file_mode() { stat -c%a "$1" 2>/dev/null || stat -f%Lp "$1"; }
+
 # Part framing: one manifest line per part (label, byte length, sha256 of
 # the bytes), then the digest of the manifest. Binary content never enters
 # the framing itself, so trailing bytes cannot alias.
 feed_part() {
-  printf '%s %s %s\n' "$1" "$(stat -c%s "$2")" \
+  printf '%s %s %s\n' "$1" "$(file_size "$2")" \
     "$(hash_stdin < "$2")"
 }
 
@@ -95,7 +101,7 @@ cache_read() {
   local dir="$1" key="$2" out="$3" entry want have
   entry="$dir/$key"
   [ -f "$entry" ] || return 1
-  [ "$(stat -c%s "$entry")" -gt 100 ] || return 1
+  [ "$(file_size "$entry")" -gt 100 ] || return 1
   [ "$(head -c "${#ENTRY_MAGIC}" "$entry")" = "$ENTRY_MAGIC" ] || return 1
   have="$(tail -c +"$(( ${#ENTRY_MAGIC} + 1 ))" "$entry" | head -c 64)"
   want="$({
@@ -164,9 +170,9 @@ if [ -e "$OUT" ] && [ "$(realpath "$SOURCE")" = "$(realpath "$OUT")" ]; then
 fi
 
 mkdir -p -m 700 "$CACHE" || die "cannot create the cache directory"
-[ "$(stat -c%u "$CACHE")" -eq "$(id -u)" ] \
+[ "$(file_uid "$CACHE")" -eq "$(id -u)" ] \
   || die "cache must belong to the user"
-if [ $(( 8#$(stat -c%a "$CACHE") & 022 )) -ne 0 ]; then
+if [ $(( 8#$(file_mode "$CACHE") & 022 )) -ne 0 ]; then
   die "cache must not be group or world writable"
 fi
 
