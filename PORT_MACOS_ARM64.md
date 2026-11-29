@@ -49,6 +49,18 @@ macOS, even under Rosetta.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
    TLS, DNS and task packages need a macOS backend or a documented subset.
 
+## M1 probe result
+
+A standalone probe (`experiments/macos/macho_arm64_probe.c`) writes a static
+Mach-O arm64 hello with the XNU syscall ABI. On macOS 26.6 arm64 the file is
+recognized and `codesign --verify` succeeds, but execution is killed with
+SIGKILL. `clang -nostdlib` confirms the platform constraint: a dynamic
+executable must link with `libSystem.dylib`. M1 therefore needs a dynamic
+Mach-O writer (`LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` libSystem,
+`LC_SYMTAB`/`LC_DYSYMTAB`, dyld bind metadata) or an arm64 assembly/C emitter
+that invokes clang to assemble and link. The probe is kept as the header/ABI
+reference and as the negative result, not as a compiler target.
+
 ## Milestones
 
 | Milestone | Scope | Exit |
