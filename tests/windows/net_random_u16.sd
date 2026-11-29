@@ -1,0 +1,9 @@
+fn main() {
+  match net_random_u16() {
+    Result.Ok(value) => {
+      if value < 0 || value > 65535 { die("CSPRNG value is outside u16 range"); }
+      print(value);
+    }
+    Result.Err(_) => { die("Windows CSPRNG failed"); }
+  }
+}

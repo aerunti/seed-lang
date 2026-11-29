@@ -1,0 +1,19 @@
+import "../../../seed-libs/http/src/http.sd";
+
+fn main() {
+  let routes = http_routes();
+  http_routes_add(ref routes, "/one", "one");
+  http_routes_add(ref routes, "/two", "two");
+  match net_listen(39440) {
+    Result.Ok(listener) => {
+      let stats = http_serve_routes_until_signal_stats(listener, ref routes,
+          2, 10, 3000);
+      if stats.error != "" { die(stats.error); }
+      if stats.accepted != 2 || stats.completed_clients != 2 {
+        die("HTTP signal supervisor stats mismatch");
+      }
+      print(42);
+    }
+    Result.Err(_) => { die("HTTP listener failed"); }
+  }
+}

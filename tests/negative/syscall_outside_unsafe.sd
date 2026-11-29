@@ -1,0 +1,6 @@
+// syscall traps into the kernel; the boundary is unsafe, like the other raw
+// builtins (LANGUAGE §7.2).
+fn main() {
+  let r = syscall(39, 0, 0, 0, 0, 0, 0);
+  print(r);
+}

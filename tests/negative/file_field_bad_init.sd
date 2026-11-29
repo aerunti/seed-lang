@@ -1,0 +1,8 @@
+// file_field_bad_init.sd — a file field is open(...) or a moved local handle,
+// not an arbitrary expression.
+resource FsOut { f: file; }
+fn main() {
+  let a = FsOut { f: open("file_field_bad_init_a.tmp", "w") };
+  let b = FsOut { f: a };
+  print(mem_live());
+}

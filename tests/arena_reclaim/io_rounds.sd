@@ -1,0 +1,24 @@
+// io_rounds — the resscope shape at gate scale. Each round owns a heap
+// buffer, the write_file path literal's descriptor and the runtime's NUL
+// copy: three allocations that all die at the loop-body scope. A missing
+// release keeps the whole round alive — the round-2 allocations stop
+// overlapping dead ranges (reused stays 0) or the scan declines the walk,
+// and either way the gate fails deterministically. The checksum depends on
+// every round having completed: u8 rounds are 137, 139, 141, 143.
+fn main() {
+  let rounds = 4;
+  let i = 0;
+  let acc = 0;
+  while i < rounds {
+    let b = buffer(64);
+    let j = 0;
+    while j < 8 {
+      b[j] = u8(65 + j + i);
+      j = j + 1;
+    }
+    write_file("/dev/null", b);
+    acc = acc + b[0] + b[7];
+    i = i + 1;
+  }
+  print(acc);
+}

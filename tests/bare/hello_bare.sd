@@ -1,0 +1,10 @@
+// hello_bare.sd — the smallest program that proves generated code runs on the
+// machine: no libc, no kernel, no runtime. `outb` writes straight to the serial
+// port the boot sector configured.
+fn main() {
+  outb(0x3f8, 66);   // 'B'
+  outb(0x3f8, 65);   // 'A'
+  outb(0x3f8, 82);   // 'R'
+  outb(0x3f8, 69);   // 'E'
+  outb(0x3f8, 10);
+}

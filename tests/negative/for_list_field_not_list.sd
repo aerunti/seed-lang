@@ -1,0 +1,7 @@
+// for_list_field_not_list.sd — a non-List field is not iterable; the generic
+// for-in message names the three iterable forms.
+struct H { n: int; }
+fn main() {
+  let a = H { n: 1 };
+  for v in a.n { print(v); }
+}

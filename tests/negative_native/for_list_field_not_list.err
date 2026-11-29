@@ -1,0 +1,1 @@
+seedc: check: for-in over a value iterates strings, arrays, Lists and Maps in this subset

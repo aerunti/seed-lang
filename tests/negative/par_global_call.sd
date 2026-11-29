@@ -1,0 +1,12 @@
+let g = 0;
+
+fn inc() {
+  g = g + 1;
+}
+
+fn main() {
+  parallel for i in 0..4 {
+    inc();
+  }
+  print(g);
+}

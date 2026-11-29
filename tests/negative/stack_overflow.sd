@@ -1,0 +1,8 @@
+// stack_overflow.sd — recursion without a base exhausts the stack with a defined error.
+fn down(n: int) -> int {
+  return down(n + 1);
+}
+
+fn main() {
+  print(down(0));
+}

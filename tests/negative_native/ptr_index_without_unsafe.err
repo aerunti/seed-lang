@@ -1,0 +1,1 @@
+seedc: check: pointer indexing is not supported; use explicit dereference

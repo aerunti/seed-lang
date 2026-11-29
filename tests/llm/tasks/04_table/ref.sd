@@ -1,0 +1,7 @@
+fn main() {
+  let i = 1;
+  while i <= 10 {
+    print(str(7) + " x " + str(i) + " = " + str(7 * i));
+    i = i + 1;
+  }
+}

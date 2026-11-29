@@ -1,0 +1,1 @@
+fn main() { let path = "x"; let data = read_file(ref path); print(len(data)); }

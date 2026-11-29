@@ -1,0 +1,4 @@
+// int_empty.sd — int("") is invalid, not 0: an empty string consumed no digit.
+fn main() {
+  print(int(""));
+}

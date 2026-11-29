@@ -1,0 +1,9 @@
+fn main() {
+  let a: [4]int = [0, 0, 0, 0];
+  let total = 0;
+  parallel for i in 0..4 {
+    a[i] = i;
+    total = total + a[i];
+  }
+  print(total);
+}

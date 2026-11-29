@@ -1,0 +1,6 @@
+// width conversions truncate to the low bits.
+fn main() {
+  print(u8(300));
+  print(u8(-1));
+  print(u32(4294967296));
+}

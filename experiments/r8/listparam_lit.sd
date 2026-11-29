@@ -1,0 +1,16 @@
+struct S { k: List[int]; n: int; }
+fn mk(k: List[int]) -> S {
+  return S { k: k, n: 1 };
+}
+fn main() {
+  let l = List[int]();
+  push(ref l, 7);
+  push(ref l, 9);
+  let s = mk(l);
+  let kk = s.k;
+  print(len(kk));
+  print(get(ref kk, 0));
+  print(get(ref kk, 1));
+  print(s.n);
+  print(len(l));
+}

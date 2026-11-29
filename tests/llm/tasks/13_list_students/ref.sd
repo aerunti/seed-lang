@@ -1,0 +1,19 @@
+struct Student {
+  name: string;
+  grade: int;
+}
+
+fn main() {
+  let s = List[Student]();
+  push(ref s, Student { name: "ana", grade: 7 });
+  push(ref s, Student { name: "rui", grade: 10 });
+  push(ref s, Student { name: "bea", grade: 4 });
+  let total = 0;
+  let i = 0;
+  while i < len(s) {
+    let st = get(ref s, i);
+    total = total + st.grade;
+    i = i + 1;
+  }
+  print(total / len(s));
+}

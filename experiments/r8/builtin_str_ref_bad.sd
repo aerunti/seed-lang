@@ -1,0 +1,1 @@
+fn main() { let n = 1; print(str(ref n)); }

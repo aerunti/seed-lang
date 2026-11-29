@@ -1,0 +1,9 @@
+// slice + concat + for over the slice.
+fn main() {
+  let s = "abcde";
+  let t = s[1..3];
+  print(t + "!");
+  for r in t { print(r); }
+  let u = s[1..3] + s[0..1];
+  print(u);
+}

@@ -1,0 +1,12 @@
+// result_file_moved.sd — matching moves the payload; the value is consumed.
+fn use(r: Result[file, string]) {
+  match r {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+  match r {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+}
+fn main() { }

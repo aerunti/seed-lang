@@ -1,0 +1,1 @@
+Write a Seed program that models two students, each with a name and three integer grades: ana has 7, 8 and 5, rui has 6, 9 and 10. Print the average of all six grades as an integer.

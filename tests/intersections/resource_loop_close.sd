@@ -1,0 +1,20 @@
+// a resource created per iteration, and two resources with one closed early.
+resource R { f: file; }
+fn main() {
+  let i = 0;
+  while i < 5 {
+    let r = R { f: open("x4.tmp", "w") };
+    write(r.f, "x");
+    i = i + 1;
+  }
+  print(i);
+  print(mem_live());
+  {
+    let a = R { f: open("x4a.tmp", "w") };
+    let b = R { f: open("x4b.tmp", "w") };
+    print(mem_live());
+    close(a);
+    print(mem_live());
+  }
+  print(mem_live());
+}

@@ -1,0 +1,10 @@
+// struct_unknown.sd — negative control: field that does not exist.
+struct Ponto {
+  x: int;
+  y: int;
+}
+
+fn main() {
+  let p = Ponto { x: 1, y: 2 };
+  print(p.z);
+}

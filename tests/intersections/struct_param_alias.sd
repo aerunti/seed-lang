@@ -1,0 +1,20 @@
+struct H { l: List[int]; n: int; }
+fn f(h: H) { push(ref h.l, 9); }
+fn main() {
+  {
+    let a = H { l: List[int](), n: 1 };
+    push(ref a.l, 7);
+    print(mem_live());
+    f(a);
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let b = H { l: List[int](), n: 1 };
+    push(ref b.l, 7);
+    f(b);
+    f(b);
+    print(mem_live());
+  }
+  print(mem_live());
+}

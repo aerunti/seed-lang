@@ -1,0 +1,5 @@
+// map_bytes_key.sd — mutable bytes are not a Map key in v0.1.
+fn main() {
+  let m = Map[bytes, int]();
+  print(len(m));
+}

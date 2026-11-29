@@ -1,0 +1,18 @@
+// A List field reached through a ref struct must report the length the push
+// just wrote; the codegen used to read the address of the ref slot instead of
+// the pointed-to descriptor and printed the stale length inside the callee.
+struct H { l: List[int]; }
+
+fn grow(ref h: H) {
+  push(ref h.l, 10);
+  print(len(h.l));
+  push(ref h.l, 20);
+  print(len(h.l));
+}
+
+fn main() {
+  let h = H { l: List[int]() };
+  grow(ref h);
+  print(len(h.l));
+  print(get(ref h.l, 1));
+}

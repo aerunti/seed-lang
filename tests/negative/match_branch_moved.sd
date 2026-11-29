@@ -1,0 +1,9 @@
+enum Choice { First; Second; }
+fn main() {
+  let f = open("match_resource.tmp", "w");
+  match Choice.First {
+    Choice.First => { let owned = f; }
+    Choice.Second => { print(is_open(f)); }
+  }
+  print(is_open(f));
+}

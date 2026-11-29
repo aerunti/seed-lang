@@ -1,0 +1,14 @@
+// a struct with a List field passed by value, mutated and returned: the callee
+// works on its own copy.
+struct H { l: List[int]; n: int; }
+fn grow(h: H) -> H { push(ref h.l, 1); return h; }
+fn total(h: H) -> int { let t = 0; for v in h.l { t = t + v; } return t; }
+fn main() {
+  let a = H { l: List[int](), n: 1 };
+  push(ref a.l, 5);
+  let b = grow(a);
+  print(len(a.l));
+  print(len(b.l));
+  print(total(b));
+  print(mem_live());
+}

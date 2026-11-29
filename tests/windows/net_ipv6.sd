@@ -1,0 +1,50 @@
+fn main() {
+  let addr = Buf();
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 0);
+  append_u8(ref addr, 1);
+  let loopback = bytes(addr);
+  match net_listen6(loopback, 39272) {
+    Result.Ok(listener) => {
+      match net_connect6(loopback, 39272) {
+        Result.Ok(client) => {
+          match net_accept(listener) {
+            Result.Ok(server) => {
+              match net_try_write(client, "ping") {
+                Result.Ok(count) => {
+                  match net_wait_readable(server, listener, 1000) {
+                    Result.Ok(mask) => {
+                      if count == 4 && mask == 1 && net_read(server, 16) == "ping" { print(42); }
+                      else { die("Winsock IPv6 TCP payload mismatch"); }
+                    }
+                    Result.Err(_) => { die("Winsock IPv6 poll failed"); }
+                  }
+                }
+                Result.Err(_) => { die("Winsock IPv6 send failed"); }
+              }
+              close(server);
+            }
+            Result.Err(_) => { die("Winsock IPv6 accept failed"); }
+          }
+          close(client);
+        }
+        Result.Err(_) => { die("Winsock IPv6 connect failed"); }
+      }
+      close(listener);
+    }
+    Result.Err(_) => { die("Winsock IPv6 listen failed"); }
+  }
+}

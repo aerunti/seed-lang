@@ -1,0 +1,15 @@
+// result_ann_wrong_payload.sd — the annotation now resolves the instantiation,
+// so a payload of the wrong type is refused instead of silently binding to
+// another registered instantiation.
+fn a() -> Result[int, string] { return Result.Ok(1); }
+fn main() {
+  match a() {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+  let r: Result[int, string] = Result.Ok(open("result_ann_wrong_payload.tmp", "w"));
+  match r {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+}

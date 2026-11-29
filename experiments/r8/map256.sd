@@ -1,0 +1,14 @@
+// Map boundary: 256 keys fit (the 257th fails, see map_over.sd).
+fn main() {
+  let m = Map[string, int]();
+  let i = 0;
+  while i < 256 {
+    set(ref m, "k" + str(i), i * 2);
+    i = i + 1;
+  }
+  print(len(m));
+  print(get(ref m, "k0"));
+  print(get(ref m, "k128"));
+  print(get(ref m, "k255"));
+  print(has(ref m, "k256"));
+}

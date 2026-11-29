@@ -1,0 +1,11 @@
+let counter = 1;
+fn change(ref n: int) { n = n + 6; }
+fn forward(ref n: int) { change(ref n); }
+fn extra(a: int, b: int, c: int, d: int, e: int, f: int, ref n: int) {
+  n = n + a + f;
+}
+fn main() {
+  forward(ref counter);
+  extra(1, 2, 3, 4, 5, 6, ref counter);
+  print(counter);
+}

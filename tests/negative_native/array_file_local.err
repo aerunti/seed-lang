@@ -1,0 +1,1 @@
+seedc: check: an array cannot hold 'file' elements; use a user resource or a variable in 'main'

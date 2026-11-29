@@ -1,0 +1,7 @@
+// port_exit_b.sd — the same program with a different value: 30 must come back as
+// exit status 61, so the gate proves the device carries the value and not a
+// constant. (7 would collide with 15, which is also what a timeout kill looks
+// like.)
+fn main() {
+  outb(0xf4, 30);
+}

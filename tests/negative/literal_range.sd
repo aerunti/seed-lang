@@ -1,0 +1,5 @@
+// literal_range.sd — integer literal out of range for the destination type.
+fn main() {
+  let x: u8 = 300;
+  print(x);
+}

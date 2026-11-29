@@ -1,0 +1,10 @@
+fn toggle(value: bool) -> bool { return !value; }
+fn main() {
+  print(str(true));
+  print(str(false));
+  let value = true;
+  let text = str(value);
+  print(text);
+  print(str(toggle(value)));
+  print(str(1 == 1) + str(1 == 2));
+}

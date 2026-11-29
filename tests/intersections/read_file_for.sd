@@ -1,0 +1,10 @@
+// read_file returns a string; iterate its runes and count lines.
+fn main() {
+  write_file("y4.tmp", "um\ndois\n");
+  let s = read_file("y4.tmp");
+  print(len(s));
+  let n = 0;
+  for r in s { if r == '\n' { n = n + 1; } }
+  print(n);
+  print(mem_live());
+}

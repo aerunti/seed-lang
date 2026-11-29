@@ -1,0 +1,5 @@
+fn consume(f: file) -> bool { return true; }
+fn main() {
+  let f = open("tmp_condition_move.txt", "w");
+  while consume(f) { }
+}

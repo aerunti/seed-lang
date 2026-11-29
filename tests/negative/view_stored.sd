@@ -1,0 +1,6 @@
+// A view cannot be stored: it points into the caller's buffer.
+fn f(ref b: bytes) -> int {
+  let v = b[0..2];
+  return len(v);
+}
+fn main() { let x = bytes("abc"); print(f(ref x)); }

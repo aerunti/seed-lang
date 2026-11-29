@@ -1,0 +1,4 @@
+// conv_bad.sd — R8g: int() of a string with a non-numeric character exits 1.
+fn main() {
+  print(int("12x"));
+}

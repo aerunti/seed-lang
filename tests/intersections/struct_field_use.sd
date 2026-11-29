@@ -1,0 +1,14 @@
+// a struct field read, passed, returned and used as another field's source.
+struct P { x: int; y: int; }
+struct Q { p: P; z: int; }
+fn take(p: P) -> int { return p.y; }
+fn first(q: Q) -> P { return q.p; }
+fn main() {
+  let q = Q { p: P { x: 1, y: 2 }, z: 3 };
+  print(take(q.p));
+  let r = first(q);
+  print(r.x);
+  let q2 = Q { p: q.p, z: 4 };
+  print(q2.p.y);
+  print(q2.z);
+}

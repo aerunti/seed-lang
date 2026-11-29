@@ -1,0 +1,11 @@
+// disk_rw.sd — N6: the block device, and the only storage a kernel-less machine
+// has. There is no filesystem here, so there are no files: sector 0 of the image
+// is the MBR, so bytes 510/511 are the 0x55 0xaa signature. Reading them back
+// proves the bytes came off the disk, and the write/read pair proves the other
+// direction (the gate checks the image file afterwards).
+fn main() {
+  print(disk_byte(0, 510));
+  print(disk_byte(0, 511));
+  disk_set_byte(0, 0, 0x42);
+  print(disk_byte(0, 0));
+}

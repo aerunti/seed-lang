@@ -1,0 +1,8 @@
+// result_param_unconsumed.sd — a by-value result that holds a handle has no
+// drop, so a callee that never consumes it leaks the payload (DEVELOPMENT §3).
+fn ignore(r: Result[file, string]) -> int { return 1; }
+fn main() {
+  let f = open("result_param_unconsumed.tmp", "w");
+  print(ignore(Result.Ok(f)));
+  print(mem_live());
+}

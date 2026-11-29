@@ -1,0 +1,20 @@
+fn inc(ref x: int) {
+  x = x + 1;
+}
+fn swap(ref a: int, ref b: int) {
+  let t = a;
+  a = b;
+  b = t;
+}
+fn main() {
+  print("ref");
+  let n = 0;
+  inc(ref n);
+  inc(ref n);
+  print(n);
+  let x = 1;
+  let y = 2;
+  swap(ref x, ref y);
+  print(x);
+  print(y);
+}

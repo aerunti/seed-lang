@@ -1,0 +1,1 @@
+seedc: check: a struct literal cannot be the base of a field access; bind it with let in 'main'

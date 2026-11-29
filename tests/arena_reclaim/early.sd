@@ -1,0 +1,47 @@
+fn bytes_value() -> bytes {
+  let b = bytes("abc");
+  return b;
+}
+fn list_value() -> List[int] {
+  let l = List[int]();
+  push(ref l, 7);
+  return l;
+}
+fn ok() -> Result[List[int], string] { return Result.Ok(list_value()); }
+fn fail() -> Result[List[int], string] { return Result.Err("stop"); }
+fn take_list(l: List[int]) -> int { return len(l); }
+fn take_pair(b: bytes, l: List[int]) -> int { return len(b) + len(l); }
+fn probe() -> Result[List[int], string] {
+  ok()?;
+  print(mem_live());
+  print(len(ok()?));
+  print(mem_live());
+  print(take_list(ok()?));
+  print(mem_live());
+  let l = ok()?;
+  print(get(ref l, 0));
+  print(mem_live());
+  return Result.Err("done");
+}
+fn early() -> Result[List[int], string] {
+  let n = take_pair(bytes_value(), fail()?);
+  print(n);
+  return ok();
+}
+fn main() {
+  match probe() {
+    Result.Ok(l) => { print(len(l)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+  match early() {
+    Result.Ok(l) => { print(len(l)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+  match ok() {
+    Result.Ok(l) => { print(get(ref l, 0)); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

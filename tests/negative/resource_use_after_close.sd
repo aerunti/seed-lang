@@ -1,0 +1,8 @@
+// resource_use_after_close.sd — the wrapper is gone after `close`.
+resource R { f: file; }
+fn main() {
+  let a = R { f: open("resource_use_after_close.tmp", "w") };
+  close(a);
+  let b = a;
+  print(mem_live());
+}

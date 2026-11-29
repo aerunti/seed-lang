@@ -1,0 +1,6 @@
+// resource_param.sd — a ref parameter is borrowed, not moved.
+resource File { f: file; }
+fn take(ref x: File) {
+  let y = x;
+}
+fn main() { }

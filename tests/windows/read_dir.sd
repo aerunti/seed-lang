@@ -1,0 +1,6 @@
+fn main() {
+  match read_dir(".") {
+    Result.Ok(entries) => { print(entries); }
+    Result.Err(error) => { print("read_dir failed"); }
+  }
+}

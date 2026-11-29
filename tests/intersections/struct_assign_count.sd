@@ -1,0 +1,46 @@
+// struct_assign_count.sd — the two assignment paths that replace a struct's
+// List data are accounted, not just the `let` that created it.
+//
+// A whole-struct assignment deep-copies the value and a `List` field
+// assignment runs `list_copy` into the field, so in both cases the destination
+// stops owning its previous bytes and starts owning the copy's. b2a3505 held
+// and released the `let` path; measured 2026-11-17 these two still under-counted
+// (a 32-byte copy assigned over a 16-byte list reported 48 where the truth was
+// 64). The empty list costs 16, each `int` element 8.
+//
+// The old destination stays held while the replacement is evaluated.
+struct H { l: List[int]; n: int; }
+
+fn mk() -> H {
+  print(1000 + mem_live());
+  let t = H { l: List[int](), n: 0 };
+  push(ref t.l, 1);
+  push(ref t.l, 2);
+  return t;
+}
+
+fn main() {
+  let a = H { l: List[int](), n: 1 };
+  let b = H { l: List[int](), n: 2 };
+  push(ref b.l, 7);
+  push(ref b.l, 8);
+  print(mem_live());            // 48: a 16 + b 32
+  a = b;
+  print(mem_live());            // 64: a's 16 left, a owns a copy of 32
+  a.l = b.l;
+  print(mem_live());            // 64: 32 out, an equal 32 in
+  push(ref a.l, 9);
+  print(mem_live());            // 72: a 40 + b 32
+  print(len(a.l));              // 3
+  print(len(b.l));              // 2: the copies never reached back into b
+  let z = mk();
+  print(mem_live());            // 104 (mk saw 1072)
+  a = mk();
+  print(mem_live());            // 96 (mk saw 1104: a's 40 remained held)
+  {
+    let c = H { l: List[int](), n: 0 };
+    c = a;
+    print(mem_live());          // 128: c's 16 left, c owns a copy of 32
+  }
+  print(mem_live());            // 96: the block released what c ended up owning
+}

@@ -1,0 +1,27 @@
+extern fn seed_add(a: int, b: int) -> int from "seedffi.dll";
+extern fn seed_six(a: int, b: int, c: int, d: int, e: int, f: int) -> bool from "seedffi.dll";
+extern fn seed_byte(p: ptr u8) -> int from "seedffi.dll";
+extern fn seed_tls_isolated(value: int) -> bool from "seedffi.dll";
+
+fn native_worker(value: int) -> int {
+  unsafe {
+    if seed_tls_isolated(value) { return 1; }
+  }
+  return 0;
+}
+
+fn main() {
+  let data = buffer(1);
+  data[0] = 42;
+  unsafe {
+    if seed_add(20, 22) != 42 { die("Win64 two-argument ABI"); }
+    if !seed_six(1, 2, 3, 4, 5, 6) { die("Win64 six-argument ABI"); }
+    if seed_byte(bytes_ptr(data)) != 42 { die("Win64 pointer ABI"); }
+  }
+  let first = spawn native_worker(41);
+  let second = spawn native_worker(42);
+  if join(first) != 1 || join(second) != 1 {
+    die("CRT thread-local storage was not isolated");
+  }
+  print(42);
+}

@@ -1,0 +1,7 @@
+// f64 arithmetic and comparison print through print(), not str().
+fn main() {
+  let x = 1.5;
+  let y = 2.25;
+  print(x + y);
+  print(x > y);
+}

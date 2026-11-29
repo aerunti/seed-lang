@@ -1,0 +1,13 @@
+fn main() {
+  print("read_file str");
+  let d = buffer(3);
+  d[0] = 72;
+  d[1] = 105;
+  d[2] = 10;
+  write_file("seedcore_rw.bin", d);
+  let back = read_file("seedcore_rw.bin");
+  print(len(back));
+  print(byte_at(back, 0));
+  print(byte_at(back, 1));
+  print(back[0..2]);
+}

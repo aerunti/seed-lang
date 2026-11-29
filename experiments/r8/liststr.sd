@@ -1,0 +1,24 @@
+fn main() {
+  print("liststr");
+  let l = List[string]();
+  print(len(l));
+  push(ref l, "a");
+  push(ref l, "b" + "c");
+  print(len(l));
+  print(get(ref l, 0));
+  print(get(ref l, 1));
+  print(len(get(ref l, 1)));
+  set(ref l, 0, "z");
+  print(get(ref l, 0));
+  print(pop(ref l));
+  print(len(l));
+  let c = l;
+  push(ref c, "q");
+  print(len(l));
+  print(len(c));
+  let i = 0;
+  while i < len(c) {
+    print(get(ref c, i));
+    i = i + 1;
+  }
+}

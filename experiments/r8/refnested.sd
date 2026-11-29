@@ -1,0 +1,7 @@
+fn b(ref y: int) { y = y + 10; }
+fn a(ref x: int) { b(ref x); x = x + 1; }
+fn main() {
+  let n = 5;
+  a(ref n);
+  print(n);
+}

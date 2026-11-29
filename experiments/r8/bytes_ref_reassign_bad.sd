@@ -1,0 +1,7 @@
+fn replace(ref b: bytes) {
+  b = buffer(1);
+}
+fn main() {
+  let b = buffer(1);
+  replace(ref b);
+}

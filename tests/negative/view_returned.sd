@@ -1,0 +1,5 @@
+// A view cannot be returned: it would outlive the call.
+fn f(ref b: bytes) -> bytes {
+  return b[0..2];
+}
+fn main() { let x = bytes("abc"); print(f(ref x)); }

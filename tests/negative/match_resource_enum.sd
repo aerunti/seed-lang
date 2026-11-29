@@ -1,0 +1,16 @@
+// match_resource_enum.sd — N2 (A2) allows a resource-bearing Result to be bound when
+// its payloads are a file or scalars (examples/80_stored_result.sd). A List payload
+// needs its own release walk, so this stays refused.
+fn make() -> Result[List[int], string] {
+  let l = List[int]();
+  push(ref l, 1);
+  return Result.Ok(l);
+}
+
+fn main() {
+  let r = make();
+  match r {
+    Result.Ok(l) => { print(len(l)); }
+    Result.Err(e) => { print(e); }
+  }
+}

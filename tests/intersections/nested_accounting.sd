@@ -1,0 +1,20 @@
+// accounting: a struct owns List data directly or through another struct
+// field; both are held at creation and released at scope exit.
+struct H { l: List[int]; n: int; }
+struct O { h: H; z: int; }
+fn main() {
+  print(mem_live());
+  let pair = H { l: List[int](), n: 3 };
+  push(ref pair.l, 9);
+  let o = O { h: pair, z: 4 };
+  print(mem_live());
+  print(len(o.h.l));
+  let b = pair;
+  push(ref b.l, 1);
+  print(mem_live());
+  {
+    let deep = O { h: b, z: 5 };
+    print(mem_live());
+  }
+  print(mem_live());
+}

@@ -1,0 +1,2 @@
+let g = 1;
+fn main() { g = "x"; }

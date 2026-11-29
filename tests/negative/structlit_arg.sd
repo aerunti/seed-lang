@@ -1,0 +1,6 @@
+// structlit_arg.sd — a struct literal as a call argument is refused too.
+struct P { x: int; y: int; }
+fn take(p: P) -> int { return p.y; }
+fn main() {
+  print(take(P { x: 1, y: 2 }));
+}

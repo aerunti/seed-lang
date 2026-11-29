@@ -1,0 +1,5 @@
+// list_get_bounds.sd — index out of bounds of the List is a defined error.
+fn main() {
+  let l = List[int]();
+  print(get(ref l, 0));
+}

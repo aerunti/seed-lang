@@ -1,0 +1,18 @@
+// R8h14b: `ref` parameter in the seventh position (goes on the stack, not in a register).
+fn f(a: int, b: int, c: int, d: int, e: int, g: int,
+     ref l: List[int]) -> int {
+  push(ref l, a + g);
+  return len(l);
+}
+fn repassa(ref l: List[int]) -> int {
+  return f(1, 2, 3, 4, 5, 6, ref l);
+}
+fn main() {
+  let l = List[int]();
+  print(f(10, 0, 0, 0, 0, 7, ref l));
+  print(len(l));
+  print(get(ref l, 0));
+  print(repassa(ref l));
+  print(len(l));
+  print(get(ref l, 1));
+}

@@ -1,0 +1,37 @@
+// reuse.sd — a helper's exit resets its own range; the caller then allocates
+// a different pattern over it and re-reads a survivor from before the call.
+// The reused buffer must come back zeroed.
+fn filler() -> int {
+  let a = List[int]();
+  push(ref a, 11);
+  push(ref a, 22);
+  let b = buffer(40);
+  b[0] = 5;
+  return len(a) + u8(b[0]);
+}
+fn cleaner() {
+  let c = List[int]();
+  push(ref c, 1);
+  let d = buffer(24);
+  d[7] = 9;
+}
+fn main() {
+  let survivor = List[int]();
+  push(ref survivor, 31);
+  push(ref survivor, 32);
+  print(filler());
+  print(len(survivor));
+  let fresh = List[int]();
+  push(ref fresh, 44);
+  push(ref fresh, 55);
+  push(ref fresh, 66);
+  print(get(ref fresh, 0) + get(ref fresh, 2));
+  print(get(ref survivor, 1));
+  cleaner();
+  let big = buffer(120);
+  let sum = 0;
+  let i = 0;
+  while i < 120 { sum = sum + u8(big[i]); i = i + 1; }
+  print(sum);
+  print(mem_live());
+}

@@ -1,0 +1,25 @@
+import "../../../seed-libs/net/src/net.sd";
+fn main() {
+  match try_read_file("/etc/hosts") {
+    Result.Ok(config) => { if len(config) == 0 { die("empty hosts file"); } }
+    Result.Err(error) => { die(error); }
+  }
+  match try_read_file("/etc/resolv.conf") {
+    Result.Ok(config) => {
+      if len(config) == 0 ||
+         len(net_resolvers_ipv4(config)) + len(net_resolvers_ipv6(config)) == 0 {
+        die("empty system resolver configuration");
+      }
+    }
+    Result.Err(error) => { die(error); }
+  }
+  match net_dns_ipv4_system("localhost") {
+    Result.Ok(address) => {
+      if net_ipv4_octet(address, 0) != 127 || net_ipv4_octet(address, 3) != 1 {
+        die("unexpected IPv4 localhost address");
+      }
+    }
+    Result.Err(error) => { die(error); }
+  }
+  print(42);
+}

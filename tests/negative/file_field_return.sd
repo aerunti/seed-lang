@@ -1,0 +1,10 @@
+// file_field_return.sd — returning one field leaves the owner with a stale
+// handle; the caller registers a counted file that closes the descriptor a
+// second time (reproduced as a fatal I/O error at scope exit).
+resource R { f: file; }
+fn take(a: R) -> file { return a.f; }
+fn main() {
+  let a = R { f: open("file_field_return.tmp", "w") };
+  let g = take(a);
+  print(is_open(g));
+}

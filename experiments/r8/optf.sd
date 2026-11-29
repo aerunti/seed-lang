@@ -1,0 +1,35 @@
+// opt contract fixture: constant folding must preserve the §6.1 rules the
+// emitted code implements (wrap, truncate-toward-zero, dividend sign,
+// defined INT_MIN/-1 wrap, division-by-zero stays a RUNTIME die).
+fn main() {
+  print(3 + 4 * 5);
+  print(-7 % 2);
+  print(7 % -2);
+  print(-7 / 2);
+  print(100 / 7);
+  let big = 4611686018427387904;
+  print(big + big);
+  print(9223372036854775807 * 3);
+  let imin = -9223372036854775807 - 1;
+  print(imin);
+  print(imin / -1);
+  print(imin % -1);
+  print(2 + 3 == 5);
+  print(5 ^ 3);
+  print(12 & 10);
+  print(6 | 0);
+  print(false && (1 / 0 == 0));
+  print(true || (1 / 0 == 0));
+  // arithi contract: variable op literal — folding cannot reach these, the
+  // immediate form must reproduce the staged form (LANGUAGE §6.1).
+  let m = 7;
+  print(m * 1000003);
+  print(m << 4);
+  print(m / 3);
+  print(m % 1000000007);
+  print(m - 2147483648);
+  print(m | 256);
+  print(m >> 6);   // legal count; an out-of-range count is a die (shift_count_range)
+  print(m / -1);
+  print(m % -2);
+}

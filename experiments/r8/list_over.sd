@@ -1,0 +1,9 @@
+fn main() {
+  let l = List[int]();
+  let i = 0;
+  while i < 200 {
+    push(ref l, i);
+    i = i + 1;
+  }
+  print(len(l));
+}

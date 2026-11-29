@@ -1,0 +1,7 @@
+fn f(r: Result[int, string]) {
+  match r {
+    Ok(n) => { print(n); }
+    Err(e) => { print(e); }
+  }
+}
+fn main() { f(Result.Ok(1)); }

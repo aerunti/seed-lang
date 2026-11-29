@@ -1,0 +1,1 @@
+seedc: check: a view cannot be stored: 'b[a..c]' of a borrowed buffer points into the caller's memory. Use it inside the expression, pass it to a ref parameter, or copy it with clone() in 'f'

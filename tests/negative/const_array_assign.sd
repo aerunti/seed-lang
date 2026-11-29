@@ -1,0 +1,4 @@
+const VALUES = [1, 2];
+fn main() {
+  VALUES[0] = 9;
+}

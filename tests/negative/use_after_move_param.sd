@@ -1,0 +1,8 @@
+fn consume(f: file) {
+}
+
+fn main() {
+  let f = open("tmp_neg_param.txt", "w");
+  consume(f);
+  print(is_open(f));
+}

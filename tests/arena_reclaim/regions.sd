@@ -1,0 +1,26 @@
+// regions.sd — a mark taken before the arena grows is stale: the grow bumps
+// the region word, so the stale helper's scan and main's own exit scan must
+// decline without touching anything, while fresh marks still reset.
+fn before_grow() -> int {
+  let a = buffer(64);
+  a[0] = 2;
+  return u8(a[0]);
+}
+fn stale_mark() -> int {
+  let c = buffer(32);
+  c[0] = 1;
+  let huge = buffer(70000000);
+  huge[0] = 9;
+  return u8(c[0]) + u8(huge[0]);
+}
+fn after_grow() -> int {
+  let b = buffer(64);
+  b[1] = 3;
+  return u8(b[1]);
+}
+fn main() {
+  print(before_grow());
+  print(stale_mark());
+  print(after_grow());
+  print(mem_live());
+}

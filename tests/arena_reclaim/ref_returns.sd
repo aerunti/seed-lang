@@ -1,0 +1,39 @@
+fn value() -> List[int] {
+  let l = List[int]();
+  push(ref l, 7);
+  return l;
+}
+fn replace(ref l: List[int]) { l = value(); }
+fn copy(ref l: List[int], source: List[int]) { l = source; }
+fn empty(ref l: List[int]) { l = List[int](); }
+fn snapshot(ref l: List[int]) -> int {
+  return get(ref l, 0);
+}
+fn replace_args(ref l: List[string]) { l = args(); }
+fn main() {
+  {
+    let l = List[int]();
+    replace(ref l);
+    print(len(l));
+    print(mem_live());
+    let c = value();
+    push(ref c, 8);
+    copy(ref l, c);
+    l = l;
+    print(mem_live());
+    print(get(ref l, 0));
+    print(snapshot(ref l));
+    empty(ref l);
+    print(len(l));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let l = List[string]();
+    replace_args(ref l);
+    print(len(l));
+    print(len(args()));
+    print(mem_live());
+  }
+  print(mem_live());
+}

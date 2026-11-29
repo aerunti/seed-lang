@@ -1,0 +1,5 @@
+fn main() {
+  let f = open("tmp_par_file.txt", "w");
+  parallel for i in 0..64 { write(f, "x"); }
+  close(f);
+}

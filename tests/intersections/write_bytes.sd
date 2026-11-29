@@ -1,0 +1,9 @@
+// write and write_file accept bytes; read_file returns the text.
+fn main() {
+  let b = bytes("raw");
+  let f = open("y5.tmp", "w");
+  print(write(f, b));
+  close(f);
+  print(write_file("y5b.tmp", b));
+  print(read_file("y5.tmp"));
+}

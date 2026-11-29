@@ -1,0 +1,8 @@
+// array_file_local.sd — two distinct handles in an array literal: no duplicate
+// to report, but the element type itself cannot live in a fixed array.
+fn main() {
+  let f = open("array_file_local_a.tmp", "w");
+  let g = open("array_file_local_b.tmp", "w");
+  let a: [2]file = [f, g];
+  print(len(a));
+}

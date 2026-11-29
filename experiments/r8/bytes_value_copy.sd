@@ -1,0 +1,39 @@
+fn change(b: bytes) {
+  b[0] = 88;
+  print(b[0]);
+}
+fn seventh(a: int, b: int, c: int, d: int, e: int, f: int, x: bytes) {
+  x[0] = 89;
+  print(x[0]);
+}
+fn modify(ref b: bytes) {
+  b[0] = 70;
+}
+fn main() {
+  let a = buffer(3);
+  a[0] = 65;
+  a[1] = 66;
+  let b = a;
+  b[0] = 90;
+  print(a[0]);
+  print(b[0]);
+  let c = a[0..2];
+  c[1] = 80;
+  print(a[1]);
+  print(c[1]);
+  b = a;
+  b[1] = 81;
+  print(a[1]);
+  print(b[1]);
+  let q = Buf();
+  append_u8(ref q, 67);
+  let v = bytes(q);
+  v[0] = 70;
+  let w = bytes(q);
+  print(w[0]);
+  change(a);
+  seventh(1, 2, 3, 4, 5, 6, a);
+  print(a[0]);
+  modify(ref a);
+  print(a[0]);
+}

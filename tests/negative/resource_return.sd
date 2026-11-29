@@ -1,0 +1,6 @@
+// resource_return.sd — a borrowed resource cannot be returned.
+resource File { f: file; }
+fn give(ref x: File) -> File {
+  return x;
+}
+fn main() { }

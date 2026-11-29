@@ -1,0 +1,14 @@
+fn is_vowel(r: rune) -> bool {
+  return r == 'a' || r == 'e' || r == 'i' || r == 'o' || r == 'u';
+}
+
+fn main() {
+  let t = "programar em acao";
+  let n = 0;
+  for r in t {
+    if is_vowel(r) {
+      n = n + 1;
+    }
+  }
+  print(n);
+}

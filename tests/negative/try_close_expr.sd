@@ -1,0 +1,7 @@
+// try_close_expr.sd — closing needs the variable that holds the handle.
+fn main() {
+  match try_close(open("x", "w")) {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+}

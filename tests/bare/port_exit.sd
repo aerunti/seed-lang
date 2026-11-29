@@ -1,0 +1,7 @@
+// port_exit.sd — N6 slice 8: a real device, not just the serial port. qemu's
+// isa-debug-exit device turns a write to port 0xf4 into the process exit status
+// ((value << 1) | 1), so the gate can compare an exit code that the *program*
+// chose. 42 must come back as 85, and 7 as 13.
+fn main() {
+  outb(0xf4, 42);
+}

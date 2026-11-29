@@ -1,0 +1,5 @@
+// A view cannot go to a by-value parameter: that would need the copy the caller
+// wanted to avoid, so the message says so.
+fn g(v: bytes) -> int { return len(v); }
+fn f(ref b: bytes) -> int { return g(b[0..2]); }
+fn main() { let x = bytes("abc"); print(f(ref x)); }

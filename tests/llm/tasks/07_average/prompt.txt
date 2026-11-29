@@ -1,0 +1,1 @@
+Write a Seed program with a fixed-size array of the four numbers 5, 4, 9 and 8 that prints their average as an integer.

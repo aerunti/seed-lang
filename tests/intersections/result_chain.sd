@@ -1,0 +1,14 @@
+// ? through two calls, in a function returning the same Result.
+fn f(x: int) -> Result[int, string] {
+  if x < 0 { return Result.Err("neg"); }
+  return Result.Ok(x * 2);
+}
+fn g(x: int) -> Result[int, string] {
+  let a = f(x)?;
+  let b = f(a)?;
+  return Result.Ok(b);
+}
+fn main() {
+  match g(3) { Result.Ok(v) => { print(v); } Result.Err(e) => { print(e); } }
+  match g(-1) { Result.Ok(v) => { print(v); } Result.Err(e) => { print(e); } }
+}

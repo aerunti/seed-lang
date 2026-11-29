@@ -1,0 +1,2 @@
+fn use(v: Buf) { append_u8(ref v, 1); }
+fn main() { use(str(42)); }

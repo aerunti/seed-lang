@@ -1,0 +1,83 @@
+struct Holder { l: List[int]; n: int; }
+fn size(ref b: bytes) -> int {
+  print(len(b));
+  print(mem_live());
+  {
+    let pad = buffer(11);
+    print(mem_live());
+  }
+  print(mem_live());
+  return len(b) + 1;
+}
+fn next(ref l: List[int]) -> List[int] {
+  print(mem_live());
+  let n = get(ref l, 0);
+  {
+    let pad = buffer(13);
+    print(mem_live());
+  }
+  let r = List[int]();
+  push(ref r, n + 1);
+  return r;
+}
+fn replace(ref l: List[int]) { l = next(ref l); }
+fn observe(ref h: Holder) -> int {
+  print(mem_live());
+  return get(ref h.l, 0) + h.n;
+}
+fn main() {
+  {
+    let b = bytes("abcd");
+    b = b[1..4];
+    print(b);
+    b = b;
+    print(b);
+    b = buffer(size(ref b));
+    print(len(b));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let l = List[int]();
+    push(ref l, 9);
+    l = next(ref l);
+    print(get(ref l, 0));
+    print(mem_live());
+    l = l;
+    print(get(ref l, 0));
+    print(mem_live());
+    replace(ref l);
+    print(get(ref l, 0));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let b = Buf();
+    append_u8(ref b, 111);
+    append_u8(ref b, 108);
+    append_u8(ref b, 100);
+    b = b;
+    print(str(bytes(b)));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let m = Map[string, int]();
+    set(ref m, "key", 37);
+    m = m;
+    print(get(ref m, "key"));
+  }
+  print(mem_live());
+  {
+    let h = Holder { l: List[int](), n: 2 };
+    push(ref h.l, 5);
+    h = Holder { l: h.l, n: observe(ref h) };
+    print(get(ref h.l, 0));
+    print(h.n);
+    print(mem_live());
+    h = h;
+    print(get(ref h.l, 0));
+    print(mem_live());
+  }
+  print(mem_live());
+}

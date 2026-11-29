@@ -1,0 +1,16 @@
+// globals of every container kind mutated from a function.
+let g = List[int]();
+let m = Map[string, int]();
+let b = Buf();
+fn add(n: int) {
+  push(ref g, n);
+  set(ref m, "k", n);
+  append_u8(ref b, 65);
+}
+fn main() {
+  add(1);
+  add(2);
+  print(len(g));
+  print(get(ref m, "k"));
+  print(len(b));
+}

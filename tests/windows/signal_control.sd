@@ -1,0 +1,100 @@
+const RT_SIGPROCMASK = 14;
+const SIGNALFD4 = 289;
+const SIGNAL_READ = 0;
+const SIGNAL_CLOSE = 3;
+const SIGNAL_POLL = 7;
+
+fn check_signal_poll(signal_fd: int) -> int {
+  let pollfds = buffer(16);
+  match net_listen(39301) {
+    Result.Ok(listener) => {
+      let listener_fd = 0;
+      unsafe { listener_fd = file_fd(listener); }
+      pollfds[0] = listener_fd & 255;
+      pollfds[1] = (listener_fd >> 8) & 255;
+      pollfds[2] = (listener_fd >> 16) & 255;
+      pollfds[3] = (listener_fd >> 24) & 255;
+      pollfds[4] = 1;
+      pollfds[8] = signal_fd & 255;
+      pollfds[9] = (signal_fd >> 8) & 255;
+      pollfds[10] = (signal_fd >> 16) & 255;
+      pollfds[11] = (signal_fd >> 24) & 255;
+      pollfds[12] = 1;
+      let ready = 0;
+      unsafe { ready = syscall(SIGNAL_POLL, bytes_ptr(pollfds), 2, 25, 0, 0, 0); }
+      close(listener);
+      return ready;
+    }
+    Result.Err(_) => { return 0 - 1; }
+  }
+  return 0 - 1;
+}
+
+fn check_accept_signal_poll(signal_fd: int) -> int {
+  let pollfds = buffer(24);
+  match net_listen(39302) {
+    Result.Ok(listener) => {
+      match net_listen(39303) {
+        Result.Ok(shutdown) => {
+          let listener_fd = 0;
+          let shutdown_fd = 0;
+          unsafe { listener_fd = file_fd(listener); shutdown_fd = file_fd(shutdown); }
+          pollfds[0] = listener_fd & 255;
+          pollfds[1] = (listener_fd >> 8) & 255;
+          pollfds[2] = (listener_fd >> 16) & 255;
+          pollfds[3] = (listener_fd >> 24) & 255;
+          pollfds[4] = 1;
+          pollfds[8] = shutdown_fd & 255;
+          pollfds[9] = (shutdown_fd >> 8) & 255;
+          pollfds[10] = (shutdown_fd >> 16) & 255;
+          pollfds[11] = (shutdown_fd >> 24) & 255;
+          pollfds[12] = 1;
+          pollfds[16] = signal_fd & 255;
+          pollfds[17] = (signal_fd >> 8) & 255;
+          pollfds[18] = (signal_fd >> 16) & 255;
+          pollfds[19] = (signal_fd >> 24) & 255;
+          pollfds[20] = 1;
+          let ready = 0;
+          unsafe { ready = syscall(SIGNAL_POLL, bytes_ptr(pollfds), 3, 25, 0, 0, 0); }
+          close(listener); close(shutdown);
+          return ready;
+        }
+        Result.Err(_) => { close(listener); return 0 - 1; }
+      }
+    }
+    Result.Err(_) => { return 0 - 1; }
+  }
+  return 0 - 1;
+}
+
+fn main() {
+  let mask = buffer(8);
+  mask[0] = 2;
+  mask[1] = 64;
+  let previous = buffer(8);
+  let information = buffer(128);
+  let blocked = 0;
+  let signal_fd = 0;
+  let poll_ready = 0;
+  let accept_poll_ready = 0;
+  let empty_read = 0;
+  let closed = 0;
+  unsafe {
+    blocked = syscall(RT_SIGPROCMASK, 0, bytes_ptr(mask),
+        bytes_ptr(previous), 8, 0, 0);
+    signal_fd = syscall(SIGNALFD4, 0 - 1, bytes_ptr(mask), 8,
+        526336, 0, 0);
+    poll_ready = check_signal_poll(signal_fd);
+    accept_poll_ready = check_accept_signal_poll(signal_fd);
+    empty_read = syscall(SIGNAL_READ, signal_fd, bytes_ptr(information),
+        128, 0, 0, 0);
+    closed = syscall(SIGNAL_CLOSE, signal_fd, 0, 0, 0, 0, 0);
+    syscall(RT_SIGPROCMASK, 2, bytes_ptr(previous), 0, 8, 0, 0);
+  }
+  if blocked != 0 || signal_fd != 2147483646 || poll_ready != 0 ||
+     accept_poll_ready != 0 ||
+     empty_read != (0 - 11) || closed != 0 {
+    die("Windows console signal descriptor contract failed");
+  }
+  print(42);
+}

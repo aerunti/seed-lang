@@ -1,0 +1,29 @@
+fn main() {
+  print("map");
+  let m = Map[string, int]();
+  print(len(m));
+  set(ref m, "a", 1);
+  set(ref m, "b", 2);
+  print(len(m));
+  set(ref m, "a", 10);
+  print(len(m));
+  print(get(ref m, "a"));
+  print(get(ref m, "b"));
+  print(has(ref m, "a"));
+  print(has(ref m, "z"));
+  print(key_at(ref m, 0));
+  print(key_at(ref m, 1));
+  print(value_at(ref m, 0));
+  print(value_at(ref m, 1));
+  let c = m;
+  set(ref c, "c", 3);
+  print(len(m));
+  print(len(c));
+  let i = 0;
+  let soma = 0;
+  while i < len(c) {
+    soma = soma + value_at(ref c, i);
+    i = i + 1;
+  }
+  print(soma);
+}

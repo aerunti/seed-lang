@@ -1,0 +1,7 @@
+// try_close_type.sd — the argument is a file handle, not an integer.
+fn main() {
+  match try_close(1) {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+}

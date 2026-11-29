@@ -1,0 +1,2 @@
+fn f(x: int) { print(x); }
+fn main() { f(1 + "x"); }

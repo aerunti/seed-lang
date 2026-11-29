@@ -1,0 +1,29 @@
+import "../../../seed-libs/http/src/http.sd";
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 2 { die("expected HTTP port and ready-file path"); }
+  let port = int(get(ref arguments, 0));
+  let ready_path = get(ref arguments, 1);
+  let address = buffer(4);
+  address[0] = 127;
+  address[3] = 1;
+  let routes = http_routes();
+  http_routes_add(ref routes, "/", "Windows HTTP passed");
+  match net_listen(address, port) {
+    Result.Err(error) => { die("HTTP listen failed: " + error); }
+    Result.Ok(listener) => {
+      write_file(ready_path, "ready");
+      match net_accept(listener) {
+        Result.Err(error) => { close(listener); die("HTTP accept failed: " + error); }
+        Result.Ok(socket) => {
+          match http_serve_routes_connection(socket, ref routes, 1) {
+            Result.Ok(count) => { if count != 1 { close(listener); die("HTTP server did not serve one request"); } }
+            Result.Err(error) => { close(listener); die("HTTP response failed: " + error); }
+          }
+        }
+      }
+      close(listener);
+    }
+  }
+}

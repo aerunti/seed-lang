@@ -1,0 +1,7 @@
+// port_wrong.sd — control for the MMIO case: the same value on an unassigned port
+// (0x2e8) must NOT produce the device exit status, so the gate proves the address
+// is what the device decodes (0xf5 would still be decoded: iosize=4 covers
+// 0xf4..0xf7). The program then ends by faulting into a machine with no kernel.
+fn main() {
+  outb(0x2e8, 42);
+}

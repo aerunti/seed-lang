@@ -1,0 +1,5 @@
+fn main() {
+  parallel for i in 0..4 {
+    break;
+  }
+}

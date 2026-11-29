@@ -1,0 +1,4 @@
+struct P { x: int; y: int; }
+fn make_p(n: int) -> P { let p = P { x: n, y: n + 1 }; return p; }
+fn sum(a: P, b: P) -> int { return a.x + b.x; }
+fn main() { let p = make_p(5); print(p.x); print(sum(make_p(10), make_p(20))); }

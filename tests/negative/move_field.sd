@@ -1,0 +1,8 @@
+struct Holder {
+  f: file;
+}
+
+fn main() {
+  let h = Holder { f: open("tmp_neg_field.txt", "w") };
+  let g = h.f;
+}

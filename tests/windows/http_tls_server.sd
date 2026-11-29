@@ -1,0 +1,45 @@
+import "../../../seed-libs/http/src/http_tls.sd";
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 4 { die("expected port, certificate, key, and ready path"); }
+  let port = int(get(ref arguments, 0));
+  let cert_file = get(ref arguments, 1);
+  let key_file = get(ref arguments, 2);
+  let ready_path = get(ref arguments, 3);
+  let address = buffer(4);
+  address[0] = 127;
+  address[3] = 1;
+  let routes = http_routes();
+  http_routes_add(ref routes, "/", "Windows TLS server passed");
+  match net_listen(address, port) {
+    Result.Err(error) => { die("HTTPS listen failed: " + error); }
+    Result.Ok(listener) => {
+      write_file(ready_path, "ready");
+      match net_accept(listener) {
+        Result.Err(error) => { close(listener); die("HTTPS accept failed: " + error); }
+        Result.Ok(socket) => {
+          match https_serve_routes_connection(socket, cert_file, key_file,
+                                              ref routes, 1) {
+            Result.Ok(count) => { if count <= 0 { die("HTTPS response was not written"); } }
+            Result.Err(error) => { close(listener); die(error); }
+          }
+        }
+      }
+      let negative_handshakes = 0;
+      while negative_handshakes < 2 {
+        match net_accept(listener) {
+          Result.Err(error) => { close(listener); die("HTTPS negative-case accept failed: " + error); }
+          Result.Ok(socket) => {
+            match https_serve_routes_connection(socket, cert_file, key_file,
+                                                ref routes, 1) {
+              Result.Ok(_) => { close(listener); die("HTTPS server accepted an invalid client"); }
+              Result.Err(error) => { negative_handshakes = negative_handshakes + 1; }
+            }
+          }
+        }
+      }
+      close(listener);
+    }
+  }
+}

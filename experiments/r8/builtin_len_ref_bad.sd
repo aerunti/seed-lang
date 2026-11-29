@@ -1,0 +1,1 @@
+fn main() { let v = List[int](); print(len(ref v)); }

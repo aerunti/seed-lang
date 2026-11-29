@@ -1,0 +1,9 @@
+fn main() {
+  let m = Map[string, int]();
+  set(ref m, "b", 1);
+  set(ref m, "a", 2);
+  set(ref m, "c", 3);
+  for k in m {
+    print(k);
+  }
+}

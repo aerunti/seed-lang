@@ -1,0 +1,2 @@
+unsafe fn write_ptr(p: ptr int) { parallel for i in 0..64 { p[i] = i; } }
+fn main() {}

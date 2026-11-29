@@ -1,0 +1,8 @@
+// print_bare.sd — N6 slice 5: `print` without a kernel. The string concatenation
+// allocates from the static arena the image sets up (no mmap: the heap lives in
+// the identity-mapped region below the stack), and both lines go to COM1.
+fn main() {
+  let s = "bare" + "!";
+  print(s);
+  print("plain");
+}

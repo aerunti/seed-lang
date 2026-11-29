@@ -1,0 +1,44 @@
+// Inlining at expression positions (Pillar B pass 5, docs/DEVELOPMENT.md):
+// the pass decides at the single point where any call reaches emission, so a
+// site is not only a let initializer. Each helper below is called exactly
+// once, at a different position - the budget is one expansion per callee name,
+// so four distinct callees give four countable expansions and the opt dump
+// must carry exactly four call records fewer than the default one:
+//   twice - operand of a binop feeding a let        acc = 4*2 + 1  = 9
+//   odd   - inside an if condition                  9 % 2 == 1 -> acc = 90
+//   add3  - argument of another call (show is void, never a candidate)
+//                                                    prints 90 + 3 = 93
+//   dec   - inside a while condition                3,2,1 -> stops at 1
+// The answer must not move between modes: 93 then 1.
+fn twice(a: int) -> int {
+  return a * 2;
+}
+
+fn odd(a: int) -> int {
+  return a % 2;
+}
+
+fn add3(a: int) -> int {
+  return a + 3;
+}
+
+fn dec(a: int) -> int {
+  return a - 1;
+}
+
+fn show(v: int) {
+  print(v);
+}
+
+fn main() {
+  let acc = twice(4) + 1;
+  if odd(acc) == 1 {
+    acc = acc * 10;
+  }
+  show(add3(acc));
+  let i = 3;
+  while dec(i) > 0 {
+    i = i - 1;
+  }
+  print(i);
+}

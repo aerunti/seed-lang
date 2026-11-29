@@ -1,0 +1,17 @@
+// frame_deep.sd — the overflow guard still fires after the frame pass became the
+// default: 200000 calls with two live locals each is ~16 MiB of frames against a
+// 7 MiB guard, so the run must die with `seedc: stack overflow` (exit 1), not
+// SIGSEGV. This is the negative half of the frame contract: a small frame raises
+// the ceiling but must not remove it.
+fn deep(k: int) -> int {
+  if k <= 0 {
+    return 7;
+  }
+  let a = k + 1;
+  let b = a * 2;
+  return deep(k - 1) + (b - b);
+}
+
+fn main() {
+  print(deep(200000));
+}

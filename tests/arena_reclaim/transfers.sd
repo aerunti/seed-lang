@@ -1,0 +1,51 @@
+fn bytes_value(n: int) -> bytes {
+  let b = buffer(n);
+  if n > 0 { b[0] = n; }
+  return b;
+}
+fn bytes_forward(n: int) -> bytes { return bytes_value(n); }
+fn bytes_expression() -> bytes {
+  let b = bytes("xyz");
+  return b;
+}
+fn list_value() -> List[int] {
+  let l = List[int]();
+  push(ref l, 7);
+  push(ref l, 11);
+  return l;
+}
+fn list_forward() -> List[int] { return list_value(); }
+fn list_empty() -> List[int] {
+  let l = List[int]();
+  return l;
+}
+fn main() {
+  {
+    let b = bytes_forward(3);
+    print(mem_live());
+    let c = b;
+    b = bytes_value(5);
+    print(mem_live());
+    print(u8(c[0]));
+    print(u8(b[0]));
+    let empty = bytes_forward(0);
+    print(len(empty));
+  }
+  print(mem_live());
+  {
+    let b = bytes_expression();
+    print(str(b));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let l = list_forward();
+    print(mem_live());
+    let empty = list_empty();
+    print(mem_live());
+    l = list_forward();
+    print(mem_live());
+    print(get(ref l, 0) + get(ref l, 1));
+  }
+  print(mem_live());
+}

@@ -1,0 +1,7 @@
+fn consume(f: file) -> bool { return true; }
+fn test(condition: bool) {
+  let f = open("short_circuit.tmp", "w");
+  let result = condition && consume(f);
+  print(is_open(f));
+}
+fn main() {}

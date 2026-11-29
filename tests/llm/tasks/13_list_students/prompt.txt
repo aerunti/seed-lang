@@ -1,0 +1,1 @@
+Write a Seed program with a struct Student holding a name and an integer grade, a list of three students (ana 7, rui 10, bea 4), and print the average grade as an integer.

@@ -1,0 +1,1 @@
+Write a Seed program that reads the file in.txt on the current directory, counts its lines and writes that count (as decimal digits followed by a newline) to out.txt.

@@ -1,0 +1,11 @@
+let text = "old";
+fn main() {
+  let saved = text;
+  text = "new value";
+  print(saved);
+  print(text);
+  text = "";
+  print(len(text));
+  text = saved;
+  print(text);
+}

@@ -1,0 +1,1 @@
+fn main() { print(byte_at("abc", "x")); }

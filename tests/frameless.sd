@@ -1,0 +1,20 @@
+// Exercises recursive calls, both branches, arithmetic and preserved parameters.
+fn series(n: int) -> int {
+  if n <= 1 { return n; }
+  if n == 2 { return 3; } else {
+    return series(n - 1) * 2 - series(n - 2);
+  }
+}
+
+fn count(n: int) -> int {
+  if n <= 0 { return 0; }
+  return count(n - 1) + 1;
+}
+
+fn main() {
+  print(series(0));
+  print(series(1));
+  print(series(2));
+  print(series(8));
+  print(count(1000));
+}

@@ -1,0 +1,29 @@
+import "../../../seed-libs/http/src/http_tls.sd";
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 3 { die("expected HTTPS port and trusted and untrusted CA paths"); }
+  let port = int(get(ref arguments, 0));
+  let ca_file = get(ref arguments, 1);
+  let untrusted_ca = get(ref arguments, 2);
+  let loopback = buffer(4);
+  loopback[0] = 127;
+  loopback[3] = 1;
+  let response = http_tls_get_ipv4_with_ca(loopback, port, "localhost", "/",
+                                           ca_file);
+  if !http_response_ok(response) || response.status != 200 ||
+     response.body != "Windows TLS server passed" {
+    die("HTTPS client failed: " + response.error);
+  }
+  let untrusted = http_tls_get_ipv4_with_ca(loopback, port, "localhost", "/",
+                                             untrusted_ca);
+  if http_response_ok(untrusted) || len(untrusted.error) == 0 {
+    die("HTTPS client accepted an untrusted certificate");
+  }
+  let wrong_host = http_tls_get_ipv4_with_ca(loopback, port, "wronghost", "/",
+                                              ca_file);
+  if http_response_ok(wrong_host) || len(wrong_host.error) == 0 {
+    die("HTTPS client accepted a hostname mismatch");
+  }
+  print(42);
+}

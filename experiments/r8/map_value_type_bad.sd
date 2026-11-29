@@ -1,0 +1,1 @@
+fn main() { let m = Map[string, int](); set(ref m, "x", "bad"); }

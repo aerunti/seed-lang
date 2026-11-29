@@ -1,0 +1,7 @@
+// globals_bad.sd — R8h4: global only from int or string literal.
+let g_x = 1;
+fn main() {
+  print(g_x);
+}
+fn f() -> int { return 1 + 1; }
+let g_y = f();

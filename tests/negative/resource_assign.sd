@@ -1,0 +1,6 @@
+// resource_assign.sd — a user resource is not assigned.
+resource File { f: file; }
+fn main() {
+  let a = File { f: open("x", "w") };
+  a = File { f: open("y", "w") };
+}

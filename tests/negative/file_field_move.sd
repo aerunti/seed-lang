@@ -1,0 +1,10 @@
+// file_field_move.sd — copying one field out of a resource leaves the owner
+// with a stale handle: the callee drops it and the owner's drop closes the same
+// descriptor again (reproduced as a fatal I/O error at scope exit).
+resource R { f: file; }
+fn take(f: file) -> bool { return is_open(f); }
+fn main() {
+  let a = R { f: open("file_field_move.tmp", "w") };
+  print(take(a.f));
+  print(mem_live());
+}

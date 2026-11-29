@@ -1,0 +1,5 @@
+// rune_constant_range.sd — a constant scalar out of range or a surrogate is
+// rejected at compile time; the dynamic path has a runtime check (rune_range).
+fn main() {
+  print(rune(1114112));
+}

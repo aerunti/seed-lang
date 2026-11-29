@@ -1,0 +1,9 @@
+fn f(i: int) -> int {
+  return i;
+}
+
+fn main() {
+  parallel for i in 0..4 {
+    return;
+  }
+}

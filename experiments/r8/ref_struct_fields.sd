@@ -1,0 +1,28 @@
+struct P { x: int; y: int; items: List[int]; }
+fn modify(ref p: P, values: List[int]) {
+  let saved = p;
+  p.x = 9;
+  print(saved.x);
+  p.items = values;
+  let copy = p.items;
+  print(p.x);
+  print(p.y);
+  print(get(ref copy, 0));
+  p = p;
+}
+fn store(ref p: P, ref dest: List[P]) { push(ref dest, p); set(ref dest, 0, p); }
+fn forward(ref p: P, values: List[int]) { modify(ref p, values); }
+fn main() {
+  let values = List[int]();
+  push(ref values, 7);
+  let p = P { x: 1, y: 2, items: List[int]() };
+  forward(ref p, values);
+  let dest = List[P]();
+  store(ref p, ref dest);
+  let saved = get(ref dest, 0);
+  print(saved.x);
+  print(p.x);
+  print(p.y);
+  let copy = p.items;
+  print(get(ref copy, 0));
+}

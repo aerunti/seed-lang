@@ -1,0 +1,12 @@
+struct P { x: int; y: int; }
+fn mk() -> P {
+  return P { x: 3, y: 4 };
+}
+fn main() {
+  print("retstruct");
+  let a = mk();
+  print(a.x);
+  print(a.y);
+  let b = mk();
+  print(a.x + b.y);
+}

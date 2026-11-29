@@ -1,0 +1,30 @@
+fn main() {
+  let product_lo = 0; let product_hi = 0;
+  if !umul128(ref product_lo, ref product_hi, -1, -1) { die("umul128 rejected valid outputs"); }
+  if product_lo != 1 || product_hi != -2 { die("umul128 product mismatch"); }
+  let data = buffer(16);
+  if !store64be(ref data, 0, 81985529216486895) { die("store64be failed"); }
+  if load64be(data, 0) != 81985529216486895 { die("load64be mismatch"); }
+  if load64le(data, 0) != -1167088121787636991 { die("load64le mismatch"); }
+  if store64be(ref data, 9, 1) { die("store64be accepted an invalid range"); }
+  if load64be(data, 0) != 81985529216486895 { die("invalid store mutated data"); }
+  let a = buffer(16); let b = buffer(16); let out = buffer(16);
+  a[0] = 90; b[0] = 15;
+  if !xor_bytes3(ref out, ref a, ref b, 16) { die("xor_bytes3 rejected valid buffers"); }
+  if out[0] != 85 { die("xor_bytes3 result mismatch"); }
+  if !xor_bytes3(ref a, ref a, ref b, 16) { die("xor_bytes3 rejected exact alias"); }
+  if a[0] != 85 { die("xor_bytes3 exact alias mismatch"); }
+  let short = buffer(15);
+  if xor_bytes3(ref short, ref a, ref b, 16) { die("xor_bytes3 accepted short output"); }
+  if short[0] != 0 { die("xor_bytes3 mutated on failure"); }
+  let nonce = buffer(12); nonce[0] = 42; nonce[11] = 9;
+  let counters = buffer(32);
+  if !gcm_counter_blocks(ref counters, ref nonce, 2) { die("counter fill rejected valid range"); }
+  if counters[0] != 42 || counters[11] != 9 || counters[12] != 0 ||
+     counters[13] != 0 || counters[14] != 0 || counters[15] != 2 ||
+     counters[31] != 3 { die("counter fill encoding mismatch"); }
+  let bad_counters = buffer(17);
+  if gcm_counter_blocks(ref bad_counters, ref nonce, 2) { die("counter fill accepted malformed size"); }
+  if bad_counters[0] != 0 { die("counter fill mutated on failure"); }
+  print("byte64 ok");
+}

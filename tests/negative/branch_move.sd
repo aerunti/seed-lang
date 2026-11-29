@@ -1,0 +1,7 @@
+fn main() {
+  let f = open("tmp_neg_branch.txt", "w");
+  if true {
+    let g = f;
+  }
+  print(is_open(f));
+}

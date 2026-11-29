@@ -1,0 +1,2 @@
+fn write_ptr(p: ptr int) { unsafe { p[0] = 7; } }
+fn main() {}

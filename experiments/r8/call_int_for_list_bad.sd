@@ -1,0 +1,2 @@
+fn use(v: List[int]) { print(len(v)); }
+fn main() { let n = 42; use(n); }

@@ -1,0 +1,16 @@
+fn identity(value: bool) -> bool { return value; }
+fn show(value: bool) { print(value); }
+fn set_true(ref value: bool) { value = true; }
+fn flip(value: bool) -> bool { return !value; }
+fn main() {
+  print(true);
+  print(false);
+  let value = true;
+  print(value);
+  show(false);
+  print(identity(true));
+  print(identity(false));
+  show(1 == 1);
+  set_true(ref value);
+  print(flip(value));
+}

@@ -1,0 +1,4 @@
+fn main() {
+  let out = Buf();
+  parallel for i in 0..64 { append_u8(ref out, u8(i)); }
+}

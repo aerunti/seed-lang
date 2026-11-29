@@ -1,0 +1,17 @@
+// a for inside a match arm, and break out of the loop from the arm.
+enum E { A; B(int); }
+fn main() {
+  let e = E.B(3);
+  let t = 0;
+  let i = 0;
+  while i < 10 {
+    match e {
+      E.A => { i = i + 1; }
+      E.B(n) => { for v in 0..n { t = t + v; } break; }
+    }
+  }
+  print(t);
+  print(i);
+  print(str('a') + "!");
+  print(str(rune(233)));
+}

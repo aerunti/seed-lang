@@ -1,0 +1,23 @@
+// struct_field_assign.sd — assigning to a struct-typed field is refused.
+//
+// A struct field is several frame words, but the field store emits the single
+// word the source expression leaves in rax, which is the address of the value.
+// Reproduced on 2026-11-17 with the compiler before the refusal: the program
+// below printed 140726620868616 for len(o.h.l) — a stack address read back as a
+// length, so the digits move with ASLR and the magnitude does not — and 0 for
+// o.h.n, where 7 is what x holds. o.k, the field after the struct, still read 5:
+// the write landed inside o.h and nowhere else.
+// `o = q` and `let o = O { h: x }` copy the whole value correctly and stay
+// accepted; the hole is the field-shaped target.
+struct H { l: List[int]; n: int; }
+struct O { h: H; k: int; }
+fn main() {
+  let x = H { l: List[int](), n: 7 };
+  push(ref x.l, 1);
+  push(ref x.l, 2);
+  let o = O { h: H { l: List[int](), n: 0 }, k: 5 };
+  o.h = x;
+  print(len(o.h.l));
+  print(o.h.n);
+  print(o.k);
+}

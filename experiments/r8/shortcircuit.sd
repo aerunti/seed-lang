@@ -1,0 +1,16 @@
+// && and || for real: the right side must not be evaluated if the left decides.
+fn boom() -> bool {
+  die("lado direito avaliado");
+  return false;
+}
+fn main() {
+  let t = "a";
+  print(len(t) > 2 && t[0..2] == "0x");
+  print(false && boom());
+  print(true || boom());
+  print(1 < 2 && 2 < 3);
+  print(1 > 2 && boom());
+  print(1 < 2 || boom());
+  print(1 > 2 || 2 < 3);
+  print(!(1 > 2) && (3 == 3));
+}

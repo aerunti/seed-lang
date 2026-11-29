@@ -1,0 +1,7 @@
+fn mutate(ref l: List[int]) { push(ref l, 9); }
+fn two(ref a: List[int], b: int) { len(a); }
+fn main() {
+  let l = [1, 2, 3];
+  two(ref l, mutate(ref l));
+  print(len(l));
+}

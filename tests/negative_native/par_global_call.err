@@ -1,0 +1,1 @@
+seedc: check: calling 'inc' inside a parallel loop would touch shared state

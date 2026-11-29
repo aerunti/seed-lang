@@ -1,0 +1,7 @@
+fn consume(f: file) { }
+fn main() {
+  let f = open("tmp_loop_second_move.txt", "w");
+  for i in 0..2 {
+    consume(f);
+  }
+}

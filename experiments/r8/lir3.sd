@@ -1,0 +1,33 @@
+// LIR L1/L2 fixture: the announced constructs (docs/DEVELOPMENT.md §11.3)
+// plus the first L3 lowering classes: general arithmetic and the pow2
+// div/mod idiom (§6.1) — the dump lines for both render from LirRec.
+struct P {
+  x: int;
+  y: int;
+}
+
+fn main() {
+  let a = [1, 2, 3, 4];
+  let i = 2;
+  let v = a[i];
+  print("hi");
+  let p = P { x: v, y: 1 };
+  let q = p;
+  print(q.x);
+  let s = v * 3;
+  print(s);
+  let d = s / 2;
+  print(d);
+  let m = s % 4;
+  print(m);
+  if s > 10 {
+    print(1);
+  } else {
+    print(2);
+  }
+  let t = 0;
+  while t < m {
+    t = t + 1;
+  }
+  print(t);
+}

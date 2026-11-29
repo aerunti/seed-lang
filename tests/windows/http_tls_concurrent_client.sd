@@ -1,0 +1,27 @@
+import "../../../seed-libs/http/src/http_tls.sd";
+
+fn https_worker(port: int, ca_file: string) -> int {
+  let loopback = buffer(4);
+  loopback[0] = 127;
+  loopback[3] = 1;
+  let response = http_tls_get_ipv4_with_ca(loopback, port, "localhost", "/",
+                                           ca_file);
+  if http_response_ok(response) && response.status == 200 &&
+     response.body == "Concurrent HTTPS passed" {
+    return 1;
+  }
+  return 0;
+}
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 2 { die("expected HTTPS port and CA path"); }
+  let port = int(get(ref arguments, 0));
+  let ca_file = get(ref arguments, 1);
+  let first = spawn https_worker(port, ca_file);
+  let second = spawn https_worker(port, ca_file);
+  if join(first) != 1 || join(second) != 1 {
+    die("concurrent HTTPS clients failed");
+  }
+  print(42);
+}

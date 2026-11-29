@@ -1,0 +1,26 @@
+fn add(ref l: List[int], v: int) {
+  push(ref l, v);
+}
+fn marca(ref b: Buf, c: int) {
+  append_u8(ref b, c);
+}
+fn poe(ref m: Map[string, int], k: string, v: int) {
+  set(ref m, k, v);
+}
+fn main() {
+  print("params");
+  let l = List[int]();
+  add(ref l, 7);
+  add(ref l, 8);
+  print(len(l));
+  print(get(ref l, 1));
+  let b = Buf();
+  marca(ref b, 65);
+  marca(ref b, 66);
+  print(len(b));
+  let m = Map[string, int]();
+  poe(ref m, "a", 1);
+  poe(ref m, "b", 2);
+  print(len(m));
+  print(get(ref m, "b"));
+}

@@ -1,0 +1,17 @@
+import "../../../seed-libs/web/src/web.sd";
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 1 { die("expected server port"); }
+  let port = int(get(ref arguments, 0));
+  match web_crawl("localhost", port, "/start", 1) {
+    Result.Ok(pages) => {
+      if len(pages) != 1 || get(ref pages, 0).status != 200 ||
+         get(ref pages, 0).body != "Windows DNS crawl passed" {
+        die("hostname web crawl returned an unexpected page");
+      }
+    }
+    Result.Err(error) => { die(error); }
+  }
+  print(42);
+}

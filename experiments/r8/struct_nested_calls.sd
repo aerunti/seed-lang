@@ -1,0 +1,12 @@
+struct P { x: int; y: int; }
+fn make_p(n: int) -> P { return P { x: n, y: n + 1 }; }
+fn get_x(p: P) -> int { return p.x; }
+fn combined() -> P { return P { x: 1, y: get_x(make_p(9)) }; }
+fn main() {
+  let p = combined(); print(p.x); print(p.y);
+  let values = List[P]();
+  push(ref values, P { x: 2, y: get_x(make_p(8)) });
+  print(get(ref values, 0).x); print(get(ref values, 0).y);
+  set(ref values, 0, P { x: 3, y: get_x(make_p(7)) });
+  print(get(ref values, 0).x); print(get(ref values, 0).y);
+}

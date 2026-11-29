@@ -1,0 +1,6 @@
+fn main() {
+  let b = Buf();
+  append_bytes(ref b, "ab");
+  append_bytes(ref b, "cd");
+  print(bytes(b));
+}

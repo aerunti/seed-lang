@@ -1,0 +1,8 @@
+// int(string): digits only, leading zeros kept as value.
+fn main() {
+  print(int("42"));
+  print(int("007"));
+  print(int("0"));
+  print(int("-7"));
+  print(int("-0"));
+}

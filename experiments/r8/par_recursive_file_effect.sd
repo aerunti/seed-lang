@@ -1,0 +1,3 @@
+fn a() { b(); }
+fn b() { if false { write_file("tmp_parallel.txt", "x"); } a(); }
+fn main() { parallel for i in 0..64 { a(); } }

@@ -1,0 +1,11 @@
+// map_overflow.sd — the local Map is a fixed block (2048 entries). Inserting one
+// more must be a defined runtime error, not a collision overwrite or a fault.
+fn main() {
+  let m = Map[string, int]();
+  let i = 0;
+  while i < 2049 {
+    set(ref m, str(i), i);
+    i = i + 1;
+  }
+  print(len(m));
+}

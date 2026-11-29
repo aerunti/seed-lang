@@ -1,0 +1,1 @@
+unsafe fn main() { parallel for i in 0..64 { poke8(4096, i); } }

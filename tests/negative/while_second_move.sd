@@ -1,0 +1,7 @@
+fn consume(f: file) { }
+fn main() {
+  let f = open("tmp_while_second_move.txt", "w");
+  while true {
+    consume(f);
+  }
+}

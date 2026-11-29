@@ -1,0 +1,4 @@
+fn main() {
+  let values = List[int]();
+  parallel for i in 0..64 { push(ref values, i); }
+}

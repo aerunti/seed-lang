@@ -1,0 +1,33 @@
+// driver.sd — N7b's first step: a bare program that does real work on the medium
+// and REACTS to what it reads.
+//
+// Sector 12 is this driver's configuration sector (the gate pads the image to
+// 13 sectors, so the read always has a sector to land in). Its first byte selects
+// the behaviour: 1 means "enabled" and the driver stamps 0x01 at sector 1 offset 1;
+// anything else means "disabled" and it stamps 0x00. It also counts the non-zero
+// bytes of its own boot sector, a number the host can confirm from the same file.
+//
+// The gate runs it twice — the same binary, a different config byte — and requires
+// both the word and the stamp to differ. That is what makes this a driver rather
+// than a print demo.
+fn main() {
+  let n = 0;
+  let i = 0;
+  while i < 512 {
+    if disk_byte(0, i) != 0 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  print(n);
+  print(disk_byte(0, 510));
+  print(disk_byte(0, 511));
+  if disk_byte(12, 0) == 1 {
+    print("enabled");
+    disk_set_byte(1, 1, 0x01);
+  } else {
+    print("disabled");
+    disk_set_byte(1, 1, 0x00);
+  }
+  print(disk_byte(1, 1));
+}

@@ -1,0 +1,2 @@
+fn use(m: Map[int, int]) { print(len(m)); }
+fn main() { let m = Map[string, int](); use(m); }

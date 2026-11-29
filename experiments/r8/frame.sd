@@ -1,0 +1,21 @@
+// frame.sd — Pillar B frame-pass contract fixture (docs/DEVELOPMENT.md).
+// Depth 1000 with eight live locals: at the fixed 32 KiB frame this needs
+// >30 MiB of stack and the default mode must SIGSEGV under the 8 MiB limit;
+// with per-function frames it needs <1 MiB and prints 7.
+fn deep(k: int) -> int {
+  if k <= 0 {
+    return 7;
+  }
+  let a = k + 1;
+  let b = k + 2;
+  let c = a * b;
+  let d = c - k;
+  let e = d ^ 3;
+  let f = e & 255;
+  let g = f | k;
+  return deep(k - 1) + (g - g);
+}
+
+fn main() {
+  print(deep(1000));
+}

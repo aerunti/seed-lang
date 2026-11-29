@@ -1,0 +1,4 @@
+fn value(x: bool) -> int {
+  while x { return 1; }
+}
+fn main() { print(value(false)); }

@@ -1,0 +1,18 @@
+// a List payload matched, then iterated twice in different shapes.
+fn lines() -> Result[List[string], string] {
+  let l = List[string]();
+  push(ref l, "um");
+  push(ref l, "dois");
+  return Result.Ok(l);
+}
+fn main() {
+  match lines() {
+    Result.Ok(l) => { for v in l { print(len(v)); } print(len(l)); }
+    Result.Err(e) => { print(e); }
+  }
+  match lines() {
+    Result.Ok(l) => { let n = 0; for v in l { n = n + len(v); } print(n); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

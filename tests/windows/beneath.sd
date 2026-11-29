@@ -1,0 +1,7 @@
+fn main() {
+  let a = args();
+  match try_read_file_beneath(get(ref a, 0), get(ref a, 1)) {
+    Result.Ok(content) => { print("OK:" + content); }
+    Result.Err(error) => { print("ERR:" + error); }
+  }
+}

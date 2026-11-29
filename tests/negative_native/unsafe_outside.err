@@ -1,0 +1,1 @@
+seedc: check: 'peek8' is only allowed inside unsafe

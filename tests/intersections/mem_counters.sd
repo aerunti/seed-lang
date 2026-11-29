@@ -1,0 +1,21 @@
+// mem_live tracks live bytes and mem_peak is monotone: elements pushed and
+// popped, a buffer in an inner scope.
+fn main() {
+  print(mem_live());
+  print(mem_peak());
+  let l = List[int]();
+  let i = 0;
+  while i < 10 { push(ref l, i); i = i + 1; }
+  print(mem_live());
+  print(mem_peak());
+  i = 0;
+  while i < 10 { pop(ref l); i = i + 1; }
+  print(mem_live());
+  print(mem_peak());
+  {
+    let b = buffer(1000);
+    print(mem_live());
+  }
+  print(mem_live());
+  print(mem_peak());
+}

@@ -1,0 +1,1 @@
+seedc: check: a struct literal argument is not accepted by 'take'; bind it with let in 'main'

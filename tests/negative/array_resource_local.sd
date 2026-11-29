@@ -1,0 +1,9 @@
+// array_resource_local.sd — a fixed array stores scalar words inline; a user
+// resource has no inline form, so the checker refuses the element type
+// instead of letting the emitter refuse it later.
+resource FsOut { f: file; }
+fn main() {
+  let a = FsOut { f: open("array_resource_local.tmp", "w") };
+  let arr: [1]FsOut = [a];
+  print(len(arr));
+}

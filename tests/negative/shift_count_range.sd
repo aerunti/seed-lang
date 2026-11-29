@@ -1,0 +1,6 @@
+// shift_count_range.sd — LANGUAGE.md §6.1: the shift count must be 0..63,
+// otherwise `die`. x86 masks the count, so without the check `1 << 64` is 1.
+fn shl(a: int, n: int) -> int { return a << n; }
+fn main() {
+  print(shl(1, 64));
+}

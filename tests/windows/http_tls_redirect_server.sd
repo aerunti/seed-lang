@@ -1,0 +1,90 @@
+import "../../../seed-libs/http/src/http_tls.sd";
+
+fn c_bytes(value: string) -> bytes {
+  let result = buffer(len(value) + 1);
+  let i = 0;
+  while i < len(value) {
+    result[i] = byte_at(value, i);
+    i = i + 1;
+  }
+  return result;
+}
+
+fn crlf() -> string { return str(rune(13)) + "\n"; }
+
+fn serve_response(socket: file, context: ptr u8, response: string) {
+  unsafe {
+  let ssl: ptr u8 = SSL_new(context);
+  if ssl == 0 { close(socket); die("OpenSSL could not create redirect session"); }
+  if SSL_set_fd(ssl, file_fd(socket)) != 1 || SSL_accept(ssl) != 1 {
+    SSL_free(ssl); close(socket); die("HTTPS redirect handshake failed");
+  }
+  let request = buffer(4096);
+  let count = SSL_read(ssl, bytes_ptr(request), len(request));
+  if count <= 0 { SSL_shutdown(ssl); SSL_free(ssl); close(socket); die("HTTPS redirect request read failed"); }
+  let payload = c_bytes(response);
+  let sent = SSL_write(ssl, bytes_ptr(payload), len(response));
+  if sent != len(response) { SSL_shutdown(ssl); SSL_free(ssl); close(socket); die("HTTPS redirect response write failed"); }
+  SSL_shutdown(ssl);
+  SSL_free(ssl);
+  close(socket);
+  }
+}
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 4 { die("expected port, certificate, key, and ready path"); }
+  let port = int(get(ref arguments, 0));
+  let cert_bytes = c_bytes(get(ref arguments, 1));
+  let key_bytes = c_bytes(get(ref arguments, 2));
+  let ready_path = get(ref arguments, 3);
+  let address = buffer(4);
+  address[0] = 127;
+  address[3] = 1;
+  match net_listen(address, port) {
+    Result.Err(error) => { die("HTTPS redirect listen failed: " + error); }
+    Result.Ok(listener) => {
+      unsafe {
+        let method: ptr u8 = TLS_server_method();
+        let context: ptr u8 = SSL_CTX_new(method);
+        if context == 0 { close(listener); die("OpenSSL context creation failed"); }
+        if SSL_CTX_ctrl(context, 123, 0x0303, 0) != 1 ||
+           SSL_CTX_use_certificate_chain_file(context, bytes_ptr(cert_bytes)) != 1 ||
+           SSL_CTX_use_PrivateKey_file(context, bytes_ptr(key_bytes), 1) != 1 ||
+           SSL_CTX_check_private_key(context) != 1 {
+          SSL_CTX_free(context); close(listener); die("OpenSSL redirect credentials failed");
+        }
+        write_file(ready_path, "ready");
+        match net_accept(listener) {
+          Result.Err(error) => { SSL_CTX_free(context); close(listener); die("redirect accept failed: " + error); }
+          Result.Ok(socket) => {
+            let line = crlf();
+            serve_response(socket, context, "HTTP/1.1 302 Found" + line +
+                "Location: /final" + line + "Content-Length: 0" + line +
+                "Connection: close" + line + line);
+          }
+        }
+        match net_accept(listener) {
+          Result.Err(error) => { SSL_CTX_free(context); close(listener); die("redirect target accept failed: " + error); }
+          Result.Ok(socket) => {
+            let line = crlf();
+            serve_response(socket, context, "HTTP/1.1 200 OK" + line +
+                "Content-Length: 21" + line + "Connection: close" + line +
+                line + "HTTPS redirect passed");
+          }
+        }
+        match net_accept(listener) {
+          Result.Err(error) => { SSL_CTX_free(context); close(listener); die("redirect limit accept failed: " + error); }
+          Result.Ok(socket) => {
+            let line = crlf();
+            serve_response(socket, context, "HTTP/1.1 302 Found" + line +
+                "Location: /final" + line + "Content-Length: 0" + line +
+                "Connection: close" + line + line);
+          }
+        }
+        SSL_CTX_free(context);
+      }
+      close(listener);
+    }
+  }
+}

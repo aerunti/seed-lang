@@ -1,0 +1,13 @@
+struct Student {
+  name: string;
+  g1: int;
+  g2: int;
+  g3: int;
+}
+
+fn main() {
+  let a = Student { name: "ana", g1: 7, g2: 8, g3: 5 };
+  let b = Student { name: "rui", g1: 6, g2: 9, g3: 10 };
+  let total = a.g1 + a.g2 + a.g3 + b.g1 + b.g2 + b.g3;
+  print(total / 6);
+}

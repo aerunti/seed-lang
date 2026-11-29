@@ -1,0 +1,23 @@
+// aliasing-free value semantics: an element read and written in one call, a
+// field read through ref, struct swap through a temp, nested conversions.
+struct P { x: int; y: int; }
+struct H { l: List[int]; n: int; }
+fn cp(ref h: H, i: int) -> int { return get(ref h.l, i); }
+fn main() {
+  let l = List[int]();
+  push(ref l, 1);
+  push(ref l, 2);
+  set(ref l, 0, get(ref l, 1));
+  print(get(ref l, 0));
+  let h = H { l: List[int](), n: 0 };
+  push(ref h.l, 7);
+  print(cp(ref h, 0));
+  let p = P { x: 1, y: 2 };
+  let q = P { x: 3, y: 4 };
+  let t = p;
+  p = q;
+  q = t;
+  print(p.x);
+  print(q.x);
+  print(str(len("ab") + len(l)));   // 2 + 2
+}

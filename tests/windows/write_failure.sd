@@ -1,0 +1,6 @@
+fn main() {
+  write_file("write_failure.tmp", "seed");
+  let f = open("write_failure.tmp", "r");
+  write(f, "must not be written");
+  print("unexpected success");
+}

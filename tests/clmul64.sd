@@ -1,0 +1,27 @@
+// Check carryless multiplication at both ends of the 128-bit result and the
+// no-mutation contract for a short destination.
+fn main() {
+  let short = buffer(15);
+  short[0] = 91;
+  if clmul64(ref short, 1, 1) { die("clmul accepted short output"); }
+  if short[0] != 91 { die("clmul modified short output"); }
+
+  let product = buffer(16);
+  if !clmul64(ref product, -1, -1) {
+    print("clmul unavailable");
+    return;
+  }
+  let i = 0;
+  while i < 16 {
+    if product[i] != 85 { die("clmul all-ones product"); }
+    i = i + 1;
+  }
+  if !clmul64(ref product, 1 << 63, 1 << 63) { die("clmul became unavailable"); }
+  i = 0;
+  while i < 15 {
+    if product[i] != 0 { die("clmul high product low bytes"); }
+    i = i + 1;
+  }
+  if product[15] != 64 { die("clmul high product top byte"); }
+  print("clmul ok");
+}

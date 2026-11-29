@@ -1,0 +1,8 @@
+// array_struct_local.sd — a struct element is multi-word and has no inline
+// form in a fixed array; a List is the container for that.
+struct P { x: int; }
+fn main() {
+  let p = P { x: 1 };
+  let a: [1]P = [p];
+  print(len(a));
+}

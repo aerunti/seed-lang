@@ -1,0 +1,35 @@
+struct H { l: List[int]; n: int; }
+struct Outer { prefix: int; h: H; suffix: int; }
+fn changed(h: H) -> H {
+  print(mem_live());
+  set(ref h.l, 0, 99);
+  push(ref h.l, 11);
+  print(mem_live());
+  return h;
+}
+fn roundtrip(o: Outer) -> Outer { return o; }
+fn main() {
+  {
+    let h = H { l: List[int](), n: 3 };
+    push(ref h.l, 7);
+    print(mem_live());
+    let b = changed(h);
+    print(mem_live());
+    print(get(ref h.l, 0));
+    print(get(ref b.l, 0));
+    let outer = Outer { prefix: 41, h: h, suffix: 43 };
+    let copy = outer;
+    let returned = roundtrip(copy);
+    print(returned.prefix + returned.h.n + returned.suffix);
+    print(mem_live());
+    let i = 0;
+    while i < 3 {
+      let tmp = roundtrip(returned);
+      i = i + 1;
+      if i == 1 { continue; }
+      if i == 2 { break; }
+    }
+    print(mem_live());
+  }
+  print(mem_live());
+}

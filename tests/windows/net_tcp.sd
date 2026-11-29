@@ -1,0 +1,44 @@
+fn main() {
+  match net_listen(39271) {
+    Result.Ok(listener) => {
+      match net_connect(39271) {
+        Result.Ok(client) => {
+          match net_accept(listener) {
+            Result.Ok(server) => {
+              match net_set_timeout(server, 250) {
+                Result.Ok(_) => {}
+                Result.Err(_) => { die("Winsock timeout setup failed"); }
+              }
+              match net_try_read(server, 16) {
+                Result.Ok(_) => { die("socket timeout did not expire"); }
+                Result.Err(_) => {}
+              }
+              match net_wait_readable(server, listener, 0) {
+                Result.Ok(mask) => { if mask != 0 { die("unexpected initial socket readiness"); } }
+                Result.Err(_) => { die("Winsock poll failed"); }
+              }
+              match net_try_write(client, "ping") {
+                Result.Ok(count) => {
+                  match net_wait_readable(server, listener, 1000) {
+                    Result.Ok(mask) => {
+                      if count == 4 && mask == 1 && net_read(server, 16) == "ping" { print(42); }
+                      else { die("Winsock TCP payload mismatch"); }
+                    }
+                    Result.Err(_) => { die("Winsock poll failed"); }
+                  }
+                }
+                Result.Err(_) => { die("Winsock send failed"); }
+              }
+              close(server);
+            }
+            Result.Err(_) => { die("Winsock accept failed"); }
+          }
+          close(client);
+        }
+        Result.Err(_) => { die("Winsock connect failed"); }
+      }
+      close(listener);
+    }
+    Result.Err(_) => { die("Winsock listen failed"); }
+  }
+}

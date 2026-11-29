@@ -1,0 +1,98 @@
+let shared = Map[string, int]();
+struct H { guard: int; l: List[int]; n: int; }
+fn insert(ref m: Map[string, int]) {
+  set(ref m, "key", 5);
+  set(ref m, "key", 6);
+  set(ref m, "extra", 7);
+}
+fn value(n: int) -> List[int] {
+  let l = List[int]();
+  push(ref l, n);
+  return l;
+}
+fn replace(ref h: H) {
+  h.l = value(7);
+  print(mem_live());
+  h = H { guard: h.guard, l: h.l, n: h.n + 1 };
+  h.l = h.l;
+  print(mem_live());
+}
+fn failed() -> Result[List[int], string] { return Result.Err("kept"); }
+fn attempt(ref h: H) -> Result[List[int], string] {
+  h.l = failed()?;
+  return Result.Ok(value(0));
+}
+fn replace_buf(ref b: Buf, source: Buf) { b = source; }
+fn clear_buf(ref b: Buf) { b = Buf(); }
+fn replace_map(m: Map[string, int]) {
+  m = m;
+  print(get(ref m, "key"));
+  print(mem_live());
+  m = Map[string, int]();
+  print(len(m));
+  print(mem_live());
+}
+fn tail(ref b: bytes) -> bytes {
+  let c = clone(b[1..len(b)]);
+  return c;
+}
+fn main() {
+  {
+    let h = H { guard: 31, l: value(6), n: 42 };
+    print(mem_live());
+    replace(ref h);
+    print(h.guard);
+    print(h.n);
+    print(get(ref h.l, 0));
+    match attempt(ref h) {
+      Result.Ok(v) => { print(len(v)); }
+      Result.Err(e) => { print(e); }
+    }
+    print(get(ref h.l, 0));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let source = Buf();
+    append_u8(ref source, 65);
+    append_u8(ref source, 66);
+    let b = Buf();
+    append_u8(ref b, 90);
+    replace_buf(ref b, source);
+    print(str(bytes(b)));
+    print(mem_live());
+    clear_buf(ref b);
+    print(len(b));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let m = Map[string, int]();
+    set(ref m, "key", 39);
+    replace_map(m);
+    print(get(ref m, "key"));
+    print(mem_live());
+  }
+  print(mem_live());
+  {
+    let b = bytes("abc");
+    b = tail(ref b);
+    print(b);
+    print(mem_live());
+    b = buffer(0);
+    print(len(b));
+  }
+  print(mem_live());
+  {
+    let m = Map[string, int]();
+    insert(ref m);
+    print(mem_live());
+    print(get(ref m, "key"));
+    print(get(ref m, "extra"));
+  }
+  print(mem_live());
+  insert(ref shared);
+  print(mem_live());
+  print(get(ref shared, "key"));
+  print(get(ref shared, "extra"));
+}

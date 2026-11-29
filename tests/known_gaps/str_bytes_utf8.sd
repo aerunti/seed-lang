@@ -1,0 +1,10 @@
+// Invalid UTF-8 must produce a defined runtime error.
+fn main() {
+  let b = buffer(2);
+  b[0] = 255;
+  b[1] = 254;
+  let s = str(b);
+  print(len(s));
+  print(byte_at(s, 0));
+  print(byte_at(s, 1));
+}

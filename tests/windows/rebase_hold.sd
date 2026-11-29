@@ -1,0 +1,5 @@
+// Keep the process alive so the Windows loader's actual image base and the
+// running instruction pointer can be inspected by rebase_loader.c.
+fn main() {
+  while true { }
+}

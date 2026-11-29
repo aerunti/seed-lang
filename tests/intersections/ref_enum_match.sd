@@ -1,0 +1,10 @@
+// match on an enum by ref and by value must agree.
+enum E { A; B(int); }
+fn byval(e: E) -> int { match e { E.A => { return 0; } E.B(n) => { return n; } } }
+fn byref(ref e: E) -> int { match e { E.A => { return 0; } E.B(n) => { return n; } } }
+fn main() {
+  let x = E.B(5);
+  print(byval(x));
+  print(byref(ref x));
+  print(byval(x));
+}

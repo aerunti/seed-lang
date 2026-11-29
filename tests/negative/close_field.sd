@@ -1,0 +1,9 @@
+// close_field.sd — close/is_open take a handle variable; the emitter refuses a
+// field expression, so the checker must refuse it first.
+resource R { f: file; }
+fn main() {
+  let a = R { f: open("close_field.tmp", "w") };
+  print(mem_live());
+  close(a.f);
+  print(mem_live());
+}

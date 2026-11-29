@@ -1,0 +1,2 @@
+struct Item { values: List[int]; }
+fn main() { let v = List[string](); let items = List[Item](); push(ref items, Item { values: v }); }

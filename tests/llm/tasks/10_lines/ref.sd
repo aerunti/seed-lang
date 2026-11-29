@@ -1,0 +1,10 @@
+fn main() {
+  let texto = read_file("in.txt");
+  let n = 0;
+  for r in texto {
+    if r == '\n' {
+      n = n + 1;
+    }
+  }
+  write_file("out.txt", str(n) + "\n");
+}

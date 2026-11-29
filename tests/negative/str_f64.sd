@@ -1,0 +1,6 @@
+// str_f64.sd — str(f64) has no implementation: the runtime formatter is for
+// integers, so str(3.5) silently produced "100". Refused instead of wrong.
+fn main() {
+  let x = 3.5;
+  print(str(x));
+}

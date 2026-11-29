@@ -1,0 +1,2 @@
+fn value(x: int) -> int { return x; }
+fn main() { let n = 1; print(value(ref n)); }

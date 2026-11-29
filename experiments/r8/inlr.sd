@@ -1,0 +1,19 @@
+// Pass 5 declines a recursive callee, and this fixture is the control that
+// says so. The budget is one expansion per name; spent inside a recursion it
+// pays a copy of the body and removes no call at all - measured on fib, where
+// admitting nested calls took the dump from 11 call records to 12. The
+// legality walk therefore admits no body that calls anything, which rules out
+// recursion directly and through a cycle at the same time. Nothing happening
+// is the assertion: the opt dump carries exactly as many call records as the
+// default one, and down(4) is 4 in both modes.
+fn down(n: int) -> int {
+  if n <= 0 {
+    return 0;
+  }
+  return 1 + down(n - 1);
+}
+
+fn main() {
+  let v = down(4);
+  print(v);
+}

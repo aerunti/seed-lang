@@ -1,0 +1,2 @@
+fn use(m: Map[string, string]) { print(len(m)); }
+fn main() { }

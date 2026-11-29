@@ -1,0 +1,29 @@
+fn f(x: int) -> bool {
+  return x > 1 && x < 9;
+}
+fn fatia(x: int) -> bool {
+  return x < 0 || x > 100;
+}
+fn main() {
+  print("logica");
+  if f(5) { print(15); }
+  if f(9) { print(99); }
+  if fatia(-1) { print(7); }
+  if fatia(50) { print(50); }
+  let a = 0;
+  let b = 2;
+  print(a == 7 || a == 0);
+  print(a == 7 && b == 2);
+  print(b > 1 && b < 9);
+  print(b > 5 || b < 9);
+  let i = 0;
+  let n = 0;
+  while i < 20 && n < 3 {
+    if i > 2 || i == 0 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  print(n);
+  print(i);
+}

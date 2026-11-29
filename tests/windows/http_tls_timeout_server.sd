@@ -1,0 +1,39 @@
+import "../../../seed-libs/http/src/http_tls.sd";
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 4 { die("expected port, certificate, key, and result path"); }
+  let port = int(get(ref arguments, 0));
+  let cert_file = get(ref arguments, 1);
+  let key_file = get(ref arguments, 2);
+  let result_path = get(ref arguments, 3);
+  let address = buffer(4);
+  address[0] = 127;
+  address[3] = 1;
+  let routes = http_routes();
+  http_routes_add(ref routes, "/", "Timeout fixture route");
+  match net_listen(address, port) {
+    Result.Err(error) => { die("HTTPS timeout listen failed: " + error); }
+    Result.Ok(listener) => {
+      write_file(result_path, "ready");
+      match net_accept(listener) {
+        Result.Err(error) => { close(listener); die("HTTPS timeout accept failed: " + error); }
+        Result.Ok(socket) => {
+          let started = clock_monotonic_ms();
+          match https_serve_routes_connection_with_timeout(socket, cert_file,
+                    key_file, ref routes, 1, 300) {
+            Result.Err(error) => { close(listener); die("HTTPS timeout server failed: " + error); }
+            Result.Ok(sent) => {
+              let elapsed = clock_monotonic_ms() - started;
+              if sent <= 0 || elapsed < 200 || elapsed > 5000 {
+                close(listener); die("HTTPS request deadline was not enforced");
+              }
+              write_file(result_path, "timed-out:" + str(elapsed));
+            }
+          }
+        }
+      }
+      close(listener);
+    }
+  }
+}

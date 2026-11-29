@@ -1,0 +1,4 @@
+// mixed_numeric.sd — int and float are not mixed without an explicit conversion.
+fn main() {
+  print(1 + 1.5);
+}

@@ -1,0 +1,6 @@
+fn take(s: string) { print(s); }
+fn make() -> string { return "ok"; }
+fn main() {
+  take(make());
+  take(str(123));
+}

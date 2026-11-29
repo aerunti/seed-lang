@@ -1,0 +1,8 @@
+// ref_buf_assign.sd — assigning a borrowed buffer to a variable outlives the
+// borrow: the destination is an owned handle over the caller's memory.
+fn f(ref b: Buf) {
+  let y = Buf();
+  y = b;
+  append_u8(ref y, 1);
+}
+fn main() { let z = Buf(); }

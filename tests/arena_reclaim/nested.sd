@@ -1,0 +1,33 @@
+// nested.sd — marks nest: the inner helper resets first (higher cursor), the
+// outer one resets after it (lower cursor), and a helper that returns a live
+// allocation must decline its own scan instead of reclaiming the return value.
+fn inner() -> int {
+  let a = List[int]();
+  push(ref a, 3);
+  let b = buffer(16);
+  b[2] = 4;
+  return len(a) + u8(b[2]);
+}
+fn outer() -> int {
+  let x = List[int]();
+  push(ref x, 8);
+  print(inner());
+  let y = buffer(32);
+  y[0] = 1;
+  return len(x) + u8(y[0]);
+}
+fn outer_return() -> List[int] {
+  let r = List[int]();
+  push(ref r, 71);
+  push(ref r, 72);
+  return r;
+}
+fn main() {
+  print(outer());
+  let kept = outer_return();
+  print(len(kept));
+  let more = List[int]();
+  push(ref more, 5);
+  print(get(ref kept, 1) + get(ref more, 0));
+  print(get(ref kept, 0));
+}

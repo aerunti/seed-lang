@@ -1,0 +1,1 @@
+seedc: check: bytes_ptr needs a buffer or a view, not a temporary slice

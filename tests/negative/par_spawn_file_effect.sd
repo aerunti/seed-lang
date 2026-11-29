@@ -1,0 +1,5 @@
+fn save() { write_file("tmp_parallel.txt", "x"); }
+fn wrapper() { save(); }
+fn main() {
+  parallel for i in 0..64 { let task = spawn wrapper(); join(task); }
+}

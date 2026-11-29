@@ -1,0 +1,6 @@
+// ref_list_local.sd — copying a borrowed List into a local outlives the borrow.
+fn f(ref l: List[int]) {
+  let y = l;
+  push(ref y, 1);
+}
+fn main() { let z = List[int](); }

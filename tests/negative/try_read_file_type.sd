@@ -1,0 +1,7 @@
+// try_read_file_type.sd — the path is a string.
+fn main() {
+  match try_read_file(1) {
+    Result.Ok(s) => { print(s); }
+    Result.Err(e) => { print(e); }
+  }
+}

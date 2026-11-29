@@ -1,0 +1,2 @@
+fn use(v: bytes) { print(len(v)); }
+fn main() { let v = Buf(); use(v); }

@@ -1,0 +1,1 @@
+Write a Seed program with a user resource that owns a file (a `resource` holding a `file` field). Open the file resourcerec.tmp for writing, write "x", print the live handle count, then close the resource explicitly and print the live handle count again.

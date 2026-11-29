@@ -1,0 +1,58 @@
+# Target ABI names — the compiler knows them, but they are NOT the language.
+#
+# These names exist for one target (Linux/Windows) or one instruction set
+# (AES-NI, PCLMULQDQ, SSE2). They are counted separately from the language
+# surface in spec/surface.txt and do not enter the concept budget of
+# docs/LANGUAGE.md §10.
+#
+# Provisional shape: the compiler still accepts these names globally. The
+# end state is seed-lang/std/ modules imported by name (std.isa, std.os,
+# std.bare), so a program cannot call a target name without asking for that
+# target module. Until the import-path resolver lands, this file is the
+# reviewed list that keeps the language budget honest.
+#
+# One "<module> <name>" per line.
+#
+# std.isa: instruction-set extensions. Every one must have a portable fallback
+# in the library that uses it, or the using library refuses the target.
+std.isa aesni_encrypt_blocks
+std.isa clmul64
+std.isa clmul64x3
+std.isa ghash_table_rows_xor_window
+std.isa gcm_counter_blocks
+std.isa xor_bytes3
+std.isa xor_bytes16_at
+std.isa umul128
+std.isa sar64
+std.isa load64le
+std.isa load64be
+std.isa store64be
+#
+# std.os: operating-system services. These are candidates to move into a Seed
+# library over the unsafe `syscall` primitive (Linux) and extern FFI (Windows).
+std.os net_listen
+std.os net_listen6
+std.os net_accept
+std.os net_wait_readable
+std.os net_dup
+std.os net_accept_wait
+std.os net_accept_wait_signal
+std.os net_connect
+std.os net_connect6
+std.os net_read
+std.os net_try_read
+std.os net_try_write
+std.os net_set_timeout
+std.os net_udp_exchange
+std.os net_udp_exchange6
+std.os net_udp_exchange_timeout
+std.os net_udp_exchange6_timeout
+std.os net_random_u16
+std.os clock_monotonic_ms
+std.os read_dir
+std.os try_read_file_beneath
+#
+# std.bare: bare-metal machine services. Host programs refuse them by name;
+# bare programs refuse the file builtins.
+std.bare disk_byte
+std.bare disk_set_byte

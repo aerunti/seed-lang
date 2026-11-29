@@ -1,0 +1,2 @@
+struct Item { values: List[int]; }
+fn main() { let a = List[int](); let item = Item { values: a }; let b = List[string](); item.values = b; }

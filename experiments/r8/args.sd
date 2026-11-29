@@ -1,0 +1,10 @@
+// args.sd — R8h12: args() returns List[string] with the arguments (argv[1..]).
+// The gate runs this binary with one argument and checks the output.
+fn main() {
+  print("args");
+  let a = args();
+  print(len(a));
+  let p = read_file(get(ref a, 0));
+  print(len(p));
+  print(byte_at(p, 0));
+}

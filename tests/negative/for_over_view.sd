@@ -1,0 +1,14 @@
+// for_over_view.sd — A3: a view cannot be iterated. The subset has no byte
+// iteration; the workaround is an index over len/byte_at (docs/LANGUAGE §7.1.1b).
+fn count(ref b: bytes) -> int {
+  let s = 0;
+  for c in b[0..3] {
+    s = s + 1;
+  }
+  return s;
+}
+
+fn main() {
+  let x = buffer(4);
+  print(count(ref x));
+}

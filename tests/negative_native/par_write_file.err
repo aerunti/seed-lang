@@ -1,0 +1,1 @@
+seedc: check: 'write_file' is not allowed inside a parallel loop

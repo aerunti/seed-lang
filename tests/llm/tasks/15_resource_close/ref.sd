@@ -1,0 +1,11 @@
+resource Out {
+  f: file;
+}
+
+fn main() {
+  let r = Out { f: open("resourcerec.tmp", "w") };
+  write(r.f, "x");
+  print(mem_live());
+  close(r);
+  print(mem_live());
+}

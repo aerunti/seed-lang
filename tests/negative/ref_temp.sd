@@ -1,0 +1,7 @@
+fn fill(ref b: bytes) {
+  b[0] = 1;
+}
+
+fn main() {
+  fill(ref buffer(1));
+}

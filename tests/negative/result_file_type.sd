@@ -1,0 +1,5 @@
+// result_file_type.sd — the Ok payload must be the declared handle type.
+fn openit(p: string) -> Result[file, string] {
+  return Result.Ok(1);
+}
+fn main() { }

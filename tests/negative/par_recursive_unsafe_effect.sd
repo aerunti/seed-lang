@@ -1,0 +1,3 @@
+fn a() { b(); }
+fn b() { if false { unsafe { poke8(4096, 1); } } a(); }
+fn main() { parallel for i in 0..64 { a(); } }

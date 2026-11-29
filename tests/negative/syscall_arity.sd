@@ -1,0 +1,9 @@
+// The Linux x86-64 convention has six argument registers, so the call always
+// carries the number plus six arguments (LANGUAGE §7.2).
+fn main() {
+  let r = 0;
+  unsafe {
+    r = syscall(39, 0, 0, 0, 0, 0);
+  }
+  print(r);
+}

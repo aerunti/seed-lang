@@ -1,0 +1,27 @@
+{
+  "keywords": 23,
+  "types": 12,
+  "safe_builtins": 25,
+  "unsafe_builtins": 7,
+  "diagnostic_builtins": 2,
+  "notes": [
+    "Counts are names, not overload families. Standard-library types are excluded from the core type count.",
+    "The non-nameable task handle is a type form, not a source-level type name.",
+    "Any surface or budget change requires a concrete consumer, semantic tests and an updated decision record.",
+    "docs/LANGUAGE.md §10 is checked against this file and spec/surface.txt by make docs.",
+    "safe_builtins 34 -> 45 and unsafe_builtins 5 -> 7 (2026-11-22) reconcile the baseline with names the compiler already accepts: the net_* and clock_* safe builtins arrived without a budget update, and bytes_ptr/file_fd were implemented and consumed by seed-libs/http without ever being listed. net_dup and net_accept_wait add close-on-exec listener duplication and blocking accept-or-shutdown for bounded reusable workers; net_accept_wait_signal additionally wakes those workers on signalfd readiness. A cap here records what exists, so the next name in any category still needs a review; it is not an entitlement to grow to that number.",
+    "safe_builtins 48 -> 49 (2026-11-23): add aesni_encrypt_blocks for the crypto module's AES-256 hot path. It checks CPUID once per packed batch, validates state/key lengths before executing AES-NI, and returns false without mutation when unavailable; Seed AES remains the portable fallback.",
+    "safe_builtins 49 -> 50 (2026-11-23): add xor_bytes16_at as a bounds-checked 16-byte XOR operation lowered to two unaligned 64-bit XORs, with false and no mutation for invalid ranges. GHASH uses it to combine each 16-byte lookup row; the byte-wise Seed loop remains its fallback.",
+    "safe_builtins 50 -> 51 (2026-11-23): add ghash_table_rows_xor16 to combine the 32 nibble rows selected by the current GHASH accumulator in one backend operation. It validates the fixed 8 KiB table extent and 16-byte buffers before mutation, snapshots acc into scratch and writes the XOR result into acc; the existing Seed nibble loop remains the fallback. GHASH multiplication, table construction and GCM stay in Seed.",
+    "safe_builtins 51 -> 52 (2026-11-23): add clmul64, a CPUID-gated 64-bit carryless multiplication primitive for Seed-authored GHASH. It writes the little-endian 128-bit product to a checked 16-byte output and returns false without mutation when unavailable.",
+    "safe_builtins 52 -> 53 (2026-11-23): add sar64(x, n), a native arithmetic right shift for signed 64-bit intermediates. X25519 uses it in its fixed carry schedule to avoid thousands of Seed helper calls; the shift count follows the low-six-bit rule.",
+    "safe_builtins 53 -> 54 (2026-11-23): add clmul64x3(out, a0, b0, a1, b1, a2, b2), a CPUID-gated batch of three independent 64-bit carryless products for GHASH Karatsuba. It writes 48 little-endian product bytes to a checked buffer in one hardware dispatch; Seed performs Karatsuba assembly and field reduction.",
+    "safe_builtins 54 -> 57 (2026-11-23): add load64le/load64be(bytes, offset) and store64be(ref bytes, offset, value) as bounds-checked unaligned 64-bit byte-buffer accesses. The GHASH prototype uses them to remove per-byte indexing during limb conversions; stores return false without mutation when the eight-byte range does not fit.",
+    "safe_builtins 57 -> 58 (2026-11-24): add xor_bytes3(out, a, b, count), a bounds-checked bytewise XOR lowered to 128-bit SSE2 loads/stores with a scalar tail. It rejects partial overlap before mutation and allows exact in-place aliasing; GCM CTR uses it to combine plaintext and AES counter blocks without Seed byte-index loops.",
+    "safe_builtins 58 -> 59 (2026-11-24): add gcm_counter_blocks(states, nonce, initial), a checked backend fill for 12-byte nonce prefixes and big-endian 32-bit counters. GCM uses it to avoid copying the nonce byte-by-byte into every AES state; Seed retains the construction loop as fallback and continues to own AES, GHASH and tag logic.",
+    "safe_builtins 59 -> 60 (2026-11-24): add umul128(ref lo, ref hi, a, b), a portable x86-64 unsigned 64×64→128 multiplication primitive with checked local output references. It enables a Seed-authored radix-2^51 X25519 field implementation; retain the radix-2^25.5 implementation until differential vectors and benchmarks validate the replacement.",
+    "safe_builtins 60 -> 60 (2026-11-24): no name added. `ghash_table_rows_xor16` was recontracted as `ghash_table_rows_xor_window(acc, scratch, table, table_off, window, window_off, blocks)` after measurement: one dispatch per block cost 35 ns per GHASH block and one dispatch over a 32-block window costs 18 ns. The count did not move because the change is a contract, not a name, so the review lives in DECISIONS.md and this note rather than in a raised cap.",
+    "2026-11-29: 60 safe builtins -> 25 language builtins + 35 target ABI names. The split is the first step of the simplification plan: a target name (net_*, disk_*, AES/CLMUL/mem intrinsics) is not part of the language budget and is tracked in spec/target-abi.txt. The compiler still accepts these names globally until the std/ module resolver lands; the gate now counts both files and refuses an overlap."
+  ],
+  "target_abi": 35
+}

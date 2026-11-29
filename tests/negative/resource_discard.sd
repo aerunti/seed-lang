@@ -1,0 +1,6 @@
+// resource_discard.sd — a user resource is not thrown away.
+resource File { f: file; }
+fn main() {
+  let a = File { f: open("x", "w") };
+  a;
+}

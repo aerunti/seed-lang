@@ -1,0 +1,23 @@
+// This unreachable call marks the Windows signal syscall adapter as present.
+// The real regression below uses its ordinary SYS_READ fallback for a file fd.
+fn signal_adapter_marker() {
+  let result = 0;
+  unsafe { result = syscall(289, 0, 0, 0, 0, 0, 0); }
+}
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 1 { die("expected a readable file path"); }
+  let path = get(ref arguments, 0);
+  let file = open(path, "r");
+  let stale_fd = 0;
+  unsafe { stale_fd = file_fd(file); }
+  close(file);
+  let destination = buffer(1);
+  let result = 0;
+  unsafe {
+    result = syscall(0, stale_fd, bytes_ptr(destination), 1, 0, 0, 0);
+  }
+  if result != 0 - 9 { die("invalid Windows file handle did not map to EBADF"); }
+  print(42);
+}

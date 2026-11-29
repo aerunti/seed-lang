@@ -1,0 +1,17 @@
+// arg-mov contract fixture: exactly one two-argument user call, so the
+// direct `mov arg1, acc` record for the last register argument appears in
+// the opt LIR dump and cannot appear in the default dump.
+// The annotated local is what keeps that call alive: pass 5 reaches an argument
+// position too, and before it did, this call was inlinable and pass 4 had
+// nothing left to observe. An annotated let is outside the body shape pass 5
+// admits, so the call stays a call. The answer does not move: 3 + 4 + 0 = 7.
+fn add2(a: int, b: int) -> int {
+  let zero: int = 0;
+  return a + b + zero;
+}
+
+fn main() {
+  let x = 3;
+  let y = 4;
+  print(add2(x, y));
+}

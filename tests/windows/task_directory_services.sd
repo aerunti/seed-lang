@@ -1,0 +1,39 @@
+fn list_directory(path: string, output: string) -> int {
+  let iteration = 0;
+  while iteration < 8 {
+    match read_dir(path) {
+      Result.Ok(entries) => {
+        if write_file(output, entries) != 0 { return 1; }
+      }
+      Result.Err(error) => { return 2; }
+    }
+    iteration = iteration + 1;
+  }
+  return 0;
+}
+
+fn read_confined(root: string, relative: string, output: string) -> int {
+  let iteration = 0;
+  while iteration < 8 {
+    match try_read_file_beneath(root, relative) {
+      Result.Ok(content) => {
+        if write_file(output, content) != 0 { return 1; }
+      }
+      Result.Err(error) => { return 2; }
+    }
+    iteration = iteration + 1;
+  }
+  return 0;
+}
+
+fn main() {
+  let list_a = spawn list_directory("dir-a", "list-a.txt");
+  let list_b = spawn list_directory("dir-b", "list-b.txt");
+  let beneath_a = spawn read_confined("root-a", "inside.txt", "beneath-a.txt");
+  let beneath_b = spawn read_confined("root-b", "inside.txt", "beneath-b.txt");
+  if join(list_a) != 0 { die("first concurrent directory read failed"); }
+  if join(list_b) != 0 { die("second concurrent directory read failed"); }
+  if join(beneath_a) != 0 { die("first concurrent beneath read failed"); }
+  if join(beneath_b) != 0 { die("second concurrent beneath read failed"); }
+  print(42);
+}

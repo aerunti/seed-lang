@@ -1,0 +1,5 @@
+// list_return_bad.sd — a List return needs a List.
+fn f() -> List[int] {
+  return 1;
+}
+fn main() { }

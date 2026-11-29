@@ -1,0 +1,4 @@
+fn main() {
+  let r = Ok(1);
+  print(1);
+}

@@ -1,0 +1,1 @@
+seedc: check: assignment to a struct field is not supported in 'main'

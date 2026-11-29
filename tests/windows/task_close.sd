@@ -1,0 +1,12 @@
+fn close_owned_file(file: file) -> int {
+  close(file);
+  return 42;
+}
+
+fn main() {
+  let file = open("task-close.txt", "w");
+  write(file, "owned by child");
+  let task = spawn close_owned_file(file);
+  if join(task) == 42 { print(42); }
+  else { die("task did not close its transferred file"); }
+}

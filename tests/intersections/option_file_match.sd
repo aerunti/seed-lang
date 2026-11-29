@@ -1,0 +1,9 @@
+// Option[file] from a call: the arm owns the handle and releases it.
+fn maybe(p: string) -> Option[file] { return Option.Some(open(p, "w")); }
+fn main() {
+  match maybe("y2.tmp") {
+    Option.Some(f) => { write(f, "x"); print(is_open(f)); }
+    Option.None => { print("none"); }
+  }
+  print(mem_live());
+}

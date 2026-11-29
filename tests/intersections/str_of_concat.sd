@@ -1,0 +1,8 @@
+// str() of a concatenation, and str() of a string, are the same string.
+fn main() {
+  let s = "ab";
+  let t = "cd";
+  print(str(s + t));
+  print(str(s));
+  print(str("xy"));
+}

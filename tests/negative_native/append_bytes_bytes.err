@@ -1,0 +1,1 @@
+seedc: check: append_bytes takes a string as its second argument, got 'bytes': append the text directly, append_bytes(ref b, "ab") in 'main'

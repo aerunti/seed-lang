@@ -1,0 +1,6 @@
+// field_borrow_not_list.sd — the borrowed field must be a List.
+struct H { n: int; }
+fn main() {
+  let a = H { n: 1 };
+  push(ref a.n, 5);
+}

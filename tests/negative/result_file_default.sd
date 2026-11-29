@@ -1,0 +1,9 @@
+// result_file_default.sd — the arm that receives the handle must bind it.
+fn openit(p: string) -> Result[file, string] {
+  return Result.Ok(open(p, "w"));
+}
+fn main() {
+  match openit("x") {
+    _ => { print(1); }
+  }
+}

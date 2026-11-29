@@ -1,0 +1,2 @@
+unsafe fn raw(i: int) { poke8(4096, i); }
+unsafe fn main() { parallel for i in 0..64 { raw(i); } }

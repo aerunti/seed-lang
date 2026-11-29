@@ -1,0 +1,5 @@
+// rune_range.sd — the dynamic rune() path checks the scalar at run time.
+fn main() {
+  let v = 1114112;
+  print(rune(v));
+}

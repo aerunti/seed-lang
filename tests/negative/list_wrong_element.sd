@@ -1,0 +1,5 @@
+// list_wrong_element.sd — the element must match the type of the List.
+fn main() {
+  let l = List[int]();
+  push(ref l, "x");
+}

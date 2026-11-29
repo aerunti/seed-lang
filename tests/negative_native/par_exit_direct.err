@@ -1,0 +1,1 @@
+seedc: check: 'exit' is not allowed inside a parallel loop

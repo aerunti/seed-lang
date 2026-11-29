@@ -1,0 +1,15 @@
+struct P { x: int; y: int; }
+fn soma(p: P) -> int {
+  return p.x + p.y;
+}
+fn muta(p: P) {
+  p.x = 99;
+}
+fn main() {
+  print("structparam");
+  let a = P { x: 3, y: 4 };
+  print(soma(a));
+  muta(a);
+  print(a.x);
+  print(soma(a));
+}

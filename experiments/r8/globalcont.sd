@@ -1,0 +1,27 @@
+let g_b = Buf();
+let g_m = Map[string, int]();
+fn anota(v: int) {
+  append_u8(ref g_b, v);
+}
+fn guarda(k: string, v: int) {
+  set(ref g_m, k, v);
+}
+fn main() {
+  print("global containers");
+  print(len(g_b));
+  append_u8(ref g_b, 65);
+  anota(66);
+  anota(10);
+  print(len(g_b));
+  print(len(g_m));
+  set(ref g_m, "a", 1);
+  guarda("b", 2);
+  print(len(g_m));
+  print(get(ref g_m, "a"));
+  print(get(ref g_m, "b"));
+  print(has(ref g_m, "a"));
+  print(has(ref g_m, "z"));
+  set(ref g_m, "a", 9);
+  print(get(ref g_m, "a"));
+  print(len(g_m));
+}

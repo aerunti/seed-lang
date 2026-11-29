@@ -1,0 +1,1 @@
+Write a Seed program that counts how many of the characters a, e, i, o, u occur in the text "programar em acao" and prints that count.

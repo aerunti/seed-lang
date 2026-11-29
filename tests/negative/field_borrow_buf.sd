@@ -1,0 +1,7 @@
+// field_borrow_buf.sd — only a List field is mutable through the borrow; a
+// Buf cannot even be a struct field yet, so the parser refuses it first.
+struct H { b: Buf; }
+fn main() {
+  let a = H { b: Buf() };
+  append_u8(ref a.b, 65);
+}

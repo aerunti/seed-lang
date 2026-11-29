@@ -1,0 +1,54 @@
+struct Item { nome: string; qtd: int; }
+struct Node { kind: int; nome: string; kids: List[int]; tags: List[string]; }
+fn main() {
+  print("structfields");
+  let a = Item { nome: "abc", qtd: 7 };
+  print(a.nome);
+  print(len(a.nome));
+  print(a.qtd);
+  print(a.nome == "abc");
+  let b = a;
+  b.qtd = 9;
+  print(a.qtd);
+  print(b.qtd);
+  print(b.nome + "!");
+
+  let n = Node { kind: 1, nome: "raiz", kids: List[int](), tags: List[string]() };
+  let nk = n.kids;
+  push(ref nk, 5);
+  push(ref nk, 6);
+  n.kids = nk;
+  let nt = n.tags;
+  push(ref nt, "x");
+  n.tags = nt;
+  print(len(n.kids));
+  print(len(n.tags));
+  print(n.nome);
+
+  let m = n;
+  let mk = m.kids;
+  push(ref mk, 7);
+  m.kids = mk;
+  print(len(n.kids));
+  print(len(m.kids));
+
+  let k = n.kids;
+  push(ref k, 8);
+  print(len(n.kids));
+  print(len(k));
+
+  let l = List[Item]();
+  push(ref l, a);
+  push(ref l, Item { nome: "zz", qtd: 2 });
+  print(len(l));
+  print(get(ref l, 1).nome);
+  print(get(ref l, 1).qtd);
+  print(get(ref l, 0).qtd);
+  let p = pop(ref l);
+  print(p.nome);
+  print(len(l));
+  let arr = List[Node]();
+  push(ref arr, n);
+  print(len(get(ref arr, 0).kids));
+  print(get(ref arr, 0).nome);
+}

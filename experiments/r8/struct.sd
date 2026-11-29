@@ -1,0 +1,27 @@
+// struct.sd — R8b: layout, field, copy by value and struct assignment.
+struct Ponto {
+  x: int;
+  y: int;
+}
+
+fn main() {
+  print("struct");
+  let p = Ponto { x: 3, y: 4 };
+  print(p.x);
+  print(p.y);
+  p.x = 10;
+  print(p.x);
+  print(p.x * p.y);
+  let q = p;
+  q.y = 99;
+  print(p.y);
+  print(q.y);
+  p = q;
+  print(p.y);
+  let soma = 0;
+  for i in 0..3 {
+    let t = Ponto { x: i, y: i * 2 };
+    soma = soma + t.x + t.y;
+  }
+  print(soma);
+}

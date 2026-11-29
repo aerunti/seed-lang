@@ -1,0 +1,5 @@
+// print_resource.sd — a resource is not a printable value.
+fn main() {
+  let f = open("tmp_print_resource.txt", "w");
+  print(f);
+}

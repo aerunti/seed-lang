@@ -1,0 +1,7 @@
+fn main() {
+  let j = 0;
+  parallel for i in 0..64 {
+    for j in 0..2 { print(j); }
+    j = i;
+  }
+}

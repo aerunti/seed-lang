@@ -1,0 +1,4 @@
+// bad.sd — negative control: missing parenthesis, no binary.
+fn main() {
+  print("should not compile"
+}

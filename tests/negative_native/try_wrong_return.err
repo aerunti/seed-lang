@@ -1,0 +1,1 @@
+seedc: check: '?' in 'f' propagates Result[int,string] but the function returns the declared return type; use match to convert the payloads

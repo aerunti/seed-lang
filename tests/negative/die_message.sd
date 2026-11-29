@@ -1,0 +1,7 @@
+// die_message.sd — `die(msg)` is a defined runtime failure: the message goes to
+// stderr and the process exits 1. This is the executed case for the builtin (the
+// coverage gate needs one).
+fn main() {
+  print("before");
+  die("boom");
+}

@@ -1,0 +1,1 @@
+Write a Seed program that prints exactly: hello world

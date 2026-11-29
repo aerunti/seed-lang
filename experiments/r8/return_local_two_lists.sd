@@ -1,0 +1,11 @@
+struct P { a: List[int]; b: List[int]; }
+fn make_p(n: int) -> P {
+  let a = List[int](); let b = List[int]();
+  push(ref a, n); push(ref b, n + 1);
+  let p = P { a: a, b: b }; return p;
+}
+fn sum(a: P, b: P) -> int {
+  let a1 = a.a; let a2 = a.b; let b1 = b.a; let b2 = b.b;
+  return get(ref a1, 0) + get(ref a2, 0) + get(ref b1, 0) + get(ref b2, 0);
+}
+fn main() { print(sum(make_p(10), make_p(20))); }

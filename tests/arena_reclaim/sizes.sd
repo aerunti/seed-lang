@@ -1,0 +1,31 @@
+// sizes.sd — zero requests, padding and odd payload sizes: every allocation
+// still carries one 16-byte header {size_total,state} with size_total =
+// round16(request+16), headers never overlap, and a helper's reset makes the
+// caller reuse its range.
+fn shim() -> int {
+  let h = buffer(24);
+  h[0] = 8;
+  return u8(h[0]);
+}
+fn main() {
+  let z = buffer(0);
+  let a = buffer(1); a[0] = 1;
+  let b = buffer(15); b[14] = 2;
+  let c = buffer(16); c[15] = 3;
+  let d = buffer(17); d[16] = 4;
+  let e = buffer(31); e[30] = 5;
+  let f = buffer(33); f[32] = 6;
+  let s = str(bytes("abc"));
+  print(u8(a[0]) + u8(b[14]) + u8(c[15]) + u8(d[16]) + u8(e[30]) + u8(f[32]));
+  print(len(s));
+  {
+    let g = buffer(48);
+    g[47] = 7;
+    print(u8(g[47]));
+  }
+  print(shim());
+  let k = buffer(20);
+  k[19] = 9;
+  print(u8(k[19]));
+  print(mem_live());
+}

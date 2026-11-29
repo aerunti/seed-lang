@@ -1,0 +1,11 @@
+// ref_alias.sd — two borrows of the same root in the same call.
+fn bump(ref x: int, ref y: int) {
+  x = x + 1;
+  y = y + 1;
+}
+
+fn main() {
+  let a = 0;
+  bump(ref a, ref a);
+  print(a);
+}

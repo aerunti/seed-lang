@@ -1,0 +1,3 @@
+// Gate control: the compiled binary must fail at run time (rc 1), so a
+// gate that only reports success on green positives cannot pass.
+fn main() { die("intentional failure"); }

@@ -1,0 +1,27 @@
+fn main() {
+  let addr = Buf();
+  append_u8(ref addr, u8(32));
+  append_u8(ref addr, u8(1));
+  append_u8(ref addr, u8(13));
+  append_u8(ref addr, u8(184));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(0));
+  append_u8(ref addr, u8(1));
+  let unreachable = bytes(addr);
+  match net_connect6(unreachable, 65000) {
+    Result.Ok(client) => {
+      close(client);
+      die("unreachable IPv6 connect unexpectedly succeeded");
+    }
+    Result.Err(_) => { print(42); }
+  }
+}

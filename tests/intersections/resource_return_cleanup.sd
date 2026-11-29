@@ -1,0 +1,23 @@
+// Returning early and propagating an error must release local resources.
+resource R { f: file; }
+fn fail() -> Result[int, string] { return Result.Err("expected"); }
+fn early() -> int {
+  let r = R { f: open("return-cleanup.tmp", "w") };
+  write(r.f, "x");
+  return 7;
+}
+fn propagate() -> Result[int, string] {
+  let r = R { f: open("propagate-cleanup.tmp", "w") };
+  write(r.f, "x");
+  let n = fail()?;
+  return Result.Ok(n);
+}
+fn main() {
+  print(early());
+  print(mem_live());
+  match propagate() {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+  print(mem_live());
+}

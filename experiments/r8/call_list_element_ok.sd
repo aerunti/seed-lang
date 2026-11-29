@@ -1,0 +1,3 @@
+fn use(v: List[string]) { print(get(ref v, 0)); }
+fn forward(v: List[string]) { use(v); }
+fn main() { let v = List[string](); push(ref v, "text"); forward(v); }

@@ -1,0 +1,84 @@
+fn accept_one(listener: file, shutdown: file) -> int {
+  match net_accept_wait(listener, shutdown) {
+    Result.Ok(client) => {
+      let request = net_read(client, 4);
+      let sent = 0;
+      match net_try_write(client, "pong") {
+        Result.Ok(count) => { sent = count; }
+        Result.Err(_) => { }
+      }
+      close(client);
+      close(listener);
+      close(shutdown);
+      if request != "ping" || sent != 4 { return 0 - 1; }
+      return 42;
+    }
+    Result.Err(_) => {
+      close(listener);
+      close(shutdown);
+      return 0 - 1;
+    }
+  }
+}
+
+fn main() {
+  match net_listen(39273) {
+    Result.Ok(listener) => {
+      match net_listen(39274) {
+        Result.Ok(shutdown) => {
+          match net_dup(listener) {
+            Result.Ok(listener_a) => {
+              match net_dup(shutdown) {
+                Result.Ok(shutdown_a) => {
+                  match net_dup(listener) {
+                    Result.Ok(listener_b) => {
+                      match net_dup(shutdown) {
+                        Result.Ok(shutdown_b) => {
+                          let task_a = spawn accept_one(listener_a, shutdown_a);
+                          let task_b = spawn accept_one(listener_b, shutdown_b);
+                          match net_connect(39273) {
+                            Result.Ok(client_a) => {
+                              match net_try_write(client_a, "ping") {
+                                Result.Ok(count) => { if count != 4 { die("Winsock first client write failed"); } }
+                                Result.Err(_) => { die("Winsock first client write failed"); }
+                              }
+                              if net_read(client_a, 4) != "pong" { die("Winsock first client reply failed"); }
+                              close(client_a);
+                            }
+                            Result.Err(_) => { die("Winsock first client connect failed"); }
+                          }
+                          match net_connect(39273) {
+                            Result.Ok(client_b) => {
+                              match net_try_write(client_b, "ping") {
+                                Result.Ok(count) => { if count != 4 { die("Winsock second client write failed"); } }
+                                Result.Err(_) => { die("Winsock second client write failed"); }
+                              }
+                              if net_read(client_b, 4) != "pong" { die("Winsock second client reply failed"); }
+                              close(client_b);
+                            }
+                            Result.Err(_) => { die("Winsock second client connect failed"); }
+                          }
+                          if join(task_a) == 42 && join(task_b) == 42 {
+                            close(listener);
+                            close(shutdown);
+                            print(42);
+                          } else { die("Winsock concurrent accept wait failed"); }
+                        }
+                        Result.Err(_) => { die("Winsock second shutdown duplicate failed"); }
+                      }
+                    }
+                    Result.Err(_) => { die("Winsock second listener duplicate failed"); }
+                  }
+                }
+                Result.Err(_) => { die("Winsock first shutdown duplicate failed"); }
+              }
+            }
+            Result.Err(_) => { die("Winsock first listener duplicate failed"); }
+          }
+        }
+        Result.Err(_) => { die("Winsock shutdown listen failed"); }
+      }
+    }
+    Result.Err(_) => { die("Winsock listener setup failed"); }
+  }
+}

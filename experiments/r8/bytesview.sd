@@ -1,0 +1,21 @@
+fn main() {
+  print("bytes");
+  let b = Buf();
+  append_u8(ref b, 65);
+  append_u8(ref b, 66);
+  append_u8(ref b, 67);
+  let v = bytes(b);
+  print(len(v));
+  print(v[0]);
+  print(v[1]);
+  print(v[2]);
+  let img = buffer(5);
+  print(len(img));
+  let i = 0;
+  let soma = 0;
+  while i < len(v) {
+    soma = soma + v[i];
+    i = i + 1;
+  }
+  print(soma);
+}

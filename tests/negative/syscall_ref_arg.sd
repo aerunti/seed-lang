@@ -1,0 +1,11 @@
+// A borrow is valid only for the duration of one call to a Seed function; the
+// kernel keeps reading after the instruction returns, so syscall takes values
+// and pointers, never 'ref' (LANGUAGE §7.2).
+fn main() {
+  let b = buffer(8);
+  let r = 0;
+  unsafe {
+    r = syscall(318, ref b, 8, 0, 0, 0, 0);
+  }
+  print(r);
+}

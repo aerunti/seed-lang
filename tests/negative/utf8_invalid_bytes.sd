@@ -1,0 +1,6 @@
+fn main() {
+  let b = buffer(2);
+  b[0] = 0xFF;
+  b[1] = 0xFE;
+  print(str(b));
+}

@@ -1,0 +1,3 @@
+fn raw() { unsafe { poke8(4096, 1); } }
+fn wrapper() { raw(); }
+fn main() { parallel for i in 0..64 { wrapper(); } }

@@ -1,0 +1,10 @@
+// A slice of a local copies into a temporary descriptor that dies with the
+// statement, so bytes_ptr of it would point at released frame slots. Take the
+// pointer from the buffer itself, or from a view of a ref parameter.
+fn main() {
+  let b = buffer(8);
+  unsafe {
+    let p: ptr u8 = bytes_ptr(b[0..4]);
+    print(1);
+  }
+}

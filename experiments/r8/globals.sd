@@ -1,0 +1,18 @@
+let g_count = 41;
+let g_nome = "global";
+fn dobra() -> int {
+  return g_count * 2;
+}
+fn main() {
+  print("globais");
+  print(g_count);
+  print(g_nome);
+  print(len(g_nome));
+  print(g_nome == "global");
+  print(g_nome + "!");
+  g_count = g_count + 1;
+  print(g_count);
+  print(dobra());
+  g_count = 10;
+  print(dobra());
+}

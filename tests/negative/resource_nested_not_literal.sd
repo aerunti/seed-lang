@@ -1,0 +1,10 @@
+// resource_nested_not_literal.sd — a nested resource field owns handles, so
+// the value is a literal of that resource; moving an existing one is not
+// supported yet.
+resource Inner { f: file; }
+resource Outer { i: Inner; }
+fn main() {
+  let i = Inner { f: open("resource_nested_not_literal.tmp", "w") };
+  let o = Outer { i: i };
+  print(mem_live());
+}

@@ -1,0 +1,44 @@
+fn busca(n: int) -> int {
+  let i = 0;
+  while i < 100 {
+    if i == n {
+      break;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+fn conta(n: int) -> int {
+  let s = 0;
+  let i = 0;
+  while i < n {
+    i = i + 1;
+    if i % 2 == 0 {
+      continue;
+    }
+    s = s + i;
+  }
+  return s;
+}
+fn main() {
+  print("break");
+  print(busca(3));
+  print(busca(1000));
+  print(conta(5));
+  let t = 0;
+  for j in 0..10 {
+    if j == 4 {
+      break;
+    }
+    t = t + j;
+  }
+  print(t);
+  let u = 0;
+  for j in 0..6 {
+    if j % 2 == 0 {
+      continue;
+    }
+    u = u + j;
+  }
+  print(u);
+}

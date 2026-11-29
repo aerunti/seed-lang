@@ -1,0 +1,7 @@
+fn bad(ref b: bytes) -> bytes {
+  return b;
+}
+
+fn main() {
+  let b = buffer(1);
+}

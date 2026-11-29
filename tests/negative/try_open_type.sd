@@ -1,0 +1,7 @@
+// try_open_type.sd — the recoverable opener takes (string, string).
+fn main() {
+  match try_open(1, "w") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+}

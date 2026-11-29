@@ -1,0 +1,1 @@
+Write a Seed program that starts two tasks with spawn, each computing t*(t-1)/2 for t=10 and t=100, prints "main" first, then joins both tasks and prints their results in the order they were spawned.

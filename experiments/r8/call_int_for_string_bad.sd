@@ -1,0 +1,2 @@
+fn f(x: string) { print(x); }
+fn main() { f(42); }

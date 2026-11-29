@@ -1,0 +1,12 @@
+// match_non_exhaustive.sd — match must cover all variants.
+enum C {
+  A;
+  B;
+}
+
+fn main() {
+  let c = C.A;
+  match c {
+    C.A => { print(1); }
+  }
+}

@@ -1,0 +1,19 @@
+struct H { l: List[int]; n: int; }
+fn g(p: H, q: H) {
+  p = q;
+  print(mem_live());
+  print(len(p.l));
+  print(q.n);
+}
+fn main() {
+  let a = H { l: List[int](), n: 1 };
+  push(ref a.l, 7);
+  let b = H { l: List[int](), n: 2 };
+  push(ref b.l, 8);
+  push(ref b.l, 9);
+  print(mem_live());
+  g(a, b);
+  print(mem_live());
+  print(len(a.l));
+  print(a.n);
+}

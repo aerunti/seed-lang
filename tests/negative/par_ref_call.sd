@@ -1,0 +1,11 @@
+fn set(ref a: [4]int, i: int) {
+  a[i] = 1;
+}
+
+fn main() {
+  let a: [4]int = [0, 0, 0, 0];
+  parallel for i in 0..4 {
+    set(ref a, i);
+  }
+  print(a[0]);
+}

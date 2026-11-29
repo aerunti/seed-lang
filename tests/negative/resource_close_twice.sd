@@ -1,0 +1,8 @@
+// resource_close_twice.sd — close consumes the wrapper; a second close is a
+// use after move.
+resource R { f: file; }
+fn main() {
+  let a = R { f: open("resource_close_twice.tmp", "w") };
+  close(a);
+  close(a);
+}

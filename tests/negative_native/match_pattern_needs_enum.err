@@ -1,0 +1,1 @@
+seedc: line 3: a match pattern is 'Enum.Variant', not a call: write 'Result.Ok' instead of 'Ok'

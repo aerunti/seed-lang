@@ -1,0 +1,29 @@
+fn main() {
+  let address = buffer(4);
+  address[0] = 127;
+  address[1] = 0;
+  address[2] = 0;
+  address[3] = 1;
+  match net_listen(address, 39276) {
+    Result.Ok(listener) => {
+      match net_connect(address, 39276) {
+        Result.Ok(client) => {
+          match net_accept(listener) {
+            Result.Ok(server) => {
+              if write(client, "ping") != 4 || net_read(server, 16) != "ping" {
+                die("Winsock address-based TCP payload mismatch");
+              }
+              print(42);
+              close(server);
+            }
+            Result.Err(_) => { die("Winsock address-based accept failed"); }
+          }
+          close(client);
+        }
+        Result.Err(_) => { die("Winsock address-based connect failed"); }
+      }
+      close(listener);
+    }
+    Result.Err(_) => { die("Winsock address-based listen failed"); }
+  }
+}

@@ -1,0 +1,11 @@
+// print_f64_bare.sd — N6 slice 9: `print` of an f64 without a kernel. This is the
+// first bare program whose code uses SSE (cvtsi2sd/divsd/movq), so the boot sector
+// has to enable OSFXSR/OSXMMEXCPT and clear CR0.EM: without that every SSE
+// instruction raises #UD, which is what the first bare f64 attempt did.
+fn main() {
+  print(1.5);
+  print(0.0);
+  print(-2.25);
+  print(100.0);
+  print(1.5 + 2.25);
+}

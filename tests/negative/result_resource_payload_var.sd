@@ -1,0 +1,10 @@
+// result_resource_payload_var.sd — the payload is a literal: the record takes
+// over the handles it owns, so an existing resource cannot be moved in yet.
+resource FsOut { f: file; }
+fn main() {
+  let a = FsOut { f: open("result_resource_payload_var.tmp", "w") };
+  match Option.Some(a) {
+    Option.Some(x) => { print(mem_live()); }
+    Option.None => { print("none"); }
+  }
+}

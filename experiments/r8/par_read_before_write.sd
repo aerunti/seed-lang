@@ -1,0 +1,7 @@
+fn main() {
+  let a: [4]int = [1, 2, 3, 4];
+  parallel for i in 0..4 {
+    let first = a[0];
+    a[i] = first;
+  }
+}

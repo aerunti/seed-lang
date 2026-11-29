@@ -1,0 +1,17 @@
+// tasks_scan.sd — publishing a task bumps the region, so main's outstanding
+// mark goes stale and its exit scan declines; a helper called after the join
+// has a fresh mark and still resets.
+fn task_body(t: int) -> int {
+  return t * 2 + 1;
+}
+fn after_join() -> int {
+  let b = buffer(64);
+  b[0] = 5;
+  return u8(b[0]);
+}
+fn main() {
+  let h = spawn task_body(4);
+  print(join(h));
+  print(after_join());
+  print(mem_live());
+}

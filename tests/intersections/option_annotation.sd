@@ -1,0 +1,5 @@
+// an Option needs its instantiation when more than one exists.
+fn main() {
+  let o: Option[int] = Option.Some(7);
+  match o { Option.Some(v) => { print(v); } Option.None => { print(0); } }
+}

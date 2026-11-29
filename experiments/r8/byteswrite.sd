@@ -1,0 +1,15 @@
+fn main() {
+  print("bytes write");
+  let img = buffer(4);
+  img[0] = 65;
+  img[1] = 66;
+  img[2] = 67;
+  img[3] = 10;
+  print(img[0]);
+  print(img[3]);
+  let v = img[0..3];
+  print(len(v));
+  print(v[1]);
+  write_file("seedcore_wf.bin", img);
+  print(len(img));
+}

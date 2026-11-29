@@ -1,0 +1,7 @@
+fn main() {
+  parallel for i in 0..2 {
+    unsafe {
+      poke8(0, 1);
+    }
+  }
+}

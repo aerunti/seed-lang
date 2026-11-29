@@ -1,0 +1,10 @@
+// result_resource_bind.sd — a Result carrying a user resource owns handles,
+// so it is consumed by match/?/return, not stored.
+resource FsOut { f: file; }
+fn make(p: string) -> Result[FsOut, string] {
+  return Result.Ok(FsOut { f: open(p, "w") });
+}
+fn main() {
+  let r = make("result_resource_bind.tmp");
+  print(mem_live());
+}

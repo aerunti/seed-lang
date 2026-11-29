@@ -1,0 +1,11 @@
+// ref_copy_alias.sd — the same root cannot be borrowed and copied.
+fn h(ref x: int, y: int) {
+  x = 9;
+  print(y);
+}
+
+fn main() {
+  let a = 0;
+  h(ref a, a);
+  print(a);
+}

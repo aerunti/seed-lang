@@ -1,0 +1,36 @@
+struct P { x: int; y: int; }
+struct Q { a: int; }
+
+fn main() {
+  print("liststruct");
+  let l = List[P]();
+  print(len(l));
+  let a = P { x: 1, y: 2 };
+  push(ref l, a);
+  push(ref l, P { x: 10, y: 20 });
+  print(len(l));
+  let g = get(ref l, 0);
+  print(g.x);
+  print(g.y);
+  print(get(ref l, 1).x);
+  print(get(ref l, 1).y);
+  set(ref l, 0, P { x: 5, y: 6 });
+  print(get(ref l, 0).y);
+  let last = pop(ref l);
+  print(last.x);
+  print(len(l));
+  let c = l;
+  push(ref c, P { x: 7, y: 8 });
+  print(len(l));
+  print(len(c));
+  let s = 0;
+  let i = 0;
+  while i < len(c) {
+    s = s + get(ref c, i).x + get(ref c, i).y;
+    i = i + 1;
+  }
+  print(s);
+  let q = List[Q]();
+  push(ref q, Q { a: 3 });
+  print(get(ref q, 0).a);
+}

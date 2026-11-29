@@ -1,0 +1,8 @@
+// unsafe_fn_call_without_block.sd — calling an unsafe fn requires an unsafe block.
+unsafe fn raw() {
+  poke8(0x1000, 1);
+}
+
+fn main() {
+  raw();
+}

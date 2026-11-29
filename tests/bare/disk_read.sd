@@ -1,0 +1,6 @@
+// disk_read.sd — N6: reading a sector needs no kernel. Byte 0 of the MBR is the
+// first byte the BIOS jumps to, and bytes 510/511 are the 0x55 0xaa signature.
+fn main() {
+  print(disk_byte(0, 510));
+  print(disk_byte(0, 511));
+}

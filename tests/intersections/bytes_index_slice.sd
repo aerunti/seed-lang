@@ -1,0 +1,37 @@
+let evaluations = 0;
+
+fn produced() -> bytes {
+  evaluations = evaluations * 10 + 1;
+  let value = bytes("abcde");
+  return value;
+}
+fn start() -> int {
+  evaluations = evaluations * 10 + 2;
+  return 1;
+}
+fn stop() -> int {
+  evaluations = evaluations * 10 + 3;
+  return 4;
+}
+fn borrowed(ref value: bytes) {
+  print(str(value[0..3][1..2]));
+  print(len(value[3..3][0..0]));
+}
+
+fn main() {
+  let b = bytes("xyz");
+  print(b[1]);
+  let e = b[0..2];
+  print(str(e));
+  print(len(e));
+  print(b == b);
+  print(str(b[0..3][1..2]));
+  print(str(bytes("abcde")[1..4][1..2]));
+  let copy = produced()[start()..stop()];
+  print(str(copy));
+  print(evaluations);
+  borrowed(ref b);
+  print(str(buffer(0)));
+  let zeros = buffer(3);
+  print(str(buffer(3)) == str(zeros));
+}

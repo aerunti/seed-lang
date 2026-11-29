@@ -1,0 +1,7 @@
+fn main() {
+  let s = "a\nb";
+  print(len(s));
+  print(s);
+  print(s[0..1]);
+  print(s == "a\nb");
+}

@@ -1,0 +1,2 @@
+fn write_ptr(p: ptr int) { p[0] = 7; }
+fn main() {}

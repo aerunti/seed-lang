@@ -1,0 +1,4 @@
+// float_to_int_range.sd — float→int out of range is a defined error.
+fn main() {
+  print(int(1e300));
+}

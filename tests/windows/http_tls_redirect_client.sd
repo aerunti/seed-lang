@@ -1,0 +1,20 @@
+import "../../../seed-libs/http/src/http_tls.sd";
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 2 { die("expected HTTPS port and CA path"); }
+  let port = get(ref arguments, 0);
+  let ca_file = get(ref arguments, 1);
+  let response = https_get_url_with_ca("https://127.0.0.1:" + port + "/start",
+                                       2, ca_file);
+  if !http_response_ok(response) || response.status != 200 ||
+     response.body != "HTTPS redirect passed" {
+    die("HTTPS redirect failed: " + response.error);
+  }
+  let limited = https_get_url_with_ca("https://127.0.0.1:" + port + "/start",
+                                      0, ca_file);
+  if http_response_ok(limited) || limited.error != "redirect limit exceeded" {
+    die("HTTPS redirect limit was not enforced: " + limited.error);
+  }
+  print(42);
+}

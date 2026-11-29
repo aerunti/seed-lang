@@ -1,0 +1,4 @@
+// float_mod.sd — modulo on float is a compilation error in v0.1.
+fn main() {
+  print(1.5 % 2.0);
+}

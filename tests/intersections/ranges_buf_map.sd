@@ -1,0 +1,21 @@
+// empty and inverted ranges do not iterate; Buf -> bytes -> str round trip;
+// Map keys built with str(int).
+fn main() {
+  let n = 0;
+  for i in 0..0 { n = n + 1; }
+  for i in 3..1 { n = n + 10; }
+  print(n);
+  let b = Buf();
+  append_bytes(ref b, "ab");
+  append_u8(ref b, 99);
+  let raw = bytes(b);
+  print(len(raw));
+  print(str(raw));
+  print(raw[2]);
+  let m = Map[string, int]();
+  let i = 0;
+  while i < 3 { set(ref m, str(i), i * i); i = i + 1; }
+  print(len(m));
+  print(get(ref m, "2"));
+  for k in m { print(k); }
+}

@@ -1,0 +1,9 @@
+fn main() {
+  let iffy = 7;
+  let whilex = 3;
+  let letter = 2;
+  if iffy != whilex && letter < iffy {
+    print(iffy + whilex + letter);
+  }
+  print("ação");
+}

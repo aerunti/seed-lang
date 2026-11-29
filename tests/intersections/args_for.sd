@@ -1,0 +1,8 @@
+// args() is a List[string]; it is empty when the program gets no arguments.
+fn main() {
+  let a = args();
+  print(len(a) > 0);
+  let n = 0;
+  for v in a { n = n + 1; }
+  print(n > 0);
+}

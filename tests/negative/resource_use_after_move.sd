@@ -1,0 +1,8 @@
+// resource_use_after_move.sd — a move consumes the source.
+resource File { f: file; }
+fn main() {
+  let a = File { f: open("x", "w") };
+  let b = a;
+  let c = a;
+  print(mem_live());
+}

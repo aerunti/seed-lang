@@ -1,0 +1,12 @@
+struct F { name: string; n: int; ps: List[string]; pts: List[string]; ret: string; body: int; }
+fn mk() -> F {
+  return F { name: "f", n: 1, ps: List[string](), pts: List[string](), ret: "int", body: 2 };
+}
+fn main() {
+  let l = List[F]();
+  push(ref l, mk());
+  let f = get(ref l, 0);
+  print(f.ret);
+  print(f.ret == "string");
+  print(f.ret == "int");
+}

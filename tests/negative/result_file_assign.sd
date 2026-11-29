@@ -1,0 +1,5 @@
+// result_file_assign.sd — assignment cannot hide a resource-bearing result.
+fn set(r: Result[file, string]) {
+  r = Result.Ok(open("x", "w"));
+}
+fn main() { }

@@ -1,0 +1,6 @@
+// slice_rune_boundary.sd — LANGUAGE.md §3.3: a string slice must start and end
+// at a rune boundary; cutting inside a multi-byte character is a defined error.
+fn main() {
+  let s = "ação";
+  print(s[1..2]);
+}

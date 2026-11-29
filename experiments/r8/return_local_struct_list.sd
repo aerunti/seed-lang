@@ -1,0 +1,4 @@
+struct P { x: int; items: List[int]; }
+fn make_p(n: int) -> P { let items = List[int](); push(ref items, n); let p = P { x: n, items: items }; return p; }
+fn get_x(a: P, b: P) -> int { let v = a.items; let w = b.items; return get(ref v, 0) + get(ref w, 0); }
+fn main() { let p = make_p(5); let x = p.items; print(get(ref x, 0)); print(get_x(make_p(10), make_p(20))); }

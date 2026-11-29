@@ -1,0 +1,14 @@
+fn main() {
+  let m = Map[string, int]();
+  set(ref m, "a", 1);
+  set(ref m, "b", 2);
+  print(len(m));
+  let c = m;
+  print(len(c));
+  print(get(ref c, "a"));
+  set(ref c, "z", 9);
+  print(len(c));
+  print(len(m));
+  print(get(ref c, "z"));
+  print(value_at(ref c, 2));
+}

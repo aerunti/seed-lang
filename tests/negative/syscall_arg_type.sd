@@ -1,0 +1,10 @@
+// Arguments are register contents: an int or a pointer. A bytes value is a
+// descriptor pair, and passing it would hand the kernel a frame address.
+fn main() {
+  let b = buffer(8);
+  let r = 0;
+  unsafe {
+    r = syscall(318, b, 8, 0, 0, 0, 0);
+  }
+  print(r);
+}

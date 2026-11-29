@@ -1,0 +1,1 @@
+seedc: check: cannot copy the 'ref' parameter 'b' into a local in 'store'; pass it as 'ref'

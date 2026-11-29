@@ -1,0 +1,4 @@
+// ref_buf_local.sd — copying a borrowed buffer into a local outlives the
+// borrow: the local's release would free memory the caller still owns.
+fn store(ref b: Buf) { let x = b; append_u8(ref x, 1); }
+fn main() { let y = Buf(); }

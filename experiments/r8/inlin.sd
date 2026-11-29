@@ -1,0 +1,23 @@
+// Inlining contract fixture (Pillar B pass 5, docs/DEVELOPMENT.md):
+// two plain int user calls appearing as let initializers, the statement
+// right-hand side this pass expands. The budget is one expansion per callee
+// name, so the first site is inlined and the second stays a call: the opt LIR
+// dump carries exactly one fewer call record while the answer does not move.
+// The caller's local s shares its name with a local in the callee body, and
+// both s and an inlined result feed the second call as arguments, so a leak
+// from the isolated frame into the caller (or the other way round) moves the
+// printed value: 14 + 18 + 5 = 37 only if the two frames stay separate.
+fn scale(a: int, b: int) -> int {
+  let s = a + b;
+  if s > 7 {
+    return s - 1;
+  }
+  return s * 2;
+}
+
+fn main() {
+  let s = 5;
+  let v = scale(3, 4);
+  let w = scale(v, s);
+  print(v + w + s);
+}

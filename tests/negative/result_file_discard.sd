@@ -1,0 +1,5 @@
+// result_file_discard.sd — a handle is not a value to throw away.
+fn main() {
+  let f = open("x", "w");
+  f;
+}

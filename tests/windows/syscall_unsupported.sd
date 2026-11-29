@@ -1,0 +1,6 @@
+fn main() {
+  let result = 0;
+  unsafe { result = syscall(999, 0, 0, 0, 0, 0, 0); }
+  if result == 0 - 38 { print(42); }
+  else { die("Windows raw syscall did not return ENOSYS"); }
+}

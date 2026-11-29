@@ -1,0 +1,2 @@
+fn inc(ref x: int) { x = x + 1; }
+fn main() { inc(ref 1); }

@@ -1,0 +1,1 @@
+fn main() { let b = buffer(4); b[0] = "x"; }

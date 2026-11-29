@@ -1,0 +1,22 @@
+// nested plain-struct fields: literal, variable and call, and two-level reads.
+struct P { x: int; y: int; }
+struct Q { p: P; z: int; }
+fn mkp() -> P { return P { x: 1, y: 2 }; }
+fn setx(ref p: P) { p.x = 9; }
+fn main() {
+  let inner = P { x: 1, y: 2 };
+  let q = Q { p: inner, z: 3 };
+  print(q.z);
+  print(q.p.x);
+  print(q.p.y);
+  let pp = q.p;
+  print(pp.x);
+  let q2 = Q { p: mkp(), z: 4 };
+  print(q2.p.y);
+  print(q2.p.x);
+  let c = P { x: 0, y: 0 };
+  c = q2.p;
+  print(c.y);
+  setx(ref c);
+  print(c.x);
+}

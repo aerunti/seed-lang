@@ -1,0 +1,7 @@
+// array_string_element.sd — a fixed array stores integer scalars inline; a
+// string element has no inline form, so the checker refuses it instead of
+// letting the emitter do it later (it used to: --check accepted this).
+fn main() {
+  let s: [2]string = ["a", "b"];
+  print(len(s));
+}

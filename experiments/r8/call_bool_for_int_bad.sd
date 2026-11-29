@@ -1,0 +1,2 @@
+fn use(value: int) { print(value); }
+fn main() { use(true); }

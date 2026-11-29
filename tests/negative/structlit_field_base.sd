@@ -1,0 +1,7 @@
+// structlit_field_base.sd — a struct literal is materialized only in a let, an
+// assignment, push or set; using it as the base of a field access passed --check
+// and died in the emitter.
+struct P { x: int; y: int; }
+fn main() {
+  print(P { x: 5, y: 6 }.x);
+}

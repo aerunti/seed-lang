@@ -1,0 +1,7 @@
+// bytes_concat.sd — `a + b` on bytes is documented as concatenation but the
+// emitter has none (it added the descriptors and printed garbage). Refused.
+fn main() {
+  let a = bytes("ab");
+  let b = bytes("cd");
+  print(a + b);
+}

@@ -1,0 +1,6 @@
+fn main() {
+  let a: [4]int = [1, 2, 3, 4];
+  parallel for i in 1..4 {
+    a[i] = a[i - 1];
+  }
+}

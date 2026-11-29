@@ -1,0 +1,10 @@
+struct Flags { active: bool; count: int; }
+fn print_flags(f: Flags) { print(f.active); print(f.count); }
+fn main() {
+  let f = Flags { active: true, count: 7 };
+  let g = f;
+  f.active = false;
+  print(f.active);
+  print_flags(f);
+  print_flags(g);
+}

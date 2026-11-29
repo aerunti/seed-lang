@@ -1,0 +1,8 @@
+// result_list_bind.sd — a Result with a List owns memory; it is consumed.
+fn make() -> Result[List[int], string] {
+  let l = List[int]();
+  return Result.Ok(l);
+}
+fn main() {
+  let r = make();
+}

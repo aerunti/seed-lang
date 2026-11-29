@@ -1,0 +1,1 @@
+Write a Seed program that stores the pairs b=1, a=2, c=3 in a map of string to int, in that order, and then prints the keys in the order they were inserted.

@@ -1,0 +1,7 @@
+// ref_map_assign.sd — assigning a borrowed Map to a variable outlives the borrow.
+fn f(ref m: Map[string,int]) {
+  let y = Map[string,int]();
+  y = m;
+  set(ref y, "a", 1);
+}
+fn main() { let z = Map[string,int](); }

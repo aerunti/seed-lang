@@ -1,0 +1,34 @@
+let shared = Map[string, int]();
+fn borrowed(ref m: Map[string, int]) { set(ref m, "borrowed", 31); }
+fn copied(m: Map[string, int]) -> int {
+  set(ref m, "extra", 43);
+  return len(m) + get(ref m, "extra");
+}
+fn main() {
+  set(ref shared, "static", 37);
+  {
+    let empty = Map[string, int]();
+  }
+  {
+    let m = Map[string, int]();
+    let i = 0;
+    while i < 19 {
+      set(ref m, str(i), i * 3);
+      i = i + 1;
+    }
+    let alias = "same";
+    set(ref m, alias, 5);
+    set(ref m, alias, 7);
+    let copy = m;
+    borrowed(ref copy);
+    print(len(m));
+    print(len(copy));
+    print(copied(m));
+    print(get(ref m, "18") + get(ref m, alias));
+    print(get(ref copy, "borrowed"));
+    print(get(ref shared, "static"));
+    let from_static = shared;
+    print(get(ref from_static, "static"));
+  }
+  print(len(shared));
+}

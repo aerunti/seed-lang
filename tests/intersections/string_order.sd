@@ -1,0 +1,11 @@
+// string ordering is byte order: first differing byte, prefix is less.
+fn main() {
+  print("abc" < "abd");
+  print("abc" == "abc");
+  print("ab" < "abc");
+  print("b" <= "a");
+  let a = "ação";
+  let b = "z";
+  print(a < b);
+  print(str(a) == a);
+}

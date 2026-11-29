@@ -1,0 +1,9 @@
+let text = "old";
+fn change(ref value: string) { value = "changed"; }
+fn forward(ref value: string) { change(ref value); }
+fn main() {
+  let saved = text;
+  forward(ref text);
+  print(saved);
+  print(text);
+}

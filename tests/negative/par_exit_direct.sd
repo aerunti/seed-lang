@@ -1,0 +1,7 @@
+fn main() {
+  let a = [0, 0, 0, 0];
+  parallel for i in 0..4 {
+    a[i] = i;
+    if i == 1 { exit(3); }
+  }
+}

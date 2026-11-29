@@ -1,0 +1,8 @@
+// ref_list_field.sd — a struct field would own the borrow: its drop releases
+// the caller's list data.
+struct H { l: List[int]; }
+fn f(ref l: List[int]) {
+  let h = H { l: l };
+  print(len(h.l));
+}
+fn main() { let z = List[int](); }

@@ -1,0 +1,27 @@
+let buffer = Buf();
+let values = List[int]();
+let mapping = Map[string, int]();
+fn buf_len(v: Buf) -> int { return len(v); }
+fn list_len(v: List[int]) -> int { return len(v); }
+fn map_len(v: Map[string, int]) -> int { return len(v); }
+fn change_buf(v: Buf) { append_u8(ref v, 66); }
+fn change_list(v: List[int]) { push(ref v, 2); }
+fn change_map(v: Map[string, int]) { set(ref v, "other", 2); }
+fn extra(a: int, b: int, c: int, d: int, e: int, f: int, v: Buf) -> int {
+  return len(v);
+}
+fn main() {
+  append_u8(ref buffer, 65);
+  push(ref values, 1);
+  set(ref mapping, "x", 1);
+  print(buf_len(buffer));
+  print(list_len(values));
+  print(map_len(mapping));
+  print(extra(1, 2, 3, 4, 5, 6, buffer));
+  change_buf(buffer);
+  change_list(values);
+  change_map(mapping);
+  print(len(buffer));
+  print(len(values));
+  print(len(mapping));
+}

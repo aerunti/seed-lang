@@ -1,0 +1,11 @@
+fn consume(f: file) -> int {
+  close(f);
+  return 1;
+}
+
+fn main() {
+  let f = open("tmp_neg_spawn_move.txt", "w");
+  let t = spawn consume(f);
+  join(t);
+  print(is_open(f));
+}

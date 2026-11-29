@@ -1,0 +1,1 @@
+Write a Seed program that reads the file in.txt with the recoverable read and prints the length of its first line. A missing file must print the error text instead of crashing, and the error has to be propagated with ? from the function that reads to the function that counts.

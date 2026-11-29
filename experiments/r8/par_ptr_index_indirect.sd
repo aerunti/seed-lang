@@ -1,0 +1,4 @@
+fn write_ptr(p: ptr int) { unsafe { *p = 1; } }
+fn wrapper(p: ptr int) { write_ptr(p); }
+fn run(p: ptr int) { parallel for i in 0..64 { wrapper(p); } }
+fn main() {}

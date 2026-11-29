@@ -1,0 +1,7 @@
+// file_field_dup.sd — one handle cannot initialize two fields.
+resource Two { a: file; b: file; }
+fn main() {
+  let f = open("file_field_dup.tmp", "w");
+  let t = Two { a: f, b: f };
+  print(mem_live());
+}

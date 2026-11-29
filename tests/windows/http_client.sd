@@ -1,0 +1,16 @@
+import "../../../seed-libs/http/src/http.sd";
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 1 { die("expected HTTP port"); }
+  let port = int(get(ref arguments, 0));
+  let loopback = buffer(4);
+  loopback[0] = 127;
+  loopback[3] = 1;
+  let response = http_get_ipv4(loopback, port, "localhost", "/");
+  if !http_response_ok(response) || response.status != 200 ||
+     response.body != "Windows HTTP passed" {
+    die("HTTP client failed: " + response.error);
+  }
+  print(42);
+}

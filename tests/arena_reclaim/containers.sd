@@ -1,0 +1,69 @@
+fn give_bytes() -> bytes {
+  let b = buffer(5);
+  b[0] = 41;
+  return b;
+}
+fn give_list() -> List[int] {
+  let l = List[int]();
+  push(ref l, 17);
+  return l;
+}
+fn borrowed(ref b: bytes, ref l: List[int], ref u: Buf) {
+  b[1] = 7;
+  push(ref l, 23);
+  append_u8(ref u, 66);
+}
+fn copied(b: bytes, l: List[int], u: Buf) -> int {
+  b[0] = 2;
+  push(ref l, 99);
+  append_u8(ref u, 67);
+  return u8(b[0]) + len(l) + len(u);
+}
+fn failed() -> Result[int, string] { return Result.Err("no"); }
+fn early(b: bytes) -> Result[int, string] {
+  let n = failed()?;
+  return Result.Ok(n + len(b));
+}
+fn main() {
+  {
+    let empty = buffer(0);
+    let l = List[int]();
+    let u = Buf();
+  }
+  {
+    let b = give_bytes();
+    let l = give_list();
+    let u = Buf();
+    append_u8(ref u, 65);
+    borrowed(ref b, ref l, ref u);
+    print(copied(b, l, u));
+    print(u8(b[0]) + u8(b[1]));
+    print(get(ref l, 0) + get(ref l, 1));
+    print(str(bytes(u)));
+    let b2 = b;
+    let l2 = l;
+    let u2 = u;
+    b2[0] = 9;
+    push(ref l2, 29);
+    append_u8(ref u2, 68);
+    print(u8(b[0]) + len(l) + len(u));
+    print(u8(b2[0]) + len(l2) + len(u2));
+    while len(l2) > 0 { let v = pop(ref l2); }
+    let result = early(b);
+    let i = 0;
+    while i < 4 {
+      let tmp = buffer(3);
+      tmp[0] = i;
+      i = i + 1;
+      if i == 1 { continue; }
+      if i == 3 { break; }
+    }
+  }
+  {
+    let large = buffer(70000000);
+    large[0] = 13;
+    large[69999999] = 29;
+    print(u8(large[0]) + u8(large[69999999]));
+  }
+  print(mem_live());
+}

@@ -1,0 +1,2 @@
+struct Flags { active: bool; }
+fn main() { let f = Flags { active: true }; f.active = 2; }

@@ -1,0 +1,11 @@
+// a List field grown through the borrow and read by for.
+struct H { n: int; l: List[int]; }
+fn main() {
+  let a = H { n: 42, l: List[int]() };
+  push(ref a.l, 3);
+  push(ref a.l, 4);
+  let t = 0;
+  for v in a.l { t = t + v; }
+  print(t);
+  print(a.n);
+}

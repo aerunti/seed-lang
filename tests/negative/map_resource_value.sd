@@ -1,0 +1,5 @@
+// map_resource_value.sd — a Map of resources is out of scope for v0.1.
+fn main() {
+  let m = Map[string, file]();
+  print(len(m));
+}

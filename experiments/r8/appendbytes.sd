@@ -1,0 +1,10 @@
+fn main() {
+  print("appendbytes");
+  let b = Buf();
+  append_bytes(ref b, "abc");
+  append_bytes(ref b, "de");
+  print(len(b));
+  let v = bytes(b);
+  print(v[0]);
+  print(v[4]);
+}

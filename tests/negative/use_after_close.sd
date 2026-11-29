@@ -1,0 +1,5 @@
+fn main() {
+  let f = open("tmp_neg_after_close.txt", "w");
+  close(f);
+  write(f, "x");
+}

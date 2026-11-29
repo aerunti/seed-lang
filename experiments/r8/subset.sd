@@ -1,0 +1,5 @@
+// subset.sd — outside the subset: Buf field in struct.
+struct P { b: Buf; }
+fn main() {
+  print(1);
+}

@@ -1,0 +1,5 @@
+// map_missing_key.sd — get of a missing key is a defined error.
+fn main() {
+  let m = Map[string, int]();
+  print(get(ref m, "x"));
+}

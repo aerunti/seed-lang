@@ -1,0 +1,5 @@
+fn main() {
+  let l = List[int]();
+  push(ref l, 1);
+  print(get(ref l, 1));
+}

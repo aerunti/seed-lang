@@ -1,0 +1,8 @@
+// result_ignored.sd — Result/Option cannot be silently discarded.
+fn f() -> Result[int, string] {
+  return Result.Ok(1);
+}
+
+fn main() {
+  f();
+}

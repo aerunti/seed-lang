@@ -1,0 +1,18 @@
+fn rec(n: int) -> int {
+  if n <= 1 {
+    return 1;
+  }
+  return n * rec(n - 1);
+}
+
+fn main() {
+  let n = 6;
+  let acc = 1;
+  let i = 1;
+  while i <= n {
+    acc = acc * i;
+    i = i + 1;
+  }
+  print(acc);
+  print(rec(n));
+}

@@ -1,0 +1,33 @@
+fn write_child_file(path: string) -> int {
+  let iteration = 0;
+  while iteration < 8 {
+    if write_file(path, "written by child") != 0 { return 1; }
+    if read_file(path) != "written by child" { return 2; }
+    iteration = iteration + 1;
+  }
+  return 0;
+}
+
+fn write_owned_file(file: file) -> int {
+  let result = write(file, "written through moved handle");
+  close(file);
+  if result != len("written through moved handle") { return 1; }
+  return 0;
+}
+
+fn main() {
+  let owned_file = open("task-file-owned.txt", "w");
+  let owner = spawn write_owned_file(owned_file);
+  let first = spawn write_child_file("task-file-a.txt");
+  let second = spawn write_child_file("task-file-b.txt");
+  if join(owner) != 0 { die("task file ownership transfer failed"); }
+  if join(first) != 0 { die("first task file write failed"); }
+  if join(second) != 0 { die("second task file write failed"); }
+  if read_file("task-file-a.txt") == "written by child" &&
+     read_file("task-file-b.txt") == "written by child" &&
+     read_file("task-file-owned.txt") == "written through moved handle" {
+    print(42);
+  } else {
+    die("task file contents were incomplete");
+  }
+}

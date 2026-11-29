@@ -1,0 +1,17 @@
+struct Item { kids: List[int]; }
+fn change(values: List[Item]) {
+  let item = get(ref values, 0);
+  let kids = item.kids;
+  push(ref kids, 9);
+  item.kids = kids;
+  set(ref values, 0, item);
+}
+fn main() {
+  let kids = List[int]();
+  push(ref kids, 1);
+  let values = List[Item]();
+  push(ref values, Item { kids: kids });
+  change(values);
+  let item = get(ref values, 0);
+  print(len(item.kids));
+}

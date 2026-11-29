@@ -1,0 +1,13 @@
+fn main() {
+  let path = "a";
+  let i = 0;
+  while i < 11 {
+    path = path + path;
+    i = i + 1;
+  }
+  match try_open(path, "w") {
+    Result.Ok(f) => { print("opened"); close(f); }
+    Result.Err(e) => { print("refused"); }
+  }
+  print(mem_live());
+}

@@ -1,0 +1,9 @@
+// print_int_bare.sd — N6 slice 6: `print` of an int without a kernel. Exercises the
+// decimal conversion, the zero case, the sign, and a seven-digit value.
+fn main() {
+  print(0);
+  print(7);
+  print(12345);
+  print(-42);
+  print(1000000);
+}

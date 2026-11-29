@@ -1,0 +1,10 @@
+// file_field_assign.sd — overwriting a handle field drops the old descriptor
+// from the accounting without closing it (reproduced as a leaked fd with
+// mem_live unchanged).
+resource R { f: file; }
+fn main() {
+  let a = R { f: open("file_field_assign_a.tmp", "w") };
+  print(mem_live());
+  a.f = open("file_field_assign_b.tmp", "w");
+  print(mem_live());
+}

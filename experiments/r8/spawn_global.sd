@@ -1,0 +1,11 @@
+let contador = 0;
+
+fn bump() {
+  contador = contador + 1;
+}
+
+fn main() {
+  let t = spawn bump();
+  join(t);
+  print(contador);
+}

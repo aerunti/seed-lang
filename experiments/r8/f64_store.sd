@@ -1,0 +1,14 @@
+fn main() {
+  let a = 1.0;
+  a = 2.5;
+  print(a);
+  let b: f64 = 1;
+  b = 3;
+  print(b);
+  let c = 1.0;
+  c = c + 0.5;
+  print(c);
+  print(-1.5);
+  let d: f64 = -2;
+  print(d);
+}

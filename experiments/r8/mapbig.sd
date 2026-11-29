@@ -1,0 +1,11 @@
+fn main() {
+  let m = Map[string, int]();
+  let i = 0;
+  while i < 200 {
+    set(ref m, "k" + str(i), i);
+    i = i + 1;
+  }
+  print(len(m));
+  print(get(ref m, "k199"));
+  print(get(ref m, "k0"));
+}

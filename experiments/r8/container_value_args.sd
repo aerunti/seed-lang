@@ -1,0 +1,29 @@
+struct Pair { x: int; y: int; }
+fn change_list(v: List[int]) { push(ref v, 9); set(ref v, 0, 8); }
+fn change_buf(v: Buf) { append_u8(ref v, 65); }
+fn change_extra(a: int, b: int, c: int, d: int, e: int, f: int,
+                v: List[Pair], buffer: Buf) {
+  push(ref v, Pair { x: 7, y: 8 });
+  append_u8(ref buffer, 66);
+}
+fn forward(ref v: List[int], ref b: Buf) {
+  change_list(v);
+  change_buf(b);
+}
+fn main() {
+  let v = List[int]();
+  push(ref v, 1);
+  let b = Buf();
+  append_u8(ref b, 64);
+  change_list(v);
+  change_buf(b);
+  forward(ref v, ref b);
+  print(len(v));
+  print(get(ref v, 0));
+  print(len(b));
+  let pairs = List[Pair]();
+  push(ref pairs, Pair { x: 1, y: 2 });
+  change_extra(1, 2, 3, 4, 5, 6, pairs, b);
+  print(len(pairs));
+  print(len(b));
+}

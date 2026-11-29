@@ -1,0 +1,12 @@
+// try_close_twice.sd — the first close consumes the handle.
+fn main() {
+  let f = open("x", "w");
+  match try_close(f) {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+  match try_close(f) {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+}

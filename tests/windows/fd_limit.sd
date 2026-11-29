@@ -1,0 +1,16 @@
+fn hold_files(n: int) {
+  if n == 0 {
+    match try_open("fd_limit.tmp", "w") {
+      Result.Ok(f) => { print("opened"); close(f); }
+      Result.Err(e) => { print(e); }
+    }
+    return;
+  }
+  let f = open("fd_limit.tmp", "w");
+  hold_files(n - 1);
+}
+
+fn main() {
+  // Three standard handles plus 61 opened files fill the target's 64 slots.
+  hold_files(61);
+}

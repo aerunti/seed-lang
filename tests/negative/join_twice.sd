@@ -1,0 +1,9 @@
+fn soma(a: int) -> int {
+  return a;
+}
+
+fn main() {
+  let t = spawn soma(1);
+  join(t);
+  join(t);
+}

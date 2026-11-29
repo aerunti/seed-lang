@@ -1,0 +1,26 @@
+// nested: a whole-struct assignment whose type reaches a List through a plain
+// struct field. The hold and the release walk the type recursively, so `o = p`
+// un-holds the list o.h pointed at and holds the one it now points at; the block
+// shows the nested copy is released with its own scope.
+struct H { l: List[int]; n: int; }
+struct O { h: H; z: int; }
+fn main() {
+  let x = H { l: List[int](), n: 1 };
+  push(ref x.l, 7);          // 24
+  let y = H { l: List[int](), n: 2 };
+  push(ref y.l, 8);
+  push(ref y.l, 9);          // 32, so 56 with x
+  let o = O { h: x, z: 1 };  // a copy of x: +24
+  print(mem_live());         // 80
+  let p = O { h: y, z: 2 };  // a copy of y: +32
+  print(mem_live());         // 112
+  o = p;                     // -24 (what o.h held) +32 (what it holds now)
+  print(mem_live());         // 120
+  print(len(o.h.l));         // 2: the nested list is a deep copy
+  print(o.h.n);              // 2: and the scalar field came with it
+  {
+    let q = O { h: x, z: 3 };
+    print(mem_live());       // 144
+  }                          // q's nested list goes with it
+  print(mem_live());         // 120
+}

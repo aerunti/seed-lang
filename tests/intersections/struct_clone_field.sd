@@ -1,0 +1,15 @@
+// clone and a move of a struct with a List field do not alias.
+struct H { l: List[int]; n: int; }
+fn main() {
+  let a = H { l: List[int](), n: 1 };
+  push(ref a.l, 5);
+  let b = clone(a);
+  push(ref b.l, 6);
+  print(len(a.l));
+  print(len(b.l));
+  let c = a;
+  push(ref c.l, 7);
+  print(len(a.l));
+  print(len(c.l));
+  for v in b.l { print(v); }
+}

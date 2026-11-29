@@ -1,0 +1,8 @@
+// unknown_variant.sd — a nonexistent variant is an error.
+enum C {
+  A;
+}
+
+fn main() {
+  let c = C.Nope;
+}

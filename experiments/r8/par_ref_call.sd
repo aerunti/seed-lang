@@ -1,0 +1,11 @@
+fn inc(ref x: int) {
+  x = x + 1;
+}
+
+fn main() {
+  let v = 0;
+  parallel for i in 0..4 {
+    inc(ref v);
+  }
+  print(v);
+}

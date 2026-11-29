@@ -1,0 +1,1 @@
+Write a Seed program that prints the first 10 Fibonacci numbers, one per line, starting with 0 and 1.

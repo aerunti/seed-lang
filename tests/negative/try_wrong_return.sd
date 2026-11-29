@@ -1,0 +1,13 @@
+// try_wrong_return.sd — `?` requires a compatible return.
+fn parse(x: int) -> Result[int, string] {
+  return Result.Ok(x);
+}
+
+fn f(x: int) -> int {
+  let y = parse(x)?;
+  return y;
+}
+
+fn main() {
+  print(f(1));
+}

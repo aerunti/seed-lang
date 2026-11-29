@@ -1,0 +1,6 @@
+// close_plain_struct.sd — `close` consumes a resource, not any struct.
+struct P { n: int; }
+fn main() {
+  let p = P { n: 1 };
+  close(p);
+}

@@ -1,0 +1,1 @@
+fn main() { let m = Map[string, int](); print(get(ref m, 42)); }

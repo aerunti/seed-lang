@@ -1,0 +1,42 @@
+fn main() {
+  let arguments = args();
+  if len(arguments) != 2 { die("expected port and marker path"); }
+  let port = int(get(ref arguments, 0));
+  let ready_path = get(ref arguments, 1);
+  let address = buffer(4);
+  address[0] = 127; address[3] = 1;
+  match net_listen(address, port) {
+    Result.Err(error) => { die(error); }
+    Result.Ok(main_listener) => {
+      match net_listen(address, port + 1) {
+        Result.Err(error) => { close(main_listener); die(error); }
+        Result.Ok(control_listener) => {
+          match net_wait_readable(main_listener, control_listener, 0) {
+            Result.Ok(mask) => { if mask != 0 { die("unexpected initial readiness"); } }
+            Result.Err(error) => { die(error); }
+          }
+          write_file(ready_path, "control");
+          match net_wait_readable(main_listener, control_listener, 2000) {
+            Result.Ok(mask) => { if mask != 2 { die("control readiness mask mismatch"); } }
+            Result.Err(error) => { die(error); }
+          }
+          match net_accept(control_listener) {
+            Result.Ok(peer) => { close(peer); }
+            Result.Err(error) => { die(error); }
+          }
+          write_file(ready_path, "main");
+          match net_wait_readable(main_listener, control_listener, 2000) {
+            Result.Ok(mask) => { if mask != 1 { die("main readiness mask mismatch"); } }
+            Result.Err(error) => { die(error); }
+          }
+          match net_accept(main_listener) {
+            Result.Ok(peer) => { close(peer); }
+            Result.Err(error) => { die(error); }
+          }
+          close(main_listener); close(control_listener);
+          print("ok");
+        }
+      }
+    }
+  }
+}

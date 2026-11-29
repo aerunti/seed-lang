@@ -1,0 +1,14 @@
+let g = Map[string, int]();
+fn inner(ref m: Map[string, int], k: string) {
+  set(ref m, k, len(m));
+}
+fn outer(ref m: Map[string, int], k: string) {
+  inner(ref m, k);
+}
+fn main() {
+  outer(ref g, "a");
+  outer(ref g, "b");
+  print(len(g));
+  print(get(ref g, "a"));
+  print(get(ref g, "b"));
+}

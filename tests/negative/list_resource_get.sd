@@ -1,0 +1,7 @@
+// list_resource_get.sd — get of a resource in a List is an error; use pop.
+fn main() {
+  let l = List[file]();
+  let f = open("tmp_list_resource_get.txt", "w");
+  push(ref l, f);
+  let g = get(ref l, 0);
+}

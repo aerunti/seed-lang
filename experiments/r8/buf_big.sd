@@ -1,0 +1,13 @@
+fn main() {
+  let b = Buf();
+  let i = 0;
+  while i < 5000 {
+    append_u8(ref b, i % 251);
+    i = i + 1;
+  }
+  print(len(b));
+  let c = b;
+  append_u8(ref c, 7);
+  print(len(b));
+  print(len(c));
+}

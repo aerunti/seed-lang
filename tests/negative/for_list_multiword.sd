@@ -1,0 +1,7 @@
+// for_list_multiworld.sd — a List element with two words needs a structured
+// binding; the loop refuses it rather than binding half a value.
+struct Q { a: int; b: int; }
+fn main() {
+  let l = List[Q]();
+  for v in l { print(v.a); }
+}

@@ -1,0 +1,8 @@
+fn mark(x: int) -> int { print(x); return x; }
+fn combine(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int {
+  return a * 1000 + b * 100 + g * 10 + h;
+}
+fn main() {
+  print(combine(mark(1), mark(2), mark(3), mark(4),
+                mark(5), mark(6), mark(7), mark(8)));
+}

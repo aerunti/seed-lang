@@ -1,0 +1,8 @@
+// file_field_let.sd — moving one field out leaves the owner with a stale
+// handle; both drops close the same descriptor (reproduced as a fatal I/O error).
+resource R { f: file; }
+fn main() {
+  let a = R { f: open("file_field_let.tmp", "w") };
+  let g = a.f;
+  print(is_open(g));
+}

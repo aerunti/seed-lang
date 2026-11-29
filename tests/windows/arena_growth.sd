@@ -1,0 +1,6 @@
+fn main() {
+  let huge = buffer(70000000);
+  huge[0] = 13;
+  huge[69999999] = 29;
+  print(u8(huge[0]) + u8(huge[69999999]));
+}

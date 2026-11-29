@@ -1,0 +1,18 @@
+// try_enum_mismatch.sd — `?` propagates one enum instantiation; a function
+// returning a different payload type must use match.
+fn read_it(p: string) -> Result[string, string] {
+  let t = try_read_file(p)?;
+  return Result.Ok(t);
+}
+
+fn open_it(p: string) -> Result[file, string] {
+  let t = read_it(p)?;
+  return Result.Ok(open(t, "w"));
+}
+
+fn main() {
+  match open_it("try_enum_mismatch.tmp") {
+    Result.Ok(f) => { print(is_open(f)); }
+    Result.Err(e) => { print(e); }
+  }
+}

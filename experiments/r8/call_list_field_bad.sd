@@ -1,0 +1,3 @@
+struct Item { values: List[string]; }
+fn use(v: List[int]) { print(len(v)); }
+fn main() { let v = List[string](); let item = Item { values: v }; use(item.values); }

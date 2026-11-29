@@ -1,0 +1,1 @@
+seedc: check: a view cannot be iterated in 'count'; use an index with len/byte_at, or clone(...) the slice

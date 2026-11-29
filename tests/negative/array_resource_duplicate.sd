@@ -1,0 +1,4 @@
+fn main() {
+  let f = open("tmp_array_duplicate.txt", "w");
+  let a: [2]file = [f, f];
+}

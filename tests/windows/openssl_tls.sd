@@ -1,0 +1,102 @@
+extern fn WSAStartup(version: int, data: ptr u8) -> int from "ws2_32.dll";
+extern fn WSACleanup() -> int from "ws2_32.dll";
+extern fn socket(family: int, kind: int, protocol: int) -> int from "ws2_32.dll";
+extern fn connect(socket: int, address: ptr u8, length: int) -> int from "ws2_32.dll";
+extern fn closesocket(socket: int) -> int from "ws2_32.dll";
+
+extern fn TLS_client_method() -> ptr u8 from "libssl.so.3";
+extern fn SSL_CTX_new(method: ptr u8) -> ptr u8 from "libssl.so.3";
+extern fn SSL_CTX_set_verify(ctx: ptr u8, mode: int, callback: int)
+  from "libssl.so.3";
+extern fn SSL_CTX_load_verify_file(ctx: ptr u8, file: ptr u8) -> int
+  from "libssl.so.3";
+extern fn SSL_new(ctx: ptr u8) -> ptr u8 from "libssl.so.3";
+extern fn SSL_set_fd(ssl: ptr u8, fd: int) -> int from "libssl.so.3";
+extern fn SSL_set1_host(ssl: ptr u8, host: ptr u8) -> int from "libssl.so.3";
+extern fn SSL_ctrl(ssl: ptr u8, command: int, value: int,
+                   argument: ptr u8) -> int from "libssl.so.3";
+extern fn SSL_connect(ssl: ptr u8) -> int from "libssl.so.3";
+extern fn SSL_get_verify_result(ssl: ptr u8) -> int from "libssl.so.3";
+extern fn SSL_write(ssl: ptr u8, data: ptr u8, length: int) -> int
+  from "libssl.so.3";
+extern fn SSL_read(ssl: ptr u8, data: ptr u8, length: int) -> int
+  from "libssl.so.3";
+extern fn SSL_shutdown(ssl: ptr u8) -> int from "libssl.so.3";
+extern fn SSL_free(ssl: ptr u8) from "libssl.so.3";
+extern fn SSL_CTX_free(ctx: ptr u8) from "libssl.so.3";
+
+fn put_u16(ref bytes: bytes, offset: int, value: int) {
+  bytes[offset] = value & 255;
+  bytes[offset + 1] = (value >> 8) & 255;
+}
+
+fn c_bytes(value: string) -> bytes {
+  let result = buffer(len(value) + 1);
+  let i = 0;
+  while i < len(value) { result[i] = byte_at(value, i); i = i + 1; }
+  return result;
+}
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 2 { die("expected port and CA certificate path"); }
+  let port = int(get(ref arguments, 0));
+  let ca_path = get(ref arguments, 1);
+  let ca_path_bytes = c_bytes(ca_path);
+  let host_bytes = c_bytes("localhost");
+  let request = "GET / HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+  let request_bytes = c_bytes(request);
+  unsafe {
+  let wsa_data = buffer(512);
+  if WSAStartup(0x0202, bytes_ptr(wsa_data)) != 0 { die("WSAStartup failed"); }
+  let sock = socket(2, 1, 6);
+  if sock < 0 { WSACleanup(); die("Winsock socket failed"); }
+  let address = buffer(16);
+  put_u16(ref address, 0, 2);
+  address[2] = (port >> 8) & 255;
+  address[3] = port & 255;
+  address[4] = 127;
+  address[7] = 1;
+  if connect(sock, bytes_ptr(address), 16) != 0 {
+    closesocket(sock); WSACleanup(); die("Winsock connect failed");
+  }
+
+  let method: ptr u8 = TLS_client_method();
+  if method == 0 { closesocket(sock); WSACleanup(); die("OpenSSL method failed"); }
+  let context: ptr u8 = SSL_CTX_new(method);
+  if context == 0 { closesocket(sock); WSACleanup(); die("OpenSSL context failed"); }
+  SSL_CTX_set_verify(context, 1, 0);
+  if SSL_CTX_load_verify_file(context, bytes_ptr(ca_path_bytes)) != 1 {
+    SSL_CTX_free(context); closesocket(sock); WSACleanup(); die("OpenSSL CA load failed");
+  }
+  let ssl: ptr u8 = SSL_new(context);
+  if ssl == 0 { SSL_CTX_free(context); closesocket(sock); WSACleanup(); die("OpenSSL session failed"); }
+  if SSL_set_fd(ssl, sock) != 1 || SSL_set1_host(ssl, bytes_ptr(host_bytes)) != 1 ||
+     SSL_ctrl(ssl, 55, 0, bytes_ptr(host_bytes)) != 1 {
+    SSL_free(ssl); SSL_CTX_free(context); closesocket(sock); WSACleanup();
+    die("OpenSSL socket or hostname setup failed");
+  }
+  if SSL_connect(ssl) != 1 || SSL_get_verify_result(ssl) != 0 {
+    SSL_free(ssl); SSL_CTX_free(context); closesocket(sock); WSACleanup();
+    die("TLS handshake or certificate verification failed");
+  }
+  if SSL_write(ssl, bytes_ptr(request_bytes), len(request)) <= 0 {
+    SSL_free(ssl); SSL_CTX_free(context); closesocket(sock); WSACleanup();
+    die("TLS request write failed");
+  }
+  let response = buffer(1024);
+  let count = SSL_read(ssl, bytes_ptr(response), 1024);
+  if count <= 0 { SSL_free(ssl); SSL_CTX_free(context); closesocket(sock); WSACleanup(); die("TLS response read failed"); }
+  if count < 5 || response[0] != 72 || response[1] != 84 ||
+     response[2] != 84 || response[3] != 80 || response[4] != 47 {
+    SSL_free(ssl); SSL_CTX_free(context); closesocket(sock); WSACleanup();
+    die("TLS peer returned an invalid HTTP response");
+  }
+  SSL_shutdown(ssl);
+  SSL_free(ssl);
+  SSL_CTX_free(context);
+  closesocket(sock);
+  WSACleanup();
+  }
+  print(42);
+}

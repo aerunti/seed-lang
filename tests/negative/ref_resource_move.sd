@@ -1,0 +1,8 @@
+fn bad(ref f: file) {
+  let g = f;
+}
+
+fn main() {
+  let f = open("tmp_neg_ref_resource.txt", "w");
+  bad(ref f);
+}

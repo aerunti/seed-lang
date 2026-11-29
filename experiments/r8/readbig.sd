@@ -1,0 +1,5 @@
+fn main() {
+  let a = args();
+  let s = read_file(get(ref a, 0));
+  print(len(s));
+}

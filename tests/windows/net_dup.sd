@@ -1,0 +1,27 @@
+fn main() {
+  match net_listen(39276) {
+    Result.Ok(listener) => {
+      match net_dup(listener) {
+        Result.Ok(duplicate) => {
+          close(listener);
+          match net_connect(39276) {
+            Result.Ok(client) => {
+              match net_accept(duplicate) {
+                Result.Ok(server) => {
+                  close(server);
+                  close(client);
+                  close(duplicate);
+                  print(42);
+                }
+                Result.Err(_) => { die("Winsock accept on duplicated socket failed"); }
+              }
+            }
+            Result.Err(_) => { die("Winsock duplicated socket connect failed"); }
+          }
+        }
+        Result.Err(_) => { die("Winsock socket duplication failed"); }
+      }
+    }
+    Result.Err(_) => { die("Winsock listener setup failed"); }
+  }
+}

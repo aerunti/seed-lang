@@ -1,0 +1,16 @@
+// arith.sd — R8a: precedence, division, modulo, unary and comparisons.
+fn main() {
+  print("arith");
+  let a = 2 + 3 * 4;
+  print(a);
+  print((2 + 3) * 4);
+  print(100 / 7);
+  print(100 % 7);
+  print(-a);
+  print(10 - 3 - 2);
+  print(1 < 2);
+  print(2 <= 2);
+  print(3 != 3);
+  print(6 == 6);
+  print(7 / 2 * 2 + 7 % 2);
+}

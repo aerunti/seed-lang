@@ -1,0 +1,7 @@
+// enum_recursive_inline.sd — enum recursion requires indirection.
+enum E {
+  V(E);
+}
+
+fn main() {
+}

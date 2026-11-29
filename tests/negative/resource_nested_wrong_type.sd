@@ -1,0 +1,8 @@
+// resource_nested_wrong_type.sd — the literal must be the declared resource.
+resource Inner { f: file; }
+resource Other { f: file; }
+resource Outer { i: Inner; }
+fn main() {
+  let o = Outer { i: Other { f: open("resource_nested_wrong_type.tmp", "w") } };
+  print(mem_live());
+}

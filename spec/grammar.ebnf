@@ -1,0 +1,163 @@
+(* seed-lang - minimal grammar v0.1
+   The norm is this file + docs/LANGUAGE.md. The parser must agree with both;
+   when in doubt, the test corpus decides.
+
+   Conventions:
+   - { X }     zero or more
+   - [ X ]     optional
+   - X | Y     alternative
+   - "..."     terminal
+   - (* ... *) comment
+*)
+
+program        = { top_level } ;
+
+top_level      = import_decl
+               | struct_decl
+               | resource_decl
+               | enum_decl
+               | const_decl
+               | global_let
+               | fn_decl ;
+
+import_decl    = "import" string ";" ;
+
+pub            = [ "pub" ] ;
+
+struct_decl    = pub "struct" ident "{" { field_decl } "}" ;
+resource_decl  = pub "resource" ident "{" { field_decl } "}" ;
+field_decl     = ident ":" type ";"? ;
+
+enum_decl      = pub "enum" ident "{" { variant_decl } "}" ;
+variant_decl   = ident [ "(" [ type { "," type } ] ")" ] ( ";" | "," )? ;
+
+const_decl     = pub "const" ident "=" expr ";" ;
+global_let     = pub "let" ident [ ":" type ] "=" expr ";" ;
+
+fn_decl        = pub [ "unsafe" ] "fn" ident "(" [ param { "," param } ] ")"
+                 [ "->" type ] block ;
+param          = [ "ref" ] ident ":" type ;
+
+type           = "int" | "i32" | "u32" | "u64" | "u8"
+               | "f32" | "f64" | "bool" | "string" | "bytes"
+               | "rune" | "file"
+               | "void"
+               | "Buf"
+               | "List" "[" type "]"
+               | "Map" "[" type "," type "]"
+               | ident                         (* struct *)
+               | "[" int "]" type ;            (* fixed array *)
+
+block          = "{" { statement } "}" ;
+
+statement      = let_stmt
+               | block_stmt
+               | if_stmt
+               | while_stmt
+               | for_stmt
+               | parallel_for_stmt
+               | return_stmt
+               | break_stmt
+               | continue_stmt
+               | unsafe_stmt
+               | match_stmt
+               | assignment
+               | expr_stmt ;
+
+block_stmt     = block ;
+
+let_stmt       = "let" ident [ ":" type ] "=" expr ";"? ;
+if_stmt        = "if" expr block [ "else" ( block | if_stmt ) ] ;
+while_stmt     = "while" expr block ;
+for_stmt       = "for" ident "in" ( expr ".." expr | expr ) block ;
+               (* the form without ".." iterates string/bytes/array;        *)
+               (* containers require an R1 decision.                        *)
+
+(* "parallel for" is the parallel form; the body has semantic restrictions for
+   disjoint writes. The grammar is the same as for_stmt. *)
+parallel_for_stmt = "parallel" "for" ident "in" expr ".." expr block ;
+return_stmt    = "return" [ expr ] ";"? ;
+break_stmt     = "break" ";"? ;
+continue_stmt  = "continue" ";"? ;
+unsafe_stmt    = "unsafe" block ;
+
+match_stmt     = "match" expr "{" { match_arm } "}" ;
+match_arm      = pattern "=>" block ;
+pattern        = "_"
+               | ident "." ident [ "(" [ ident { "," ident } ] ")" ] ;
+
+(* The parser checks whether the left-hand side is assignable (variable, field
+   or index). "=" and "==" are distinct tokens. *)
+assignment     = expr "=" expr ";"? ;
+expr_stmt      = expr ";"? ;
+
+expr           = or_expr ;
+or_expr        = and_expr { "||" and_expr } ;
+and_expr       = bitor_expr { "&&" bitor_expr } ;
+bitor_expr     = bitxor_expr { "|" bitxor_expr } ;
+bitxor_expr    = bitand_expr { "^" bitand_expr } ;
+bitand_expr    = equality_expr { "&" equality_expr } ;
+equality_expr  = compare_expr { ( "==" | "!=" ) compare_expr } ;
+compare_expr   = shift_expr { ( "<" | "<=" | ">" | ">=" ) shift_expr } ;
+shift_expr     = add_expr { ( "<<" | ">>" ) add_expr } ;
+add_expr       = mul_expr { ( "+" | "-" ) mul_expr } ;
+mul_expr       = unary_expr { ( "*" | "/" | "%" ) unary_expr } ;
+unary_expr     = ( "-" | "!" | "~" ) unary_expr | postfix ;
+postfix        = primary { call_suffix | index_suffix | field_suffix
+                         | try_suffix } ;
+call_suffix    = "(" [ arg { "," arg } ] ")" ;
+try_suffix     = "?" ;
+arg            = [ "ref" ] expr ;
+index_suffix   = "[" expr "]" ;
+field_suffix   = "." ident ;
+
+primary        = int
+               | float
+               | string
+               | rune_lit
+               | "true"
+               | "false"
+               | spawn_expr
+               | ident
+               | "(" expr ")"
+               | array_lit
+               | struct_lit
+               | container_new
+               | variant_expr ;
+
+variant_expr   = ident "." ident [ "(" [ arg { "," arg } ] ")" ] ;
+
+container_new  = ( "Buf" | "List" "[" type "]" | "Map" "[" type "," type "]" )
+                 "(" ")" ;
+
+array_lit      = "[" [ expr { "," expr } ] "]" ;
+
+(* spawn can only initialize a local: let t = spawn f(args).
+   The result is a "task T" handle that is not nameable in the source. *)
+spawn_expr     = "spawn" ident "(" [ arg { "," arg } ] ")" ;
+
+(* Ambiguity resolved by lookahead: "Ident {" followed by "Ident :" is a
+   struct literal; otherwise, "{" starts a block (e.g., if p { }). *)
+struct_lit     = ident "{" [ field_init { "," field_init } ] "}" ;
+field_init     = ident ":" expr ;
+
+(* Lexicon *)
+ident          = letter { letter | digit | "_" } ;
+int            = decimal | hex | binary ;
+decimal        = digit { [ "_" ] digit } ;
+hex            = "0x" hex_digit { [ "_" ] hex_digit } ;
+binary         = "0b" ( "0" | "1" ) { [ "_" ] ( "0" | "1" ) } ;
+float          = digit { digit } "." digit { digit } [ exponent ]
+               | digit { digit } exponent ;
+exponent       = ( "e" | "E" ) [ "+" | "-" ] digit { digit } ;
+string         = '"' { char | escape } '"' ;
+rune_lit       = "'" ( char | escape ) "'" ;
+escape         = "\\" ( "n" | "t" | "r" | "0" | "\\" | '"' | "'" ) ;
+letter         = "A".."Z" | "a".."z" | "_" ;
+digit          = "0".."9" ;
+hex_digit      = digit | "a".."f" | "A".."F" ;
+
+(* Comment: "//" until the end of the line.
+   Whitespace and comments are ignored.
+   ";" is optional between statements.
+*)

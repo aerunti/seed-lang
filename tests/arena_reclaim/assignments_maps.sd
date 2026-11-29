@@ -1,0 +1,58 @@
+let before = 1234;
+let shared = Map[string, int]();
+let after = 5678;
+fn replace(ref target: Map[string, int], source: Map[string, int]) {
+  target = source;
+  print(mem_live());
+}
+fn forward(ref target: Map[string, int], source: Map[string, int]) {
+  replace(ref target, source);
+}
+fn clear(ref target: Map[string, int]) {
+  target = Map[string, int]();
+  print(mem_live());
+}
+fn main() {
+  {
+    let source = Map[string, int]();
+    set(ref source, "key", 37);
+    set(ref source, "extra", 5);
+    let target = Map[string, int]();
+    set(ref target, "key", 99);
+    let survivor = bytes("keep");
+    print(mem_live());
+    replace(ref target, source);
+    print(get(ref target, "key") + get(ref target, "extra"));
+    print(len(target));
+    print(mem_live());
+    print(str(survivor));
+    clear(ref target);
+    print(len(target));
+    print(mem_live());
+    set(ref target, "key", 99);
+    forward(ref target, source);
+    print(get(ref target, "key"));
+    print(mem_live());
+    set(ref shared, "key", 88);
+    replace(ref shared, source);
+    print(get(ref shared, "key") + get(ref shared, "extra"));
+    print(mem_live());
+    shared = shared;
+    print(len(shared));
+    print(mem_live());
+    shared = Map[string, int]();
+    print(len(shared));
+    print(mem_live());
+    shared = source;
+    print(len(shared));
+    print(get(ref source, "key"));
+    print(get(ref source, "extra"));
+    print(mem_live());
+    print(str(survivor));
+  }
+  print(mem_live());
+  print(get(ref shared, "key"));
+  print(get(ref shared, "extra"));
+  print(before);
+  print(after);
+}

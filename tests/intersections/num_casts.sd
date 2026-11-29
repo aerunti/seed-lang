@@ -1,0 +1,6 @@
+fn main() {
+  let a = u64(7);
+  let b = u32(8);
+  let c = i32(9);
+  print(a + b + c);
+}

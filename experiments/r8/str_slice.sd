@@ -1,0 +1,5 @@
+// str_slice.sd — R8e: out-of-range slice exits 1 with a message.
+fn main() {
+  let s = "abc";
+  print(s[1..9]);
+}

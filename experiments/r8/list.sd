@@ -1,0 +1,26 @@
+fn main() {
+  print("list");
+  let l = List[int]();
+  print(len(l));
+  push(ref l, 10);
+  push(ref l, 20);
+  push(ref l, 30);
+  print(len(l));
+  print(get(ref l, 0));
+  print(get(ref l, 2));
+  set(ref l, 1, 99);
+  print(get(ref l, 1));
+  print(pop(ref l));
+  print(len(l));
+  let c = l;
+  push(ref c, 7);
+  print(len(l));
+  print(len(c));
+  let i = 0;
+  let soma = 0;
+  while i < len(c) {
+    soma = soma + get(ref c, i);
+    i = i + 1;
+  }
+  print(soma);
+}

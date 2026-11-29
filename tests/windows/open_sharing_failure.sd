@@ -1,0 +1,8 @@
+fn main() {
+  let arguments = args();
+  if len(arguments) != 1 { die("expected a file path"); }
+  match try_open(get(ref arguments, 0), "r") {
+    Result.Ok(file) => { close(file); print("unexpected success"); }
+    Result.Err(error) => { print(error); }
+  }
+}

@@ -1,0 +1,26 @@
+fn read_text(p: string) -> Result[string, string] {
+  return Result.Ok(try_read_file(p)?);
+}
+
+fn first_line_len(p: string) -> Result[int, string] {
+  match read_text(p) {
+    Result.Ok(t) => {
+      let n = 0;
+      for r in t {
+        if r == '\n' {
+          return Result.Ok(n);
+        }
+        n = n + 1;
+      }
+      return Result.Ok(n);
+    }
+    Result.Err(e) => { return Result.Err(e); }
+  }
+}
+
+fn main() {
+  match first_line_len("in.txt") {
+    Result.Ok(n) => { print(n); }
+    Result.Err(e) => { print(e); }
+  }
+}

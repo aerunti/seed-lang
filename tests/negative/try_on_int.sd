@@ -1,0 +1,9 @@
+// try_on_int.sd — `?` only exists for Result/Option.
+fn f() -> int {
+  let x = 1?;
+  return x;
+}
+
+fn main() {
+  print(f());
+}

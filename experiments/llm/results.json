@@ -1,0 +1,506 @@
+[
+  {
+    "model": "beam-free",
+    "task": "01_hello",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 3,
+    "ref_loc": 3,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "02_sum",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 3,
+    "ref_loc": 5,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "03_even",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 7,
+    "ref_loc": 8,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "04_table",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 5,
+    "ref_loc": 7,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "05_fact",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 14,
+    "ref_loc": 17,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "06_fib",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 13,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "07_average",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 8,
+    "ref_loc": 8,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "08_vowels",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 13,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "09_students",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 11,
+    "ref_loc": 12,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "10_lines",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 17,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "11_bytes_buf",
+    "status": "ok",
+    "attempts": 2,
+    "loc": 7,
+    "ref_loc": 6,
+    "first_error": "seedc: check: append_bytes takes a string, not bytes: append the text directly, append_bytes(ref b, \"ab\") in 'main'",
+    "errors": [
+      "seedc: check: append_bytes takes a string, not bytes: append the text directly, append_bytes(ref b, \"ab\") in 'main'"
+    ]
+  },
+  {
+    "model": "beam-free",
+    "task": "12_result_chain",
+    "status": "ok",
+    "attempts": 3,
+    "loc": 21,
+    "ref_loc": 24,
+    "first_error": "seedc: check: '?' in 'first_line_length' propagates Result[string,string] but the function returns Result[int,string]; use match to convert the payloads",
+    "errors": [
+      "seedc: check: '?' in 'first_line_length' propagates Result[string,string] but the function returns Result[int,string]; use match to convert the payloads"
+    ]
+  },
+  {
+    "model": "beam-free",
+    "task": "13_list_students",
+    "status": "ok",
+    "attempts": 2,
+    "loc": 16,
+    "ref_loc": 18,
+    "first_error": "seedc: check: an array cannot hold struct 'Student' elements; use a List in 'main'",
+    "errors": [
+      "seedc: check: an array cannot hold struct 'Student' elements; use a List in 'main'"
+    ]
+  },
+  {
+    "model": "beam-free",
+    "task": "14_map_order",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 9,
+    "ref_loc": 9,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "15_resource_close",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 12,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "beam-free",
+    "task": "16_spawn_join",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "01_hello",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 3,
+    "ref_loc": 3,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "02_sum",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 3,
+    "ref_loc": 5,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "03_even",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 7,
+    "ref_loc": 8,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "04_table",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 5,
+    "ref_loc": 7,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "05_fact",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 19,
+    "ref_loc": 17,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "06_fib",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 13,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "07_average",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 8,
+    "ref_loc": 8,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "08_vowels",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 13,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "09_students",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 12,
+    "ref_loc": 12,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "10_lines",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "11_bytes_buf",
+    "status": "ok",
+    "attempts": 2,
+    "loc": 6,
+    "ref_loc": 6,
+    "first_error": "seedc: append_bytes expects string",
+    "errors": [
+      "seedc: append_bytes expects string"
+    ]
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "12_result_chain",
+    "status": "ok",
+    "attempts": 4,
+    "loc": 31,
+    "ref_loc": 24,
+    "first_error": "seedc: line 20: a match pattern is 'Enum.Variant', not a call: write 'Result.Ok' instead of 'Ok'",
+    "errors": [
+      "seedc: line 20: a match pattern is 'Enum.Variant', not a call: write 'Result.Ok' instead of 'Ok'",
+      "seedc: check: '?' in 'first_line_len' propagates Result[string,string] but the function returns Result[int,string]; use match to convert the payloads",
+      "seedc: line 7: expected ';'"
+    ]
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "13_list_students",
+    "status": "ok",
+    "attempts": 2,
+    "loc": 16,
+    "ref_loc": 18,
+    "first_error": "seedc: check: an array cannot hold struct 'Student' elements; use a List in 'main'",
+    "errors": [
+      "seedc: check: an array cannot hold struct 'Student' elements; use a List in 'main'"
+    ]
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "14_map_order",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 9,
+    "ref_loc": 9,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "15_resource_close",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 11,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "iceman-contributor-free",
+    "task": "16_spawn_join",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "01_hello",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 3,
+    "ref_loc": 3,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "02_sum",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 3,
+    "ref_loc": 5,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "03_even",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 8,
+    "ref_loc": 8,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "04_table",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 5,
+    "ref_loc": 7,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "05_fact",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 17,
+    "ref_loc": 17,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "06_fib",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 12,
+    "ref_loc": 13,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "07_average",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 8,
+    "ref_loc": 8,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "08_vowels",
+    "status": "ok",
+    "attempts": 2,
+    "loc": 14,
+    "ref_loc": 13,
+    "first_error": "output mismatch. Expected: rc=0 --- stdout 7 --- files == *  Got: rc=0 --- stdout 3 --- files == *",
+    "errors": [
+      "output mismatch. Expected: rc=0 --- stdout 7 --- files == *  Got: rc=0 --- stdout 3 --- files == *"
+    ]
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "09_students",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 17,
+    "ref_loc": 12,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "10_lines",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 18,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "11_bytes_buf",
+    "status": "ok",
+    "attempts": 3,
+    "loc": 6,
+    "ref_loc": 6,
+    "first_error": "seedc: append_bytes expects string",
+    "errors": [
+      "seedc: append_bytes expects string",
+      "output mismatch. Expected: rc=0 --- stdout abcd --- files == *  Got: rc=0 --- stdout 4 --- files == *"
+    ]
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "12_result_chain",
+    "status": "ok",
+    "attempts": 4,
+    "loc": 20,
+    "ref_loc": 24,
+    "first_error": "seedc: check: '?' in 'contar' propagates Result[string,string] but the function returns Result[int,string]; use match to convert the payloads",
+    "errors": [
+      "seedc: check: '?' in 'contar' propagates Result[string,string] but the function returns Result[int,string]; use match to convert the payloads",
+      "seedc: check: call to undefined function 'Ok' in 'contar'"
+    ]
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "13_list_students",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 16,
+    "ref_loc": 18,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "14_map_order",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 9,
+    "ref_loc": 9,
+    "first_error": "",
+    "errors": []
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "15_resource_close",
+    "status": "ok",
+    "attempts": 2,
+    "loc": 15,
+    "ref_loc": 10,
+    "first_error": "seedc: check: 'close' requires a handle variable, not an expression, in 'close_res'",
+    "errors": [
+      "seedc: check: 'close' requires a handle variable, not an expression, in 'close_res'"
+    ]
+  },
+  {
+    "model": "mimo-v2.6-flash",
+    "task": "16_spawn_join",
+    "status": "ok",
+    "attempts": 1,
+    "loc": 10,
+    "ref_loc": 10,
+    "first_error": "",
+    "errors": []
+  }
+]

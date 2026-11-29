@@ -1,0 +1,3 @@
+struct P { x: int; y: int; }
+fn replace(ref p: P, ref q: P) { let old = p; p = q; q = P { x: old.x, y: old.y }; }
+fn main() { let a = P { x: 1, y: 2 }; let b = P { x: 7, y: 8 }; replace(ref a, ref b); print(a.x); print(a.y); print(b.x); print(b.y); }

@@ -1,0 +1,9 @@
+fn fill(ref b: bytes) {
+  b[0] = 1;
+}
+
+fn main() {
+  let b = buffer(1);
+  let t = spawn fill(b);
+  join(t);
+}

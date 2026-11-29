@@ -1,0 +1,2 @@
+fn use(v: List[int]) { print(get(ref v, 0)); }
+fn main() { let v = List[string](); push(ref v, "text"); use(v); }
