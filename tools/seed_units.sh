@@ -8,8 +8,8 @@ seed_units() {
   local dir="$1" main="$2" f rel joined normalized part
   local -a stack=("$main") out=()
   while [ "${#stack[@]}" -gt 0 ]; do
-    f="${stack[-1]}"
-    unset 'stack[-1]'
+    f="${stack[$((${#stack[@]} - 1))]}"
+    unset "stack[$((${#stack[@]} - 1))]"
     case " ${out[*]-} " in *" $f "*) continue ;; esac
     out+=("$f")
     case "$f" in

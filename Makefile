@@ -8,6 +8,7 @@ UNAME_S := $(shell uname -s)
 SEED0_BIN := $(abspath $(BUILD_DIR)/seed0)
 SEEDC_BIN := $(abspath $(BUILD_DIR)/seedc)
 SEEDC_SELF := $(abspath $(BUILD_DIR)/seedc-self)
+SEEDC_CROSS := $(abspath $(BUILD_DIR)/seedc-cross)
 SEED_BUILD_CACHE := $(abspath $(BUILD_DIR)/seedc-cache)
 GATE_ENV = SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDC_NATIVE=$(SEEDC_BIN) SEED_NATIVE_CACHE=$(SEED_BUILD_CACHE)
 
@@ -27,17 +28,22 @@ $(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
 	cd compiler && $(SEEDC_BIN) seedc.sd $(SEEDC_SELF)
 	chmod +x $(SEEDC_SELF)
 
-# macOS arm64 can build the stage-0 interpreter and the x86-64 cross compiler,
-# but it cannot execute the generated x86-64 seedc for the self-host step. A
-# native Mach-O arm64 backend is a port milestone, not a host-toolchain step.
+# macOS arm64 can build the stage-0 interpreter and a cross x86-64 seedc, but it
+# cannot execute the generated x86-64 seedc for the self-host step. A native
+# Mach-O arm64 backend is a port milestone, not a host-toolchain step.
 ifeq ($(UNAME_S),Darwin)
-TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN)
+$(SEEDC_CROSS): $(SEED0_BIN) $(wildcard compiler/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEED0_BIN) compiler/seedc.sd -- compiler/seedc.sd $(SEEDC_CROSS)
+TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_CROSS)
+TOOLCHAIN_READY := $(SEEDC_CROSS)
 else
 TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
+TOOLCHAIN_READY := $(SEEDC_BIN)
 endif
 
 toolchain: $(TOOLCHAIN_DEPS)
-	@echo "toolchain: ready ($(SEEDC_BIN))"
+	@echo "toolchain: ready ($(TOOLCHAIN_READY))"
 
 symbols:
 	bash tests/symbols.sh

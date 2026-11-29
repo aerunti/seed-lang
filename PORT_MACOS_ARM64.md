@@ -16,9 +16,11 @@ The host side already works on arm64:
 - `seed0` can drive the compiler to emit an **x86-64 Linux ELF**:
   `file hello-x86-64` reports `ELF 64-bit LSB executable, x86-64`.
 - `tools/seedbuild.sh` now uses portable `stat` helpers for macOS (`stat -f%z`,
-  `stat -f%u`, `stat -f%Lp`), so the cross-compiler cache works.
-- On Darwin, `make toolchain` intentionally skips the `seedc-self` step: the
-  generated `seedc` is an x86-64 ELF and cannot be executed by arm64 macOS.
+  `stat -f%u`, `stat -f%Lp`), so its cache logic is host-portable.
+- On Darwin, `make toolchain` builds the stage-0 interpreter and a **cross
+  x86-64 `seedc`** (`.build/seedc-cross`) directly with `seed0`; it skips
+  `seedc-self` because the generated compiler is an x86-64 ELF and arm64 macOS
+  cannot execute it.
 
 This is **not** a native macOS port. The language has no Mach-O arm64 emitter
 yet, and the stage-0 interpreter only executes the bootstrap subset (it rejects
@@ -59,7 +61,7 @@ macOS, even under Rosetta.
 cd ~/seed/seed-lang
 make -C bootstrap seed0
 ./bootstrap/seed0 compiler/seedc.sd -- --check examples/01_hello.sd
-make toolchain          # builds seed0 + x86-64 cross seedc; skips self-host
+make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 
 The sibling is at `~/seed/seed-libs` (`../seed-libs` from the language tree).
