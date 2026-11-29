@@ -1,0 +1,8 @@
+// codegen.sd — emitter facade. Parts retain source order and share the compiler unit.
+import "cg_helpers.sd";
+import "cg_expr.sd";
+import "cg_memory.sd";
+import "cg_aggregates.sd";
+import "cg_io_tasks.sd";
+import "cg_control.sd";
+import "cg_function.sd";

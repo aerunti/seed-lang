@@ -1,0 +1,1776 @@
+// codegen.sd — x86-64 code generation for seedc (module split M2f): the
+// AST walker (expressions, statements, aggregates, tasks) and the L2 LIR
+// dump helpers. Flattened via import; the byte encoder primitives live in
+// encode.sd, type/layout helpers in types.sd; structs and g_* tables stay
+// in seedc.sd.
+
+
+// the r13 encoding of a `parallel for` loop variable: see seedc.sd for why it is
+// negative and why a global cannot hold the negative form directly.
+pub fn is_r13(enc: int) -> bool {
+  return enc == 0 - ENC_R13_MAG;
+}
+
+pub fn enc_slot(enc: int) -> int {
+  return enc / TAG_SCALE;
+}
+
+
+pub fn slot_addr(enc: int) -> int {
+  if is_r13(enc) {
+    die("seedc: internal: r13 slot used as a frame slot");
+  }
+  return 0 - 8 * (enc_slot(enc) + 1);
+}
+
+fn slot_is_bool(enc: int) -> bool {
+  return enc_tag(enc) == 1;
+}
+
+pub fn is_gref(name: string, ref slots: Map[string, int]) -> bool {
+  // A name resolves to the global only while its slot still holds the
+  // seeded global encoding (slot region [4096, 6144)); a local or
+  // parameter shadowing the global overwrites the slot with a frame or
+  // ref encoding, and then the lexical scope wins.
+  if !has(ref g_gvar, name) {
+    return false;
+  }
+  if !has(ref slots, name) {
+    return true;
+  }
+  return is_gslot(get(ref slots, name));
+}
+
+pub fn store_disp(ref em: Buf, disp: int) {
+  lower_st32(ref em, REG_ACC, REG_FP, disp);                // mov [rbp+disp32],rax
+}
+
+pub fn load_disp(ref em: Buf, disp: int) {
+  lower_ld32(ref em, REG_ACC, REG_FP, disp);                // mov rax,[rbp+disp32]
+}
+
+pub fn lea_rax_disp(ref em: Buf, disp: int) {
+  lower_lea(ref em, REG_ACC, REG_FP, disp);                 // lea rax,[rbp+disp32]
+}
+
+pub fn lea_rdi_disp(ref em: Buf, disp: int) {
+  lower_lea(ref em, REG_ARG0, REG_FP, disp);                // lea rdi,[rbp+disp32]
+}
+
+// Base of a Map for rdi/rcx: global uses the static area; local stores in the
+// slot a POINTER to the heap block. The layout DESCENDS from the base
+// (count at [base], entry i at base-8-16i), so the base is the END of the block.
+pub fn lea_map_rdi(ref em: Buf, ref patches: List[int], enc: int) {
+  if is_gslot(enc) {
+    lea_var_rdi(ref em, ref patches, enc);
+    return;
+  }
+  if is_refslot(enc) {
+    lower_ld32(ref em, REG_ARG0, REG_FP, ref_disp(enc));    // mov rdi,[rbp+d]
+    return;
+  }
+  lower_ld32(ref em, REG_ARG0, REG_FP, slot_addr(enc));     // mov rdi,[rbp+d]
+}
+
+pub fn lea_map_rcx(ref em: Buf, ref patches: List[int], enc: int) {
+  if is_gslot(enc) {
+    lea_var_rcx(ref em, ref patches, enc);
+    return;
+  }
+  if is_refslot(enc) {
+    lower_ld32(ref em, REG_IDX, REG_FP, ref_disp(enc));     // mov rcx,[rbp+d]
+    return;
+  }
+  lower_ld32(ref em, REG_IDX, REG_FP, slot_addr(enc));      // mov rcx,[rbp+d]
+}
+
+pub fn is_gslot(enc: int) -> bool {
+  let sl = enc / TAG_SCALE;
+  return sl >= 4096 && sl < 6144;
+}
+
+pub fn is_refslot(enc: int) -> bool {
+  return enc / TAG_SCALE >= 6144;
+}
+
+pub fn ref_disp(enc: int) -> int {
+  return 0 - 8 * ((enc / TAG_SCALE - 6144) + 1);
+}
+
+pub fn g_off(enc: int) -> int {
+  let sl = enc / TAG_SCALE;
+  let ix = sl - 4096;
+  if ix < 0 || ix >= len(g_goff) {
+    die("seedc: unknown global slot");
+  }
+  return get(ref g_goff, ix);
+}
+
+// ---- O6: a guard that proves a bounds test away (docs/DEVELOPMENT.md §8) ------
+// `let flags = buffer(n); while i < n { flags[i] = 1; i = i + 1; }` compares i
+// against n and then against len(flags), which is the same number: the second
+// test cannot fail, and it costs a load, a compare, a branch and an unreachable
+// panic stub per access. The elimination asks four questions about the loop --
+// where the index started, what writes it, whether the bound is still the
+// buffer's length, and whether the buffer is the one allocated from that bound
+// -- and refuses, keeping today's code, on any shape it cannot pin down.
+fn bce_let_lit(id: int, name: string, ref nodes: List[Node], ref out: List[int]) {
+  // Collects the initializer of every `let name = ...` in the subtree: an int
+  // literal as itself, anything else as -1. Two entries means the name is
+  // declared in two scopes and the caller refuses.
+  let n = get(ref nodes, id);
+  if n.kind == N_LET {
+    if n.name == name {
+      let ks = n.kids;
+      let v = 0 - 1;
+      if len(ks) == 1 {
+        let init = get(ref nodes, get(ref ks, 0));
+        if init.kind == N_INT {
+          v = init.ival;
+        }
+      }
+      push(ref out, v);
+    }
+  }
+  let ks2 = n.kids;
+  let i = 0;
+  while i < len(ks2) {
+    bce_let_lit(get(ref ks2, i), name, ref nodes, ref out);
+    i = i + 1;
+  }
+}
+
+fn bce_steps(id: int, name: string, ref nodes: List[Node],
+             ref bad: List[int], ref good: List[int], ref vn: List[string]) {
+  // `bad` collects every write to name that is not `name = name + <literal in
+  // [0, BCE_STEP_MAX]>` and not `name = name + <variable>`; `good` counts the
+  // steps themselves, so a loop that never advances its index is not mistaken
+  // for an induction variable. `vn` records the variable of a variable step, in
+  // the same position as the `good` entry: the caller cannot bound the sum, so
+  // a non-empty `vn[0]` is the marker that a sign test must stay at the access.
+  let n = get(ref nodes, id);
+  if n.kind == N_ASSIGN {
+    let ks = n.kids;
+    if len(ks) == 2 {
+      let t = get(ref nodes, get(ref ks, 0));
+      if t.kind == N_VAR {
+        if t.name == name {
+          let ok = 0;
+          let v = get(ref nodes, get(ref ks, 1));
+          if v.kind == N_BIN {
+            if v.op == OP_ADD {
+              let vk = v.kids;
+              if len(vk) == 2 {
+                let a = get(ref nodes, get(ref vk, 0));
+                let b = get(ref nodes, get(ref vk, 1));
+                if a.kind == N_VAR {
+                  if a.name == name {
+                    if b.kind == N_INT {
+                      if b.ival >= 0 {
+                        if b.ival <= BCE_STEP_MAX {
+                          ok = 1;
+                          push(ref good, b.ival);
+                          push(ref vn, "");
+                        }
+                      }
+                    }
+                    if b.kind == N_VAR {
+                      ok = 1;
+                      push(ref good, 0);
+                      push(ref vn, b.name);
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if ok == 0 {
+            push(ref bad, 1);
+          }
+        }
+      }
+    }
+  }
+  let ks3 = n.kids;
+  let i = 0;
+  while i < len(ks3) {
+    bce_steps(get(ref ks3, i), name, ref nodes, ref bad, ref good, ref vn);
+    i = i + 1;
+  }
+}
+
+pub fn bce_addr_uses(id: int, name: string, ref nodes: List[Node], ref out: List[int]) {
+  // `&name` hands the variable to a callee, which can rebind the buffer or
+  // move the bound under the guard. The `ref name` argument form needs the
+  // sibling test below; this one cannot see it.
+  let n = get(ref nodes, id);
+  if n.kind == N_ADDR {
+    let ks = n.kids;
+    if len(ks) == 1 {
+      let v = get(ref nodes, get(ref ks, 0));
+      if v.kind == N_VAR {
+        if v.name == name {
+          push(ref out, 1);
+        }
+      }
+    }
+  }
+  let ks2 = n.kids;
+  let i = 0;
+  while i < len(ks2) {
+    bce_addr_uses(get(ref ks2, i), name, ref nodes, ref out);
+    i = i + 1;
+  }
+}
+
+fn bce_ref_escapes(id: int, name: string, ref nodes: List[Node], ref out: List[int]) {
+  // The other half of `bce_addr_uses`. `&x` makes an N_ADDR node, but `f(ref x)`
+  // does not: a ref argument is a bit in the call node's `ival`, so no name test
+  // built on N_ADDR can see a slot leaving the function that way. A callee holds
+  // the caller's own slot and can write it, which is exactly what the facts above
+  // forbid -- so every name whose value a guard or a fill reasons about has to be
+  // checked here as well. The callee is not inspected: whether it writes is a
+  // question this pass does not answer, so any ref argument vetoes.
+  let n = get(ref nodes, id);
+  if n.kind == N_CALL {
+    if n.ival != 0 {
+      let ks = n.kids;
+      let i = 0;
+      while i < len(ks) {
+        let bit = n.ival & (1 << i);
+        if bit != 0 {
+          let a = get(ref nodes, get(ref ks, i));
+          if a.kind == N_VAR {
+            if a.name == name {
+              push(ref out, 1);
+            }
+          }
+        }
+        i = i + 1;
+      }
+    }
+  }
+  let ks2 = n.kids;
+  let j = 0;
+  while j < len(ks2) {
+    bce_ref_escapes(get(ref ks2, j), name, ref nodes, ref out);
+    j = j + 1;
+  }
+}
+
+fn bce_buf_names(id: int, lenname: string, ref nodes: List[Node],
+                 ref out: List[string]) {
+  // Buffers allocated as `let B = buffer(lenname)`: len(B) is that variable's
+  // value for the life of B, because a buffer's length never changes.
+  let n = get(ref nodes, id);
+  if n.kind == N_LET {
+    let ks = n.kids;
+    if len(ks) == 1 {
+      let v = get(ref nodes, get(ref ks, 0));
+      if v.kind == N_BUFFERNEW {
+        let vk = v.kids;
+        if len(vk) == 1 {
+          let s = get(ref nodes, get(ref vk, 0));
+          if s.kind == N_VAR {
+            if s.name == lenname {
+              push(ref out, n.name);
+            }
+          }
+        }
+      }
+      if v.kind == N_BYTESOF {
+        let base = bce_len_bytes_name(g_bce_fn, lenname, ref nodes);
+        if base != "" && n.name == base {
+          push(ref out, n.name);
+        }
+      }
+    }
+  }
+  let ks2 = n.kids;
+  let i = 0;
+  while i < len(ks2) {
+    bce_buf_names(get(ref ks2, i), lenname, ref nodes, ref out);
+    i = i + 1;
+  }
+}
+
+fn bce_len_bytes_name(id: int, name: string, ref nodes: List[Node]) -> string {
+  // When `n = len(b)` is the guard bound, a local `b = bytes(s)` has that
+  // fixed length for its lifetime. The ordinary guard checks below still
+  // reject writes, aliases, shadowing and calls in the guarded loop.
+  let n = get(ref nodes, id);
+  if n.kind == N_LET && n.name == name {
+    let ks = n.kids;
+    if len(ks) == 1 {
+      let value = get(ref nodes, get(ref ks, 0));
+      if value.kind == N_CALL && value.name == "len" {
+        let args = value.kids;
+        if len(args) == 1 {
+          let arg = get(ref nodes, get(ref args, 0));
+          if arg.kind == N_VAR {
+            return arg.name;
+          }
+        }
+      }
+    }
+  }
+  let ks2 = n.kids;
+  let i = 0;
+  while i < len(ks2) {
+    let found = bce_len_bytes_name(get(ref ks2, i), name, ref nodes);
+    if found != "" {
+      return found;
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn bce_risky(id: int, ref nodes: List[Node], ref out: List[int]) {
+  // A spawn can capture the index or the buffer into another task, and unsafe
+  // code can write the buffer's descriptor through a pointer. Either one stops
+  // the elimination for the whole function.
+  let n = get(ref nodes, id);
+  if n.kind == N_SPAWN {
+    push(ref out, 1);
+  }
+  if n.kind == N_UNSAFE {
+    push(ref out, 1);
+  }
+  let ks = n.kids;
+  let i = 0;
+  while i < len(ks) {
+    bce_risky(get(ref ks, i), ref nodes, ref out);
+    i = i + 1;
+  }
+}
+
+fn bce_step_last(body: int, name: string, ref nodes: List[Node]) -> int {
+  // The step has to be the body's last statement: the guard is what lets the
+  // next iteration in, so an access that follows the step would use a value the
+  // guard never tested.
+  let n = get(ref nodes, body);
+  if n.kind != N_BLOCK {
+    return 0;
+  }
+  let ks = n.kids;
+  let c = len(ks);
+  if c == 0 {
+    return 0;
+  }
+  let last = get(ref nodes, get(ref ks, c - 1));
+  if last.kind != N_ASSIGN {
+    return 0;
+  }
+  let lk = last.kids;
+  if len(lk) != 2 {
+    return 0;
+  }
+  let t = get(ref nodes, get(ref lk, 0));
+  if t.kind != N_VAR {
+    return 0;
+  }
+  if t.name != name {
+    return 0;
+  }
+  return 1;
+}
+
+fn bce_calls(id: int, ref nodes: List[Node], ref out: List[int]) {
+  // A call site inside the guarded window is a hole in the name test: pass 5 can
+  // replace it with the callee's body, whose own `let`s and indexes are spelled
+  // with the same names but live in different slots. Refusing calls costs the
+  // loops that already pay for a call per element, and closes the hole.
+  let n = get(ref nodes, id);
+  if n.kind == N_CALL {
+    push(ref out, 1);
+  }
+  let ks = n.kids;
+  let i = 0;
+  while i < len(ks) {
+    bce_calls(get(ref ks, i), ref nodes, ref out);
+    i = i + 1;
+  }
+}
+
+fn bce_let_count(id: int, name: string, ref nodes: List[Node],
+                 ref out: List[int]) {
+  // Every `let name` in the subtree. One is the declaration the guard reasons
+  // about; more means another scope shadows it, and the name at the access is
+  // not the name at the test.
+  let n = get(ref nodes, id);
+  if n.kind == N_LET {
+    if n.name == name {
+      push(ref out, 1);
+    }
+  }
+  let ks = n.kids;
+  let i = 0;
+  while i < len(ks) {
+    bce_let_count(get(ref ks, i), name, ref nodes, ref out);
+    i = i + 1;
+  }
+}
+
+pub fn bce_guard(cond: int, body: int, ref nodes: List[Node],
+             ref slots: Map[string, int]) -> int {
+  // 1 and the fact is filled when `V < N` bounds every B[V] in this body.
+  if g_bce_fn == 0 {
+    return 0;
+  }
+  if g_bce_on == 1 {
+    // Already inside an outer guard: the accesses in this body are covered by
+    // that fact, and overwriting it would leave the outer loop's tail using a
+    // fact about a different variable.
+    return 0;
+  }
+  let cn = get(ref nodes, cond);
+  if cn.kind != N_BIN {
+    return 0;
+  }
+  if cn.op != OP_LT {
+    return 0;
+  }
+  let ck = cn.kids;
+  if len(ck) != 2 {
+    return 0;
+  }
+  let vn = get(ref nodes, get(ref ck, 0));
+  let ln = get(ref nodes, get(ref ck, 1));
+  if vn.kind != N_VAR {
+    return 0;
+  }
+  if ln.kind != N_VAR {
+    return 0;
+  }
+  let venc = promotable_enc(vn.name, ref slots);
+  if venc < 0 {
+    return 0;
+  }
+  let lenc = promotable_enc(ln.name, ref slots);
+  if lenc < 0 {
+    return 0;
+  }
+  let fnbody = g_bce_fn;
+  let risky = List[int]();
+  bce_risky(fnbody, ref nodes, ref risky);
+  if len(risky) != 0 {
+    return 0;
+  }
+  let calls = List[int]();
+  bce_calls(body, ref nodes, ref calls);
+  if len(calls) != 0 {
+    return 0;
+  }
+  let inits = List[int]();
+  bce_let_lit(fnbody, vn.name, ref nodes, ref inits);
+  if len(inits) != 1 {
+    return 0;
+  }
+  let low = get(ref inits, 0);
+  let bad = List[int]();
+  let good = List[int]();
+  let stepnames = List[string]();
+  bce_steps(fnbody, vn.name, ref nodes, ref bad, ref good, ref stepnames);
+  if len(bad) != 0 {
+    return 0;
+  }
+  // Exactly one step, and it is this body's last statement. Two step *nodes*
+  // would mean one of them can run between the test and an access, so the
+  // value at the access is not the value the guard proved.
+  if len(good) != 1 {
+    return 0;
+  }
+  if bce_step_last(body, vn.name, ref nodes) == 0 {
+    return 0;
+  }
+  // Every accepted step shape leaves one half of the bounds test unproven when
+  // the start is not a literal or the step is a variable: the guard still gives
+  // `V < N`, and every access reads the V the guard tested (one step, and the
+  // body's last statement), but nothing static says V >= 0. A variable step can
+  // be negative; an unproven start can be negative; and `int` overflow is a
+  // *defined* wrap, so even a proven non-negative V can reach the access having
+  // gone below zero. What replaces the memory half of the check is a sign test
+  // on a register -- the descriptor load and the length compare go, and the
+  // panic catches exactly what it catches today (a negative index fails the
+  // unsigned compare now, and the sign test afterwards).
+  let nn = 0;
+  if low < 0 {
+    nn = 1;
+  }
+  if get(ref stepnames, 0) != "" {
+    nn = 1;
+  }
+  // The bound must still name the buffer's length when the access runs.
+  if written_in(fnbody, ln.name, ref nodes) != 0 {
+    return 0;
+  }
+  let lshadow = List[int]();
+  bce_let_count(fnbody, ln.name, ref nodes, ref lshadow);
+  if len(lshadow) > 1 {
+    return 0;
+  }
+  let laddrs = List[int]();
+  bce_addr_uses(fnbody, ln.name, ref nodes, ref laddrs);
+  if len(laddrs) != 0 {
+    return 0;
+  }
+  let lesc = List[int]();
+  bce_ref_escapes(fnbody, ln.name, ref nodes, ref lesc);
+  if len(lesc) != 0 {
+    return 0;
+  }
+  let vaddrs = List[int]();
+  bce_addr_uses(fnbody, vn.name, ref nodes, ref vaddrs);
+  if len(vaddrs) != 0 {
+    return 0;
+  }
+  let vesc = List[int]();
+  bce_ref_escapes(fnbody, vn.name, ref nodes, ref vesc);
+  if len(vesc) != 0 {
+    return 0;
+  }
+  let names = List[string]();
+  bce_buf_names(fnbody, ln.name, ref nodes, ref names);
+  if len(names) == 0 {
+    return 0;
+  }
+  let keep = List[string]();
+  let k = 0;
+  while k < len(names) {
+    let bn = get(ref names, k);
+    if written_in(fnbody, bn, ref nodes) == 0 {
+      let bshadow = List[int]();
+      bce_let_count(fnbody, bn, ref nodes, ref bshadow);
+      if len(bshadow) <= 1 {
+        let baddrs = List[int]();
+        bce_addr_uses(fnbody, bn, ref nodes, ref baddrs);
+        if len(baddrs) == 0 {
+          let besc = List[int]();
+          bce_ref_escapes(fnbody, bn, ref nodes, ref besc);
+          if len(besc) == 0 {
+            push(ref keep, bn);
+          }
+        }
+      }
+    }
+    k = k + 1;
+  }
+  if len(keep) == 0 {
+    return 0;
+  }
+  g_bce_venc = venc;
+  g_bce_low = low;
+  g_bce_nn = nn;
+  g_bce_b0 = get(ref keep, 0);
+  g_bce_b1 = "";
+  g_bce_b2 = "";
+  g_bce_b3 = "";
+  if len(keep) > 1 {
+    g_bce_b1 = get(ref keep, 1);
+  }
+  if len(keep) > 2 {
+    g_bce_b2 = get(ref keep, 2);
+  }
+  if len(keep) > 3 {
+    g_bce_b3 = get(ref keep, 3);
+  }
+  g_bce_on = 1;
+  return 1;
+}
+
+pub fn bce_index_ok(base: string, benc: int, idx: int, ref nodes: List[Node],
+                    ref slots: Map[string, int]) -> int {
+  // The question an index emission asks: is this B[V] (or B[V - c]) covered by
+  // the guard of the loop we are inside? 1 means every half of the bounds test
+  // is proven; 2 means the upper half is and a sign test must stay (g_bce_nn);
+  // 0 means emit today's check.
+  if g_bce_on == 0 {
+    return 0;
+  }
+  if is_gslot(benc) {
+    return 0;
+  }
+  if is_refslot(benc) {
+    return 0;
+  }
+  if base != g_bce_b0 {
+    if base != g_bce_b1 {
+      if base != g_bce_b2 {
+        if base != g_bce_b3 {
+          return 0;
+        }
+      }
+    }
+  }
+  let x = get(ref nodes, idx);
+  if x.kind == N_VAR {
+    if slot_of(ref slots, x.name) == g_bce_venc {
+      if g_bce_nn == 1 {
+        return 2;
+      }
+      return 1;
+    }
+    return 0;
+  }
+  if x.kind == N_BIN {
+    if x.op == OP_SUB {
+      let xk = x.kids;
+      if len(xk) == 2 {
+        let a = get(ref nodes, get(ref xk, 0));
+        let c = get(ref nodes, get(ref xk, 1));
+        if a.kind == N_VAR {
+          if c.kind == N_INT {
+            if c.ival >= 0 {
+              if slot_of(ref slots, a.name) == g_bce_venc {
+                // Not covered when the fact is weak, and the reason is where the
+                // sign test lands: it runs on the *index*, which here is the
+                // already-subtracted `V - c`, not on V. A weak fact does not know
+                // V >= 0, and `int` wraps by definition, so V near the bottom of
+                // the range makes V - c come out a huge positive -- which sails
+                // through the sign test and reaches memory the guard never proved.
+                // Today's unsigned compare is exactly what catches that value, so
+                // this shape keeps its bounds test whole unless the subtraction is
+                // itself proven: c <= the literal V started at, which is the rule
+                // below.
+                if c.ival <= g_bce_low {
+                  return 1;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+// ---- P5: SSE2 initialisation of a buffer written with one byte ------------
+// `let B = buffer(N); let i = c; while i < N { B[i] = <literal>; i = i + 1; }`
+// writes one constant byte to B[c..N] and to nothing else, so the loop is a
+// memset. O6 already proves the bounds test away for exactly this shape; what
+// it cannot touch is the per-byte cost of the load, the address, the store, the
+// step and the test — nine to ten instructions for a byte that carries no
+// information. The analysis below asks the same questions `bce_guard` asks and
+// narrows them until the answer is "a run of one constant byte over the whole
+// buffer from a literal start"; any shape it cannot pin down keeps today's
+// loop. docs/DEVELOPMENT.md, the P5 revision of 2026-11-20.
+pub fn p5_fill(cond: int, body: int, ref nodes: List[Node],
+           ref slots: Map[string, int], ref out: List[int]) -> int {
+  // The same scope exclusions as the guard: a task body and a parallel
+  // reduction share slots with other workers, and this sequence writes memory
+  // without an atomic.
+  if g_task_on == 1 {
+    return 0;
+  }
+  if g_par_red != "" {
+    return 0;
+  }
+  if g_bce_fn == 0 {
+    return 0;
+  }
+  if g_bce_on == 1 {
+    // Nested inside a guarded loop: keep the fact the outer body is using.
+    return 0;
+  }
+  let cn = get(ref nodes, cond);
+  if cn.kind != N_BIN {
+    return 0;
+  }
+  if cn.op != OP_LT {
+    return 0;
+  }
+  let ck = cn.kids;
+  if len(ck) != 2 {
+    return 0;
+  }
+  let vn = get(ref nodes, get(ref ck, 0));
+  let ln = get(ref nodes, get(ref ck, 1));
+  if vn.kind != N_VAR {
+    return 0;
+  }
+  if ln.kind != N_VAR {
+    return 0;
+  }
+  let venc = promotable_enc(vn.name, ref slots);
+  if venc < 0 {
+    return 0;
+  }
+  let lenc = promotable_enc(ln.name, ref slots);
+  if lenc < 0 {
+    return 0;
+  }
+  let fnbody = g_bce_fn;
+  let risky = List[int]();
+  bce_risky(fnbody, ref nodes, ref risky);
+  if len(risky) != 0 {
+    return 0;
+  }
+  let calls = List[int]();
+  bce_calls(body, ref nodes, ref calls);
+  if len(calls) != 0 {
+    return 0;
+  }
+  // One declaration of the bound, never written, never handed to a callee:
+  // then the length the buffer was born with is still its length here.
+  if written_in(fnbody, ln.name, ref nodes) != 0 {
+    return 0;
+  }
+  let lshadow = List[int]();
+  bce_let_count(fnbody, ln.name, ref nodes, ref lshadow);
+  if len(lshadow) > 1 {
+    return 0;
+  }
+  let laddrs = List[int]();
+  bce_addr_uses(fnbody, ln.name, ref nodes, ref laddrs);
+  if len(laddrs) != 0 {
+    return 0;
+  }
+  let vaddrs = List[int]();
+  bce_addr_uses(fnbody, vn.name, ref nodes, ref vaddrs);
+  if len(vaddrs) != 0 {
+    return 0;
+  }
+  let lesc = List[int]();
+  bce_ref_escapes(fnbody, ln.name, ref nodes, ref lesc);
+  if len(lesc) != 0 {
+    return 0;
+  }
+  let vesc = List[int]();
+  bce_ref_escapes(fnbody, vn.name, ref nodes, ref vesc);
+  if len(vesc) != 0 {
+    return 0;
+  }
+  // The index starts at a literal in the range an immediate can carry. The
+  // vector form fills from `data + start`, so a start that is not a known
+  // non-negative constant is a range this cannot describe.
+  let inits = List[int]();
+  bce_let_lit(fnbody, vn.name, ref nodes, ref inits);
+  if len(inits) != 1 {
+    return 0;
+  }
+  let low = get(ref inits, 0);
+  if low < 0 {
+    return 0;
+  }
+  if low > 2147483647 {
+    return 0;
+  }
+  let bad = List[int]();
+  let good = List[int]();
+  let sname = List[string]();
+  bce_steps(fnbody, vn.name, ref nodes, ref bad, ref good, ref sname);
+  if len(bad) != 0 {
+    return 0;
+  }
+  if len(good) != 1 {
+    return 0;
+  }
+  if get(ref good, 0) != 1 {
+    return 0;
+  }
+  if get(ref sname, 0) != "" {
+    return 0;
+  }
+  if bce_step_last(body, vn.name, ref nodes) == 0 {
+    return 0;
+  }
+  // The body is exactly the store and the step: two statements, the first an
+  // index assignment whose index is the loop variable and whose value is a
+  // literal byte.
+  let bn = get(ref nodes, body);
+  if bn.kind != N_BLOCK {
+    return 0;
+  }
+  let bks = bn.kids;
+  if len(bks) != 2 {
+    return 0;
+  }
+  let st = get(ref nodes, get(ref bks, 0));
+  if st.kind != N_INDEXSET {
+    return 0;
+  }
+  if st.ival != 1 {
+    return 0;
+  }
+  let sk = st.kids;
+  if len(sk) != 2 {
+    return 0;
+  }
+  let ix = get(ref nodes, get(ref sk, 0));
+  if ix.kind != N_VAR {
+    return 0;
+  }
+  if ix.name != vn.name {
+    return 0;
+  }
+  let byte = byte_lit_val(get(ref sk, 1), ref nodes);
+  if byte < 0 {
+    return 0;
+  }
+  // The store's base must be the buffer that the loop's own bound sized.
+  let names = List[string]();
+  bce_buf_names(fnbody, ln.name, ref nodes, ref names);
+  let hit = 0;
+  let k = 0;
+  while k < len(names) {
+    if get(ref names, k) == st.name {
+      hit = hit + 1;
+    }
+    k = k + 1;
+  }
+  if hit != 1 {
+    return 0;
+  }
+  if written_in(fnbody, st.name, ref nodes) != 0 {
+    return 0;
+  }
+  let bshadow = List[int]();
+  bce_let_count(fnbody, st.name, ref nodes, ref bshadow);
+  if len(bshadow) > 1 {
+    return 0;
+  }
+  let baddrs = List[int]();
+  bce_addr_uses(fnbody, st.name, ref nodes, ref baddrs);
+  if len(baddrs) != 0 {
+    return 0;
+  }
+  let besc = List[int]();
+  bce_ref_escapes(fnbody, st.name, ref nodes, ref besc);
+  if len(besc) != 0 {
+    return 0;
+  }
+  let benc = slot_of(ref slots, st.name);
+  if is_gslot(benc) {
+    return 0;
+  }
+  if is_refslot(benc) {
+    return 0;
+  }
+  if is_r13(benc) {
+    return 0;
+  }
+  if enc_tag(benc) != TAG_BYTES {
+    return 0;
+  }
+  push(ref out, slot_addr(benc));
+  push(ref out, slot_addr(venc));
+  push(ref out, byte);
+  push(ref out, low);
+  return 1;
+}
+
+pub fn emit_p5_fill(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                ref out: List[int]) {
+  // The sequence owns rax, rcx, rdx and rdi and xmm2 — xmm2 because f64 values
+  // do live in xmm0 and xmm1, and borrowing one of those across a statement
+  // boundary is a question this pass does not want to answer. The four
+  // registers are pushed rather than reasoned about: a statement boundary is
+  // not a promise that nothing is live in them, and the eight bytes of push and
+  // pop are paid once per buffer instead of once per byte. xmm2 needs no save
+  // because nothing else in the backend names it and no call runs in between.
+  //
+  // rax length, then count; rcx descriptor, then the fill's end; rdx count;
+  // rdi the cursor.
+  lower_push(ref em, REG_ACC);
+  lower_push(ref em, REG_IDX);
+  lower_push(ref em, REG_RDX);
+  lower_push(ref em, REG_ARG0);
+  let done = nlabel(ref labels);
+  let vec = nlabel(ref labels);
+  let tail = nlabel(ref labels);
+  let step = nlabel(ref labels);
+  let start = get(ref out, 3);
+  let byte = get(ref out, 2);
+  lea_rcx_disp(ref em, get(ref out, 0));               // lea rcx,[rbp+B]
+  lower_ld(ref em, REG_ACC, REG_IDX, 0);               // mov rax,[rcx]     len
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0); // test rax,rax
+  lower_jcond(ref em, ref patches, CC_LE, done);        // jle done
+  // len(B) is the loop's own bound and a buffer's length never changes, so the
+  // scalar loop could only ever have run over [start,len). Both early exits
+  // leave the index at its literal start, which is where the condition's first
+  // evaluation failed and the loop wrote nothing.
+  lower_ld(ref em, REG_ARG0, REG_IDX, 0 - 8);           // mov rdi,[rcx-8]  data
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc7); // add rdi,start
+  e32(ref em, start);
+  lower_mov(ref em, REG_RDX, REG_ACC);                  // mov rdx,rax
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xea); // sub rdx,start
+  e32(ref em, start);
+  lower_jcond(ref em, ref patches, CC_LE, done);        // jle done  (start>=len)
+  // The loop leaves its index at the bound, and code after it may read that
+  // value. len is still in rax: one store pays for the whole sequence.
+  lower_st(ref em, REG_ACC, REG_FP, get(ref out, 1));   // mov [rbp+i],rax
+  lower_mov(ref em, REG_IDX, REG_ARG0);                 // mov rcx,rdi
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd1); // add rcx,rdx       end
+  eb(ref em, 0xb8); e32(ref em, byte * 16843009);       // mov eax,c*0x01010101
+  eb(ref em, 0x66); eb(ref em, 0x0f); eb(ref em, 0x6e); // movd xmm2,eax
+  eb(ref em, 0xd0);
+  eb(ref em, 0x66); eb(ref em, 0x0f); eb(ref em, 0x70); // pshufd xmm2,xmm2,0
+  eb(ref em, 0xd2); eb(ref em, 0x00);
+  lower_mov(ref em, REG_ACC, REG_RDX);                  // mov rax,rdx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 0xf0); // and rax,-16
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xf8); // add rax,rdi  vector end
+  // Opcode 39 /r puts the destination in rm, so 0xc7 is `cmp rdi,rax` (cursor
+  // against the vector end) and 0xf8 would be the other comparison, `rax,rdi`.
+  // Writing 0xf8 here left `jae` taken on every count and the vector loop below
+  // dead: same bytes emitted, same answers, all the profit silently gone.
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc7); // cmp rdi,rax
+  lower_jcond(ref em, ref patches, CC_AE, tail);        // jae tail  (no whole vector left)
+  bindl(ref em, ref labels, vec);
+  // movdqu, not movdqa: the buffer's data pointer sits at a fixed offset inside
+  // its block, so the fill starts wherever the allocator's alignment leaves it
+  // and no mask is needed to find the first whole vector.
+  eb(ref em, 0xf3); eb(ref em, 0x0f); eb(ref em, 0x7f); eb(ref em, 0x17); // movdqu [rdi],xmm2
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7); eb(ref em, 16);   // add rdi,16
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc7);                   // cmp rdi,rax
+  lower_jcond(ref em, ref patches, CC_B, vec);                             // jb vec
+  bindl(ref em, ref labels, tail);
+  // The tail is what is left of `count % 16` bytes — the run of a non-multiple
+  // length, and the whole of a short fill. It stops at the end of the buffer
+  // rather than at the end of a vector, so it cannot write past byte len-1.
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xcf); // cmp rdi,rcx
+  lower_jcond(ref em, ref patches, CC_AE, done);        // jae done
+  bindl(ref em, ref labels, step);
+  eb(ref em, 0xc6); eb(ref em, 0x07); eb(ref em, byte); // mov byte [rdi],c
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7); eb(ref em, 1);    // add rdi,1
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xcf);                   // cmp rdi,rcx
+  lower_jcond(ref em, ref patches, CC_B, step);                            // jb step
+  bindl(ref em, ref labels, done);
+  lower_pop(ref em, REG_ARG0);
+  lower_pop(ref em, REG_RDX);
+  lower_pop(ref em, REG_IDX);
+  lower_pop(ref em, REG_ACC);
+}
+
+// The byte an index assignment writes when its value is an int literal, or -1
+// when it is not. A literal needs no register round-trip: `movb $imm,(%rdx,%rax,1)`
+// replaces materialising the value, spilling it, and popping it back into cl to
+// store one byte (docs/DEVELOPMENT.md, the P5 revision of 2026-11-18). Truncation
+// matches the general path, which stores the low byte of whatever rax held.
+pub fn byte_lit_val(id: int, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  if n.kind != N_INT {
+    return 0 - 1;
+  }
+  return n.ival & 0xff;
+}
+
+pub fn bce_reset() {
+  g_bce_on = 0;
+  g_bce_venc = 0;
+  g_bce_low = 0;
+  g_bce_nn = 0;
+  g_bce_b0 = "";
+  g_bce_b1 = "";
+  g_bce_b2 = "";
+  g_bce_b3 = "";
+}
+
+pub fn lea_var_rcx(ref em: Buf, ref patches: List[int], enc: int) {
+  if is_r13(enc) {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);   // mov rcx,r13
+    return;
+  }
+  if is_refslot(enc) {
+    lower_ld32(ref em, REG_IDX, REG_FP, ref_disp(enc));     // mov rcx,[rbp+d32]
+    return;
+  }
+  if is_gslot(enc) {
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+d32]
+    let site = len(em);
+    e32(ref em, 0);
+    add_patch(ref patches, site, 2, g_off(enc));
+    return;
+  }
+  lea_rcx_disp(ref em, slot_addr(enc));
+}
+
+pub fn lea_var_rdi(ref em: Buf, ref patches: List[int], enc: int) {
+  if is_refslot(enc) {
+    lower_ld32(ref em, REG_ARG0, REG_FP, ref_disp(enc));    // mov rdi,[rbp+d32]
+    return;
+  }
+  if is_gslot(enc) {
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);   // lea rdi,[rip+d32]
+    let site = len(em);
+    e32(ref em, 0);
+    add_patch(ref patches, site, 2, g_off(enc));
+    return;
+  }
+  lea_rdi_disp(ref em, slot_addr(enc));
+}
+
+pub fn store_var(ref em: Buf, ref patches: List[int], enc: int) {
+  if enc_tag(enc) == TAG_F64 {
+    if is_refslot(enc) {
+      lower_ld32(ref em, REG_IDX, REG_FP, ref_disp(enc));  // mov rcx,[rbp+d32]
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11); // movsd [rcx],xmm0
+      eb(ref em, 0x01);
+    } else {
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11); // movsd [rbp+d32],xmm0
+      eb(ref em, 0x85);
+      e32(ref em, slot_addr(enc));
+    }
+    return;
+  }
+  if is_refslot(enc) {
+    lower_ld32(ref em, REG_IDX, REG_FP, ref_disp(enc));    // mov rcx,[rbp+d32]
+    lower_st(ref em, REG_ACC, REG_IDX, 0);   // mov [rcx],rax
+    return;
+  }
+  store_slot(ref em, enc);
+}
+
+pub fn load_var(ref em: Buf, ref patches: List[int], enc: int) {
+  if is_refslot(enc) {
+    lower_ld32(ref em, REG_IDX, REG_FP, ref_disp(enc));    // mov rcx,[rbp+d32]
+    lower_ld(ref em, REG_ACC, REG_IDX, 0);   // mov rax,[rcx]
+    return;
+  }
+  if is_gslot(enc) {
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05);   // mov rax,[rip+d32]
+    let site = len(em);
+    e32(ref em, 0);
+    add_patch(ref patches, site, 2, g_off(enc));
+    return;
+  }
+  load_slot(ref em, enc);
+}
+
+pub fn lea_rcx_disp(ref em: Buf, disp: int) {
+  lower_lea(ref em, REG_IDX, REG_FP, disp);                 // lea rcx,[rbp+disp32]
+}
+
+pub fn lea_rsi_disp(ref em: Buf, disp: int) {
+  lower_lea(ref em, REG_ARG1, REG_FP, disp);                // lea rsi,[rbp+disp32]
+}
+
+pub fn mov_r15_off(ref em: Buf, off: int) {
+  lower_ld32(ref em, REG_ACC, REG_TASK, off);               // mov rax,[r15+off32]
+}
+
+pub fn mov_off_r15(ref em: Buf, off: int) {
+  lower_st32(ref em, REG_ACC, REG_TASK, off);               // mov [r15+off32],rax
+}
+
+pub fn lea_rdi_r15(ref em: Buf, off: int) {
+  lower_lea(ref em, REG_ARG0, REG_TASK, off);               // lea rdi,[r15+off32]
+}
+
+pub fn lea_rsi_r15(ref em: Buf, off: int) {
+  lower_lea(ref em, REG_ARG1, REG_TASK, off);               // lea rsi,[r15+off32]
+}
+
+pub fn load_rcx_off(ref em: Buf, off: int) {
+  lower_ld32(ref em, REG_ACC, REG_IDX, off);                // mov rax,[rcx+off32]
+}
+
+pub fn store_rcx_off(ref em: Buf, off: int) {
+  lower_st32(ref em, REG_ACC, REG_IDX, off);                // mov [rcx+off32],rax
+}
+
+
+
+
+// Enum payload metadata, parallel to g_structs (StructDef stays 6 words:
+// wider records corrupt the self-compile via g_structs stride confusion).
+
+
+// Enums reuse the struct table: word 0 of the cell holds the variant index.
+// enum_variants() > 0 means "this entry is an enum".
+
+
+
+
+
+// base "Result"/"Option" is resolved to the single registered instantiation.
+
+
+// The success payload type of a Result/Option instantiation ("" when the
+// shape is not one of those two).
+pub fn try_ok_payload(sidx: int) -> string {
+  let okv = variant_index(sidx, "Ok");
+  if okv < 0 {
+    okv = variant_index(sidx, "Some");
+  }
+  if okv < 0 {
+    return "";
+  }
+  let sb = get(ref g_epbase_s, sidx - 1);
+  let tb = get(ref g_epbase_t, sidx - 1);
+  return get(ref g_epflat_t, tb + get(ref g_epflat_s, sb + okv));
+}
+
+// Validate the Ok/Err or Some/None shape for '?'; returns the error index.
+pub fn try_shape(sidx: int) -> int {
+  let okv = variant_index(sidx, "Ok");
+  let errv = variant_index(sidx, "Err");
+  let somev = variant_index(sidx, "Some");
+  let nonev = variant_index(sidx, "None");
+  let okIdx = -1;
+  let errIdx = -1;
+  if okv >= 0 && errv >= 0 {
+    okIdx = okv;
+    errIdx = errv;
+  } else if somev >= 0 && nonev >= 0 {
+    okIdx = somev;
+    errIdx = nonev;
+  } else {
+    die("seedc: '?' enum needs Ok/Err or Some/None");
+  }
+  let sb = get(ref g_epbase_s, sidx - 1);
+  let start = get(ref g_epflat_s, sb + okIdx);
+  if get(ref g_epflat_s, sb + okIdx + 1) - start != 1 {
+    die("seedc: '?' success payload must have exactly one value");
+  }
+  let tb = get(ref g_epbase_t, sidx - 1);
+  let ot = get(ref g_epflat_t, tb + start);
+  if enum_payload_words(ot) != 1 || has(ref g_sindex, ot) {
+    if !is_list_type(ot) && !is_user_resource(ot) {
+      die("seedc: '?' cannot move a " + ot +
+          " payload yet (multi-word or struct-like); use match and " +
+          "re-return the value");
+    }
+  }
+  return errIdx;
+}
+
+
+// Returns empty when the form does not yet have a recoverable type.
+pub fn list_expr_type(id: int, ref nodes: List[Node],
+                  ref slots: Map[string, int]) -> string {
+  let node = get(ref nodes, id);
+  if node.kind == N_LISTNEW { return "List[" + node.name + "]"; }
+  if node.kind == N_CALL && node.name == "args" { return "List[string]"; }
+  if node.kind == N_CALL {
+    let rt = fn_ret_type(node.name);
+    if is_list_type(rt) { return rt; }
+  }
+  if node.kind == N_VAR {
+    if has(ref slots, node.name) &&
+       enc_tag(get(ref slots, node.name)) != TAG_LIST {
+      return "";
+    }
+    let i = len(g_list_names);
+    while i > g_list_local_start {
+      i = i - 1;
+      if get(ref g_list_names, i) == node.name { return get(ref g_list_types, i); }
+    }
+    i = g_list_global_end;
+    while i > 0 {
+      i = i - 1;
+      if get(ref g_list_names, i) == node.name { return get(ref g_list_types, i); }
+    }
+  }
+  if node.kind == N_FIELD {
+    let fs = field_struct(node, ref nodes, ref slots);
+    let sd = struct_def(fs);
+    let ft = sd.ftypes;
+    let t = get(ref ft, field_index(fs, node.name));
+    if is_list_type(t) { return t; }
+  }
+  if node.kind == N_TRY {
+    // `?` on a Result/Option whose success payload is a List yields that List.
+    let tk = node.kids;
+    let tsidx = expr_struct(get(ref tk, 0), ref nodes, ref slots);
+    if tsidx > 0 && enum_variants(tsidx) > 0 {
+      let ot = try_ok_payload(tsidx);
+      if is_list_type(ot) { return ot; }
+    }
+  }
+  return "";
+}
+
+
+
+
+
+// Element ids for "ptr T": fail-closed on anything not scalar.
+
+fn ptr_id_bytes(id: int) -> int {
+  if id == 2 || id == 6 {
+    return 1;
+  }
+  if id == 3 || id == 5 {
+    return 4;
+  }
+  return 8;
+}
+
+
+
+pub fn literal_field_index(node: Node, name: string) -> int {
+  let fnames = node.fields;
+  let i = 0;
+  while i < len(fnames) {
+    if get(ref fnames, i) == name {
+      return i;
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+pub fn store_slot(ref em: Buf, enc: int) {
+  if g_promote_on == 1 && enc == g_promote_enc {
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc5);   // mov r13,rax
+    return;
+  }
+  if g_promote_on == 1 && enc == g_promote_inv {
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);   // mov r12,rax
+    return;
+  }
+  if is_r13(enc) {
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc5);   // mov r13,rax
+    return;
+  }
+  eb(ref em, 0x48);
+  eb(ref em, 0x89);
+  eb(ref em, 0x85);
+  e32(ref em, slot_addr(enc));
+}
+
+pub fn load_slot(ref em: Buf, enc: int) {
+  if g_promote_on == 1 && enc == g_promote_enc {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe8);   // mov rax,r13
+    return;
+  }
+  if g_promote_on == 1 && enc == g_promote_inv {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0);   // mov rax,r12
+    return;
+  }
+  if is_r13(enc) {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe8);   // mov rax,r13
+    return;
+  }
+  eb(ref em, 0x48);
+  eb(ref em, 0x8b);
+  eb(ref em, 0x85);
+  e32(ref em, slot_addr(enc));
+}
+
+
+pub fn check_bool_field(t: string, id: int, ref nodes: List[Node],
+                    ref slots: Map[string, int]) {
+  let tag = expr_tag(id, ref nodes, ref slots);
+  if (t == "bool" && tag != 1) || (t != "bool" && tag == 1) {
+    die("seedc: field incompatible with bool");
+  }
+  if t == "int" && tag == TAG_STR {
+    die("seedc: int field does not accept string");
+  }
+  if t == "string" && tag != TAG_STR {
+    die("seedc: string field requires string");
+  }
+}
+
+
+
+
+pub fn int_literal_node(id: int, ref nodes: List[Node]) -> bool {
+  let n = get(ref nodes, id);
+  if n.kind == N_INT {
+    return true;
+  }
+  if n.kind == N_NEG {
+    let nk = n.kids;
+    let c = get(ref nodes, get(ref nk, 0));
+    return c.kind == N_INT;
+  }
+  return false;
+}
+
+pub fn emit_f64_value(ref em: Buf, id: int, ref nodes: List[Node],
+                  ref slots: Map[string, int], ref labels: List[int],
+                  ref patches: List[int], ref flabels: Map[string, int],
+                  rt: int, ref next_slot: int) {
+  let tag = expr_tag(id, ref nodes, ref slots);
+  if tag != TAG_F64 && !int_literal_node(id, ref nodes) {
+    die("seedc: f64 requires f64 or integer literal");
+  }
+  emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
+            ref flabels, rt, ref next_slot);
+  if tag != TAG_F64 {
+    eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
+    eb(ref em, 0x2a); eb(ref em, 0xc0);                 // cvtsi2sd xmm0,rax
+  }
+}
+
+pub fn slot_of(ref slots: Map[string, int], name: string) -> int {
+  if !has(ref slots, name) {
+    die("seedc: undeclared variable '" + name + "'");
+  }
+  return get(ref slots, name);
+}
+
+pub fn find_fn(ref flabels: Map[string, int], name: string) -> int {
+  if !has(ref flabels, name) {
+    die("seedc: unknown function '" + name + "'");
+  }
+  if has(ref g_fnmod, name) {
+    let caller_mod = 0;
+    if has(ref g_fnmod, g_current_fn) {
+      caller_mod = get(ref g_fnmod, g_current_fn);
+    }
+    if get(ref g_fnmod, name) != caller_mod &&
+       get(ref g_fnpub, name) == 0 {
+      die("seedc: call to private function '" + name + "'");
+    }
+  }
+  return get(ref flabels, name);
+}
+
+pub fn expr_is_bool(id: int, ref nodes: List[Node],
+                ref slots: Map[string, int]) -> bool {
+  return expr_tag(id, ref nodes, ref slots) == 1;
+}
+
+
+pub fn is_buf_expr(id: int, ref nodes: List[Node],
+               ref slots: Map[string, int]) -> bool {
+  return expr_tag(id, ref nodes, ref slots) == TAG_BUF;
+}
+
+pub fn is_list_expr(id: int, ref nodes: List[Node],
+                ref slots: Map[string, int]) -> bool {
+  return expr_tag(id, ref nodes, ref slots) == TAG_LIST;
+}
+
+
+pub fn list_elem_words(id: int, ref nodes: List[Node],
+                   ref slots: Map[string, int]) -> int {
+  let node = get(ref nodes, id);
+  if node.kind == N_LISTNEW {
+    if node.name == "int" || node.name == "string" || node.name == "f64" {
+      return 1;
+    }
+    return struct_size(struct_sidx(node.name));
+  }
+  if node.kind == N_VAR && has(ref g_lel, node.name) {
+    return get(ref g_lel, node.name);
+  }
+  if node.kind == N_CALL {
+    let rt = fn_ret_type(node.name);
+    if is_list_type(rt) {
+      let inner = rt[5..len(rt) - 1];
+      if inner == "int" || inner == "string" || inner == "f64" { return 1; }
+      return struct_size(struct_sidx(inner));
+    }
+  }
+  if node.kind == N_FIELD {
+    let fs = field_struct(node, ref nodes, ref slots);
+    let sd2 = struct_def(fs);
+    let ft2 = sd2.ftypes;
+    let fi2 = field_index(fs, node.name);
+    let t2 = get(ref ft2, fi2);
+    return field_elem_words(t2, sd2, fi2);
+  }
+  if node.kind == N_TRY {
+    let lt = list_expr_type(id, ref nodes, ref slots);
+    if is_list_type(lt) {
+      let inner = lt[5..len(lt) - 1];
+      if inner == "int" || inner == "string" || inner == "f64" { return 1; }
+      return struct_size(struct_sidx(inner));
+    }
+  }
+  return 1;
+}
+
+fn field_elem_words(ft: string, sd2: StructDef, fi: int) -> int {
+  let fe = sd2.felem;
+  if is_list_type(ft) {
+    return get(ref fe, fi);
+  }
+  return 1;
+}
+
+fn list_cap(words: int) -> int {
+  return LIST_CAP / words;
+}
+
+fn list_slots(words: int) -> int {
+  return 1 + list_cap(words) * words;
+}
+
+pub fn is_map_expr(id: int, ref nodes: List[Node],
+               ref slots: Map[string, int]) -> bool {
+  return expr_tag(id, ref nodes, ref slots) == TAG_MAP;
+}
+
+pub fn is_str_expr(id: int, ref nodes: List[Node],
+               ref slots: Map[string, int]) -> bool {
+  return expr_tag(id, ref nodes, ref slots) == TAG_STR;
+}
+
+pub fn emit_str_concat(ref em: Buf, kids: List[int], ref nodes: List[Node],
+                   ref slots: Map[string, int], ref labels: List[int],
+                   ref patches: List[int], ref flabels: Map[string, int],
+                   rt: int, ref next_slot: int) {
+  emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lower_push(ref em, REG_ACC);                                         // push left
+  emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lower_mov(ref em, REG_R9, REG_ACC);     // mov r9, right
+  lower_pop(ref em, REG_DIV);                                         // pop rbx (left)
+  lower_ld8(ref em, REG_ARG0, REG_DIV, 8);  // mov rdi,[rbx+8]
+  eb(ref em, 0x49); eb(ref em, 0x03); eb(ref em, 0x79);     // add rdi,[r9+8]
+  eb(ref em, 0x08);
+  lower_mov(ref em, REG_R8, REG_ARG0);     // mov r8, rdi
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_mov(ref em, REG_R10, REG_ACC);     // mov r10, buf
+  // P4: the char rc lives in the allocation's header state word below the
+  // first character, so owner-8 addressing works unchanged.
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x42);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 1);                         //   [r10-8],1 (char rc)
+  lower_ld(ref em, REG_ARG1, REG_DIV, 0);     // mov rsi,[rbx]
+  lower_ld8(ref em, REG_IDX, REG_DIV, 8);  // mov rcx,[rbx+8]
+  lower_mov(ref em, REG_ARG0, REG_R10);     // mov rdi, r10
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  lower_ld(ref em, REG_ARG1, REG_R9, 0);     // mov rsi,[r9]
+  lower_ld8(ref em, REG_IDX, REG_R9, 8);  // mov rcx,[r9+8]
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+  e32(ref em, STR_DESC_BYTES);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_st(ref em, REG_R10, REG_ACC, 0);     // mov [rax], r10
+  lower_st8(ref em, REG_R8, REG_ACC, 8);  // mov [rax+8], r8
+  emit_str_owner(ref em, REG_R10);
+  emit_str_rc_init(ref em);
+}
+
+pub fn emit_str_cmp(ref em: Buf, kids: List[int], op: int,
+                ref nodes: List[Node], ref slots: Map[string, int],
+                ref labels: List[int], ref patches: List[int],
+                ref flabels: Map[string, int], rt: int, ref next_slot: int) {
+  // Byte order, matching ../seed-libs' text_cmp: the first differing byte
+  // decides; when one is a prefix of the other the shorter is less. After the
+  // compare, CF=1 means left < right, ZF=1 means equal.
+  emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lower_push(ref em, REG_ACC);                                         // push left
+  emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lower_mov(ref em, REG_R9, REG_ACC);     // mov r9, right
+  lower_pop(ref em, REG_DIV);                                         // pop rbx (left)
+  let diff = nlabel(ref labels);
+  // rcx = min(lenL, lenR)
+  lower_ld8(ref em, REG_IDX, REG_DIV, 8);  // mov rcx,[rbx+8]
+  lower_ld8(ref em, REG_RDX, REG_R9, 8);   // mov rdx,[r9+8]
+  lower_mov(ref em, REG_ACC, REG_IDX);     // mov rax,rcx
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xd0);   // cmp rax,rdx
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x47); eb(ref em, 0xc2);
+  // cmova rax,rdx
+  lower_mov(ref em, REG_IDX, REG_ACC);     // mov rcx,rax
+  lower_ld(ref em, REG_ARG1, REG_DIV, 0);  // mov rsi,[rbx]
+  lower_ld(ref em, REG_ARG0, REG_R9, 0);   // mov rdi,[r9]
+  eb(ref em, 0xf3); eb(ref em, 0xa6);                       // repe cmpsb
+  lower_jcond(ref em, ref patches, CC_NE, diff);                   // jne diff
+  // equal prefix: compare the lengths (flags: below means left < right)
+  lower_ld8(ref em, REG_ACC, REG_DIV, 8);  // mov rax,[rbx+8]
+  eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x41); eb(ref em, 0x08);
+  // cmp rax,[r9+8]
+  bindl(ref em, ref labels, diff);
+  let sop = 0x94;   // sete
+  if op == OP_NE {
+    sop = 0x95;
+  } else if op == OP_LT {
+    sop = 0x92;
+  } else if op == OP_LE {
+    sop = 0x96;
+  } else if op == OP_GT {
+    sop = 0x97;
+  } else if op == OP_GE {
+    sop = 0x93;
+  }
+  eb(ref em, 0x0f); eb(ref em, sop); eb(ref em, 0xc0);   // setcc al
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0xc0);  // movzx eax,al
+}
+
+
+pub fn div_constant(id: int, ref nodes: List[Node]) -> int {
+  // The value of an integer literal divisor, or 0 when the divisor is not a
+  // literal at all. 0 is not a lost answer: dividing by zero dies either way,
+  // and 0 is never a power of two, so the general path keeps it.
+  let n = get(ref nodes, id);
+  if n.kind == N_INT {
+    return n.ival;
+  }
+  return 0;
+}
+
+
+
+// Fixed [N]T arrays: the type string is the layout, no extra tables.
+
+
+
+
+// The array type denoted by a base expression, or "" when the base is not a
+// fixed array region. Nested bases (a[i][j]) chain through N_INDEX.
+
+// Store each literal element into the inline words of the array local,
+// wrapping width-typed elements at the store boundary (§6.1).
+pub fn emit_arr_init(ref em: Buf, lit: int, base_slot: int, t: string,
+                 ref nodes: List[Node], ref slots: Map[string, int],
+                 ref labels: List[int], ref patches: List[int],
+                 ref flabels: Map[string, int], rt: int, ref next_slot: int) {
+  let et = arr_elem(t);
+  let ew = type_words(et, 0);
+  let li = 0;
+  let litnode = get(ref nodes, lit);
+  let kids = litnode.kids;
+  if len(kids) != arr_size(t) {
+    die("seedc: array literal size does not match the type");
+  }
+  while li < len(kids) {
+    let kid = get(ref kids, li);
+    let kn = get(ref nodes, kid);
+    if is_array_type(et) {
+      if kn.kind != N_ARRAYLIT {
+        die("seedc: nested array requires an array literal");
+      }
+      emit_arr_init(ref em, kid, base_slot + li * ew, et, ref nodes,
+                    ref slots, ref labels, ref patches, ref flabels, rt, ref next_slot);
+    } else {
+      if kn.kind != N_INT && kn.kind != N_NEG && kn.kind != N_TRUNC &&
+         kn.kind != N_VAR {
+        die("seedc: array element requires a constant or simple variable");
+      }
+      if kn.kind == N_VAR {
+        let vt = expr_tag(kid, ref nodes, ref slots);
+        if !(vt == 0 || (vt > TAG_WIDTH && vt <= TAG_WIDTH + 4)) {
+          die("seedc: array element type mismatch");
+        }
+      }
+      emit_expr(ref em, kid, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      emit_norm(ref em, width_of(et));
+      store_disp(ref em, slot_addr((base_slot + li * ew) * TAG_SCALE));
+    }
+    li = li + 1;
+  }
+}
+
+// Normalizes rax to the declared width (the store-boundary wrap of §6.1).
+// A zero divisor faults the idiv unit (SIGFPE, no message). docs/LANGUAGE.md
+// lists "division by zero" as a die condition, so the divisor register is
+// checked first. Emitted only on the dynamic-divisor path: a constant divisor is
+// either non-zero or reaches the same check at run time.
+pub fn emit_div_zero_check(ref em: Buf, ref patches: List[int],
+                       ref labels: List[int]) {
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xdb);   // test rbx,rbx
+  let ok = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_NE, ok);            // jne ok
+  emit_panic(ref em, ref labels, ref patches, g_msg_div_off, g_msg_div_len);
+  bindl(ref em, ref labels, ok);
+}
+
+pub fn emit_norm(ref em: Buf, w: int) {
+  if w == 1 {
+    eb(ref em, 0x25); e32(ref em, 255);               // and eax,0xff
+    return;
+  }
+  if w == 2 {
+    eb(ref em, 0x25); e32(ref em, 4294967295);        // and eax,0xffffffff
+    return;
+  }
+  if w == 3 {
+    eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 32);
+    eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xf8); eb(ref em, 32);
+    return;                                          // shl rax,32; sar rax,32
+  }
+}
+
+pub fn deref_pid(bid: int, ref nodes: List[Node],
+             ref slots: Map[string, int]) -> int {
+  let bn = get(ref nodes, bid);
+  if bn.kind == N_VAR && has(ref g_pelem, bn.name) {
+    return get(ref g_pelem, bn.name);
+  }
+  die("seedc: dereference of an untracked pointer");
+  return 0;
+}
+
+// Place semantics for '&expr': the address of a local, a global, a ref
+// parameter, or one indexed element of a local array (index evaluated once).
+pub fn emit_addr(ref em: Buf, id: int, ref nodes: List[Node],
+             ref slots: Map[string, int], ref labels: List[int],
+             ref patches: List[int], ref flabels: Map[string, int],
+             rt: int, ref next_slot: int) {
+  let an = get(ref nodes, id);
+  let ak = an.kids;
+  if an.kind == N_VAR {
+    let aenc = slot_of(ref slots, an.name);
+    if enc_tag(aenc) == TAG_ARRAY {
+      die("seedc: address of an array needs an indexed element");
+    }
+    if is_refslot(aenc) {
+      lower_ld32(ref em, REG_ACC, REG_FP, ref_disp(aenc));  // mov rax,[rbp+d]
+      return;
+    }
+    if is_gslot(aenc) {
+      eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05);  // lea rax,[rip+d]
+      let asite = len(em);
+      e32(ref em, 0);
+      add_patch(ref patches, asite, 2, get(ref g_gvar, an.name));
+      return;
+    }
+    lea_rax_disp(ref em, slot_addr(aenc));
+    return;
+  }
+  if an.kind == N_INDEX {
+    let ab = get(ref nodes, get(ref ak, 0));
+    if ab.kind != N_VAR ||
+       enc_tag(slot_of(ref slots, ab.name)) != TAG_ARRAY {
+      die("seedc: address form outside the subset");
+    }
+    let bt2 = arr_type_at(get(ref ak, 0), ref nodes, ref slots);
+    let words2 = type_words(arr_elem(bt2), 0);
+    lea_rax_disp(ref em, slot_addr(slot_of(ref slots, ab.name)));
+    lower_push(ref em, REG_ACC);                                        // push rax (base)
+    emit_expr(ref em, get(ref ak, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    eb(ref em, 0x48); eb(ref em, 0x3d);
+    e32(ref em, arr_size(bt2));                              // cmp rax, N
+    panic_over(ref em, ref labels, ref patches, 0x72,        // jb over panic
+               g_msg_arr_off, g_msg_arr_len);
+    eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);    // imul rax,imm
+    e32(ref em, 8 * words2);
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd8);    // neg rax
+    lower_pop(ref em, REG_IDX);                                        // pop rcx
+    eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc8);    // add rax,rcx
+    return;
+  }
+  die("seedc: address form outside the subset");
+}
+
+pub fn lir_newval() -> string {
+  let v = "%v" + str(g_lir_seq);
+  g_lir_seq = g_lir_seq + 1;
+  return v;
+}
+
+pub fn lir_line(s: string) {
+  if g_lir == 1 {
+    push(ref g_lir_buf, s);
+  }
+}
+
+pub fn lir_flush_pending() {
+  if g_lir == 1 && len(g_lir_buf) > 0 {
+    push(ref g_lir_lines, g_lir_fn + ":");
+    let k = 0;
+    while k < len(g_lir_buf) {
+      push(ref g_lir_lines, get(ref g_lir_buf, k));
+      k = k + 1;
+    }
+    while len(g_lir_buf) > 0 {
+      pop(ref g_lir_buf);
+    }
+  }
+}
+
+pub fn is_lit_int(id: int, ref nodes: List[Node]) -> bool {
+  let nd = get(ref nodes, id);
+  if nd.kind == N_INT {
+    return true;
+  }
+  if nd.kind == N_NEG {
+    let nkids = nd.kids;
+    let inner = get(ref nodes, get(ref nkids, 0));
+    return inner.kind == N_INT;
+  }
+  return false;
+}
+
+pub fn lit_value(id: int, ref nodes: List[Node]) -> int {
+  let nd = get(ref nodes, id);
+  if nd.kind == N_INT {
+    return nd.ival;
+  }
+  let nkids = nd.kids;
+  let inner = get(ref nodes, get(ref nkids, 0));
+  return 0 - inner.ival;
+}
+
+pub fn fold_int_bin(op: int, a: int, b: int, ref out: int) -> bool {
+  // docs/DEVELOPMENT.md Pillar B pass 1 (constant folding): §6.1 rules
+  // as the emitted code applies them — wrap, truncate toward zero, `%`
+  // follows the dividend. Division/modulo by zero is NOT folded: it is a
+  // defined RUNTIME failure and must stay one. `x / -1` folds through a
+  // negation so INT_MIN/-1 takes the language's wrap, not an idiv fault.
+  let v = 0;
+  if op == OP_ADD {
+    v = a + b;
+  }
+  if op == OP_SUB {
+    v = a - b;
+  }
+  if op == OP_MUL {
+    v = a * b;
+  }
+  if op == OP_DIV {
+    if b == 0 {
+      return false;
+    }
+    if b == -1 {
+      v = 0 - a;
+    } else {
+      v = a / b;
+    }
+  }
+  if op == OP_MOD {
+    if b == 0 {
+      return false;
+    }
+    if b == -1 {
+      v = 0;
+    } else {
+      v = a % b;
+    }
+  }
+  if op == OP_EQ {
+    if a == b {
+      v = 1;
+    }
+  }
+  if op == OP_NE {
+    if a != b {
+      v = 1;
+    }
+  }
+  if op == OP_LT {
+    if a < b {
+      v = 1;
+    }
+  }
+  if op == OP_LE {
+    if a <= b {
+      v = 1;
+    }
+  }
+  if op == OP_GT {
+    if a > b {
+      v = 1;
+    }
+  }
+  if op == OP_GE {
+    if a >= b {
+      v = 1;
+    }
+  }
+  if op == OP_BOR {
+    v = a | b;
+  }
+  if op == OP_BXOR {
+    v = a ^ b;
+  }
+  if op == OP_BAND {
+    v = a & b;
+  }
+  out = v;
+  return true;
+}
+

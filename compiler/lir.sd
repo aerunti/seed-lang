@@ -1,0 +1,287 @@
+// lir.sd — L3 lowering records (docs/DEVELOPMENT.md §3): the walker describes
+// what it wants as data before any byte exists. Imported before encode.sd so
+// the encoder can read LirRec; register and opcode knowledge stays there.
+
+const LIR_BINOP = 1;    // accumulator-pair arithmetic and comparison
+const LIR_POW2 = 2;     // constant power-of-two div/mod idiom (§6.1)
+const LIR_MOV = 3;      // register-to-register move between target roles
+const LIR_LOAD = 4;     // load reg <- [base + disp]
+const LIR_STORE = 5;    // store [base + disp] <- reg
+const LIR_JCC = 6;      // conditional jump by symbolic condition
+const LIR_MOVI = 7;     // immediate materialization into a role (32- or 64-bit)
+const LIR_ARITHI = 8;   // accumulator-immediate arithmetic (Pillar B pass 3)
+const LIR_CALL = 9;     // call a label (effects/call class)
+const LIR_MOVA = 10;    // movabs of a label address, resolved at patch time
+const LIR_PUSH = 11;    // spill staging: push a role (effects/call class)
+const LIR_POP = 12;     // refill staging: pop a role (effects/call class)
+const LIR_LEA = 13;     // address computation dst <- base + disp (disp32 pinned)
+const LIR_LOAD32 = 14;  // load with the disp32-pinned addressing (copy words)
+const LIR_STORE32 = 15; // store with the disp32-pinned addressing (copy words)
+const LIR_FRAME = 16;   // stack adjustment sub rsp, imm (wide: disp32 form)
+const LIR_LOADD8 = 17;  // load with the disp8-pinned addressing (heap staging)
+const LIR_STORED8 = 18; // store with the disp8-pinned addressing (heap staging)
+const LIR_CMP = 19;     // accumulator-pair compare that only sets the flags
+// Indexed addressing: the element address of a List, one instruction instead of
+// an imul and two adds. imm carries the registers packed, `base + 16*index +
+// 768`, because a record has four fields and the form needs four operands plus
+// the scale, and the only scale a list element ever wants is 8.
+const LIR_LOADIX = 20;  // load reg <- [base + index*8 + disp] (SIB form)
+const LIR_STOREIX = 21; // store [base + index*8 + disp] <- reg (SIB form)
+                        // (a branch's consumer reads them; no bool is materialised)
+
+const CC_E = 1;   const CC_NE = 2;   const CC_B = 3;   const CC_AE = 4;
+const CC_A = 5;   const CC_BE = 6;   const CC_S = 7;   const CC_NS = 8;
+const CC_GE = 9;  const CC_LE = 10;  const CC_G = 11;  const CC_L = 12;
+
+struct LirRec {
+  kind: int;
+  op: int;
+  imm: int;
+  disp: int;
+}
+
+pub fn lir_binop_rec(op: int) -> LirRec {
+  return LirRec { kind: LIR_BINOP, op: op, imm: 0, disp: 0 };
+}
+
+pub fn lir_cmp_rec(op: int) -> LirRec {
+  return LirRec { kind: LIR_CMP, op: op, imm: 0, disp: 0 };
+}
+
+pub fn lir_pow2_rec(op: int, divisor: int) -> LirRec {
+  return LirRec { kind: LIR_POW2, op: op, imm: divisor, disp: 0 };
+}
+
+fn lir_op_name(op: int) -> string {
+  if op == OP_ADD {
+    return "add";
+  }
+  if op == OP_SUB {
+    return "sub";
+  }
+  if op == OP_MUL {
+    return "mul";
+  }
+  if op == OP_DIV {
+    return "div";
+  }
+  if op == OP_MOD {
+    return "mod";
+  }
+  if op == OP_EQ {
+    return "eq";
+  }
+  if op == OP_NE {
+    return "ne";
+  }
+  if op == OP_LT {
+    return "lt";
+  }
+  if op == OP_LE {
+    return "le";
+  }
+  if op == OP_GT {
+    return "gt";
+  }
+  if op == OP_GE {
+    return "ge";
+  }
+  if op == OP_BOR {
+    return "or";
+  }
+  if op == OP_BXOR {
+    return "xor";
+  }
+  if op == OP_BAND {
+    return "and";
+  }
+  if op == OP_SHL {
+    return "shl";
+  }
+  return "shr";
+}
+
+pub fn lir_mov_rec(dst: int, src: int) -> LirRec {
+  return LirRec { kind: LIR_MOV, op: dst, imm: src, disp: 0 };
+}
+
+pub fn lir_mov_name(role: int) -> string {
+  if role == REG_ACC {
+    return "acc";
+  }
+  if role == REG_IDX {
+    return "idx";
+  }
+  if role == REG_RDX {
+    return "dx";
+  }
+  if role == REG_DIV {
+    return "div";
+  }
+  if role == REG_SP {
+    return "sp";
+  }
+  if role == REG_FP {
+    return "fp";
+  }
+  if role == REG_ARG1 {
+    return "arg1";
+  }
+  if role == REG_ARG0 {
+    return "arg0";
+  }
+  if role == REG_R8 {
+    return "aux0";
+  }
+  if role == REG_R9 {
+    return "aux1";
+  }
+  if role == REG_R10 {
+    return "aux2";
+  }
+  if role == REG_R11 {
+    return "aux3";
+  }
+  if role == REG_POOL_A {
+    return "poola";
+  }
+  if role == REG_LIVE {
+    return "live";
+  }
+  if role == REG_POOL_B {
+    return "poolb";
+  }
+  return "task";
+}
+
+pub fn lir_movi_rec(dst: int, value: int, wide: int) -> LirRec {
+  return LirRec { kind: LIR_MOVI, op: dst, imm: value, disp: wide };
+}
+
+pub fn lir_jcc_rec(cc: int, label: int) -> LirRec {
+  return LirRec { kind: LIR_JCC, op: cc, imm: label, disp: 0 };
+}
+
+pub fn lir_arithi_rec(op: int, value: int) -> LirRec {
+  return LirRec { kind: LIR_ARITHI, op: op, imm: value, disp: 0 };
+}
+
+pub fn lir_call_rec(label: int) -> LirRec {
+  return LirRec { kind: LIR_CALL, op: 0, imm: label, disp: 0 };
+}
+
+pub fn lir_mova_rec(role: int, label: int) -> LirRec {
+  return LirRec { kind: LIR_MOVA, op: role, imm: label, disp: 0 };
+}
+
+pub fn lir_push_pop_rec(k: int, role: int) -> LirRec {
+  return LirRec { kind: k, op: role, imm: 0, disp: 0 };
+}
+
+pub fn lir_lea_rec(dst: int, base: int, disp: int) -> LirRec {
+  return LirRec { kind: LIR_LEA, op: dst, imm: base, disp: disp };
+}
+
+pub fn lir_frame_rec(bytes: int, wide: int) -> LirRec {
+  return LirRec { kind: LIR_FRAME, op: 0, imm: bytes, disp: wide };
+}
+
+fn lir_cc_name(cc: int) -> string {
+  if cc == CC_E {
+    return "je";
+  }
+  if cc == CC_NE {
+    return "jne";
+  }
+  if cc == CC_B {
+    return "jb";
+  }
+  if cc == CC_AE {
+    return "jae";
+  }
+  if cc == CC_A {
+    return "ja";
+  }
+  if cc == CC_BE {
+    return "jbe";
+  }
+  if cc == CC_S {
+    return "js";
+  }
+  if cc == CC_NS {
+    return "jns";
+  }
+  if cc == CC_GE {
+    return "jge";
+  }
+  if cc == CC_LE {
+    return "jle";
+  }
+  return "jg";
+}
+
+pub fn lir_mem_rec(kind: int, data: int, base: int, disp: int) -> LirRec {
+  return LirRec { kind: kind, op: data, imm: base, disp: disp };
+}
+
+pub fn lir_text(r: LirRec) -> string {
+  if r.kind == LIR_FRAME {
+    return "frame " + str(r.imm);
+  }
+  if r.kind == LIR_LEA {
+    return "lea " + lir_mov_name(r.op) + ", [" + lir_mov_name(r.imm) + " + " + str(r.disp) + "]";
+  }
+  if r.kind == LIR_PUSH {
+    return "push " + lir_mov_name(r.op);
+  }
+  if r.kind == LIR_POP {
+    return "pop " + lir_mov_name(r.op);
+  }
+  if r.kind == LIR_CALL {
+    return "call @L" + str(r.imm);
+  }
+  if r.kind == LIR_MOVA {
+    return "mova " + lir_mov_name(r.op) + " @L" + str(r.imm);
+  }
+  if r.kind == LIR_ARITHI {
+    return "arithi " + lir_op_name(r.op) + " : " + str(r.imm);
+  }
+  if r.kind == LIR_POW2 {
+    return "pow2 " + lir_op_name(r.op) + " : " + str(r.imm);
+  }
+  if r.kind == LIR_CMP {
+    return "cmp " + lir_op_name(r.op) + ", rax, rbx";
+  }
+  if r.kind == LIR_MOV {
+    return "mov " + lir_mov_name(r.op) + ", " + lir_mov_name(r.imm);
+  }
+  if r.kind == LIR_JCC {
+    return lir_cc_name(r.op) + " @L" + str(r.imm);
+  }
+  if r.kind == LIR_MOVI {
+    return "movi " + lir_mov_name(r.op) + " : " + str(r.imm);
+  }
+  if r.kind == LIR_LOAD || r.kind == LIR_LOAD32 ||
+     r.kind == LIR_STORE || r.kind == LIR_STORE32 ||
+     r.kind == LIR_LOADD8 || r.kind == LIR_STORED8 {
+    let m = "mem";
+    if r.kind == LIR_LOAD || r.kind == LIR_LOAD32 || r.kind == LIR_LOADD8 {
+      m = "ld";
+    } else {
+      m = "st";
+    }
+    if r.kind == LIR_LOAD || r.kind == LIR_LOAD32 || r.kind == LIR_LOADD8 {
+      return m + " " + lir_mov_name(r.op) + ", [" + lir_mov_name(r.imm) + " + " + str(r.disp) + "]";
+    }
+    return m + " [" + lir_mov_name(r.imm) + " + " + str(r.disp) + "], " + lir_mov_name(r.op);
+  }
+  if r.kind == LIR_LOADIX || r.kind == LIR_STOREIX {
+    let at = "[" + lir_mov_name(r.imm % 16) + " + " +
+             lir_mov_name((r.imm / 16) % 16) + "*8 + " + str(r.disp) + "]";
+    if r.kind == LIR_LOADIX {
+      return "ld " + lir_mov_name(r.op) + ", " + at;
+    }
+    return "st " + at + ", " + lir_mov_name(r.op);
+  }
+  return "arith " + lir_op_name(r.op);
+}

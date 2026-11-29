@@ -1,0 +1,613 @@
+fn emit_param_stores(ref em: Buf, n: int) {
+  if n > 0 {
+    lower_st32(ref em, REG_ARG0, REG_FP, -8);  // mov
+  }
+  if n > 1 {
+    lower_st32(ref em, REG_ARG1, REG_FP, -16);  // mov
+  }
+  if n > 2 {
+    lower_st32(ref em, REG_RDX, REG_FP, -24);  // mov
+  }
+  if n > 3 {
+    lower_st32(ref em, REG_IDX, REG_FP, -32);  // mov
+  }
+  if n > 4 {
+    lower_st32(ref em, REG_R8, REG_FP, -40);  // mov
+  }
+  if n > 5 {
+    lower_st32(ref em, REG_R9, REG_FP, -48);  // mov
+  }
+}
+
+// A small scalar recursive function can keep its sole parameter in r12 and
+// needs no frame slots. Restrict the body to expressions we emit below; all
+// other functions use the ordinary emitter and its full lifetime handling.
+fn frameless_expr_ok(id: int, param: string, name: string,
+                     ref nodes: List[Node], depth: int) -> bool {
+  if depth > 24 { return false; }
+  let n = get(ref nodes, id);
+  let kids = n.kids;
+  if n.kind == N_INT { return true; }
+  if n.kind == N_VAR { return n.name == param; }
+  if n.kind == N_CALL {
+    if n.name != name || n.ival != 0 || len(kids) != 1 { return false; }
+    return frameless_expr_ok(get(ref kids, 0), param, name, ref nodes, depth + 1);
+  }
+  if n.kind == N_BIN && (n.op == OP_ADD || n.op == OP_SUB || n.op == OP_MUL) && len(kids) == 2 {
+    return frameless_expr_ok(get(ref kids, 0), param, name, ref nodes, depth + 1) &&
+           frameless_expr_ok(get(ref kids, 1), param, name, ref nodes, depth + 1);
+  }
+  return false;
+}
+
+fn frameless_stmt_ok(id: int, param: string, name: string,
+                     ref nodes: List[Node], depth: int) -> bool {
+  if depth > 24 { return false; }
+  let n = get(ref nodes, id);
+  let kids = n.kids;
+  if n.kind == N_RETURN {
+    return len(kids) == 1 && frameless_expr_ok(get(ref kids, 0), param, name, ref nodes, depth + 1);
+  }
+  if n.kind == N_BLOCK {
+    let i = 0;
+    while i < len(kids) {
+      if !frameless_stmt_ok(get(ref kids, i), param, name, ref nodes, depth + 1) { return false; }
+      i = i + 1;
+    }
+    return true;
+  }
+  if n.kind == N_IF && (len(kids) == 2 || len(kids) == 3) {
+    let c = get(ref nodes, get(ref kids, 0));
+    let ck = c.kids;
+    if c.kind != N_BIN || c.op < OP_EQ || c.op > OP_GE || len(ck) != 2 { return false; }
+    if !frameless_expr_ok(get(ref ck, 0), param, name, ref nodes, depth + 1) ||
+       !frameless_expr_ok(get(ref ck, 1), param, name, ref nodes, depth + 1) ||
+       !frameless_stmt_ok(get(ref kids, 1), param, name, ref nodes, depth + 1) { return false; }
+    if len(kids) == 3 {
+      return frameless_stmt_ok(get(ref kids, 2), param, name, ref nodes, depth + 1);
+    }
+    return true;
+  }
+  return false;
+}
+
+fn frameless_expr(ref em: Buf, id: int, ref nodes: List[Node],
+                  ref patches: List[int], flabel: int) {
+  let n = get(ref nodes, id);
+  let kids = n.kids;
+  if n.kind == N_INT { lower_movi(ref em, REG_ACC, n.ival, 1); return; }
+  if n.kind == N_VAR {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0); // mov rax,r12
+    return;
+  }
+  if n.kind == N_CALL {
+    frameless_expr(ref em, get(ref kids, 0), ref nodes, ref patches, flabel);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    lower_call(ref em, ref patches, flabel);
+    return;
+  }
+  let right = get(ref nodes, get(ref kids, 1));
+  if right.kind == N_INT && right.ival >= -2147483648 && right.ival <= 2147483647 {
+    frameless_expr(ref em, get(ref kids, 0), ref nodes, ref patches, flabel);
+    lower_binop_imm(ref em, n.op, right.ival);
+    return;
+  }
+  frameless_expr(ref em, get(ref kids, 0), ref nodes, ref patches, flabel);
+  lower_push(ref em, REG_ACC);
+  frameless_expr(ref em, get(ref kids, 1), ref nodes, ref patches, flabel);
+  lower_mov(ref em, REG_DIV, REG_ACC);
+  lower_pop(ref em, REG_ACC);
+  lower_binop(ref em, n.op);
+}
+
+fn frameless_stmt(ref em: Buf, id: int, ref nodes: List[Node],
+                  ref labels: List[int], ref patches: List[int], flabel: int,
+                  epi: int) {
+  let n = get(ref nodes, id);
+  let kids = n.kids;
+  if n.kind == N_RETURN {
+    frameless_expr(ref em, get(ref kids, 0), ref nodes, ref patches, flabel);
+    pjmp(ref em, ref patches, epi);
+    return;
+  }
+  if n.kind == N_BLOCK {
+    let i = 0;
+    while i < len(kids) {
+      frameless_stmt(ref em, get(ref kids, i), ref nodes, ref labels, ref patches, flabel, epi);
+      i = i + 1;
+    }
+    return;
+  }
+  let cond = get(ref nodes, get(ref kids, 0));
+  let ck = cond.kids;
+  frameless_expr(ref em, get(ref ck, 0), ref nodes, ref patches, flabel);
+  lower_push(ref em, REG_ACC);
+  frameless_expr(ref em, get(ref ck, 1), ref nodes, ref patches, flabel);
+  lower_mov(ref em, REG_DIV, REG_ACC);
+  lower_pop(ref em, REG_ACC);
+  lower_cmp(ref em, cond.op);
+  let otherwise = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, cmp_false_cc(cond.op), otherwise);
+  frameless_stmt(ref em, get(ref kids, 1), ref nodes, ref labels, ref patches, flabel, epi);
+  if len(kids) == 3 { pjmp(ref em, ref patches, done); }
+  bindl(ref em, ref labels, otherwise);
+  if len(kids) == 3 {
+    frameless_stmt(ref em, get(ref kids, 2), ref nodes, ref labels, ref patches, flabel, epi);
+  }
+  bindl(ref em, ref labels, done);
+}
+
+pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
+           ref flabels: Map[string, int], ref labels: List[int],
+           ref patches: List[int], ref nodes: List[Node], rt: int) {
+  g_current_fn = func.name;
+  g_bce_fn = func.body;
+  bce_reset();
+  if g_lir == 1 {
+    lir_flush_pending();
+    g_lir_fn = func.name;
+    g_lir_seq = 0;
+  }
+  g_current_ret_tag = type_tag(func.ret);
+  g_current_ret_width = width_of(func.ret);
+  g_list_local_start = len(g_list_names);
+  g_arr_local_start = len(g_arr_names);
+  while len(g_res_slots) > 0 {
+    pop(ref g_res_kinds);
+    pop(ref g_res_slots);
+  }
+  bindl(ref em, ref labels, flabel);
+  let fp = func.params;
+  let ft = func.ptypes;
+  if g_lir == 0 && g_task_on == 0 && g_bare == 0 && func.nparams == 1 &&
+     func.ret == "int" && get(ref ft, 0) == "int" &&
+     get(ref g_fref, func.name) == 0 &&
+     frameless_stmt_ok(func.body, get(ref fp, 0), func.name, ref nodes, 0) {
+    // Keep the regular stack floor check and reserve enough space for the
+    // bounded expression stack before saving the callee-saved parameter.
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe7);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xef); e32(ref em, 512);
+    emit_floor_guard(ref em, 15);
+    let ok = nlabel(ref labels);
+    lower_jcond(ref em, ref patches, CC_AE, ok);
+    emit_panic(ref em, ref labels, ref patches, g_msg_stack_off, g_msg_stack_len);
+    bindl(ref em, ref labels, ok);
+    eb(ref em, 0x41); eb(ref em, 0x54); // push r12
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xfc); // mov r12,rdi
+    let epi = nlabel(ref labels);
+    frameless_stmt(ref em, func.body, ref nodes, ref labels, ref patches, flabel, epi);
+    eb(ref em, 0x31); eb(ref em, 0xc0);
+    bindl(ref em, ref labels, epi);
+    eb(ref em, 0x41); eb(ref em, 0x5c); eb(ref em, 0xc3); // pop r12; ret
+    return;
+  }
+  // CHARTER §4: a stack overflow is a defined error. Check the frame this call
+  // is about to use against the floor the entry stub stored; the panic path
+  // needs no frame, so it is emitted before the prologue builds one.
+  // r15 is the only register free at entry: the argument registers (rax, rdi,
+  // rsi, rdx) are already carrying the call's arguments.
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe7);      // mov r15,rsp
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xef);      // sub r15,imm32
+  e32(ref em, FRAME);
+  let fguard = len(em) - 4;   // patched with the real frame size after the body
+  // N5.2 S3: the floor is gs:[8] (per thread), so the guard needs no register at
+  // entry -- r15 is the only one free, and it already holds rsp-FRAME.
+  emit_floor_guard(ref em, 15);
+  let sfo = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_AE, sfo);              // jae ok
+  emit_panic(ref em, ref labels, ref patches, g_msg_stack_off, g_msg_stack_len);
+  bindl(ref em, ref labels, sfo);
+  lower_push(ref em, REG_FP);                                          // push rbp
+  lower_mov(ref em, REG_FP, REG_SP);      // mov rbp, rsp
+  lower_frame(ref em, FRAME, 1);                             // sub rsp, FRAME
+  let fimm = len(em) - 4;
+  // The function-level mark is needed for implicit by-value bytes copies
+  // made before the body scope takes its mark. Ordinary body allocations are
+  // handled by the function body's block mark below; helper calls that only
+  // grow caller-owned ref containers are handled by the caller's scope.
+  let armed = 0;
+  if has(ref g_fn_icallocs, func.name) &&
+     get(ref g_fn_icallocs, func.name) == 1 {
+    let ub = 0;
+    if has(ref g_fn_effect, func.name) {
+      ub = (get(ref g_fn_effect, func.name) / 4) % 2;
+    }
+    if has(ref g_funsafe, func.name) && get(ref g_funsafe, func.name) == 1 {
+      ub = 1;
+    }
+    if ub == 0 {
+      armed = 1;
+    }
+  }
+  // P4 S2b: block arming reads the function's decision. The scan stacks stay
+  // empty between functions by construction — every push below has a paired
+  // pop on the same emission path, like g_loops/g_loopmarks.
+  g_cur_armed = 0;
+  if has(ref g_fn_allocs, func.name) &&
+     get(ref g_fn_allocs, func.name) == 1 {
+    let scope_unsafe = 0;
+    if has(ref g_fn_effect, func.name) {
+      scope_unsafe = (get(ref g_fn_effect, func.name) / 4) % 2;
+    }
+    if has(ref g_funsafe, func.name) &&
+       get(ref g_funsafe, func.name) == 1 {
+      scope_unsafe = 1;
+    }
+    if scope_unsafe == 0 {
+      g_cur_armed = 1;
+    }
+  }
+  let mark_c1 = 0;
+  let mark_c2 = 0;
+  let slots = Map[string, int]();
+  let sp_dst = List[int]();
+  let sp_src = List[int]();
+  let sp_k = List[int]();
+  let sp_copy_bytes = List[int]();
+  let containers_dst = List[int]();
+  let containers_src = List[int]();
+  let containers_width = List[int]();
+  let pslot = func.nparams;
+  let gsi = 0;
+  while gsi < len(g_gsym) {
+    let gn = get(ref g_gsym, gsi);
+    set(ref slots, gn, get(ref g_gneg, gn));
+    gsi = gsi + 1;
+  }
+  let params = func.params;
+  let ptypes = func.ptypes;
+  let refmask = 0;
+  if has(ref g_fref, func.name) {
+    refmask = get(ref g_fref, func.name);
+  }
+  let i = 0;
+  while i < func.nparams {
+    let tag = 0;
+    let pt = get(ref ptypes, i);
+    let byref = false;
+    if pt == "bytes" {
+      set(ref slots, get(ref params, i), pslot * TAG_SCALE + TAG_BYTES);
+      push(ref sp_dst, pslot);
+      push(ref sp_src, i);
+      push(ref sp_k, 2);
+      let copy_bytes = 1;
+      if (refmask / (1 << i)) % 2 == 1 {
+        copy_bytes = 0;
+        set(ref g_bytes_ref, func.name + "." + get(ref params, i), 1);
+      }
+      push(ref sp_copy_bytes, copy_bytes);
+      pslot = pslot + 2;
+      i = i + 1;
+      continue;
+    }
+    if pt == "string" {
+      tag = TAG_STR;
+    } else if pt == "bool" {
+      tag = 1;
+    } else if pt == "Buf" {
+      tag = TAG_BUF;
+      byref = true;
+    } else if is_list_type(pt) {
+      push(ref g_list_names, get(ref params, i));
+      push(ref g_list_types, pt);
+      tag = TAG_LIST;
+      byref = true;
+      let inner = pt[5..len(pt) - 1];
+      set(ref g_lel, get(ref params, i), 1);
+      if inner != "int" && inner != "string" && inner != "f64" {
+        set(ref g_lel, get(ref params, i), struct_size(struct_sidx(inner)));
+      }
+      let it = type_tag(inner);
+      set(ref g_ltag, get(ref params, i), it);
+    } else if is_map_type(pt) {
+      tag = TAG_MAP;
+      byref = true;
+    } else if pt == "file" {
+      tag = TAG_FILE;
+    } else if is_ptr_type(pt) {
+      tag = TAG_PTR;
+      set(ref g_pelem, get(ref params, i), ptr_elem_id(pt));
+    } else if pt == "f64" {
+      tag = TAG_F64;   // one slot holding the IEEE bits, like a local
+    } else if width_of(pt) == 0 && pt != "int" && pt != "bool" &&
+              pt != "rune" && pt != "f64" {
+      let psidx = struct_sidx(pt);
+      if (refmask / (1 << i)) % 2 == 1 {
+        set(ref slots, get(ref params, i), (6144 + i) * TAG_SCALE + psidx + 1);
+        i = i + 1;
+        continue;
+      }
+      // struct by value: copy from the received address
+      let pk = struct_size(psidx);
+      if pslot + pk > MAX_SLOTS {
+        die("seedc: parameter struct does not fit in the frame");
+      }
+      set(ref slots, get(ref params, i), pslot * TAG_SCALE + psidx + 1);
+      push(ref sp_dst, pslot);
+      push(ref sp_src, i);
+      push(ref sp_k, pk);
+      push(ref sp_copy_bytes, 0);
+      pslot = pslot + pk;
+      i = i + 1;
+      continue;
+    }
+    if (tag == TAG_BUF || tag == TAG_LIST) && (refmask / (1 << i)) % 2 == 0 {
+      if pslot + 2 > MAX_SLOTS {
+        die("seedc: parameter container does not fit in the frame");
+      }
+      set(ref slots, get(ref params, i), pslot * TAG_SCALE + tag);
+      push(ref containers_dst, pslot);
+      push(ref containers_src, i);
+      let width = 1;
+      if tag == TAG_LIST {
+        width = 8 * get(ref g_lel, get(ref params, i));
+      }
+      push(ref containers_width, width);
+      pslot = pslot + 2;
+      i = i + 1;
+      continue;
+    }
+    if byref || (refmask / (1 << i)) % 2 == 1 {
+      set(ref slots, get(ref params, i), (6144 + i) * TAG_SCALE + tag);
+    } else {
+      set(ref slots, get(ref params, i), i * TAG_SCALE + tag);
+    }
+    i = i + 1;
+  }
+  // Owned by-value List parameters know their element type; a ref parameter
+  // is a borrow and the callee must never walk (and decrement) the caller's
+  // nested backings.
+  let pli = 0;
+  while pli < func.nparams {
+    let plt = get(ref ptypes, pli);
+    let penc = slot_of(ref slots, get(ref params, pli));
+    if enc_tag(penc) == TAG_LIST && !is_refslot(penc) {
+      mem_list_type(penc, list_owned_sidx(plt[5..len(plt) - 1]));
+    }
+    pli = pli + 1;
+  }
+  // Owning file parameters are resources of the callee: the move at the call
+  // transfers them, so the callee closes them at every exit. A ref parameter
+  // is a borrow and stays out.
+  let fi = 0;
+  while fi < func.nparams {
+    let ft0 = get(ref ptypes, fi);
+    if ft0 == "file" && (refmask / (1 << fi)) % 2 == 0 {
+      push(ref g_res_slots, get(ref slots, get(ref params, fi)));
+      push(ref g_res_kinds, RK_FILE);
+    }
+    // N2 (A2) deliberately stops at locals and struct fields: a by-value enum
+    // PARAMETER is still "consume it in a top-level match" (checker rule), because a
+    // `return` inside an arm leaves before the arm's release and would either leak or
+    // close twice. Widening that needs the arm's release on the return path.
+    fi = fi + 1;
+  }
+  emit_param_stores(ref em, func.nparams);
+  let pi = 6;
+  while pi < func.nparams {
+    lower_ld32(ref em, REG_ACC, REG_FP, 16 + 8 * (pi - 6));  // mov rax,[rbp+16+8*i]
+    store_disp(ref em, 0 - 8 * (pi + 1));
+    pi = pi + 1;
+  }
+  // P4 S2: the scope mark is (cursor, region) in two frame slots above every
+  // body slot; the displacements are patched once the body's slot high-water
+  // is known. Param copies allocate below the mark but are released (headers
+  // dead) before the epi scan, so they stay reclaimable too.
+  if armed == 1 {
+    emit_desk_load(ref em, ref patches, 0x48, 0x15);           // mov rdx,gs:[0]
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x02);      // mov rax,[rdx] (cursor)
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x85);      // mov [rbp+d1],rax
+    mark_c1 = len(em); e32(ref em, 0);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x42);      // mov rax,
+    eb(ref em, 0x58);                                          //   [rdx+88] (region)
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x85);      // mov [rbp+d2],rax
+    mark_c2 = len(em); e32(ref em, 0);
+  }
+  let ci = 0;
+  while ci < len(containers_dst) {
+    let dstslot = get(ref containers_dst, ci);
+    let srcslot = get(ref containers_src, ci);
+    lea_rdi_disp(ref em, slot_addr(dstslot * TAG_SCALE));
+    lower_ld32(ref em, REG_ARG1, REG_FP, 0 - 8 * (srcslot + 1));  // mov rsi,[rbp+d]
+    lower_movi(ref em, REG_RDX, get(ref containers_width, ci), 0);
+    let ct = get(ref ptypes, srcslot);
+    if is_list_type(ct) {
+      emit_list_copy(ref em, ref labels, ref patches, type_tag(ct[5..len(ct) - 1]));
+    } else {
+      lower_call(ref em, ref patches, g_rt_list_copy); // Buf: byte width
+    }
+    ci = ci + 1;
+  }
+  // Map parameters by value need independent storage.
+  pi = 0;
+  while pi < func.nparams {
+    if is_map_type(get(ref ptypes, pi)) && (refmask / (1 << pi)) % 2 == 0 {
+      lower_ld32(ref em, REG_ACC, REG_FP, 0 - 8 * (pi + 1));  // source
+      lower_push(ref em, REG_ACC);                                     // push rax
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+      e32(ref em, 8 * (MAP_SLOTS + 2));
+      lower_call(ref em, ref patches, g_rt_alloc);
+      eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 8 * MAP_SLOTS);
+      store_disp(ref em, 0 - 8 * (pi + 1));                 // new descriptor
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);
+      eb(ref em, 0x08); e32(ref em, MAP_MAXC);              // capacity
+      lower_mov(ref em, REG_ARG0, REG_ACC); // mov rdi,rax
+      lower_pop(ref em, REG_ARG1);                                     // pop rsi
+      eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xef);
+      e32(ref em, 8 * (MAP_SLOTS - 1));
+      eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xee);
+      e32(ref em, 8 * (MAP_SLOTS - 1));
+      lower_movi(ref em, REG_IDX, MAP_SLOTS, 0);
+      eb(ref em, 0xf3); eb(ref em, 0x48); eb(ref em, 0xa5); // rep movsq
+    }
+    pi = pi + 1;
+  }
+  let spi = 0;
+  while spi < len(sp_dst) {
+    let dslot = get(ref sp_dst, spi);
+    let rslot = get(ref sp_src, spi);
+    let kk = get(ref sp_k, spi);
+    let pt = get(ref ptypes, rslot);
+    lower_ld32(ref em, REG_IDX, REG_FP, 0 - 8 * (rslot + 1));
+    if pt != "bytes" && !is_user_resource(pt) {
+      lower_mov(ref em, REG_TASK, REG_IDX);
+      emit_struct_copy(ref em, ref labels, ref patches, struct_sidx(pt),
+                       slot_addr(dslot * TAG_SCALE), false, 0, true);
+    } else {
+      let w = 0;
+      while w < kk {
+        lower_ld8(ref em, REG_ACC, REG_IDX, 0 - 8 * w);
+        store_disp(ref em, slot_addr(dslot * TAG_SCALE) - 8 * w);
+        w = w + 1;
+      }
+    }
+    if get(ref sp_copy_bytes, spi) == 1 {
+      lower_ld32(ref em, REG_RDX, REG_FP, slot_addr(dslot * TAG_SCALE));  // mov rdx,[rbp+len]
+      lower_ld32(ref em, REG_ARG1, REG_FP, slot_addr(dslot * TAG_SCALE) - 8);  // mov rsi,[rbp+ptr]
+      emit_bytes_copy_data(ref em, ref patches, dslot * TAG_SCALE);
+    }
+    spi = spi + 1;
+  }
+  // A by-value Map keeps its copied descriptor in the argument area (a
+  // ref-style slot); mem_hold/release resolve that address.
+  pi = 0;
+  while pi < func.nparams {
+    if is_map_type(get(ref ptypes, pi)) && (refmask / (1 << pi)) % 2 == 0 {
+      let menc = get(ref slots, get(ref params, pi));
+      mem_hold_site(ref em, ref labels, ref patches, menc, RK_MAP);
+      push(ref g_res_slots, menc);
+      push(ref g_res_kinds, RK_MAP);
+    }
+    pi = pi + 1;
+  }
+  // A by-value user resource parameter is owned by the callee: the caller's
+  // move transferred the hold, so the callee only registers and drops it.
+  let rpi = 0;
+  while rpi < func.nparams {
+    let rpt = get(ref ptypes, rpi);
+    if is_user_resource(rpt) && (refmask / (1 << rpi)) % 2 == 0 {
+      let renc = get(ref slots, get(ref params, rpi));
+      push(ref g_res_slots, renc);
+      push(ref g_res_kinds, RK_USER_BASE + struct_sidx(rpt));
+    }
+    rpi = rpi + 1;
+  }
+  // Owning container parameters: the copy materialized above belongs to the
+  // callee, so it is held here and released at every exit. A ref parameter
+  // stays borrowed and is not registered.
+  let cpi = 0;
+  while cpi < len(containers_dst) {
+    let cdst = get(ref containers_dst, cpi);
+    let csrc = get(ref containers_src, cpi);
+    let cpt = get(ref ptypes, csrc);
+    let ctag = TAG_LIST;
+    let ckind = RK_LIST;
+    if cpt == "Buf" {
+      ctag = TAG_BUF;
+      ckind = RK_BUF;
+    }
+    let cenc = cdst * TAG_SCALE + ctag;
+    mem_hold_site(ref em, ref labels, ref patches, cenc, ckind);
+    push(ref g_res_slots, cenc);
+    push(ref g_res_kinds, ckind);
+    cpi = cpi + 1;
+  }
+  let bpi = 0;
+  while bpi < len(sp_dst) {
+    if get(ref ptypes, get(ref sp_src, bpi)) == "bytes" &&
+       get(ref sp_copy_bytes, bpi) == 1 {
+      let benc2 = get(ref sp_dst, bpi) * TAG_SCALE + TAG_BYTES;
+      mem_hold_site(ref em, ref labels, ref patches, benc2, RK_BYTES);
+      push(ref g_res_slots, benc2);
+      push(ref g_res_kinds, RK_BYTES);
+    }
+    bpi = bpi + 1;
+  }
+  spi = 0;
+  while spi < len(sp_dst) {
+    let pt = get(ref ptypes, get(ref sp_src, spi));
+    if pt != "bytes" && !is_user_resource(pt) {
+      let sidx = struct_sidx(pt);
+      if struct_has_list(sidx) {
+        let enc = get(ref sp_dst, spi) * TAG_SCALE + sidx + 1;
+        mem_hold_list_fields(ref em, ref labels, ref patches, enc, sidx);
+        push(ref g_res_slots, enc);
+        push(ref g_res_kinds, RK_USER_BASE + sidx);
+      }
+    }
+    spi = spi + 1;
+  }
+  let next_slot = pslot;
+  g_slot_hw = pslot;
+  let epi = nlabel(ref labels);
+  g_current_epi = epi;
+  let task_mark = 0;
+  if g_task_on == 1 {
+    task_mark = task_save_mark(ref em, ref patches, ref next_slot);
+  }
+  let async_task_mark = 0;
+  let async_task_scope = 0;
+  if has(ref g_fn_effect, func.name) &&
+     (get(ref g_fn_effect, func.name) / 16) % 2 == 1 {
+    async_task_scope = 1;
+    async_task_mark = task_save_async_mark(ref em, ref patches, ref next_slot);
+  }
+  emit_block(ref em, func.body, ref nodes, ref slots, ref next_slot, epi,
+             ref labels, ref patches, ref flabels, rt);
+  // Parameters live below the body's mark; release them on the fall-through
+  // path. Return paths already released them before the jump.
+  if len(g_res_slots) > 0 {
+    lower_push(ref em, REG_ACC);
+    mem_release_scope(ref em, ref labels, ref patches, 0);
+    lower_pop(ref em, REG_ACC);
+  }
+  // P4 S2: patch the prologue mark stores with the two slots above the body's
+  // high-water and widen the frame to cover them. The epi scan reads the same
+  // displacements by value below.
+  // P4 S2b: next_slot is restored at every scope close, so the body's true
+  // high-water lives in g_slot_hw. The function-level pair must sit above
+  // every body slot — it is live from the prologue stores to the epi scan.
+  if g_slot_hw > next_slot {
+    next_slot = g_slot_hw;
+  }
+  let mark_d1 = 0;
+  let mark_d2 = 0;
+  if armed == 1 {
+    mark_d1 = slot_addr(next_slot * TAG_SCALE);
+    mark_d2 = slot_addr((next_slot + 1) * TAG_SCALE);
+    add_patch(ref patches, mark_c1, 4, mark_d1);
+    add_patch(ref patches, mark_c2, 4, mark_d2);
+    slot_bump(ref next_slot, 2);
+  }
+  // Frame pass (was opt-only): the frame only has to cover this function's slot
+  // high-water, and the overflow guard must reserve the same amount. A fixed
+  // 32 KiB frame per call capped the compiler itself at ~18 nested parentheses
+  // and ~200 terms in a chain, because its own parser is a Seed program
+  // (docs/DEVELOPMENT.md 15). Cold stack pages per recursive call were also the
+  // dominant fib cost (docs/DEVELOPMENT.md), so both paths now agree.
+  let fw = ((next_slot * 8 + 511) / 16) * 16;
+  add_patch(ref patches, fimm, 4, fw);
+  add_patch(ref patches, fguard, 4, fw);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);      // xor rax, rax
+  bindl(ref em, ref labels, epi);
+  if g_task_on == 1 {
+    lower_push(ref em, REG_ACC); lower_push(ref em, REG_ACC);  // push rax x2
+    emit_task_flush(ref em, ref patches, ref labels, task_mark);
+    lower_pop(ref em, REG_ACC); lower_pop(ref em, REG_ACC);    // pop rax x2
+  }
+  if async_task_scope == 1 {
+    lower_push(ref em, REG_ACC); lower_push(ref em, REG_ACC);
+    emit_task_flush_async(ref em, ref patches, ref labels, async_task_mark);
+    lower_pop(ref em, REG_ACC); lower_pop(ref em, REG_ACC);
+  }
+  // P4 S2: one scan per exit path, after every release on this path (S2b:
+  // emitted through emit_scan_call so the scan sequence has one source).
+  if armed == 1 {
+    emit_scan_call(ref em, ref patches, mark_d1, mark_d2);
+  }
+  lower_mov(ref em, REG_SP, REG_FP);                          // mov rsp, rbp
+  lower_pop(ref em, REG_FP);                                          // pop rbp
+  eb(ref em, 0xc3);                                          // ret
+}
+

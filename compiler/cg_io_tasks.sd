@@ -1,0 +1,1611 @@
+pub fn emit_bare_print_int(ref em: Buf, ref patches: List[int], ref labels: List[int]) {
+  let pos = nlabel(ref labels);
+  let loop = nlabel(ref labels);
+  let nosign = nlabel(ref labels);
+  // rax = value. Use r8 = magnitude, r9 = cursor, r10 = negative flag.
+  lower_frame(ref em, 40, 0);                 // sub rsp,32 (round up for alignment)
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0);   // mov r8,rax
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x4c);
+  eb(ref em, 0x24); eb(ref em, 0x20);                     // lea r9,[rsp+32]
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xd2);   // xor r10,r10
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);   // test r8,r8
+  pjcc(ref em, ref patches, 0x89, pos);                   // jns pos
+  eb(ref em, 0x41); eb(ref em, 0xff); eb(ref em, 0xc2);   // inc r10 (negative)
+  eb(ref em, 0x49); eb(ref em, 0xf7); eb(ref em, 0xd8);   // neg r8
+  bindl(ref em, ref labels, pos);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc3);   // mov rbx,10
+  e32(ref em, 10);
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc0);   // mov rax,r8
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);   // xor rdx,rdx
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf3);   // div rbx
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0);   // mov r8,rax (quotient)
+  eb(ref em, 0x80); eb(ref em, 0xc2); eb(ref em, 48);     // add dl,'0'
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc9);   // dec r9
+  eb(ref em, 0x41); eb(ref em, 0x88); eb(ref em, 0x11);   // mov [r9],dl
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);   // test r8,r8
+  pjcc(ref em, ref patches, 0x85, loop);                  // jnz loop
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);   // test r10,r10
+  pjcc(ref em, ref patches, 0x84, nosign);                // jz nosign
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc9);   // dec r9
+  eb(ref em, 0x41); eb(ref em, 0xc6); eb(ref em, 0x01);   // mov byte [r9],'-'
+  eb(ref em, 45);
+  bindl(ref em, ref labels, nosign);
+  lower_mov(ref em, REG_ARG1, REG_R9);        // mov rsi,r9
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe2);   // mov rdx,rsp
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc2);   // add rdx,32
+  eb(ref em, 32);
+  eb(ref em, 0x4c); eb(ref em, 0x29); eb(ref em, 0xca);   // sub rdx,r9
+  emit_bare_write(ref em, ref patches, ref labels);
+  plea_data(ref em, ref patches, g_nl_off);
+  lower_movi(ref em, REG_RDX, 1, 0);
+  emit_bare_write(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 40);  // add rsp,40
+}
+
+// N6 bare block device (no filesystem exists on this target). The ATA PIO
+// registers of the primary bus are the only storage interface a kernel-less
+// machine has, and a sector is all it moves: 512 bytes, no names, no
+// allocation, no fsync. The buffer is the sector image in the data segment;
+// `sec` caches which sector it holds so a run of disk_byte calls reads once
+// (and starts at -1 so sector 0 is not a stale hit).
+//
+// Entry points: sector in rdi, offset in rsi (preserved), value in rcx.
+fn emit_disk_read_sector(ref em: Buf, ref patches: List[int],
+                         ref labels: List[int]) {
+  let busy = nlabel(ref labels);
+  let drq = nlabel(ref labels);
+  let loop = nlabel(ref labels);
+  lower_mov(ref em, REG_R10, REG_ARG0);       // mov r10,rdi (sector)
+  bindl(ref em, ref labels, busy);
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);      // mov edx,status
+  eb(ref em, 0xec);                           // in al,dx
+  eb(ref em, 0xa8); eb(ref em, 0x80);         // test al,0x80 (BSY)
+  lower_jcond(ref em, ref patches, CC_NE, busy);
+  lower_mov(ref em, REG_ACC, REG_R10);        // mov rax,r10
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 24);
+  eb(ref em, 0x24); eb(ref em, 0x0f);         // and al,0x0F
+  eb(ref em, 0x0c); eb(ref em, 0xe0);         // or al,0xE0 (master, LBA)
+  lower_movi(ref em, REG_RDX, 0x1f6, 0);
+  eb(ref em, 0xee);                           // out dx,al
+  // ATA needs ~400 ns after selecting the drive before the next register write
+  // is honoured: four status reads are the documented way to spend it.
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xec); eb(ref em, 0xec); eb(ref em, 0xec); eb(ref em, 0xec);
+  lower_movi(ref em, REG_RDX, 0x1f2, 0);
+  eb(ref em, 0xb0); eb(ref em, 1);            // mov al,1 (one sector)
+  eb(ref em, 0xee);
+  lower_mov(ref em, REG_ACC, REG_R10);
+  lower_movi(ref em, REG_RDX, 0x1f3, 0);
+  eb(ref em, 0xee);                           // LBA low
+  lower_mov(ref em, REG_ACC, REG_R10);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 8);
+  lower_movi(ref em, REG_RDX, 0x1f4, 0);
+  eb(ref em, 0xee);                           // LBA mid
+  lower_mov(ref em, REG_ACC, REG_R10);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 16);
+  lower_movi(ref em, REG_RDX, 0x1f5, 0);
+  eb(ref em, 0xee);                           // LBA high
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xb0); eb(ref em, 0x20);         // mov al,0x20 (READ SECTORS)
+  eb(ref em, 0xee);
+  bindl(ref em, ref labels, drq);
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xec);                           // in al,dx
+  eb(ref em, 0xa8); eb(ref em, 0x80);         // test al,BSY
+  lower_jcond(ref em, ref patches, CC_NE, drq);
+  eb(ref em, 0xa8); eb(ref em, 0x01);         // test al,ERR
+  let err = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_NE, err);
+  eb(ref em, 0xa8); eb(ref em, 0x08);         // test al,DRQ
+  lower_jcond(ref em, ref patches, CC_E, drq);
+  // 256 words from the data port into the buffer.
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x0d);       // mov r9,[buf]
+  let bp = len(em); e32(ref em, 0);
+  add_patch(ref patches, bp, 2, g_disk_buf_off);
+  lower_movi(ref em, REG_R8, 256, 0);
+  bindl(ref em, ref labels, loop);
+  lower_movi(ref em, REG_RDX, 0x1f0, 0);
+  eb(ref em, 0x66); eb(ref em, 0xed);         // in ax,dx
+  eb(ref em, 0x66); eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0x01);
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xc1); eb(ref em, 2);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc8);       // dec r8
+  lower_jcond(ref em, ref patches, CC_NE, loop);
+  let good = nlabel(ref labels);
+  pjmp(ref em, ref patches, good);            // normal completion skips the panic
+  bindl(ref em, ref labels, err);
+  emit_panic(ref em, ref labels, ref patches, g_msg_diskio_off, g_msg_diskio_len);
+  bindl(ref em, ref labels, good);
+  lower_mov(ref em, REG_ACC, REG_R10);        // mov rax,r10
+  return;
+}
+
+// Sector in rdi, data already in the buffer: ATA WRITE SECTORS plus flush.
+pub fn emit_disk_write_sector(ref em: Buf, ref patches: List[int],
+                          ref labels: List[int]) {
+  let busy = nlabel(ref labels);
+  let loop = nlabel(ref labels);
+  let err = nlabel(ref labels);
+  let flushed = nlabel(ref labels);
+  lower_mov(ref em, REG_R10, REG_ARG0);
+  bindl(ref em, ref labels, busy);
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xec);
+  eb(ref em, 0xa8); eb(ref em, 0x80);
+  lower_jcond(ref em, ref patches, CC_NE, busy);
+  lower_mov(ref em, REG_ACC, REG_R10);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 24);
+  eb(ref em, 0x24); eb(ref em, 0x0f);
+  eb(ref em, 0x0c); eb(ref em, 0xe0);
+  lower_movi(ref em, REG_RDX, 0x1f6, 0);
+  eb(ref em, 0xee);
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xec); eb(ref em, 0xec); eb(ref em, 0xec); eb(ref em, 0xec);
+  lower_movi(ref em, REG_RDX, 0x1f2, 0);
+  eb(ref em, 0xb0); eb(ref em, 1);
+  eb(ref em, 0xee);
+  lower_mov(ref em, REG_ACC, REG_R10);
+  lower_movi(ref em, REG_RDX, 0x1f3, 0);
+  eb(ref em, 0xee);
+  lower_mov(ref em, REG_ACC, REG_R10);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 8);
+  lower_movi(ref em, REG_RDX, 0x1f4, 0);
+  eb(ref em, 0xee);
+  lower_mov(ref em, REG_ACC, REG_R10);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 16);
+  lower_movi(ref em, REG_RDX, 0x1f5, 0);
+  eb(ref em, 0xee);
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xb0); eb(ref em, 0x30);         // mov al,0x30 (WRITE SECTORS)
+  eb(ref em, 0xee);
+  bindl(ref em, ref labels, busy);
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xec);
+  eb(ref em, 0xa8); eb(ref em, 0x80);
+  lower_jcond(ref em, ref patches, CC_NE, busy);
+  eb(ref em, 0xa8); eb(ref em, 0x01);
+  lower_jcond(ref em, ref patches, CC_NE, err);
+  eb(ref em, 0xa8); eb(ref em, 0x08);
+  lower_jcond(ref em, ref patches, CC_E, busy);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x0d);       // mov r9,[buf]
+  let wp = len(em); e32(ref em, 0);
+  add_patch(ref patches, wp, 2, g_disk_buf_off);
+  lower_movi(ref em, REG_R8, 256, 0);
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x66); eb(ref em, 0x41); eb(ref em, 0x8b); eb(ref em, 0x01);
+  lower_movi(ref em, REG_RDX, 0x1f0, 0);
+  eb(ref em, 0x66); eb(ref em, 0xef);         // out dx,ax
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xc1); eb(ref em, 2);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc8);
+  lower_jcond(ref em, ref patches, CC_NE, loop);
+  lower_movi(ref em, REG_RDX, 0x1f7, 0);
+  eb(ref em, 0xb0); eb(ref em, 0xe7);         // FLUSH CACHE
+  eb(ref em, 0xee);
+  bindl(ref em, ref labels, flushed);
+  eb(ref em, 0xec);
+  eb(ref em, 0xa8); eb(ref em, 0x80);
+  lower_jcond(ref em, ref patches, CC_NE, flushed);
+  let okw = nlabel(ref labels);
+  pjmp(ref em, ref patches, okw);             // done: skip the panic
+  bindl(ref em, ref labels, err);
+  emit_panic(ref em, ref labels, ref patches, g_msg_diskio_off, g_msg_diskio_len);
+  bindl(ref em, ref labels, okw);
+}
+
+// rdi = sector -> rax = the sector's buffer, reading it only if the cache misses.
+// rsi is preserved (the caller keeps the byte offset there).
+pub fn emit_disk_ensure(ref em: Buf, ref patches: List[int],
+                    ref labels: List[int]) {
+  let have = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05);       // mov rax,[buf]
+  let b1 = len(em); e32(ref em, 0);
+  add_patch(ref patches, b1, 2, g_disk_buf_off);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);       // test rax,rax
+  lower_jcond(ref em, ref patches, CC_NE, have);
+  lower_push(ref em, REG_ARG0);                               // push rdi
+  lower_movi(ref em, REG_ARG0, 512, 0);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_pop(ref em, REG_ARG0);                                // pop rdi
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);       // mov [buf],rax
+  let b2 = len(em); e32(ref em, 0);
+  add_patch(ref patches, b2, 2, g_disk_buf_off);
+  // Store -1 through rax: patch kind 2 means "the disp32 is the last field of
+  // the instruction", which is not true of `mov qword [rip+d], imm32`.
+  lower_movi(ref em, REG_ACC, 0, 1);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd0);       // not rax -> -1
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);       // mov [sec],rax
+  let b3 = len(em); e32(ref em, 0);
+  add_patch(ref patches, b3, 2, g_disk_sec_off);
+  bindl(ref em, ref labels, have);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05);       // mov rax,[sec]
+  let b4 = len(em); e32(ref em, 0);
+  add_patch(ref patches, b4, 2, g_disk_sec_off);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xf8);       // cmp rax,rdi
+  lower_jcond(ref em, ref patches, CC_E, done);
+  emit_disk_read_sector(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x3d);       // mov [sec],rdi
+  let b5 = len(em); e32(ref em, 0);
+  add_patch(ref patches, b5, 2, g_disk_sec_off);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05);       // mov rax,[buf]
+  let b6 = len(em); e32(ref em, 0);
+  add_patch(ref patches, b6, 2, g_disk_buf_off);
+  return;
+}
+
+// Write rsi/rdx to stdout: the write syscall on Linux (checked, see
+// emit_stdout_check) or the serial port in bare mode. Used by the f64 printer,
+// which builds its digits on the stack and only needs the destination swapped.
+fn emit_write_stdout(ref em: Buf, ref patches: List[int], ref labels: List[int]) {
+  if g_bare == 1 {
+    emit_bare_write(ref em, ref patches, ref labels);
+    return;
+  }
+  lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
+  os_service(SYS_WRITE);
+  lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+  os_enter(ref em);
+  emit_stdout_check(ref em, ref labels, ref patches);
+}
+
+// N6 bare-metal stdout: rsi = pointer, rdx = length, written to COM1 one byte at a
+// time, waiting for the transmit register. Used only when g_bare == 1, so the
+// Linux path keeps its write syscall.
+pub fn emit_bare_write(ref em: Buf, ref patches: List[int], ref labels: List[int]) {
+  let loop = nlabel(ref labels);
+  let wait = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  lower_mov(ref em, REG_R9, REG_ARG1);        // mov r9,rsi (ptr)
+  lower_mov(ref em, REG_R8, REG_RDX);         // mov r8,rdx (len)
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);   // test r8,r8
+  lower_jcond(ref em, ref patches, CC_E, done);       // jz done
+  bindl(ref em, ref labels, wait);
+  lower_movi(ref em, REG_RDX, 0x3fd, 0);      // mov edx,LSR
+  eb(ref em, 0xec);                           // in al,dx
+  eb(ref em, 0xa8); eb(ref em, 0x20);         // test al,0x20 (THR empty)
+  lower_jcond(ref em, ref patches, CC_E, wait);       // jz wait
+  lower_movi(ref em, REG_RDX, 0x3f8, 0);      // mov edx,THR
+  eb(ref em, 0x41); eb(ref em, 0x8a); eb(ref em, 0x01);   // mov al,[r9]
+  eb(ref em, 0xee);                           // out dx,al
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc1);   // inc r9
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc8);   // dec r8
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, done);
+}
+
+// Every stdout write in the print paths is checked: a failed write (no space, a
+// closed descriptor, a broken pipe) panics instead of being ignored, because a
+// program that reports success while its output was dropped loses data silently.
+pub fn emit_stdout_check(ref em: Buf, ref labels: List[int], ref patches: List[int]) {
+  let check = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  bindl(ref em, ref labels, check);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xfc); // cmp rax,-EINTR
+  pjcc(ref em, ref patches, 0x84, retry);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0); // test rax,rax
+  pjcc(ref em, ref patches, 0x88, fail); // js
+  eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xc2); // sub rdx,rax
+  pjcc(ref em, ref patches, 0x84, done); // all bytes written
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, fail); // no progress
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc6); // add rsi,rax
+  bindl(ref em, ref labels, retry);
+  lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
+  os_service(SYS_WRITE);
+  lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+  os_enter(ref em);
+  pjmp(ref em, ref patches, check);
+  bindl(ref em, ref labels, fail);
+  emit_panic(ref em, ref labels, ref patches, g_msg_io_off, g_msg_io_len);
+  bindl(ref em, ref labels, done);
+}
+
+pub fn emit_print_f64(ref em: Buf, ref patches: List[int],
+                  ref labels: List[int]) {
+  let tail = nlabel(ref labels);
+  let nz = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  let pos = nlabel(ref labels);
+  let keep = nlabel(ref labels);
+  let isn = nlabel(ref labels);
+  let no = nlabel(ref labels);
+  // sign: prints '-' and clears the sign bit before the integer/fraction part
+  eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);      // movq rax,xmm0
+  eb(ref em, 0x7e); eb(ref em, 0xc0);
+  // specials: exponent all ones prints 'nan' / 'inf' (§ subset format)
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe1); eb(ref em, 1);   // shl rcx,1
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9); eb(ref em, 53);  // shr rcx,53
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9); e32(ref em, 2047); // cmp rcx,2047
+  lower_jcond(ref em, ref patches, CC_NE, keep);                     // jne keep
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe1); eb(ref em, 12);  // shl rcx,12
+  lower_jcond(ref em, ref patches, CC_E, isn);                      // je -> infinity
+  lower_frame(ref em, 16, 0);  // sub rsp,16
+  eb(ref em, 0xc6); eb(ref em, 0x04); eb(ref em, 0x24); eb(ref em, 110); // mov byte [rsp],'n'
+  eb(ref em, 0xc6); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 1); eb(ref em, 97);
+  eb(ref em, 0xc6); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 2); eb(ref em, 110);
+  lower_mov(ref em, REG_ARG1, REG_SP);      // mov rsi,rsp
+  lower_movi(ref em, REG_RDX, 3, 0);
+  emit_write_stdout(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 16);  // add rsp,16
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, isn);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_NS, no);                       // jns no
+  lower_frame(ref em, 8, 0);  // sub rsp,8
+  eb(ref em, 0xc6); eb(ref em, 0x04); eb(ref em, 0x24);      // mov byte [rsp],'-'
+  eb(ref em, 0x2d);
+  lower_mov(ref em, REG_ARG1, REG_SP);      // mov rsi,rsp
+  lower_movi(ref em, REG_RDX, 1, 0);
+  emit_write_stdout(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);      // add rsp,8
+  eb(ref em, 0x08);
+  bindl(ref em, ref labels, no);
+  lower_frame(ref em, 16, 0);  // sub rsp,16
+  eb(ref em, 0xc6); eb(ref em, 0x04); eb(ref em, 0x24); eb(ref em, 105); // mov byte [rsp],'i'
+  eb(ref em, 0xc6); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 1); eb(ref em, 110);
+  eb(ref em, 0xc6); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 2); eb(ref em, 102);
+  lower_mov(ref em, REG_ARG1, REG_SP);      // mov rsi,rsp
+  lower_movi(ref em, REG_RDX, 3, 0);
+  emit_write_stdout(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 16);  // add rsp,16
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, keep);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_NS, pos);                      // jns pos
+  if g_windows == 1 {
+    // The value is still in xmm0, and a Windows API call is free to clobber
+    // every xmm register -- the syscall is not. Spill it for the '-' write and
+    // take it back before the sign bit is cleared.
+    lower_frame(ref em, 16, 0);  // sub rsp,16
+    eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11);
+    eb(ref em, 0x04); eb(ref em, 0x24);                    // movsd [rsp],xmm0
+  }
+  lower_frame(ref em, 8, 0);  // sub rsp,8
+  eb(ref em, 0xc6); eb(ref em, 0x04); eb(ref em, 0x24);      // mov byte [rsp],'-'
+  eb(ref em, 0x2d);
+  lower_mov(ref em, REG_ARG1, REG_SP);      // mov rsi,rsp
+  lower_movi(ref em, REG_RDX, 1, 0);
+  emit_write_stdout(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);      // add rsp,8
+  eb(ref em, 0x08);
+  if g_windows == 1 {
+    eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x10);
+    eb(ref em, 0x04); eb(ref em, 0x24);                    // movsd xmm0,[rsp]
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 16);  // add rsp,16
+  }
+  lower_movi(ref em, REG_ACC, 1, 1);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe0);      // shl rax,63
+  eb(ref em, 0x3f);
+  eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);      // movq xmm1,rax
+  eb(ref em, 0x6e); eb(ref em, 0xc8);
+  eb(ref em, 0x66); eb(ref em, 0x0f); eb(ref em, 0x57);      // xorpd xmm0,xmm1
+  eb(ref em, 0xc1);
+  bindl(ref em, ref labels, pos);
+  // The three fraction digits are computed BEFORE the integer part is printed,
+  // because rounding can carry into it: 0.9995 made the fraction 1000, the
+  // trailing-zero loop then trimmed it to 1 and the program printed "0.1".
+  // Layout: [rsp] = the value, [rsp+16] = the integer part (32 bytes keeps the
+  // stack 16-byte aligned for the calls).
+  lower_frame(ref em, 32, 0);  // sub rsp,32
+  eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11);     // movsd [rsp],xmm0
+  eb(ref em, 0x04); eb(ref em, 0x24);
+  eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);     // cvttsd2si rax,xmm0
+  eb(ref em, 0x2c); eb(ref em, 0xc0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);     // mov [rsp+16],rax
+  eb(ref em, 0x24); eb(ref em, 0x10);
+  // fraction = (value - int(value)) * 1000, rounded
+  eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);     // cvtsi2sd xmm1,rax
+  eb(ref em, 0x2a); eb(ref em, 0xc8);
+  eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x10);     // movsd xmm0,[rsp]
+  eb(ref em, 0x04); eb(ref em, 0x24);
+  eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x5c);     // subsd xmm0,xmm1
+  eb(ref em, 0xc1);
+  lower_movi(ref em, REG_ACC, 1000, 1);                     // mov rax,1000
+  eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);     // cvtsi2sd xmm1,rax
+  eb(ref em, 0x2a); eb(ref em, 0xc8);
+  eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x59);     // mulsd xmm0,xmm1
+  eb(ref em, 0xc1);
+  lower_movi(ref em, REG_ACC, 4602678819172646912, 1);      // 0.5
+  eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);     // movq xmm1,rax
+  eb(ref em, 0x6e); eb(ref em, 0xc8);
+  eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x58);     // addsd xmm0,xmm1
+  eb(ref em, 0xc1);
+  eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);     // cvttsd2si rcx,xmm0
+  eb(ref em, 0x2c); eb(ref em, 0xc8);
+  let nocarry = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);     // cmp rcx,1000
+  e32(ref em, 1000);
+  lower_jcond(ref em, ref patches, CC_NE, nocarry);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc9);     // xor rcx,rcx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x44);     // add qword [rsp+16],1
+  eb(ref em, 0x24); eb(ref em, 0x10); eb(ref em, 0x01);
+  bindl(ref em, ref labels, nocarry);
+  // the integer part
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c);     // mov rdi,[rsp+16]
+  eb(ref em, 0x24); eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c);     // mov [rsp+24],rcx
+  eb(ref em, 0x24); eb(ref em, 0x28);
+  lower_call(ref em, ref patches, g_rt_str_int);
+  lower_ld(ref em, REG_ARG1, REG_ACC, 0);     // mov rsi,[rax]
+  lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
+  emit_write_stdout(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);     // mov rcx,[rsp+24]
+  eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  let done2 = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_E, done2);
+  // Trailing zeros are trimmed AND COUNTED: the fraction is a 3-digit integer,
+  // so 0.05 arrives as 50 and trimming it to 5 without remembering the width
+  // printed "0.5" — a factor of ten, in a program that was right.
+  eb(ref em, 0xbf); e32(ref em, 3);                        // mov edi,3 (digits left)
+  bindl(ref em, ref labels, nz);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc8);     // mov rax,rcx
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);     // xor rdx,rdx
+  eb(ref em, 0xbe); e32(ref em, 10);                        // mov esi,10
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf6);     // div rsi
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xd2);     // test rdx,rdx
+  lower_jcond(ref em, ref patches, CC_NE, tail);                    // jnz tail
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0xff); eb(ref em, 0xcf);                        // dec edi
+  pjmp(ref em, ref patches, nz);
+  bindl(ref em, ref labels, tail);
+  // pad = digits-left - digits(rcx), so the zeros that trimming removed come back
+  let digs = nlabel(ref labels);
+  eb(ref em, 0xb8); e32(ref em, 1);                         // mov eax,1
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9); e32(ref em, 10);  // cmp rcx,10
+  lower_jcond(ref em, ref patches, CC_B, digs);                      // jb digs
+  eb(ref em, 0xb8); e32(ref em, 2);                         // mov eax,2
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9); e32(ref em, 100); // cmp rcx,100
+  lower_jcond(ref em, ref patches, CC_B, digs);
+  eb(ref em, 0xb8); e32(ref em, 3);                         // mov eax,3
+  bindl(ref em, ref labels, digs);
+  eb(ref em, 0x89); eb(ref em, 0xfa);                        // mov edx,edi
+  eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xc2);     // sub rdx,rax  (pad)
+  // the value and the pad survive the write on the stack; the byte buffer is
+  // '.', '0', '0' and only 1+pad bytes of it are written.
+  lower_push(ref em, REG_IDX);                                         // push fraction
+  eb(ref em, 0x52);                                         // push rdx (pad)
+  lower_frame(ref em, 16, 0);  // sub rsp,16
+  eb(ref em, 0xc6); eb(ref em, 0x04); eb(ref em, 0x24); eb(ref em, ITOS_DOT);
+  eb(ref em, 0xc6); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 1); eb(ref em, 48);
+  eb(ref em, 0xc6); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 2); eb(ref em, 48);
+  lower_mov(ref em, REG_ARG1, REG_SP);      // mov rsi,rsp
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 16);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);     // inc rdx (dot + pad)
+  emit_write_stdout(ref em, ref patches, ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 16);
+  eb(ref em, 0x5a);                                         // pop rdx (pad)
+  lower_pop(ref em, REG_IDX);                                         // pop fraction
+  lower_mov(ref em, REG_ARG0, REG_IDX);     // mov rdi,rcx
+  lower_call(ref em, ref patches, g_rt_str_int);
+  lower_ld(ref em, REG_ARG1, REG_ACC, 0);     // mov rsi,[rax]
+  lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
+  emit_write_stdout(ref em, ref patches, ref labels);
+  bindl(ref em, ref labels, done2);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);     // add rsp,48
+  eb(ref em, 0x30);
+  bindl(ref em, ref labels, done);
+  // line break
+  plea_data(ref em, ref patches, g_nl_off);
+  lower_movi(ref em, REG_RDX, 1, 0);
+  emit_write_stdout(ref em, ref patches, ref labels);
+}
+
+pub fn emit_print_rune(ref em: Buf, ref patches: List[int],
+                   ref labels: List[int]) {
+  let l1 = nlabel(ref labels);
+  let l2 = nlabel(ref labels);
+  let l3 = nlabel(ref labels);
+  let lout = nlabel(ref labels);
+  lower_push(ref em, REG_ACC);                                          // push rax (buffer)
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  // imm8 is sign-extended: 0x80 would become -128 and `jb` would always
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);      // cmp rcx,128
+  e32(ref em, 128);
+  lower_jcond(ref em, ref patches, CC_B, l1);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);      // cmp rcx,2048
+  e32(ref em, 2048);
+  lower_jcond(ref em, ref patches, CC_B, l2);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);      // cmp rcx,65536
+  e32(ref em, 65536);
+  lower_jcond(ref em, ref patches, CC_B, l3);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04);      // mov qword [rsp],63
+  eb(ref em, 0x24); e32(ref em, 63);
+  lower_movi(ref em, REG_RDX, 1, 0);
+  pjmp(ref em, ref patches, lout);
+  bindl(ref em, ref labels, l1);
+  eb(ref em, 0x88); eb(ref em, 0x04); eb(ref em, 0x24);      // mov [rsp],al
+  lower_movi(ref em, REG_RDX, 1, 0);
+  pjmp(ref em, ref patches, lout);
+  bindl(ref em, ref labels, l2);
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);      // shr rcx,6
+  eb(ref em, 0x06);
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0xc0);      // or ecx,0xC0
+  eb(ref em, 0x88); eb(ref em, 0x0c); eb(ref em, 0x24);      // mov [rsp],cl
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);      // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);      // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4c); eb(ref em, 0x24);      // mov [rsp+1],cl
+  eb(ref em, 0x01);
+  lower_movi(ref em, REG_RDX, 2, 0);
+  pjmp(ref em, ref patches, lout);
+  bindl(ref em, ref labels, l3);
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);      // shr rcx,12
+  eb(ref em, 0x0c);
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0xe0);      // or ecx,0xE0
+  eb(ref em, 0x88); eb(ref em, 0x0c); eb(ref em, 0x24);      // mov [rsp],cl
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);      // shr rcx,6
+  eb(ref em, 0x06);
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);      // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);      // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4c); eb(ref em, 0x24);      // mov [rsp+1],cl
+  eb(ref em, 0x01);
+  lower_mov(ref em, REG_IDX, REG_ACC);      // mov rcx,rax
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);      // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);      // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4c); eb(ref em, 0x24);      // mov [rsp+2],cl
+  eb(ref em, 0x02);
+  lower_movi(ref em, REG_RDX, 3, 0);
+  bindl(ref em, ref labels, lout);
+  if g_bare == 1 {
+    lower_mov(ref em, REG_ARG1, REG_SP);      // mov rsi,rsp
+    emit_bare_write(ref em, ref patches, ref labels);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,8
+    eb(ref em, 0x08);
+    plea_data(ref em, ref patches, g_nl_off);
+    lower_movi(ref em, REG_RDX, 1, 0);
+    emit_bare_write(ref em, ref patches, ref labels);
+    return;
+  }
+  lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
+  os_service(SYS_WRITE);
+  lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+  lower_mov(ref em, REG_ARG1, REG_SP);      // mov rsi,rsp
+  os_enter(ref em);
+      emit_stdout_check(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);      // add rsp,8
+  eb(ref em, 0x08);
+  lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
+  os_service(SYS_WRITE);
+  lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+  plea_data(ref em, ref patches, g_nl_off);
+  lower_movi(ref em, REG_RDX, 1, 0);
+  os_enter(ref em);
+      emit_stdout_check(ref em, ref labels, ref patches);
+}
+
+pub fn emit_print_bool(ref em: Buf, ref patches: List[int],
+                   ref labels: List[int]) {
+  // rax != 0 -> "true\n" (offset 0), otherwise "false\n" (offset 5)
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax, rax
+  let no = nlabel(ref labels);
+  let end = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_E, no);                       // jz false
+  if g_bare == 1 {
+    plea_data(ref em, ref patches, g_true_off);
+    lower_movi(ref em, REG_RDX, 5, 0);
+    emit_bare_write(ref em, ref patches, ref labels);
+    pjmp(ref em, ref patches, end);
+    bindl(ref em, ref labels, no);
+    plea_data(ref em, ref patches, g_false_off);
+    lower_movi(ref em, REG_RDX, 6, 0);
+    emit_bare_write(ref em, ref patches, ref labels);
+    bindl(ref em, ref labels, end);
+    return;
+  }
+  lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
+  os_service(SYS_WRITE);
+  lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+  plea_data(ref em, ref patches, g_true_off);
+  lower_movi(ref em, REG_RDX, 5, 0);
+  os_enter(ref em);
+      emit_stdout_check(ref em, ref labels, ref patches);
+  pjmp(ref em, ref patches, end);
+  bindl(ref em, ref labels, no);
+  lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
+  os_service(SYS_WRITE);
+  lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+  plea_data(ref em, ref patches, g_false_off);
+  lower_movi(ref em, REG_RDX, 6, 0);
+  os_enter(ref em);
+      emit_stdout_check(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, end);
+}
+
+// rsi = source, rdx = size; destination is a local descriptor [len][ptr-8].
+pub fn emit_bytes_copy_data(ref em: Buf, ref patches: List[int], dest: int) {
+  lower_push(ref em, REG_ARG1);                                         // push rsi
+  lower_push(ref em, REG_RDX);                                         // push rdx
+  lower_mov(ref em, REG_ARG0, REG_RDX);     // mov rdi,rdx
+  lower_call(ref em, ref patches, g_rt_alloc);
+  store_disp(ref em, slot_addr(dest) - 8);
+  lower_pop(ref em, REG_RDX);                                         // pop rdx
+  lower_pop(ref em, REG_ARG1);                                         // pop rsi
+  lower_mov(ref em, REG_IDX, REG_RDX);     // mov rcx,rdx
+  lower_mov(ref em, REG_ARG0, REG_ACC);     // mov rdi,rax
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+}
+
+pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
+                    ref slots: Map[string, int], ref labels: List[int],
+                    ref patches: List[int], ref flabels: Map[string, int],
+                    rt: int, dest: int, ref next_slot: int) {
+  if is_refslot(dest) || is_gslot(dest) {
+    die("seedc: bytes assignment requires local destination");
+  }
+  let node = get(ref nodes, id);
+  let kids = node.kids;
+  if node.kind == N_CALL {
+    emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
+              ref flabels, rt, ref next_slot);
+    emit_adopt_return(ref em, ref patches, dest, RK_BYTES, 0);
+    mem_temp_forget(id);
+    return;
+  }
+  if node.kind == N_BUFFERNEW {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    store_disp(ref em, slot_addr(dest));
+    lower_mov(ref em, REG_ARG0, REG_ACC);   // mov rdi,rax
+    lower_call(ref em, ref patches, g_rt_alloc);
+    store_disp(ref em, slot_addr(dest) - 8);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    load_slot(ref em, dest);
+    lower_mov(ref em, REG_IDX, REG_ACC);
+    lower_movi(ref em, REG_ACC, 0, 0);
+    eb(ref em, 0xf3); eb(ref em, 0xaa);
+    return;
+  }
+  if node.kind == N_BYTESOF {
+    let a0 = get(ref kids, 0);
+    if is_str_expr(a0, ref nodes, ref slots) {
+      // bytes(str): copy from the string descriptor [ptr, len].
+      emit_expr(ref em, a0, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      lower_ld(ref em, REG_ARG1, REG_ACC, 0);   // mov rsi,[rax]
+      lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
+    } else {
+    let arg = get(ref nodes, get(ref kids, 0));
+    if arg.kind != N_VAR || !is_buf_expr(get(ref kids, 0), ref nodes, ref slots) {
+      die("seedc: bytes() only from Buf variable");
+    }
+    let source = slot_of(ref slots, arg.name);
+    if is_refslot(source) || is_gslot(source) {
+      die("seedc: bytes() requires local Buf");
+    }
+    lea_rcx_disp(ref em, slot_addr(source));
+    lower_ld(ref em, REG_RDX, REG_IDX, 0);   // mov rdx,[rcx]
+    lower_ld8(ref em, REG_ARG1, REG_IDX, -8);  // mov rsi,[rcx+d8]
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc6); eb(ref em, 8);
+    }
+  } else {
+    if node.kind != N_VAR && node.kind != N_SLICE {
+      die("seedc: bytes copy accepts variable or slice");
+    }
+    if node.kind == N_VAR {
+      let source = slot_of(ref slots, node.name);
+      if is_refslot(source) || is_gslot(source) {
+        die("seedc: bytes copy requires local variable");
+      }
+    }
+    emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
+              ref flabels, rt, ref next_slot);
+    lower_ld(ref em, REG_RDX, REG_ACC, 0);   // mov rdx,[rax]
+    let hd = 8;
+    if node.kind == N_VAR { hd = 0 - 8; }
+    lower_ld8(ref em, REG_ARG1, REG_ACC, hd);  // mov rsi,[rax+disp8]
+  }
+  lower_mov(ref em, REG_ACC, REG_RDX);     // mov rax,rdx
+  store_disp(ref em, slot_addr(dest));
+  emit_bytes_copy_data(ref em, ref patches, dest);
+}
+
+pub fn emit_for_array(ref em: Buf, iter: int, body: int, vname: string,
+                  ref nodes: List[Node], ref slots: Map[string, int],
+                  ref next_slot: int, epi: int, ref labels: List[int],
+                  ref patches: List[int], ref flabels: Map[string, int],
+                  rt: int) {
+  // for x in <array>: single-word elements only in this subset; the
+  // iterable is evaluated once (literal copied into fresh frame slots).
+  let vnode = get(ref nodes, iter);
+  let at = "";
+  let abase = 0;
+  if vnode.kind == N_ARRAYLIT {
+    let vk = vnode.kids;
+    let vi2 = 0;
+    while vi2 < len(vk) {
+      let vtg = expr_tag(get(ref vk, vi2), ref nodes, ref slots);
+      if vtg != 0 && !(vtg > TAG_WIDTH && vtg <= TAG_WIDTH + 4) {
+        die("seedc: unannotated array literal needs int elements");
+      }
+      vi2 = vi2 + 1;
+    }
+    at = "[" + str(len(vk)) + "]int";
+    abase = next_slot;
+    slot_bump(ref next_slot, len(vk));
+    emit_arr_init(ref em, iter, abase, at, ref nodes, ref slots, ref labels,
+                  ref patches, ref flabels, rt, ref next_slot);
+  } else {
+    at = arr_type_at(iter, ref nodes, ref slots);
+    if at == "" {
+      die("seedc: for-in needs an array variable or literal");
+    }
+    if type_words(arr_elem(at), 0) != 1 {
+      die("seedc: for-in iterates single-word array elements in this subset");
+    }
+    abase = enc_slot(slot_of(ref slots, vnode.name));
+  }
+  if next_slot > MAX_SLOTS {
+    die("seedc: more than 512 local slots");
+  }
+  let var_slot = next_slot * TAG_SCALE;
+  slot_bump(ref next_slot, 1);
+  let idx_slot = next_slot * TAG_SCALE;
+  slot_bump(ref next_slot, 1);
+  if next_slot > MAX_SLOTS {
+    die("seedc: more than 512 local slots");
+  }
+  set(ref slots, vname, var_slot);
+  lower_movi(ref em, REG_ACC, 0, 1);                          // mov rax, 0
+  store_slot(ref em, idx_slot);
+  let atop = nlabel(ref labels);
+  let astop = nlabel(ref labels);
+  let ainc = nlabel(ref labels);
+  push(ref g_loops, astop);
+  push(ref g_loops, ainc);
+  push(ref g_loopmarks, len(g_res_slots));
+  push(ref g_scan_loops, len(g_scan_marks));
+  bindl(ref em, ref labels, atop);
+  load_slot(ref em, idx_slot);
+  lower_mov(ref em, REG_DIV, REG_ACC);      // mov rbx,rax
+  lower_movi(ref em, REG_ACC, arr_size(at), 1);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc3);      // cmp rbx,rax
+  lower_jcond(ref em, ref patches, CC_GE, astop);                    // jge astop
+  lea_rax_disp(ref em, slot_addr(abase * TAG_SCALE));
+  // lea rax,[rbp+disp] (address of element 0)
+  lower_push(ref em, REG_ACC);                                       // push rax
+  load_slot(ref em, idx_slot);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 3);
+  // shl rax,3
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd8);    // neg rax
+  lower_pop(ref em, REG_IDX);                                       // pop rcx (base)
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc8);    // add rax,rcx
+  lower_ld(ref em, REG_ACC, REG_ACC, 0);    // mov rax,[rax]
+  store_slot(ref em, var_slot);
+  emit_block(ref em, body, ref nodes, ref slots, ref next_slot, epi,
+             ref labels, ref patches, ref flabels, rt);
+  bindl(ref em, ref labels, ainc);
+  load_slot(ref em, idx_slot);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 1);
+  // add rax,1
+  store_slot(ref em, idx_slot);
+  pop(ref g_loopmarks);
+  pop(ref g_loops);
+  pop(ref g_loops);
+  pop(ref g_scan_loops);
+  pjmp(ref em, ref patches, atop);
+  bindl(ref em, ref labels, astop);
+}
+
+// B1: the pending-task stack of the thread that runs this code. `lea rdi,[pool]`
+// named one global block, so a mark taken in one thread was a position in another
+// thread's stack; desk+off names the caller's own block, which is what makes a
+// scope's mark mean "the tasks this frame started".
+pub fn emit_pool_lea(ref em: Buf, ref patches: List[int], off: int) {
+  emit_desk_load(ref em, ref patches, 0x48, 0x3d);   // rdi = this thread's desk
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc7);
+  e32(ref em, off);                                 // rdi += pool offset
+}
+
+pub fn task_save_mark(ref em: Buf, ref patches: List[int],
+                  ref next_slot: int) -> int {
+  let tm = next_slot;
+  slot_bump(ref next_slot, 1);
+  if next_slot > MAX_SLOTS {
+    die("seedc: task mark does not fit in the frame");
+  }
+  emit_pool_lea(ref em, ref patches, TASK_POOL_OFF);
+  lower_ld(ref em, REG_IDX, REG_ARG0, 0);    // mov rcx,[rdi]
+  lower_mov(ref em, REG_ACC, REG_IDX);    // mov rax,rcx
+  store_slot(ref em, tm * TAG_SCALE);
+  return tm;
+}
+
+pub fn task_save_async_mark(ref em: Buf, ref patches: List[int],
+                        ref next_slot: int) -> int {
+  let tm = next_slot;
+  slot_bump(ref next_slot, 1);
+  if next_slot > MAX_SLOTS {
+    die("seedc: task mark does not fit in the frame");
+  }
+  emit_pool_lea(ref em, ref patches, TASK_POOL_OFF + TASK_POOL_BYTES);
+  lower_ld(ref em, REG_IDX, REG_ARG0, 0);
+  lower_mov(ref em, REG_ACC, REG_IDX);
+  store_slot(ref em, tm * TAG_SCALE);
+  return tm;
+}
+
+// RAX is a task record. Windows uses a real OS thread object so the parent can
+// wait for termination and close its handle before reclaiming the record.
+pub fn emit_win_task_wait(ref em: Buf, ref patches: List[int], ref labels: List[int],
+                      close_handle: int) {
+  let failed = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x50);                                         // preserve record
+  w_pro(ref em);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5c);     // r11=[saved rsp]
+  eb(ref em, 0x24); eb(ref em, 0x38);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x43); eb(ref em, 32); // rax=record
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 40); // rcx=[rax+40]
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, 0 - 1); // rdx=INFINITE
+  w_call(ref em, SVC_THREAD_WAIT);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                      // test eax,eax
+  pjcc(ref em, ref patches, 0x85, failed);                 // WAIT_OBJECT_0 == 0
+  if close_handle == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5c); // r11=[saved rsp]
+    eb(ref em, 0x24); eb(ref em, 0x38);
+    eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x43); eb(ref em, 32); // rax=record
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 40); // rcx=[rax+40]
+    w_call(ref em, SYS_CLOSE);
+    // CloseHandle's BOOL is volatile across helper setup; preserve it before
+    // reloading the task record to clear its consumed handle.
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc2); // rdx=BOOL
+    eb(ref em, 0x85); eb(ref em, 0xc0);
+    pjcc(ref em, ref patches, 0x84, failed);
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5c); // r11=[saved rsp]
+    eb(ref em, 0x24); eb(ref em, 0x38);
+    eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x43); eb(ref em, 32); // rax=record
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); // clear consumed handle
+    eb(ref em, 40); e32(ref em, 0);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0); // restore BOOL result
+  }
+  w_epi(ref em);
+  eb(ref em, 0x58);                                         // restore record to rax
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, failed);
+  w_epi(ref em);
+  eb(ref em, 0x58);
+  emit_panic(ref em, ref labels, ref patches,
+             g_msg_task_thread_off, g_msg_task_thread_len);
+  bindl(ref em, ref labels, done);
+}
+
+// RAX is an initialized task record. CreateThread receives its task stub as
+// LPTHREAD_START_ROUTINE and the record as lpParameter. The executable's
+// 8 MiB reserve/commit policy is also applied to these Seed worker stacks.
+fn emit_win_task_create(ref em: Buf, ref patches: List[int], ref labels: List[int]) {
+  let failed = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);    // rbx=record
+  eb(ref em, 0x31); eb(ref em, 0xc9);                      // rcx=NULL attributes
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, PE_STACK); // rdx=8 MiB commit
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x43); eb(ref em, 8); // r8=[record+8] start routine
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd9); // r9=record
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe3); // r11=old rsp
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe4); eb(ref em, 0xf0);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 64);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c); // [rsp+56]=old rsp
+  eb(ref em, 0x24); eb(ref em, 0x38);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); // dwCreationFlags=0
+  eb(ref em, 0x24); eb(ref em, 0x20); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); // lpThreadId=NULL
+  eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 0);
+  if g_use_crt_tasks == 1 {
+    w_call(ref em, SVC_THREAD_CREATE_CRT);
+  } else {
+    w_call(ref em, SVC_THREAD_CREATE);
+  }
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5c); // restore old rsp
+  eb(ref em, 0x24); eb(ref em, 0x38);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xdc);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, failed);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x43); eb(ref em, 40); // save HANDLE
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, failed);
+  emit_panic(ref em, ref labels, ref patches,
+             g_msg_task_thread_off, g_msg_task_thread_len);
+  bindl(ref em, ref labels, done);
+}
+
+// B1b: waiting for a task is a park, not a spin.
+//
+// A task's stub publishes its result at record+24, lifts the finished word at
+// record+32 from 0 to 1 and then wakes everyone queued on that word
+// (emit_task_wake). A waiter that finds the word still 0 sleeps in the kernel on
+// it, so a scope joined on a worker that finishes in a minute costs no CPU for
+// that minute; before this it re-read the word in a `pause` loop and burned a
+// core, measured at 1.10 CPU-s per 1.10 wall-s in sync/tests/wait_cost.sd.
+//
+// The kernel re-checks the word against 0 while it holds the futex bucket lock,
+// so a completion landing between the waiter's load and its syscall makes the
+// syscall return -EAGAIN at once and the loop takes the finished branch. There
+// is no window in which a finished task has a sleeping waiter.
+//
+// The record is spilled to the stack for the duration: the syscall writes rax
+// (the return value), rcx and r11, and the futex arguments take rdi, rsi and
+// rdx — any of which may be the register the site holds the record in. Popping
+// it back means the bytes after the wait stay the bytes that were there before.
+pub fn emit_task_park(ref em: Buf, ref patches: List[int], ref labels: List[int],
+                      role: int) {
+  // Windows waits on the thread handle (emit_win_task_wait); a bare-metal image
+  // has no kernel to sleep in, so both paths keep what they had.
+  if g_windows == 1 { return; }
+  if g_bare == 1 {
+    let spin = nlabel(ref labels);
+    bindl(ref em, ref labels, spin);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x48 + role); eb(ref em, 0x20);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+    lower_jcond(ref em, ref patches, CC_E, spin);
+    eb(ref em, 0xf3); eb(ref em, 0x90);
+    return;
+  }
+  let again = nlabel(ref labels);
+  let ready = nlabel(ref labels);
+  eb(ref em, 0x50 + role);                                  // push <record>
+  bindl(ref em, ref labels, again);
+  eb(ref em, 0x48); eb(ref em, 0x8b);
+  eb(ref em, 0x04 + role * 8); eb(ref em, 0x24);            // mov <record>,[rsp]
+  eb(ref em, 0x48); eb(ref em, 0x8d);
+  eb(ref em, 0x78 + role); eb(ref em, 0x20);                // lea rdi,[<record>+32]
+  eb(ref em, 0x48); eb(ref em, 0x8b);
+  eb(ref em, 0x48 + role); eb(ref em, 0x20);                // mov rcx,[<record>+32]
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  lower_jcond(ref em, ref patches, CC_NE, ready);           // jnz ready
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+  e32(ref em, FUTEX_WAIT_PRIVATE);                          // mov rsi,op
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);     // xor edx,edx (want 0)
+  lower_movi(ref em, REG_ACC, SYS_FUTEX, 0);
+  os_service(SYS_FUTEX);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);     // xor r10d,r10d (no timeout)
+  os_enter(ref em);
+  pjmp(ref em, ref patches, again);
+  bindl(ref em, ref labels, ready);
+  eb(ref em, 0x58 + role);                                  // pop <record>
+}
+
+// The other half: the task says it is done, then wakes its waiters. One wake per
+// task, on the word every waiter sleeps on. r12 still points at the record here
+// and the registers the syscall clobbers are dead — what follows is the thread's
+// own teardown.
+pub fn emit_task_wake(ref em: Buf) {
+  if g_windows == 1 || g_bare == 1 { return; }
+  lower_movi(ref em, REG_ACC, SYS_FUTEX, 0);
+  eb(ref em, 0x49); eb(ref em, 0x8d); eb(ref em, 0x7c);
+  eb(ref em, 0x24); eb(ref em, 0x20);                       // lea rdi,[r12+32]
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+  e32(ref em, FUTEX_WAKE_PRIVATE);                          // mov rsi,op
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2);
+  e32(ref em, 0 - 1);                                       // mov rdx,-1 (wake all)
+  os_service(SYS_FUTEX);
+  os_enter(ref em);
+}
+
+pub fn emit_task_flush(ref em: Buf, ref patches: List[int], ref labels: List[int],
+                   mark: int) {
+  // LIFO: run every pending task above the scope mark.
+  let top = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  bindl(ref em, ref labels, top);
+  emit_pool_lea(ref em, ref patches, TASK_POOL_OFF);
+  lower_ld(ref em, REG_IDX, REG_ARG0, 0);    // mov rcx,[rdi]
+  eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x8d);    // cmp rcx,[rbp+mark]
+  e32(ref em, 0 - 8 * (mark + 1));
+  lower_jcond(ref em, ref patches, CC_BE, done);                   // jbe done
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc9);    // dec rcx
+  lower_st(ref em, REG_IDX, REG_ARG0, 0);    // mov [rdi],rcx
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x54);
+  eb(ref em, 0xcf); eb(ref em, 0x08);                      // lea rdx,[rdi+8rcx+8]
+  lower_ld(ref em, REG_ACC, REG_RDX, 0);    // mov rax,[rdx]
+  // N5.2 S3: the task is a thread; the scope waits for it to finish.
+  if g_windows == 1 {
+    emit_win_task_wait(ref em, ref patches, ref labels, 1);
+  } else {
+    emit_task_park(ref em, ref patches, ref labels, REG_ACC);
+  }
+  // P4: the record's thread has finished and the pool slot is popped; nothing
+  // reads the record after this, so its header dies and the scope scan may
+  // reclaim the range it sits in.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rax-8],-1
+  eb(ref em, 0xf3); eb(ref em, 0x90);                       // pause
+  pjmp(ref em, ref patches, top);
+  bindl(ref em, ref labels, done);
+}
+
+pub fn emit_task_flush_async(ref em: Buf, ref patches: List[int],
+                         ref labels: List[int], mark: int) {
+  let top = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  bindl(ref em, ref labels, top);
+  emit_pool_lea(ref em, ref patches, TASK_POOL_OFF + TASK_POOL_BYTES);
+  lower_ld(ref em, REG_IDX, REG_ARG0, 0);
+  eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x8d);
+  e32(ref em, 0 - 8 * (mark + 1));
+  lower_jcond(ref em, ref patches, CC_BE, done);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc9);
+  lower_st(ref em, REG_IDX, REG_ARG0, 0);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x54);
+  eb(ref em, 0xcf); eb(ref em, 0x08);
+  lower_ld(ref em, REG_ACC, REG_RDX, 0);
+  if g_windows == 1 {
+    emit_win_task_wait(ref em, ref patches, ref labels, 1);
+  } else {
+    emit_task_park(ref em, ref patches, ref labels, REG_ACC);
+  }
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);
+  pjmp(ref em, ref patches, top);
+  bindl(ref em, ref labels, done);
+}
+
+pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
+                  ref patches: List[int], ref labels: List[int]) {
+  // rdi = task record: sets the arena up, runs the body once, stores the result.
+  //
+  // N5.2 S11: the task's arena is a CHAIN OF SIZED SEGMENTS, carved on demand by
+  // rt_alloc (the desk starts empty). A task that allocates 400 bytes holds one
+  // 64 KiB segment, not 512 KiB, and a single buffer(200000) gets a segment that
+  // holds it. The header of a segment is {previous segment, size}; the walk at
+  // exit starts at the latest segment and returns the chain to its parent arena.
+  let n = get(ref g_farity, name);
+  let arg_base = 48;
+  if g_windows == 1 { arg_base = 56; }
+  let done = nlabel(ref labels);
+  if g_windows == 1 {
+    // CreateThread enters with LPVOID in rcx. Preserve every Win64
+    // nonvolatile register before using the Seed task convention (rdi args).
+    // The runtime calls Seed functions with the SysV convention. Win64's
+    // nonvolatile set additionally includes rdi/rsi, so save them here too.
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xcf); // rdi=record
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 8); // align callback stack
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24); // return 0 if body fails to return
+    e32(ref em, 0);
+    eb(ref em, 0x53);                         // push rbx
+    eb(ref em, 0x55);                         // push rbp
+    eb(ref em, 0x56);                         // push rsi
+    eb(ref em, 0x57);                         // push rdi
+    eb(ref em, 0x41); eb(ref em, 0x54);       // push r12
+    eb(ref em, 0x41); eb(ref em, 0x55);       // push r13
+    eb(ref em, 0x41); eb(ref em, 0x56);       // push r14
+    eb(ref em, 0x41); eb(ref em, 0x57);       // push r15
+  } else if g_use_pthread_tasks == 1 {
+    // A pthread start routine returns through glibc and must preserve every
+    // SysV callee-saved register used by the Seed task stub.
+    eb(ref em, 0x53);                         // push rbx
+    eb(ref em, 0x55);                         // push rbp
+    eb(ref em, 0x41); eb(ref em, 0x54);       // push r12
+    eb(ref em, 0x41); eb(ref em, 0x55);       // push r13
+    eb(ref em, 0x41); eb(ref em, 0x56);       // push r14
+    eb(ref em, 0x41); eb(ref em, 0x57);       // push r15
+  }
+  // frame: desk(0..96: region@88), caller desk(96), slot desk(104), floor(112),
+  // record(120), and this task's two pools from TASK_POOL_OFF. The pools are part
+  // of the frame because a task's desk is its frame: the same desk+OFF the main
+  // thread resolves into the static image lands here.
+  let pool_end = TASK_POOL_OFF + 2 * TASK_POOL_BYTES;
+  let frame_bytes = pool_end + 8;
+  let record_off = 120;
+  // pool_end is a multiple of 16, so the two frames keep the mod-16 rule each
+  // convention needed before CALL: 8 mod 16 of stack used on SysV, and on Win64
+  // 0 mod 16 once the callback's entry slot and eight saved registers are added.
+  if g_windows == 1 { frame_bytes = pool_end; }
+  lower_frame(ref em, frame_bytes, 1);
+  // A thread's stack pages can be memory some earlier task used, so the two count
+  // words are set here rather than trusted to be zero like the image's.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, TASK_POOL_OFF); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, TASK_POOL_OFF + TASK_POOL_BYTES); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c);     // save record
+  eb(ref em, 0x24); eb(ref em, 0x78);
+  if g_windows == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x64); // r12=[rsp+record_off]
+    eb(ref em, 0x24); eb(ref em, record_off);
+    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x5c); // r11=[r12+48] (parent desk)
+    eb(ref em, 0x24); eb(ref em, 48);
+  } else {
+    emit_desk_load(ref em, ref patches, 0x4c, 0x1d);      // mov r11,[desk] (the caller's)
+  }
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);     // mov [rsp+96],r11
+  eb(ref em, 0x24); eb(ref em, 0x60);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x00); e32(ref em, 0);                         // cursor = 0 (no segment yet)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x08); e32(ref em, 0);                         // end = 0
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x10); e32(ref em, 0);                         // growable = 0 (no mmap growth)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x18); e32(ref em, 0);                         // live = 0
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 0);                         // peak = 0
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 40); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 48); e32(ref em, 0);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);     // parent desk = the caller's
+  eb(ref em, 0x24); eb(ref em, 0x38);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // used = 0
+  eb(ref em, 0x24); eb(ref em, 0x40); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // segment = 0
+  eb(ref em, 0x24); eb(ref em, 0x48); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // first segment = 0
+  eb(ref em, 0x24); eb(ref em, 0x50); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // region = 0 (P4)
+  eb(ref em, 0x24); eb(ref em, 0x58); e32(ref em, 0);
+  // the stack floor is this thread's own: its stack is the block the clone gave it.
+  // The frame this stub just took is part of that block, so the distance from rsp is
+  // the stack size minus the frame, not the stack size: with a pool-bearing frame a
+  // floor measured from the entry point alone would sit below the mapping, and an
+  // overflow would segfault instead of panicking.
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0);      // mov rax,rsp
+  eb(ref em, 0x48); eb(ref em, 0x2d);
+  e32(ref em, TASK_STACK - 4096 - frame_bytes);              // sub rax,stack-frame-4K
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);     // mov [rsp+112],rax (floor)
+  eb(ref em, 0x24); eb(ref em, 0x70);
+  // and its own desk slot, so neither thread can see the other's arena
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x1c);     // lea r11,[rsp]
+  eb(ref em, 0x24);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);     // mov [rsp+104],r11
+  eb(ref em, 0x24); eb(ref em, 0x68);
+  if g_windows == 1 {
+    eb(ref em, 0x65); eb(ref em, 0x4c); eb(ref em, 0x89); // gs:[0x28]=r11 (this desk)
+    eb(ref em, 0x1c); eb(ref em, 0x25); e32(ref em, 40);
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); // mov rdi,0x1001 (ARCH_SET_GS)
+    e32(ref em, 0x1001);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x74); // lea rsi,[rsp+104]
+    eb(ref em, 0x24); eb(ref em, 0x68);
+    lower_movi(ref em, REG_ACC, SYS_ARCH_PRCTL, 0);
+    os_service(SYS_ARCH_PRCTL);           // mov eax,158
+    os_enter(ref em);
+  }
+  // The saved frame layout remains anchored at rsp throughout the callback.
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x64);     // reload record
+  eb(ref em, 0x24); eb(ref em, record_off);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax (done bit)
+  lower_jcond(ref em, ref patches, CC_NE, done);            // jnz done
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24);
+  e32(ref em, 1);                                          // mov qword [r12],1
+  let ai = 0;
+  if g_windows == 1 {
+    // Task functions use the Seed/SysV register convention. Win64 passes the
+    // record in RCX; copy each argument into the corresponding Seed register.
+    ai = 0;
+    while ai < n {
+      eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x44);
+      eb(ref em, 0x24); eb(ref em, arg_base + 8 * ai);     // rax=record arg
+      if ai == 0 { eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7); }
+      else if ai == 1 { eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc6); }
+      else if ai == 2 { eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc2); }
+      else if ai == 3 { eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1); }
+      else if ai == 4 { eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0); }
+      else { eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc1); }
+      ai = ai + 1;
+    }
+  } else {
+  ai = 0;
+  while ai < n {
+    eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x44);
+    eb(ref em, 0x24); eb(ref em, arg_base + 8 * ai);       // mov rax,[r12+d]
+    lower_push(ref em, REG_ACC);                                      // push rax
+    ai = ai + 1;
+  }
+  let j = n;
+  while j > 0 {
+    j = j - 1;
+    pop_reg(ref em, j);
+  }
+  }
+  if g_windows == 1 {
+    // The saved nonvolatile registers plus the Seed task frame leave rsp at
+    // the alignment required by the normal Seed call convention.
+  }
+  lower_call(ref em, ref patches, find_fn(ref flabels, name));
+  // Seed callees may use r12 as an internal scratch register; the task stub's
+  // record pointer is authoritative in its frame across that call.
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x64);
+  eb(ref em, 0x24); eb(ref em, record_off);                // reload record
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x44);
+  eb(ref em, 0x24); eb(ref em, 0x18);                      // mov [r12+24],rax
+  bindl(ref em, ref labels, done);
+  // S2: what the task still owns moves to the caller with the result, so its live
+  // bytes are added to the caller's counter; the peak is lifted with a CAS loop
+  // because two threads may finish at the same time.
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5c);     // mov r11,[rsp+96] (caller desk)
+  eb(ref em, 0x24); eb(ref em, 0x60);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0);     // mov rax,rsp (its own desk)
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x48);     // mov rcx,[rax+24] (task live)
+  eb(ref em, 0x18);
+  eb(ref em, 0xf0); eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0x4b); eb(ref em, 0x18);
+  // lock add [r11+24],rcx
+  let pk = nlabel(ref labels);
+  let pkok = nlabel(ref labels);
+  bindl(ref em, ref labels, pk);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x43);     // mov rax,[r11+32] (peak)
+  eb(ref em, 0x20);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x4b);     // mov rcx,[r11+24] (live)
+  eb(ref em, 0x18);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc8);     // cmp rax,rcx
+  pjcc(ref em, ref patches, 0x83, pkok);                    // jae pkok
+  eb(ref em, 0xf0); eb(ref em, 0x49); eb(ref em, 0x0f); eb(ref em, 0xb1); eb(ref em, 0x4b); eb(ref em, 0x20);
+  // lock cmpxchg [r11+32],rcx  (expected in rax)
+  pjcc(ref em, ref patches, 0x85, pk);                      // jne pk
+  bindl(ref em, ref labels, pkok);
+  let no_push = nlabel(ref labels);
+  let walk = nlabel(ref labels);
+  let walk_done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);
+  eb(ref em, 0x24); eb(ref em, 0x18);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+  pjcc(ref em, ref patches, 0x85, no_push);
+  emit_arena_lock(ref em, ref labels, ref patches, REG_R11);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xac); eb(ref em, 0x24);
+  e32(ref em, 72);
+  bindl(ref em, ref labels, walk);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xed);
+  pjcc(ref em, ref patches, 0x84, walk_done);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x4b); eb(ref em, 48);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xea);
+  // Save the previous segment before replacing its link with the free-list head.
+  eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x55); eb(ref em, 0x00);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0a);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x53); eb(ref em, 48);
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xd5);
+  pjmp(ref em, ref patches, walk);
+  bindl(ref em, ref labels, walk_done);
+  emit_arena_unlock(ref em, REG_R11);
+  bindl(ref em, ref labels, no_push);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 1);                        // mov qword [r12+32],1 (finished)
+  emit_task_wake(ref em);
+  if g_windows == 1 {
+    // CreateThread's wrapper owns the stack. The callback entry reserved a
+    // zero return address and alignment slot before saving registers.
+    eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0); // xor eax,eax
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
+    e32(ref em, frame_bytes);                            // discard the local frame
+    eb(ref em, 0x41); eb(ref em, 0x5f);                   // pop r15
+    eb(ref em, 0x41); eb(ref em, 0x5e);                   // pop r14
+    eb(ref em, 0x41); eb(ref em, 0x5d);                   // pop r13
+    eb(ref em, 0x41); eb(ref em, 0x5c);                   // pop r12
+    eb(ref em, 0x5f);                                     // pop rdi
+    eb(ref em, 0x5e);                                     // pop rsi
+    eb(ref em, 0x5d);                                     // pop rbp
+    eb(ref em, 0x5b);                                     // pop rbx
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 8); // discard alignment slot
+    eb(ref em, 0xc3);                                     // return to the Windows thread wrapper
+    return;
+  } else if g_use_pthread_tasks == 1 {
+    // pthread_create owns this stack and FS-based TLS. Returning from the
+    // start routine lets glibc run TLS destructors and reclaim both safely.
+    eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);   // xor eax,eax
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);   // add rsp,frame_bytes
+    e32(ref em, frame_bytes);
+    eb(ref em, 0x41); eb(ref em, 0x5f);                     // pop r15
+    eb(ref em, 0x41); eb(ref em, 0x5e);                     // pop r14
+    eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
+    eb(ref em, 0x41); eb(ref em, 0x5c);                     // pop r12
+    eb(ref em, 0x5d);                                       // pop rbp
+    eb(ref em, 0x5b);                                       // pop rbx
+    eb(ref em, 0xc3);                                      // ret NULL
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xff);  // xor rdi,rdi
+    lower_movi(ref em, REG_ACC, SYS_EXIT, 0);
+    os_service(SYS_EXIT);              // mov eax,60
+    os_enter(ref em);
+  }
+}
+
+// N5.2 S4: start a thread whose body takes one int argument (a frame pointer).
+// This is the tail of a `spawn` (record, pool, mmap stack, clone) without the
+// source-level machinery, so `parallel for` can start a block runner. The record
+// is kept in rbx: the mmap and clone syscalls clobber rax, rcx and r11, so a
+// value that must survive them cannot live there.
+
+// N5.2 S4: can this body run on four threads? Only if it declares nothing and
+// nests no loop: a block runs inside the CALLER's frame (so outer arrays are
+// visible), which means a local slot, an inner loop index or a `let` would be
+// shared mutable state between the blocks. Everything else is already guaranteed
+// by the checker (only `a[i]` targets, no files, no shared-state calls).
+pub fn par_body_ok(id: int, ref nodes: List[Node]) -> bool {
+  let n = get(ref nodes, id);
+  if n.kind == N_LET || n.kind == N_FOR || n.kind == N_WHILE ||
+     n.kind == N_BREAK || n.kind == N_CONTINUE || n.kind == N_RETURN ||
+     n.kind == N_MATCH {
+    return false;
+  }
+  let k = n.kids;
+  let i = 0;
+  while i < len(k) {
+    if !par_body_ok(get(ref k, i), ref nodes) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn emit_thread_start(ref em: Buf, ref patches: List[int], ref labels: List[int],
+                     stub_label: int, arg_enc: int) {
+  // P4: publishing a helper thread makes this desk non-reclaimable — the
+  // helper carves task-segment bytes from the parent's arena and the exit
+  // path feeds free lists. Every outstanding mark refuses to scan from here.
+  lower_call(ref em, ref patches, g_rt_region_bump);
+  let record_bytes = 56;
+  let arg_off = 48;
+  if g_windows == 1 { record_bytes = 64; arg_off = 56; }
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,56
+  e32(ref em, record_bytes);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);    // mov rbx,rax (the record)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x00);    // mov qword [rax],0
+  e32(ref em, 0);
+  lower_mova(ref em, ref patches, REG_R11, stub_label);
+  lower_st8(ref em, REG_R11, REG_ACC, 8);                  // mov [rax+8],r11
+  if g_windows == 1 {
+    emit_desk_load(ref em, ref patches, 0x48, 0x05);       // rax=parent desk
+    lower_st8(ref em, REG_ACC, REG_DIV, 48);               // [record+48]=parent desk
+  }
+  load_slot(ref em, arg_enc);                              // rax = the argument
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x43);    // mov [rbx+arg_off],rax
+  eb(ref em, arg_off);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x43);    // mov qword [rbx+32],0 (finished)
+  eb(ref em, 0x20); e32(ref em, 0);
+  // publish on the task pool, so the scope waits for it like any other task
+  emit_pool_lea(ref em, ref patches, TASK_POOL_OFF);
+  lower_ld(ref em, REG_IDX, REG_ARG0, 0);    // mov rcx,[rdi]
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9); e32(ref em, TASK_POOL);
+  let ok = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_B, ok);                     // jb ok
+  emit_panic(ref em, ref labels, ref patches, g_msg_task_off, g_msg_task_len);
+  bindl(ref em, ref labels, ok);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc1);    // inc rcx
+  lower_st(ref em, REG_IDX, REG_ARG0, 0);    // mov [rdi],rcx
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x14); eb(ref em, 0xcf);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x1a);    // mov [rdx],rbx
+  if g_windows == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd8); // rax=record
+    emit_win_task_create(ref em, ref patches, ref labels);
+  } else {
+  // and start it: 64 KiB stack, then CLONE_THREAD (same as spawn)
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);    // xor r9,r9
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0);    // mov r8,-1
+  e32(ref em, 0 - 1);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);    // mov r10,34
+  e32(ref em, MMAP_FLAGS_PRIV_ANON);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2);    // mov rdx,3
+  e32(ref em, MMAP_PROT_RW);
+  lower_movi(ref em, REG_ARG1, TASK_STACK, 0);             // mov esi,64 KiB
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xff);    // xor rdi,rdi
+  lower_movi(ref em, REG_ACC, SYS_MMAP, 0);
+  os_service(SYS_MMAP);                // mov eax,9
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);    // mov rcx,-4095
+  e32(ref em, 0 - 4095);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc8);    // cmp rax,rcx
+  let stok = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_B, stok);            // jb stok
+  emit_panic(ref em, ref labels, ref patches, g_msg_memory_off, g_msg_memory_len);
+  bindl(ref em, ref labels, stok);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb0);    // lea rsi,[rax+STACK-16]
+  e32(ref em, TASK_STACK - 16);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xdd);    // mov r13,rbx (record)
+  lower_movi(ref em, REG_ARG0, CLONE_THREAD, 0);           // mov edi,flags
+  lower_movi(ref em, REG_ACC, SYS_CLONE, 0);
+  os_service(SYS_CLONE);               // mov eax,56
+  os_enter(ref em);
+  let parent = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  lower_jcond(ref em, ref patches, CC_NE, parent);         // jnz parent
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);    // mov rdi,r13 (record)
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x47);    // mov rax,[rdi+8]
+  eb(ref em, 0x08);
+  eb(ref em, 0xff); eb(ref em, 0xd0);                      // call rax (stub)
+  eb(ref em, 0x31); eb(ref em, 0xff);                      // xor edi,edi
+  lower_movi(ref em, REG_ACC, SYS_EXIT, 0);
+  os_service(SYS_EXIT);                // mov eax,60
+  os_enter(ref em);
+  bindl(ref em, ref labels, parent);
+  }
+}
+
+pub fn emit_task_new(ref em: Buf, spnode: Node, name: string,
+                 ref nodes: List[Node], ref slots: Map[string, int],
+                 ref next_slot: int, ref labels: List[int],
+                 ref patches: List[int], ref flabels: Map[string, int],
+                 rt: int) {
+  let kids = spnode.kids;
+  let n = len(kids);
+  if n > 6 {
+    die("seedc: spawn is limited to 6 arguments");
+  }
+  if !has(ref g_stub_label, spnode.name) {
+    die("seedc: internal: no task stub for '" + spnode.name + "'");
+  }
+  // P4: publishing a task makes this desk non-reclaimable from now on — the
+  // child carves task-segment bytes from the parent's arena and its exit feeds
+  // the parent's free list. Marks armed before this point refuse to scan.
+  lower_call(ref em, ref patches, g_rt_region_bump);
+  let tslot = next_slot;
+  slot_bump(ref next_slot, 1);
+  if next_slot > MAX_SLOTS {
+    die("seedc: task handle does not fit in the frame");
+  }
+  let enc = tslot * TAG_SCALE + TAG_TASK;
+  let task_pool_off = TASK_POOL_OFF;
+  let record_base = 48;
+  if g_windows == 1 { record_base = 56; }
+  if name == "" { task_pool_off = TASK_POOL_OFF + TASK_POOL_BYTES; }
+  if name != "" {
+    set(ref slots, name, enc);
+  }
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,size
+  e32(ref em, record_base + 8 * n);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  store_slot(ref em, enc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x00);    // mov qword [rax],0
+  e32(ref em, 0);
+  lower_mova(ref em, ref patches, REG_R11,
+             get(ref g_stub_label, spnode.name));          // movabs r11, stub fn
+  lower_st8(ref em, REG_R11, REG_ACC, 8);  // mov r11,[rax+d8]
+  if g_windows == 1 {
+    emit_desk_load(ref em, ref patches, 0x48, 0x05);       // rax=parent desk
+    lower_mov(ref em, REG_DIV, REG_ACC);
+    load_slot(ref em, enc);                               // rax=task record
+    lower_st8(ref em, REG_DIV, REG_ACC, 48);               // [record+48]=parent desk
+  }
+  let ai = 0;
+  while ai < n {
+    let arg_id = get(ref kids, ai);
+    let arg_node = get(ref nodes, arg_id);
+    let arg_tag = expr_tag(arg_id, ref nodes, ref slots);
+    emit_expr(ref em, arg_id, ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_DIV, REG_ACC);  // mov rbx,rax
+    load_slot(ref em, enc);
+    lower_st32(ref em, REG_DIV, REG_ACC, record_base + 8 * ai); // [record+arg_off]=rbx
+    if arg_tag == TAG_STR {
+      lower_mov(ref em, REG_ARG0, REG_DIV);
+      lower_call(ref em, ref patches, g_rt_str_retain);
+    }
+    if arg_tag == TAG_FILE && arg_node.kind == N_VAR {
+      let source = slot_of(ref slots, arg_node.name);
+      if !is_refslot(source) && !is_gslot(source) {
+        lea_rcx_disp(ref em, slot_addr(source));
+        eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
+        e32(ref em, 0 - 1);                               // invalidate moved file
+      }
+    }
+    ai = ai + 1;
+  }
+  // N5.2 S3: the task is a real thread now. [32] is its finished word (the stub
+  // sets it after the result is stored), so this must be zero before the clone.
+  load_slot(ref em, enc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);    // mov qword [rax+32],0
+  eb(ref em, 0x20); e32(ref em, 0);
+  emit_pool_lea(ref em, ref patches, task_pool_off);
+  lower_ld(ref em, REG_IDX, REG_ARG0, 0);    // mov rcx,[rdi]
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9); e32(ref em, TASK_POOL);
+  let ok = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_B, ok);                     // jb ok
+  emit_panic(ref em, ref labels, ref patches, g_msg_task_off, g_msg_task_len);
+  bindl(ref em, ref labels, ok);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc1);    // inc rcx
+  lower_st(ref em, REG_IDX, REG_ARG0, 0);    // mov [rdi],rcx
+  load_slot(ref em, enc);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x14); eb(ref em, 0xcf);
+  lower_st(ref em, REG_ACC, REG_RDX, 0);    // mov [rdx],rax
+  if g_windows == 1 {
+    load_slot(ref em, enc);                               // rax=initialized record
+    emit_win_task_create(ref em, ref patches, ref labels);
+  } else if g_use_pthread_tasks == 1 {
+    // pthread_create gives FFI tasks an independent libc TLS block and owns
+    // their stack. Keep the task record alive through create/detach; offset 40
+    // is reserved for pthread_t, before the captured arguments at offset 48.
+    let thread_failed = nlabel(ref labels);
+    let thread_done = nlabel(ref labels);
+    load_slot(ref em, enc);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3); // mov rbx,rax
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x7b); // lea rdi,[rbx+40]
+    eb(ref em, 40);
+    eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xf6); // xor rsi,rsi
+    lower_mova(ref em, ref patches, REG_RDX,
+               get(ref g_stub_label, spnode.name));       // rdx = start routine
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd9); // mov rcx,rbx (arg)
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe3); // save rsp in r11
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe4); eb(ref em, 0xf0);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);
+    eb(ref em, 0x24); eb(ref em, 0x08);
+    eb(ref em, 0xff); eb(ref em, 0x15);                   // call pthread_create
+    let create_disp = len(em); e32(ref em, 0);
+    add_patch(ref patches, create_disp, 2,
+              get(ref g_ext_got, "pthread_create"));
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x64);
+    eb(ref em, 0x24); eb(ref em, 0x08);                   // restore rsp
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+    pjcc(ref em, ref patches, 0x85, thread_failed);       // test create result
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7b); // rdi = pthread_t
+    eb(ref em, 40);
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe3);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe4); eb(ref em, 0xf0);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);
+    eb(ref em, 0x24); eb(ref em, 0x08);
+    eb(ref em, 0xff); eb(ref em, 0x15);                   // call pthread_detach
+    let detach_disp = len(em); e32(ref em, 0);
+    add_patch(ref patches, detach_disp, 2,
+              get(ref g_ext_got, "pthread_detach"));
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x64);
+    eb(ref em, 0x24); eb(ref em, 0x08);                   // restore rsp
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+    pjcc(ref em, ref patches, 0x85, thread_failed);       // test detach result
+    pjmp(ref em, ref patches, thread_done);
+    bindl(ref em, ref labels, thread_failed);
+    emit_panic(ref em, ref labels, ref patches,
+               g_msg_task_thread_off, g_msg_task_thread_len);
+    bindl(ref em, ref labels, thread_done);
+  } else {
+  // ---- the thread: a 64 KiB stack of its own, then CLONE_THREAD -----------
+  // r13 keeps the record across the syscall: the child must not re-read the
+  // parent's frame afterwards, because the parent may already have returned and
+  // that slot may hold something else by then.
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc5);     // mov r13,rax (record)
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);     // xor r9,r9
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0);     // mov r8,-1
+  e32(ref em, 0 - 1);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov r10,34
+  e32(ref em, MMAP_FLAGS_PRIV_ANON);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov rdx,3
+  e32(ref em, MMAP_PROT_RW);
+  lower_movi(ref em, REG_ARG1, TASK_STACK, 0);              // mov esi,64 KiB
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xff);     // xor rdi,rdi
+  lower_movi(ref em, REG_ACC, SYS_MMAP, 0);
+  os_service(SYS_MMAP);                 // mov eax,9
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);     // mov rcx,-4095
+  e32(ref em, 0 - 4095);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc8);     // cmp rax,rcx
+  let stok = nlabel(ref labels);
+  lower_jcond(ref em, ref patches, CC_B, stok);             // jb stok (not MAP_FAILED)
+  emit_panic(ref em, ref labels, ref patches, g_msg_memory_off, g_msg_memory_len);
+  bindl(ref em, ref labels, stok);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb0);     // lea rsi,[rax+STACK-16]
+  e32(ref em, TASK_STACK - 16);
+  lower_movi(ref em, REG_ARG0, CLONE_THREAD, 0);            // mov edi,flags
+  lower_movi(ref em, REG_ACC, SYS_CLONE, 0);
+  os_service(SYS_CLONE);                // mov eax,56
+  os_enter(ref em);
+  let parent = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  lower_jcond(ref em, ref patches, CC_NE, parent);          // jnz parent (tid)
+  // child: run the stub on the record, then exit the thread
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);     // mov rdi,r13 (record)
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x47);     // mov rax,[rdi+8]
+  eb(ref em, 0x08);
+  eb(ref em, 0xff); eb(ref em, 0xd0);                       // call rax
+  eb(ref em, 0x31); eb(ref em, 0xff);                       // xor edi,edi
+  lower_movi(ref em, REG_ACC, SYS_EXIT, 0);
+  os_service(SYS_EXIT);                 // mov eax,60
+  os_enter(ref em);
+  bindl(ref em, ref labels, parent);
+  }
+}
+
+// A comparison that only feeds a branch does not need to become a bool: `cmp`
+// already leaves the flags `jcc` reads, and the setcc/movzx/test trio (five
+// instructions per test) is what made the corpus's sum loop 15 instructions
+// where C needs 6. Returns 1 when it emitted the operand pair and the compare,
+// so the caller must emit the branch; 0 when the caller falls back to
+// emit_expr + test + jz, which stays correct for strings, f64 and non-comparisons.

@@ -1,0 +1,647 @@
+// seedc.sd — R8a (S2a): lexer, parser, and ELF64 emitter written in Seed.
+//
+// Compiled subset: 64-bit integers and string literals.
+//   fn / parameters (up to 6) / return / let / assignment
+//   print(int) and print("texto") / if / else / while / for i in a..b
+//   + - * / % / comparisons / - unary / calls
+// Outside the subset (diagnosed, never silently accepted): unsafe, tasks.
+// (struct, enum, match, List/Map/Buf, f64, rune and imports landed after
+// this header was first written.)
+//
+// Usage: python3 -m prototype.seedcore run compiler/seedc.sd -- \
+//        alvo.sd saida.elf
+
+const TK_IDENT = 1;
+const TK_STRING = 2;
+const TK_INT = 3;
+const TK_PUNCT = 4;
+const TK_FLOAT = 6;
+const TK_RUNE = 7;
+const TK_EOF = 5;
+
+const N_LET = 1;
+const N_ASSIGN = 2;
+const N_PRINT = 3;
+const N_IF = 4;
+const N_WHILE = 5;
+const N_RETURN = 6;
+const N_EXPRSTMT = 7;
+const N_BLOCK = 8;
+const N_FOR = 9;
+const N_INT = 20;
+const N_FLOAT = 39;
+const N_BOOL = 40;
+const N_STR = 21;
+const N_VAR = 22;
+const N_BIN = 23;
+const N_NEG = 24;
+const N_CALL = 25;
+const N_STRUCTLIT = 26;
+const N_FIELD = 27;
+const N_BUFNEW = 28;
+const N_LISTNEW = 29;
+const N_SLICE = 30;
+const N_MAPNEW = 31;
+const TAG_SCALE = 1024;   // enc = slot*TAG_SCALE + tag; tag 0=int, 1=bool, 2+i=struct
+const N_BUFFERNEW = 32;
+const N_BYTESOF = 33;
+const N_INDEX = 34;
+const N_INDEXSET = 35;
+const N_BREAK = 36;
+const N_CONTINUE = 37;
+const N_NOT = 38;
+const N_TRUNC = 41;
+const N_ARRAYLIT = 42;
+const N_VARIANT = 43;
+const N_MATCH = 44;
+const N_TRY = 45;
+const N_RUNE = 46;
+const N_SPAWN = 47;
+const N_UNSAFE = 48;
+const N_ADDR = 49;
+const N_DEREF = 50;
+const TAG_BYTES = 516;
+const TAG_RUNE = 517;
+const TAG_F64 = 518;
+const TAG_ARRAY = 524;   // fixed [N]T local: inline words in the frame
+const TAG_WIDTH = 519;   // width locals: enc tag = 519 + width code (1..4)
+const TAG_FILE = 525;    // open file handle: one frame word holding the fd
+const TAG_TASK = 526;    // spawned task: one word holding the heap record
+const TAG_PTR = 527;     // raw pointer: one word holding the address
+
+const OP_ADD = 1;
+const OP_SUB = 2;
+const OP_MUL = 3;
+const OP_DIV = 4;
+const OP_MOD = 5;
+const OP_EQ = 6;
+const OP_NE = 7;
+const OP_LT = 8;
+const OP_LE = 9;
+const OP_GT = 10;
+const OP_GE = 11;
+const OP_OR = 12;
+const OP_AND = 13;
+const OP_BOR = 14;
+const OP_BXOR = 15;
+const OP_BAND = 16;
+const OP_SHL = 17;
+const OP_SHR = 18;
+
+// NOTE_OFF/CODE_OFF/VADDR/FRAME/HEAP moved to target.sd (L4 descriptor).
+const TAG_BUF = 512;       // Buf tag in the slot encoding
+const TAG_LIST = 513;      // List[int] tag
+const TAG_STR = 514;       // string tag (descriptor {ptr,len,owner_base})
+const STR_DESC_BYTES = 40; // {ptr,len,owner_base,rc,category}
+const TAG_MAP = 515;       // Map[string,int] tag
+const MAP_CAP = 512;       // initial capacity of a global Map
+const MAP_MIN = 8;         // initial capacity of a local Map (doubling)
+const MAP_MAXC = 2048;     // cap of the local Map (fixed block of MAP_SLOTS+1)
+const MAP_SLOTS = 4097;    // 1 count slot + MAP_MAXC * (key, value)
+// B1: the two pending-task stacks are PER THREAD, reached as desk+TASK_POOL_OFF.
+// The main thread's desk is the static data image, a task's desk is its own stub
+// frame, so one constant offset names both and no pool word is ever shared. A
+// single global stack was the defect: a task returning while a long-lived
+// sibling was still published flushed (and spun on) records its frame does not
+// own, and never reached SYS_EXIT.
+const TASK_POOL = 256;         // pending tasks per thread
+const TASK_POOL_BYTES = 2064;  // 8*(TASK_POOL+1), rounded to a 16-byte multiple
+const TASK_POOL_OFF = 512;     // desk offset: sync pool, then the async pool
+// A module only sees the consts declared *above* its import, so a value used by
+// two sibling modules lives in this root block. target_windows.sd is imported
+// before runtime.sd and needs this one.
+const NET_CONNECT_TIMEOUT_SECONDS = 10;
+// N5.2 S1: the arena a task allocates from, carved from the caller's arena.
+// On the bare target the whole arena is 4 MiB, so 512 KiB is what eight tasks
+// cost each. Linux worker tasks have a larger cap for bounded network payloads.
+// N5.2 S11: a task's arena is a CHAIN OF SIZED SEGMENTS, carved on demand. A task
+// that allocates 400 bytes holds the 64 KiB first class, not 512 KiB (a task
+// returning a small buffer used to pin 512 KiB for as long as it lived); a single
+// big request gets a segment of its own size, which is what the fixed-64 KiB
+// attempt got wrong. The total per task remains capped per target.
+const TASK_CHUNK = 65536;        // smallest segment a task's arena will take
+const TASK_CHUNK_MAX = 524288;   // bare-metal cap; Linux workers use an 8 MiB cap
+const LIST_CAP = 512;      // elements per List (fixed, no allocator)
+const LIST_SLOTS = 129;    // 1 len slot + 128 elements
+const BUF_CAP = 512;       // bytes per Buf (fixed, no allocator)
+const BUF_SLOTS = 65;      // 1 len slot + 64 data slots
+const MAX_SLOTS = 4096;
+// N5.2 S4: inside a `parallel for` body the loop variable lives in r13, not in a
+// frame slot, because every block runs on its own thread inside the same frame.
+// The sentinel is NEGATIVE on purpose: slot encodings are 0..4095 (locals),
+// 4096..6143 (globals) and >= 6144 (refs), so a huge positive value was read as a
+// ref slot and the argument path emitted "load a pointer, then deref" for `i`.
+// N5.2 S4: inside a `parallel for` body the loop variable lives in r13, not in a
+// frame slot, because every block runs on its own thread inside the same frame.
+// The encoding is NEGATIVE on purpose -- slot encodings are 0..4095 (locals),
+// 4096..6143 (globals) and >= 6144 (refs), so a huge positive value was read as a
+// ref slot and the argument path emitted "load a pointer, then deref" for `i`.
+// A global can only start from a literal here, so this is the magnitude and
+// is_r13() negates it.
+let ENC_R13_MAG = 7168;          // -7*TAG_SCALE: tag 0 (int)
+let g_promote_enc = 0;           // O1: loop variable held in r13 while emitting
+let g_promote_inv = 0;           // O1: its invariant bound, held in r12
+let g_promote_on = 0;            // O1: 1 while a promoted loop is being emitted
+let g_promote_active = 0;        // O1: one promoted loop at a time
+let g_par_seq = 0;               // unique names for the block runners
+let g_par_red = "";             // the reduction variable of the loop being emitted
+// O6 bounds facts (docs/DEVELOPMENT.md §8): while a `while V < N` body is being
+// emitted, g_bce_venc is the index the guard bounds and g_bce_b0..b3 are the
+// buffers whose length is N, so B[V] needs no bounds test. The four values are
+// facts only while g_bce_on is 1, so they need no sentinel of their own.
+let g_bce_fn = 0;               // the body node of the function being emitted
+let g_bce_on = 0;               // 1 while a proven guard covers the body
+let g_bce_venc = 0;             // the guard's induction variable, as an encoding
+let g_bce_low = 0;              // its proven lower bound (>= 0)
+let g_bce_nn = 0;               // 1 when the guard proves only the upper half: the
+                                // step is a variable, or the start is not a literal,
+                                // so nothing static says the index is >= 0 and `int`
+                                // overflow is a defined wrap that can bring it below
+                                // zero anyway. The descriptor load and the length
+                                // compare go, and a register sign test stays at the
+                                // access in their place (docs/DEVELOPMENT.md 8.4)
+let g_bce_b0 = "";              // buffers whose length is the guard's bound
+let g_bce_b1 = "";
+let g_bce_b2 = "";
+let g_bce_b3 = "";
+// The largest step literal the elimination accepts. A wrapped V + STEP would make
+// the index negative and the signed guard would then let it through, so the step
+// has to be small compared to what an index can reach: an allocated object cannot
+// be bigger than the address space (< 2^48 on x86-64), and 2^31 + 2^48 is far
+// from 2^63.
+const BCE_STEP_MAX = 2147483647;
+// Resource kinds for the mem_live accounting (mirrors RuntimeStats in the
+// prototype): bytes = len; Buf = 16 + len; List = 16 + 8*n; Map = 16 + 16*n.
+const RK_BYTES = 1;
+const RK_BUF = 2;
+const RK_LIST = 3;
+const RK_MAP = 4;
+const RK_FILE = 5;   // open file handle: live_files counts 1 per handle
+const RK_STR = 6;    // string descriptor: refcounted, NOT mem-accounted
+const RK_SLICE = 7;  // bytes view descriptor temp: dead-marks only the
+                     // descriptor's own header; the backing is an interior
+                     // view pointer with no header, and the descriptor's
+                     // allocation is unaccounted
+const RK_USER_BASE = 100; // user resource: kind = RK_USER_BASE + struct index
+const RK_ENUM_BASE = 100000; // N2/A2: an enum local dropped at scope exit (tag walk)
+// .bss for descriptors, lists, and concatenation. Compiling seedc.sd itself
+// generates ~20 thousand 64 B nodes (1.3 MB) plus the list doubling: 1 MiB did not fit.
+// The initial arena size (HEAP) lives in target.sd (L4 descriptor).
+
+struct Token {
+  kind: int;
+  start: int;
+  len: int;
+  line: int;
+}
+
+struct Node {
+  kind: int;
+  ival: int;
+  op: int;
+  name: string;
+  kids: List[int];
+  fields: List[string];
+}
+
+struct StructDef {
+  name: string;
+  fields: List[string];
+  ftypes: List[string];
+  foffs: List[int];
+  felem: List[int];
+  size: int;
+}
+
+let g_msg_buf = "seedc: Buf overflow\n";
+let g_msg_list = "seedc: List overflow\n";
+let g_msg_index = "seedc: index out of bounds in List\n";
+let g_msg_arr = "seedc: array index out of bounds\n";
+let g_msg_pop = "seedc: pop from empty List\n";
+let g_msg_div = "seedc: division by zero\n";
+let g_msg_stack = "seedc: stack overflow\n";
+let g_msg_shift = "seedc: shift count out of range\n";
+let g_msg_rune = "seedc: rune out of range\n";
+let g_msg_boundary = "seedc: string slice cuts a character\n";
+let g_msg_map = "seedc: Map overflow\n";
+let g_msg_key = "seedc: missing key in Map\n";
+let g_msg_int = "seedc: int() from invalid string\n";
+// N6: the boot image (MBR + stage 2) as hex. The source of truth is
+// experiments/r8/boot.S and boot2.S; `make boot` re-assembles both and fails if
+// these bytes differ, so the blobs cannot drift away from their sources.
+// Four 256-byte chunks: a single very long line crashes the bootstrap compiler.
+// The boot sector carries an 8-byte magic and then the two values a bare image
+// rewrites: the CHS sector count at +8 and the entry point at +12. The compiler
+// finds them by searching for the magic, so no offset is hardcoded here.
+let g_boot_hex0 = "fa31c08ed88ec08ed0bc007cbf0010b9001831c0f3ab66c70600100320000066c70600200330000066c70600308300000066c70608308300200066c70610308300400066c70618308300600066c70620308300800066c70628308300a00066c70630308300c00066c70638308300e000bb0080a0587db402b500b102b600cd13";
+let g_boot_hex1 = "0f82be000f0116807d0f20c06683c8010f22c0ea987c080066b810008ed88ec08ed0b8001000000f22d80f20e083c8200f22e0b9800000c00f320d000100000f300f20c083e0fb83c8020f22c00f20e00d000600000f22e00f20c00d010000800f22c0eaea7c0000180048c7c40000f00066b810008ed88ec08ed0bafb030000";
+let g_boot_hex2 = "b003eebafa030000b0c7eebaf9030000b000ee488d356e0000008a0684c07417bafd030000eca82074fbbaf80300008a06ee48ffc6ebe38b04255c7d0000ffe0ebf5b045e6e9f4ebfd0f1f8000000000425241424445455304000000008000000000000000000000ffff0000009acf00ffff00000092cf00ffff0000009aaf00";
+let g_boot_hex3 = "1f00607d000090904c4f4e470a000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000055aa";
+let g_boot2_hex = "488d35210000008a0684c07417bafd030000eca82074fbbaf80300008a06ee48ffc6ebe3f4ebfd905354414745320a00";
+let g_boot_magic = "4252414244454553";
+
+let g_msg_io = "seedc: I/O error or file too large\n";
+let g_msg_invalid_utf8 = "seedc: invalid UTF-8 in bytes\n";
+let g_msg_mode = "seedc: open mode must be 'r', 'w' or 'a'\n";
+let g_msg_memory = "seedc: out of memory or invalid size\n";
+// Short text for recoverable errors; `print` adds the newline.
+let g_msg_enoent = "not found";
+let g_msg_eacces = "permission denied";
+let g_msg_eisdir = "is a directory";
+let g_msg_enotdir = "not a directory";
+let g_msg_enospc = "no space left";
+let g_msg_efbig = "file too large";
+let g_msg_io_short = "io error";
+let g_msg_match = "seedc: match without arm\n";
+let g_msg_task = "seedc: too many pending tasks\n";
+let g_msg_task_thread = "seedc: failed to create native task thread\n";
+let g_msg_par_arena = "seedc: a parallel loop inside a task has no arena\n";
+let g_msg_mmio = "seedc: mmio window unavailable\n";
+let g_msg_disk = "seedc: disk offset outside the 512-byte sector\n";
+let g_msg_diskio = "seedc: disk read or write failed\n";
+let g_cursor_off = 0;
+let g_heap_end_off = 0;
+// N5.1: the arena desk (cursor@0, end@8) and the pointer the allocator reads it
+// through, so a task can be given its own desk without touching the hot path.
+let g_desk_off = 0;
+let g_desk_ptr_off = 0;
+// 1 = the arena may be grown by mmap (the main arena); 0 = a task's chunk, which
+// is a hard ceiling (see TASK_CHUNK).
+let g_desk_growable_off = 0;
+let g_mem_live_off = 0;    // N5.2 S2: offsets INSIDE the desk (live, then peak)
+let g_mem_peak_off = 0;
+// N6 bare block device: the 512-byte sector buffer (a heap pointer) and the
+// sector it holds, so a run of disk_byte calls on one sector reads it once.
+let g_disk_buf_off = 0;
+let g_disk_sec_off = 0;
+let g_true_off = 0;
+let g_false_off = 0;
+let g_nl_off = 0;
+let g_rt_alloc = 0;
+let g_rt_map_find = 0;
+let g_rt_str_int = 0;
+let g_rt_str_rune = 0;
+let g_rt_utf8_at = 0;
+let g_rt_mem_add = 0;
+let g_rt_mem_size = 0;
+let g_rt_mem_hold = 0;
+let g_rt_str_retain = 0;
+let g_rt_str_release = 0;
+let g_rt_str_retain_chars = 0;
+let g_rt_mem_release = 0;
+let g_rt_file_open_raw = 0;
+let g_rt_file_open = 0;
+let g_rt_file_write = 0;
+let g_rt_file_release_raw = 0;
+let g_rt_file_release = 0;
+let g_rt_list_reserve = 0;
+let g_rt_list_grow = 0;
+let g_rt_list_copy = 0;
+// Experimental typed List copies: labels are reserved before dependencies.
+let g_list_copy_sidx = List[int]();
+let g_list_copy_labels = List[int]();
+let g_rt_write_file = 0;
+let g_rt_read_file = 0;
+let g_rt_read_file_soft = 0;
+let g_rt_read_file_beneath = 0;
+let g_use_read_file_beneath = 0;
+let g_rt_read_dir_soft = 0;
+let g_use_read_dir = 0;
+let g_use_net = 0;
+let g_use_windows_signal = 0;
+let g_use_windows_dns = 0;
+let g_use_clock_monotonic_ms = 0;
+let g_rt_clock_monotonic_ms = 0;
+let g_rt_net_listen = 0;
+let g_rt_net_connect = 0;
+let g_rt_net_listen_addr = 0;
+let g_rt_net_connect_addr = 0;
+let g_rt_net_listen6 = 0;
+let g_rt_net_connect6 = 0;
+let g_rt_net_accept = 0;
+let g_rt_net_dup = 0;
+let g_rt_net_accept_wait = 0;
+let g_rt_net_accept_wait_signal = 0;
+let g_rt_net_wait_readable = 0;
+let g_rt_net_read = 0;
+let g_rt_net_try_read = 0;
+let g_rt_net_try_write = 0;
+let g_rt_net_set_timeout = 0;
+let g_rt_net_udp_exchange = 0;
+let g_rt_net_udp_exchange6 = 0;
+let g_rt_net_udp_exchange_timeout = 0;
+let g_rt_net_udp_exchange6_timeout = 0;
+let g_rt_net_random_u16 = 0;
+let g_rt_pathz = 0;
+let g_rt_die = 0;
+let g_rt_scope_scan = 0;   // P4: walk [mark, cursor), reset only if all dead
+let g_rt_scope_scan_single = 0; // single-thread program: same walk, no desk lock
+let g_rt_region_bump = 0;  // P4: invalidate marks before publishing a task
+let g_argc_off = 0;
+let g_argv_off = 0;
+let g_lir = 0;
+let g_vaddr = 4194304;   // image base: 0x400000 for ELF, 0x8000 for a boot image
+let g_bare = 0;          // 1 = write a bootable image instead of an ELF             // L2: native LIR dump (mode word "lir")
+let g_windows = 0;       // 1 = PE/COFF + Win32 services (mode word "windows"); sibling of g_bare
+let g_windows_gui = 0;   // 1 = PE GUI subsystem (no automatically-created console)
+let g_opt = 0;             // Pillar B: opt-in optimizer passes (mode word "opt")
+let g_lir_seq = 0;         // %v counter, reset per function
+let g_lir_dseq = 0;        // @dstrdata_ ordinal, per program
+let g_lir_fn = "";         // function owning the pending lines
+let g_lir_buf = List[string]();    // pending lines of the current function
+let g_lir_lines = List[string]();  // finished dump lines, in emission order
+let g_elem_off = 0;
+let g_sdesc_off = 0;
+let g_ldesc_off = 0;
+let g_rt_append_bytes = 0;
+let g_msg_buf_off = 0;
+let g_msg_list_off = 0;
+let g_msg_index_off = 0;
+let g_msg_arr_off = 0;
+let g_msg_pop_off = 0;
+let g_msg_div_off = 0;
+let g_msg_stack_off = 0;
+let g_msg_shift_off = 0;
+let g_msg_rune_off = 0;
+let g_msg_boundary_off = 0;
+// (the stack floor is a word in the desk now: one per thread, see N5.2 S3)
+let g_msg_map_off = 0;
+let g_msg_task_off = 0;
+let g_msg_task_thread_off = 0;
+let g_msg_par_arena_off = 0;
+let g_msg_par_arena_len = 0;
+let g_task_on = 0;                   // 1 once the program spawns or parallel-forces
+let g_use_pthread_tasks = 0;          // FFI programs use pthread TLS for spawn
+let g_use_crt_tasks = 0;               // Windows FFI tasks use _beginthreadex
+let g_use_winsock = 0;                 // Windows programs using socket builtins
+let g_spawned = Map[string, int]();  // callee name -> 1 when spawned
+let g_task_ret = Map[string, int](); // task variable -> result tag
+let g_task_moved = Map[string, int](); // task variable -> 1 after join
+let g_void = Map[string, int]();     // function -> 1 when it returns nothing
+let g_stub_label = Map[string, int](); // callee name -> run-stub label
+let g_spawn_list = List[string]();  // spawned callees, first-seen order
+let g_msg_key_off = 0;
+let g_msg_int_off = 0;
+let g_msg_io_off = 0;
+let g_msg_invalid_utf8_off = 0;
+let g_msg_enoent_off = 0;
+let g_msg_eacces_off = 0;
+let g_msg_eisdir_off = 0;
+let g_msg_enotdir_off = 0;
+let g_msg_enospc_off = 0;
+let g_msg_efbig_off = 0;
+let g_msg_io_short_off = 0;
+let g_msg_mode_off = 0;
+let g_msg_memory_off = 0;
+let g_msg_match_off = 0;
+let g_msg_mmio_off = 0;
+let g_msg_disk_off = 0;
+let g_msg_diskio_off = 0;
+let g_msg_buf_len = 0;
+let g_msg_list_len = 0;
+let g_msg_index_len = 0;
+let g_msg_arr_len = 0;
+let g_msg_pop_len = 0;
+let g_msg_div_len = 0;
+let g_msg_stack_len = 0;
+let g_msg_shift_len = 0;
+let g_msg_rune_len = 0;
+let g_msg_boundary_len = 0;
+let g_msg_map_len = 0;
+let g_msg_key_len = 0;
+let g_msg_int_len = 0;
+let g_msg_io_len = 0;
+let g_msg_invalid_utf8_len = 0;
+let g_msg_enoent_len = 0;
+let g_msg_eacces_len = 0;
+let g_msg_eisdir_len = 0;
+let g_msg_enotdir_len = 0;
+let g_msg_enospc_len = 0;
+let g_msg_efbig_len = 0;
+let g_msg_io_short_len = 0;
+let g_msg_mode_len = 0;
+let g_msg_memory_len = 0;
+let g_msg_match_len = 0;
+let g_msg_task_len = 0;
+let g_msg_task_thread_len = 0;
+let g_msg_mmio_len = 0;
+let g_msg_disk_len = 0;
+let g_msg_diskio_len = 0;
+
+let g_ret = Map[string, int]();
+let g_ltag = Map[string, int]();
+let g_gvar = Map[string, int]();   // global -> offset in data
+let g_gtag = Map[string, int]();   // global -> tag
+let g_bytes_ref = Map[string, int](); // bytes parameters by ref, per function
+let g_current_fn = "";
+let g_current_ret_tag = 0;
+let g_current_epi = 0;
+let g_current_ret_width = 0;
+let g_gstr_desc = List[int]();     // string descriptor offsets
+let g_gstr_slot = List[int]();     // slots that point to the descriptors
+let g_gstr_text = List[int]();     // text offsets
+let g_gstr_len = List[int]();
+let g_goff = List[int]();          // (global slot - 512) -> offset in data
+let g_gsym = List[string]();
+let g_const = Map[string, int]();
+let g_loops = List[int]();   // stack: [end, top] per loop
+let g_nopepha = 0;           // 1 = disables the R13 idioms (negative control)
+let g_fret = Map[string, int]();   // return per function -> tag
+let g_fret_types = List[string](); // return type text, by index
+let g_fret_tidx = Map[string, int](); // function -> index in g_fret_types
+let g_fref = Map[string, int]();   // 'ref' parameter mask per function
+let g_farity = Map[string, int](); // declared arity per function
+let g_fn_effect = Map[string, int](); // effect mask per function; the inlining
+                                      // whitelist in codegen.sd reads it, so it
+                                      // is declared here, before any import
+let g_fn_allocs = Map[string, int](); // 1 = the function's subtree may
+                                      // heap-allocate; the P4 scope scan arms
+                                      // only these (separate from g_fn_effect:
+                                      // parallel-permission consumers still read
+                                      // the effect mask with != 0)
+let g_fn_localallocs = Map[string, int](); // direct allocation requiring a
+                                            // function-local scope scan
+let g_fn_icallocs = Map[string, int](); // 1 = a call into the function allocates
+                                        // implicitly (by-value bytes parameters
+                                        // deep-copy their payload). Feeds only
+                                        // alloc_walk so callers arm; the callee
+                                        // itself is not armed, keeping its own
+                                        // mark/epi-scan cost off hot callees.
+let g_fints = Map[string, int]();   // int parameter mask
+let g_fbools = Map[string, int]();  // bool parameter mask
+let g_fstrings = Map[string, int](); // string parameter mask
+let g_fbufs = Map[string, int]();
+let g_flists = Map[string, int]();
+let g_fmaps = Map[string, int]();
+let g_fbytes = Map[string, int]();
+let g_ffiles = Map[string, int]();  // file parameter mask
+let g_cur_dir = "";        // directory prefix of the source being parsed
+let g_cur_ret = "";        // return type of the function being parsed
+let g_cur_ann = "";        // `let x: T = ...` annotation, while its init parses
+let g_cur_mod = 0;         // module id of the source being parsed
+let g_mod_next = 1;        // next fresh module id for an import
+let g_next_pub = 0;        // pub flag consumed by the next fn registration
+let g_parse_unsafe = 0;    // 'unsafe fn' flag consumed by the next registration
+let g_funsafe = Map[string, int]();  // function name -> declared 'unsafe fn'
+let g_fextern = Map[string, int](); // function name -> extern C declaration
+let g_ext_got = Map[string, int](); // external function -> GOT offset in data
+let g_ext_names = List[string]();
+let g_ext_libs = List[string]();
+let g_pelem = Map[string, int]();    // ptr variable name -> element id
+let g_ck_unsafe = 0;       // checker: inside an unsafe fn body or block
+let g_needs_mmio = 0;      // program references peek/poke: map the window
+let g_fnmod = Map[string, int]();   // function name -> owner module id
+let g_fnpub = Map[string, int]();   // function name -> exported by its module
+let g_modseen = Map[string, int](); // resolved import path -> marker
+// The full types are separated from the tags used by the code emitter.
+let g_param_start = Map[string, int]();
+// Pillar B pass 5 (inlining): per-callee legality and shape tables, filled by
+// inl_register before the driver emit loop and consulted only under `opt`.
+let g_inl_ok = Map[string, int]();     // callee -> 1 when whitelisted and uncapped
+let g_inl_body = Map[string, int]();   // callee -> body node id
+let g_inl_npar = Map[string, int]();   // callee -> parameter count
+let g_inl_nbound = Map[string, int](); // callee -> static node bound (slot fit)
+let g_inl_pstart = Map[string, int](); // callee -> first parameter name index
+let g_inl_pnames = List[string]();     // flattened parameter names
+let g_inl_cnt = Map[string, int]();    // callee -> expansions consumed (all sites)
+let g_inl_budget = 1;                  // expansions allowed per callee (Pillar B)
+let g_inl_active = 0;                  // inline returns preserve caller scopes
+let g_param_types = List[string]();
+let g_list_names = List[string]();
+let g_list_types = List[string]();
+let g_arr_names = List[string]();   // fixed [N]T locals; scoped like g_list_names
+let g_arr_types = List[string]();
+let g_res_slots = List[int]();    // mem_live: resource locals, innermost last
+let g_res_kinds = List[int]();    // RK_* kind for each g_res_slots entry
+let g_temp_nodes = List[int]();
+let g_temp_slots = List[int]();
+let g_temp_kinds = List[int]();
+let g_list_slot_ids = List[int]();
+let g_list_slot_elems = List[int]();
+let g_list_walk_sidx = List[int]();
+let g_list_walk_hold = List[int]();
+let g_list_walk_labels = List[int]();
+let g_loopmarks = List[int]();    // g_res_slots length at each active loop body
+let g_scan_marks = List[int]();   // P4 S2b: cursor-mark displacement per armed scope
+let g_scan_regions = List[int](); // P4 S2b: region-mark displacement per armed scope
+let g_scan_loops = List[int]();   // P4 S2b: scan-chain floor at each active loop
+let g_cur_armed = 0;              // P4 S2b: the function being emitted arms scans
+let g_slot_hw = 0;                // P4 S2b: per-function slot high-water; next_slot is restored at scope close, so the frame width and the function mark pair patch from this
+let g_arr_local_start = 0;
+let g_list_global_end = 0;
+let g_list_local_start = 0;
+let g_gneg = Map[string, int]();   // name -> global enc
+let g_gint_off = List[int]();      // int global offsets
+let g_gint_val = List[int]();      // initial values
+let g_lel = Map[string, int]();
+let g_lcap = Map[string, int]();
+let g_structs = List[StructDef]();
+let g_sindex = Map[string, int]();
+let g_isres = Map[string, int]();   // user resource type names
+let g_epn = List[int]();
+let g_epbase_n = List[int]();
+let g_epbase_s = List[int]();
+let g_epbase_t = List[int]();
+let g_epflat_n = List[string]();
+let g_epflat_s = List[int]();
+let g_epflat_t = List[string]();
+
+struct Fn {
+  name: string;
+  nparams: int;
+  params: List[string];
+  ptypes: List[string];
+  ret: string;
+  body: int;
+}
+
+// ------------------------------------------------- per-target descriptor (L4)
+import "target.sd";
+
+// ----------------------------------------------------- lowering records (L3)
+import "lir.sd";
+
+// ------------------------------------------------------------- byte encoder
+import "encode.sd";
+
+// --------------------------------------- PE/COFF + Win64 sibling target (L4)
+import "target_windows.sd";
+
+// ------------------------------------- OS funnel + per-target capabilities
+import "os_call.sd";
+
+// ------------------------------------------------------- type/layout helpers
+import "types.sd";
+
+// ------------------------------------------------------------------ lexer
+import "lexer.sd";
+
+// --------------------------------------------------------------- parsing
+import "parsing.sd";
+
+// --------------------------------------------------------- AST nodes
+import "parser.sd";
+
+// ------------------------------------------------------------------ runtime
+import "runtime.sd";
+
+// ------------------------------------------------------- lowering calls (L3)
+import "lower.sd";
+
+// --------------------------------------------------------------- emitter
+import "codegen.sd";
+
+// ------------------------------------------------- semantic checker (N9 P5)
+import "checker.sd";
+
+fn main() {
+  let a = args();
+  if len(a) == 2 && get(ref a, 0) == "--boot" {
+    emit_boot_mbr(get(ref a, 1));
+    return;
+  }
+  if len(a) == 2 && get(ref a, 0) == "--check" {
+    g_check_mode = 1;
+    g_cur_dir = dir_of(get(ref a, 1));
+    compile(read_file(get(ref a, 1)), "");
+    return;
+  }
+  if !(len(a) == 2 || len(a) == 3 || len(a) == 4) {
+    die("usage: seedc <input.sd> <output.elf> [lir] [no-idioms] [opt] | seedc --boot <image> | seedc --check <input.sd>");
+  }
+  let wmode = 2;
+  while wmode < len(a) {
+    let w = get(ref a, wmode);
+    if w == "lir" {
+      g_lir = 1;        // L2: dump the LIR contract lines to stdout
+    } else if w == "no-idioms" {
+      g_nopepha = 1;    // R13 negative control: without the idioms
+    } else if w == "opt" {
+      g_opt = 1;        // docs/DEVELOPMENT.md Pillar B: opt-in passes
+    } else if w == "bare" {
+      // N6: a bootable image instead of an ELF. The MBR loads the image to
+      // 0x8000, so the code is based there and the entry is 0x8000+CODE_OFF.
+      g_bare = 1;
+      g_vaddr = 32768;
+    } else if w == "windows" {
+      // WINDOWS_PORT.md M0: the third sibling target. The container, the
+      // services and the calling convention all differ; the walker does not.
+      // The image base is the PE's, because every absolute address the
+      // relocation pass emits is g_vaddr + rva.
+      g_windows = 1;
+      g_vaddr = PE_IMAGE_BASE;
+    } else if w == "windows-gui" {
+      // GUI apps use the same Windows ABI and entry point but tell the loader
+      // not to allocate or attach a console for the process.
+      g_windows = 1;
+      g_windows_gui = 1;
+      g_vaddr = PE_IMAGE_BASE;
+    } else {
+      die("seedc: unknown mode word");
+    }
+    wmode = wmode + 1;
+  }
+  let src = read_file(get(ref a, 0));
+  g_cur_dir = dir_of(get(ref a, 0));
+  compile(src, get(ref a, 1));
+}

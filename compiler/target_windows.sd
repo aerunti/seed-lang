@@ -1,0 +1,3224 @@
+// target_windows.sd — per-target descriptor for the PE/COFF + Win64 sibling:
+// the image geometry, the import table Seed writes for the services its
+// runtime calls, and the call sequences the funnel in os_call.sd selects.
+//
+// Same rule as target.sd: numbers and emitters, no branches in the walker.
+// Every byte here is dead for a Linux build — `g_windows` is the only switch.
+//
+// One layout choice differs from a link-produced PE: the import block lives
+// at the tail of .data, not in a section of its own. FirstThunk is written by
+// the loader, so that region has to be writable anyway, and patch kind 2
+// already resolves data-relative addresses — a third section would need a new
+// patch kind plus a third (rva, file offset) pair for nothing.
+
+// ---- geometry ------------------------------------------------------------
+const PE_IMAGE_BASE = 5368709120;   // 0x140000000: 64 KiB aligned, clear of the
+                                    // system DLLs that occupy 0x400000 today
+const PE_FILE_ALIGN = 512;          // 0x200
+const PE_SECTION_ALIGN = 4096;      // 0x1000, the same number as PAGE
+const PE_SIZEOF_HEADERS = 512;      // DOS+PE+section table, padded to FileAlignment
+const PE_E_LFANEW = 64;             // the 64-byte DOS header carries no stub
+const PE_OPT_HDR = 88;              // 64 + 4 ("PE\0\0") + 20 (COFF header)
+const PE_OPT_SIZE = 240;            // 0xf0: 112 fixed + 16 data directories
+const PE_SECT_HDRS = 328;           // 88 + 240
+const PE_SECT_SIZE = 40;
+const PE_SECT_NUM = 3;              // .text, .data, .bss
+const PE_CODE_RVA = 4096;           // 0x1000: first RVA past the headers
+
+// ---- identity ------------------------------------------------------------
+const PE_MACHINE = 34404;           // 0x8664 AMD64
+const PE_MAGIC = 523;               // 0x20b PE32+ (0x10b is PE32); the loader
+                                    // refuses anything else for a 64-bit image
+const PE_CHARS = 34;                // 0x22 EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+const PE_DLLCHARS = 256;            // 0x100 NX_COMPAT. DYNAMIC_BASE (0x40) is
+                                    // OR'd in below only when w_make_relocs
+                                    // produced a table, so the flag and the
+                                    // directory never travel apart.
+const PE_SUBSYSTEM_CUI = 3;         // WINDOWS_CUI: stdout is a real console
+const PE_SUBSYSTEM_GUI = 2;         // WINDOWS_GUI: no automatically-created console
+const PE_OS_VERSION = 6;
+const PE_LINKER_VERSION = 14;
+const PE_NDIRS = 16;
+const PE_DIR_IMPORT = 1;            // data directory index of the import table
+const PE_DIR_BASERELOC = 5;         // base-relocation directory index
+const PE_SCN_RX = 1610612768;       // 0x60000020 CODE | EXECUTE | READ
+const PE_SCN_RW = 3221225536;       // 0xc0000040 INITIALIZED_DATA | READ | WRITE
+const PE_SCN_BSS = 3221225600;      // 0xc0000080 UNINITIALIZED_DATA | READ | WRITE
+
+// ---- forced by the spike (WINDOWS_PORT.md §0.3) --------------------------
+const PE_STACK = 8388608;           // SizeOfStackReserve == SizeOfStackCommit:
+                                    // commit < reserve makes an unprobed
+                                    // `sub rsp, 32768` fault (measured rc=139)
+const PE_HEAP_RESERVE = 1048576;    // the CRT heap Seed never touches
+const PE_HEAP_COMMIT = 4096;
+
+// A service number with no syscall counterpart: the standard handles are
+// resolved by the entry stub, not by an OS call the program wrote.
+const SVC_STDHANDLES = 1000;
+
+// ---- kernel32 arguments --------------------------------------------------
+const VA_MEM_COMMIT = 4096;         // 0x1000
+const VA_MEM_RESERVE = 8192;        // 0x2000
+const VA_MEM_RELEASE = 32768;        // 0x8000
+const VA_PAGE_READWRITE = 4;        // the only profile Seed's allocator asks for
+const VA_PAGE_NOACCESS = 1;
+const VA_COMMIT_CHUNK = 65536;       // 64 KiB allocation granularity
+const ERR_NOMEM = 12;               // mmap's -errno for an exhausted address
+                                    // space: what a NULL VirtualAlloc becomes
+const ERR_BADF = 9;                 // close(-EBADF) for a handle the kernel
+                                    // rejects: what a FALSE CloseHandle becomes
+
+// ---- file services (the M3 row of §5, first slice) -----------------------
+// The three sentinels below are APIs the *emitter* calls, never a service a
+// Seed program asked for, so they take the same 1000-space as GetStdHandle.
+const SVC_LASTERROR = 1001;
+const SVC_MBTWC = 1002;             // MultiByteToWideChar, the path border
+const SVC_SEEK = 1003;              // SetFilePointerEx, for mode "a"
+const SVC_FIND_FIRST = 1008;
+const SVC_FIND_NEXT = 1009;
+const SVC_FIND_CLOSE = 1010;
+const SVC_BENEATH_CHECK = 1011;
+const SVC_MMAP_RELEASE = 1014;
+const SVC_THREAD_CREATE = 1015;
+const SVC_THREAD_WAIT = 1016;
+const SVC_THREAD_CREATE_CRT = 1018;
+const SVC_BCRYPT_RANDOM = 1019;
+const SVC_WSA_STARTUP = 1020;
+const SVC_WSA_LASTERROR = 1021;
+const SVC_SOCKET = 1022;
+const SVC_BIND = 1023;
+const SVC_LISTEN = 1024;
+const SVC_ACCEPT = 1025;
+const SVC_CONNECT = 1026;
+const SVC_SETSOCKOPT = 1027;
+const SVC_RECV = 1028;
+const SVC_SEND = 1029;
+const SVC_CLOSESOCKET = 1030;
+const SVC_WSA_POLL = 1031;
+const SVC_IOCTL_SOCKET = 1032;
+const SVC_GETSOCKOPT = 1033;
+const SVC_SET_CONSOLE_HANDLER = 1035;
+const SVC_GET_TEMP_PATH = 1036;
+const SVC_GET_TEMP_FILE_NAME = 1037;
+const SVC_GET_ADAPTERS_ADDRESSES = 1038;
+const SVC_GET_NAME_INFO = 1039;
+const SVC_DELETE_FILE = 1040;
+const SVC_GET_SYSTEM_DIRECTORY = 1041;
+const SVC_LSTRLEN_A = 1042;
+const SVC_FFI_BASE = 2000;
+const SYS_CLOCK_GETTIME = 228;       // Linux service number routed to GetTickCount64
+const GENERIC_READ = 2147483648;    // 0x80000000
+const GENERIC_WRITE = 1073741824;   // 0x40000000
+const GENERIC_RW = 3221225472;      // both, for O_RDWR
+const FILE_SHARE_ALL = 7;           // READ|WRITE|DELETE: the closest Windows
+                                    // gets to POSIX, where a second opener
+                                    // never fails because of the first
+const FILE_ATTRIBUTE_NORMAL = 128;
+const FILE_FLAG_BACKUP_SEMANTICS = 33554432; // open a directory HANDLE
+const FILE_END = 2;                 // SetFilePointerEx origin for O_APPEND
+const CP_UTF8 = 65001;
+// The Linux flags reach the emitter as one number (0, 577 = w, 1089 = a), so
+// the two decoder tables below are indexed by bits of it rather than by mode.
+const O_ACCMODE_SHIFT = 0;          // flags & 3  -> which table row of acc
+const O_CREAT_BIT = 6;              // 0x40
+const O_TRUNC_BIT = 9;              // 0x200
+const O_APPEND_FLAG = 1024;         // 0x400, the value 1089 = a is built from
+const ENAMETOOLONG = 36;
+const EMFILE = 24;
+const ENOENT = 2;
+const EACCES = 13;
+const ENOSPC = 28;
+const EIO = 5;
+const W_PATH_CHARS = 1024;          // the wide buffer, in UTF-16 units
+const W_PATH_BYTES = 2048;
+const W_LOCAL = 64;                 // where the wide buffer starts in the frame
+const OPEN_FRAME = 2160;            // W_LOCAL + W_PATH_BYTES + 48-byte local tail
+                                    // multiple of 16 so every call stays aligned
+const HANDLE_SLOTS = 64;            // 0..2 are the standard handles, 3.. are open()
+const SOCKET_SLOTS = 64;
+const SOCKET_FD_BASE = 65536;       // disjoint from file HANDLE slot indices
+const WINDOWS_SIGNAL_FD = 2147483646;
+const W_WSA_DATA_BYTES = 408;       // sizeof WSADATA on x64
+
+// ---- data slots (allocated by w_alloc_data, read by the emitters) --------
+let w_handles_off = 0;    // HANDLE_SLOTS qwords indexed by the SysV fd: 0 stdin, 1 out, 2 err
+let w_sockets_off = 0;    // SOCKET values indexed by synthetic SOCKET_FD_BASE ids
+let w_socket_lock_off = 0; // atomic lock protects shared Windows descriptor tables
+let w_signal_flag_off = 0;
+let w_signal_handler_off = 0;
+let w_dns_adapters_off = 0;
+let w_dns_adapters_size_off = 0;
+let w_dns_temp_path_off = 0;
+let w_dns_resolv_path_off = 0;
+let w_dns_hosts_path_off = 0;
+let w_dns_hosts_suffix_off = 0;
+let w_dns_temp_prefix_off = 0;
+let w_dns_line_prefix_off = 0;
+let w_dns_crlf_off = 0;
+let w_dns_host_off = 0;
+let w_wsa_data_off = 0;
+let w_floor_off = 0;      // the stack floor the guards read (gs:[8] on Linux)
+let w_written_off = 0;    // the DWORD out-parameter ReadFile/WriteFile needs
+let w_reserved_end_off = 0; // end of the active VirtualAlloc reservation
+let w_argc_off = 0;
+let w_wargv_off = 0;
+let w_argbuf_off = 0;
+const W_ARGBUF_BYTES = 131072;
+let w_search_off = 0;       // FindFirstFileW handles, indexed by Seed fd
+let w_search_state_off = 0; // 0=end/non-directory, 1=first result pending, 2=next
+let w_finddata_off = 0;     // one WIN32_FIND_DATAW per synthetic file descriptor
+let w_finddata_temp_off = 0; // serialized FindFirstFileW scratch during open
+const W_FIND_DATA_BYTES = 592;
+let w_imp_off = 0;        // import block start, as a data offset
+let w_imp_len = 0;
+let w_dll_names = List[string]();
+let w_dll_int_at = List[int]();
+let w_dll_iat_at = List[int]();
+let w_dll_name_at = List[int]();
+let w_acc_tab = 0;        // dwDesiredAccess, indexed by flags & 3
+let w_disp_tab = 0;       // dwCreationDisposition, indexed by create*2 + truncate
+// Label positions *inside* one Windows stub. The main pipeline's labels live in
+// the `labels` list, which os_enter cannot hand to win_call without touching
+// all 112 sites — so these jumps record a position of their own and reach the
+// linker as patch kind 5, resolved from this list.
+let w_labels = List[int]();
+
+// The services the runtime calls, and the IAT slot each one answers to.
+let w_api_name = List[string]();
+let w_api_dll = List[string]();
+let w_svc = List[int]();
+let w_thunk_at = List[int]();
+let w_slot = List[int]();
+let w_api_group = List[int]();
+let w_api_group_index = List[int]();
+
+// Patch requests raised while emitting. The funnel has no `patches` parameter
+// — changing 112 call sites for one target is worse than a deferred list the
+// assembly pass merges — so records wait here. Same triple layout as
+// `patches`, and order does not matter: no two requests touch one site.
+let w_patches = List[int]();
+
+// Byte writers, spelled here rather than borrowed: this module is imported
+// before runtime.sd defines put8/put32/put64. Same masks, one place each.
+fn w_img8(ref img: bytes, off: int, v: int) {
+  img[off] = u8(v & 0xff);
+}
+
+fn w_img32(ref img: bytes, off: int, v: int) {
+  w_img8(ref img, off, v);
+  w_img8(ref img, off + 1, v >> 8);
+  w_img8(ref img, off + 2, v >> 16);
+  w_img8(ref img, off + 3, v >> 24);
+}
+
+fn w_img16(ref img: bytes, off: int, v: int) {
+  w_img8(ref img, off, v);
+  w_img8(ref img, off + 1, v >> 8);
+}
+
+fn w_img64(ref img: bytes, off: int, v: int) {
+  w_img32(ref img, off, v);
+  w_img32(ref img, off + 4, v >> 32);
+}
+
+pub fn w_add_patch(site: int, kind: int, arg: int) {
+  push(ref w_patches, site);
+  push(ref w_patches, kind);
+  push(ref w_patches, arg);
+}
+
+// A dword written into the data section at allocation time. The tables the
+// `open` stub decodes flags with are values, not addresses, so they need a
+// writer here rather than in the assembly pass.
+fn w_put32(ref data: Buf, v: int) {
+  let k = 0;
+  while k < 4 {
+    append_u8(ref data, (v >> (8 * k)) & 255);
+    k = k + 1;
+  }
+}
+
+// The two halves of a jump that lives entirely inside one stub. `bind` records
+// the position the way `bindl` does, and leaves the patch list alone: the
+// displacement is filled by the linker from `w_labels`, exactly as the label
+// displacements are filled from `labels`.
+fn w_nlabel() -> int {
+  push(ref w_labels, 0 - 1);
+  return len(w_labels) - 1;
+}
+
+fn w_bind(ref em: Buf, id: int) {
+  set(ref w_labels, id, len(em));
+}
+
+fn w_jcc(ref em: Buf, op: int, label: int) {
+  eb(ref em, 0x0f);
+  eb(ref em, op);
+  w_add_patch(len(em), 5, label);
+  e32(ref em, 0);
+}
+
+fn w_jmp(ref em: Buf, label: int) {
+  eb(ref em, 0xe9);
+  w_add_patch(len(em), 5, label);
+  e32(ref em, 0);
+}
+
+pub fn w_slot_off(svc: int) -> int {
+  let i = 0;
+  while i < len(w_svc) {
+    if get(ref w_svc, i) == svc {
+      return get(ref w_slot, i);
+    }
+    i = i + 1;
+  }
+  die("seedc: windows: no import registered for service " + str(svc));
+  return 0;
+}
+
+pub fn w_ffi_slot(name: string, library: string) -> int {
+  if library == "libc.so.6" && name == "fcntl" { return 0 - 1; }
+  let windows_name = w_windows_ffi_name(name, library);
+  let windows_library = w_windows_ffi_library(name, library);
+  let i = 0;
+  while i < len(w_api_name) {
+    if get(ref w_api_name, i) == windows_name &&
+       get(ref w_api_dll, i) == windows_library {
+      return get(ref w_slot, i);
+    }
+    i = i + 1;
+  }
+  die("seedc: windows: no import registered for extern '" + name +
+      "' from '" + library + "'");
+  return 0;
+}
+
+// Reuse the portable OpenSSL 3 declarations while importing the native
+// Windows DLL names expected by Git for Windows and standard OpenSSL installs.
+fn w_windows_library(library: string) -> string {
+  if library == "libssl.so.3" { return "libssl-3-x64.dll"; }
+  if library == "libcrypto.so.3" { return "libcrypto-3-x64.dll"; }
+  if library == "libc.so.6" { return "ucrtbase.dll"; }
+  return library;
+}
+
+fn w_windows_ffi_name(name: string, library: string) -> string {
+  if library == "libc.so.6" && name == "poll" { return "WSAPoll"; }
+  return name;
+}
+
+fn w_windows_ffi_library(name: string, library: string) -> string {
+  if library == "libc.so.6" && name == "poll" { return "ws2_32.dll"; }
+  return w_windows_library(library);
+}
+
+pub fn w_emit_ssl_socket_fd(ref em: Buf, ref patches: List[int],
+                            ref labels: List[int]) {
+  let invalid = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  // `file_fd(socket)` is a synthetic table index on Windows. OpenSSL's
+  // SSL_set_fd needs the native SOCKET stored in that slot.
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa);
+  e32(ref em, SOCKET_FD_BASE);                         // cmp rdx,SOCKET_FD_BASE
+  eb(ref em, 0x0f); eb(ref em, 0x82);
+  add_patch(ref patches, len(em), 1, invalid); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa);
+  e32(ref em, SOCKET_FD_BASE + SOCKET_SLOTS);
+  eb(ref em, 0x0f); eb(ref em, 0x83);                  // cmp against table end
+  add_patch(ref patches, len(em), 1, invalid); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xea);
+  e32(ref em, SOCKET_FD_BASE);                         // sub rdx,SOCKET_FD_BASE
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x15); // lea r10,[rip+sockets]
+  add_patch(ref patches, len(em), 2, w_sockets_off); e32(ref em, 0);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x14); eb(ref em, 0xd2);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xd2);
+  eb(ref em, 0x0f); eb(ref em, 0x84);
+  add_patch(ref patches, len(em), 1, invalid); e32(ref em, 0);
+  eb(ref em, 0xe9); add_patch(ref patches, len(em), 1, done); e32(ref em, 0);
+  bindl(ref em, ref labels, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, 0 - 1);
+  bindl(ref em, ref labels, done);
+}
+
+// The services the import block carries, in the order the block writes them.
+// An unimplemented service stays unimported rather than importing something
+// the walker never calls.
+fn w_register() {
+  w_register_api("GetStdHandle", SVC_STDHANDLES, "kernel32.dll");
+  w_register_api("WriteFile", SYS_WRITE, "kernel32.dll");
+  w_register_api("ReadFile", SYS_READ, "kernel32.dll");
+  w_register_api("ExitProcess", SYS_EXIT, "kernel32.dll");
+  w_register_api("VirtualAlloc", SYS_MMAP, "kernel32.dll");
+  w_register_api("VirtualFree", SVC_MMAP_RELEASE, "kernel32.dll");
+  w_register_api("CloseHandle", SYS_CLOSE, "kernel32.dll");
+  w_register_api("CreateFileW", SYS_OPEN, "kernel32.dll");
+  w_register_api("GetFileSizeEx", SYS_FSTAT, "kernel32.dll");
+  w_register_api("GetLastError", SVC_LASTERROR, "kernel32.dll");
+  w_register_api("MultiByteToWideChar", SVC_MBTWC, "kernel32.dll");
+  w_register_api("SetFilePointerEx", SVC_SEEK, "kernel32.dll");
+  w_register_api("GetTickCount64", SYS_CLOCK_GETTIME, "kernel32.dll");
+  w_register_api("Sleep", SYS_NANOSLEEP, "kernel32.dll");
+  w_register_api("GetCommandLineW", 1004, "kernel32.dll");
+  w_register_api("WideCharToMultiByte", 1005, "kernel32.dll");
+  w_register_api("LocalFree", 1006, "kernel32.dll");
+  w_register_api("FindFirstFileW", SVC_FIND_FIRST, "kernel32.dll");
+  w_register_api("FindNextFileW", SVC_FIND_NEXT, "kernel32.dll");
+  w_register_api("FindClose", SVC_FIND_CLOSE, "kernel32.dll");
+  w_register_api("GetFinalPathNameByHandleW", 1012, "kernel32.dll");
+  w_register_api("CompareStringOrdinal", 1013, "kernel32.dll");
+  w_register_api("CreateThread", SVC_THREAD_CREATE, "kernel32.dll");
+  w_register_api("WaitForSingleObject", SVC_THREAD_WAIT, "kernel32.dll");
+  if g_use_windows_signal == 1 {
+    w_register_api("SetConsoleCtrlHandler", SVC_SET_CONSOLE_HANDLER, "kernel32.dll");
+  }
+  if g_use_windows_dns == 1 {
+    w_register_api("GetTempPathW", SVC_GET_TEMP_PATH, "kernel32.dll");
+    w_register_api("GetTempFileNameW", SVC_GET_TEMP_FILE_NAME, "kernel32.dll");
+    w_register_api("DeleteFileW", SVC_DELETE_FILE, "kernel32.dll");
+    w_register_api("GetSystemDirectoryW", SVC_GET_SYSTEM_DIRECTORY, "kernel32.dll");
+    w_register_api("lstrlenA", SVC_LSTRLEN_A, "kernel32.dll");
+    w_register_api("GetAdaptersAddresses", SVC_GET_ADAPTERS_ADDRESSES, "iphlpapi.dll");
+    w_register_api("getnameinfo", SVC_GET_NAME_INFO, "ws2_32.dll");
+  }
+  if g_use_crt_tasks == 1 {
+    w_register_api("_beginthreadex", SVC_THREAD_CREATE_CRT, "ucrtbase.dll");
+  }
+  if g_use_net == 1 {
+    w_register_api("BCryptGenRandom", SVC_BCRYPT_RANDOM, "bcrypt.dll");
+  }
+  if g_use_winsock == 1 {
+    w_register_api("WSAStartup", SVC_WSA_STARTUP, "ws2_32.dll");
+    w_register_api("WSAGetLastError", SVC_WSA_LASTERROR, "ws2_32.dll");
+    w_register_api("socket", SVC_SOCKET, "ws2_32.dll");
+    w_register_api("bind", SVC_BIND, "ws2_32.dll");
+    w_register_api("listen", SVC_LISTEN, "ws2_32.dll");
+    w_register_api("accept", SVC_ACCEPT, "ws2_32.dll");
+    w_register_api("connect", SVC_CONNECT, "ws2_32.dll");
+    w_register_api("setsockopt", SVC_SETSOCKOPT, "ws2_32.dll");
+    w_register_api("recv", SVC_RECV, "ws2_32.dll");
+    w_register_api("send", SVC_SEND, "ws2_32.dll");
+    w_register_api("closesocket", SVC_CLOSESOCKET, "ws2_32.dll");
+    w_register_api("WSAPoll", SVC_WSA_POLL, "ws2_32.dll");
+    w_register_api("ioctlsocket", SVC_IOCTL_SOCKET, "ws2_32.dll");
+    w_register_api("getsockopt", SVC_GETSOCKOPT, "ws2_32.dll");
+  }
+}
+
+fn w_register_api(name: string, svc: int, dll: string) {
+  let i = 0;
+  while i < len(w_api_name) {
+    if get(ref w_api_name, i) == name && get(ref w_api_dll, i) == dll {
+      return;
+    }
+    i = i + 1;
+  }
+  let group = 0;
+  while group < len(w_dll_names) && get(ref w_dll_names, group) != dll {
+    group = group + 1;
+  }
+  if group == len(w_dll_names) {
+    push(ref w_dll_names, dll);
+  }
+  let group_index = 0;
+  i = 0;
+  while i < len(w_api_group) {
+    if get(ref w_api_group, i) == group { group_index = group_index + 1; }
+    i = i + 1;
+  }
+  push(ref w_api_name, name);
+  push(ref w_api_dll, dll);
+  push(ref w_svc, svc);
+  push(ref w_api_group, group);
+  push(ref w_api_group_index, group_index);
+}
+
+// Reserve the Windows words in the data layout: the argv-adjacent tables the
+// entry stub owns, then the import block.
+//
+// The block is *reserved* here and written in the assembly pass, because the
+// code needs its addresses while it is still being emitted: the stub asks for
+// the GetStdHandle slot, every OS call asks for its own. Writing it where it
+// is sized would be one pass too late, so the layout is computed twice from
+// the same arithmetic and only the RVAs wait.
+pub fn w_alloc_data(ref data: Buf) {
+  // Entry scratch and stub-local labels belong to one emitted image.
+  w_labels = List[int]();
+  w_patches = List[int]();
+  w_handles_off = len(data);
+  let z = 0;
+  while z < HANDLE_SLOTS * 8 {
+    // 64 slots, not 3: an fd outside 0..2 then resolves to a NULL handle, the
+    // API fails, and the caller's own negative-count check panics — no branch
+    // in the emitted code for a case the language cannot name. The other 61
+    // exist because `open` is what fills a slot now, and a program that opens
+    // thirteen files has to be able to close them again.
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  if g_use_winsock == 1 {
+    w_sockets_off = len(data);
+    z = 0;
+    while z < SOCKET_SLOTS * 8 { append_u8(ref data, 0); z = z + 1; }
+  }
+  // File handle allocation/retirement can also run inside Seed tasks, even
+  // when the program has no Winsock imports, so the shared table lock always
+  // needs a real zero-initialized slot in the image.
+  w_socket_lock_off = len(data);
+  z = 0;
+  while z < 8 { append_u8(ref data, 0); z = z + 1; }
+  if g_use_winsock == 1 {
+    w_wsa_data_off = len(data);
+    z = 0;
+    while z < W_WSA_DATA_BYTES { append_u8(ref data, 0); z = z + 1; }
+  }
+  if g_use_windows_signal == 1 {
+    w_signal_flag_off = len(data);
+    z = 0;
+    while z < 4 { append_u8(ref data, 0); z = z + 1; }
+    while len(data) % 8 != 0 { append_u8(ref data, 0); }
+    w_signal_handler_off = len(data);
+    z = 0;
+    while z < 8 { append_u8(ref data, 0); z = z + 1; }
+  }
+  if g_use_windows_dns == 1 {
+    while len(data) % 8 != 0 { append_u8(ref data, 0); }
+    w_dns_adapters_off = len(data);
+    z = 0;
+    while z < 65536 { append_u8(ref data, 0); z = z + 1; }
+    w_dns_adapters_size_off = len(data);
+    z = 0;
+    while z < 4 { append_u8(ref data, 0); z = z + 1; }
+    while len(data) % 8 != 0 { append_u8(ref data, 0); }
+    w_dns_temp_path_off = len(data);
+    z = 0;
+    while z < 1040 { append_u8(ref data, 0); z = z + 1; }
+    w_dns_resolv_path_off = len(data);
+    let dns_path = "/etc/resolv.conf";
+    z = 0;
+    while z < len(dns_path) {
+      append_u8(ref data, byte_at(dns_path, z));
+      append_u8(ref data, 0);
+      z = z + 1;
+    }
+    w_dns_hosts_path_off = len(data);
+    let hosts_path = "/etc/hosts";
+    z = 0;
+    while z < len(hosts_path) {
+      append_u8(ref data, byte_at(hosts_path, z));
+      append_u8(ref data, 0);
+      z = z + 1;
+    }
+    w_dns_hosts_suffix_off = len(data);
+    let hosts_suffix = "\\drivers\\etc\\hosts";
+    z = 0;
+    while z < len(hosts_suffix) {
+      append_u8(ref data, byte_at(hosts_suffix, z));
+      append_u8(ref data, 0);
+      z = z + 1;
+    }
+    append_u8(ref data, 0); append_u8(ref data, 0);
+    w_dns_temp_prefix_off = len(data);
+    append_u8(ref data, 83); append_u8(ref data, 0);
+    append_u8(ref data, 68); append_u8(ref data, 0);
+    append_u8(ref data, 78); append_u8(ref data, 0);
+    append_u8(ref data, 0); append_u8(ref data, 0);
+    w_dns_line_prefix_off = len(data);
+    let dns_prefix = "nameserver ";
+    z = 0;
+    while z < len(dns_prefix) {
+      append_u8(ref data, byte_at(dns_prefix, z));
+      z = z + 1;
+    }
+    w_dns_crlf_off = len(data);
+    append_u8(ref data, 13); append_u8(ref data, 10);
+    w_dns_host_off = len(data);
+    z = 0;
+    while z < 128 { append_u8(ref data, 0); z = z + 1; }
+  }
+  w_floor_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  w_written_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  w_reserved_end_off = len(data);
+  z = 0;
+  while z < 8 { append_u8(ref data, 0); z = z + 1; }
+  w_search_off = len(data);
+  z = 0;
+  while z < HANDLE_SLOTS * 8 { append_u8(ref data, 0); z = z + 1; }
+  w_search_state_off = len(data);
+  z = 0;
+  while z < HANDLE_SLOTS * 8 { append_u8(ref data, 0); z = z + 1; }
+  w_finddata_off = len(data);
+  z = 0;
+  while z < HANDLE_SLOTS * W_FIND_DATA_BYTES { append_u8(ref data, 0); z = z + 1; }
+  w_finddata_temp_off = len(data);
+  z = 0;
+  while z < W_FIND_DATA_BYTES { append_u8(ref data, 0); z = z + 1; }
+  w_argc_off = len(data);
+  z = 0;
+  while z < 8 { append_u8(ref data, 0); z = z + 1; }
+  w_wargv_off = len(data);
+  z = 0;
+  while z < 8 { append_u8(ref data, 0); z = z + 1; }
+  w_argbuf_off = len(data);
+  z = 0;
+  while z < W_ARGBUF_BYTES { append_u8(ref data, 0); z = z + 1; }
+  // The two decoders `open` reads, as data instead of branches: the Linux flag
+  // word is a bitmask and the Windows arguments are two separate enumerations,
+  // so a table row is one `lea` plus one indexed `mov` where the equivalent
+  // test chain is six branches. Indexed by bits of that word, so a flag Seed
+  // never builds still lands on a defined row instead of a stale register.
+  w_acc_tab = len(data);
+  w_put32(ref data, GENERIC_READ);
+  w_put32(ref data, GENERIC_WRITE);
+  w_put32(ref data, GENERIC_RW);
+  w_disp_tab = len(data);
+  w_put32(ref data, 3);            // OPEN_EXISTING      (no create, no truncate)
+  w_put32(ref data, 5);            // TRUNCATE_EXISTING  (truncate alone)
+  w_put32(ref data, 4);            // OPEN_ALWAYS        (create alone)
+  w_put32(ref data, 2);            // CREATE_ALWAYS      (create and truncate)
+  // The compiler may compile more than one source file in a single process
+  // (notably corpus and project builds). Rebuild the per-image import tables
+  // every time so target-specific imports from an earlier image cannot leak
+  // into or be omitted from the next one.
+  w_api_name = List[string]();
+  w_api_dll = List[string]();
+  w_svc = List[int]();
+  w_thunk_at = List[int]();
+  w_slot = List[int]();
+  w_api_group = List[int]();
+  w_api_group_index = List[int]();
+  w_dll_names = List[string]();
+  w_dll_int_at = List[int]();
+  w_dll_iat_at = List[int]();
+  w_dll_name_at = List[int]();
+  w_register();
+  let ext_i = 0;
+  while ext_i < len(g_ext_names) {
+    let ext_name = get(ref g_ext_names, ext_i);
+    let ext_lib = get(ref g_ext_libs, ext_i);
+    let prior = 0;
+    while prior < ext_i {
+      if get(ref g_ext_names, prior) == ext_name &&
+         get(ref g_ext_libs, prior) != ext_lib {
+        die("seedc: windows: extern '" + ext_name +
+            "' is declared from more than one DLL");
+      }
+      prior = prior + 1;
+    }
+    if !(ext_lib == "libc.so.6" && ext_name == "fcntl") {
+      w_register_api(w_windows_ffi_name(ext_name, ext_lib),
+                     SVC_FFI_BASE + ext_i,
+                     w_windows_ffi_library(ext_name, ext_lib));
+    }
+    ext_i = ext_i + 1;
+  }
+  w_register_api("CommandLineToArgvW", 1007, "shell32.dll");
+  while len(data) % 8 != 0 {
+    append_u8(ref data, 0);
+  }
+  w_imp_off = len(data);
+  let group = 0;
+  while group < len(w_dll_names) + 1 {
+    let z = 0;
+    while z < 20 { append_u8(ref data, 0); z = z + 1; }
+    group = group + 1;
+  }
+  group = 0;
+  while group < len(w_dll_names) {
+    push(ref w_dll_int_at, len(data));
+    let count = 0;
+    let api = 0;
+    while api < len(w_api_group) {
+      if get(ref w_api_group, api) == group { count = count + 1; }
+      api = api + 1;
+    }
+    let z = 0;
+    while z <= count {
+      let q = 0;
+      while q < 8 { append_u8(ref data, 0); q = q + 1; }
+      z = z + 1;
+    }
+    group = group + 1;
+  }
+  group = 0;
+  while group < len(w_dll_names) {
+    push(ref w_dll_iat_at, len(data));
+    let count = 0;
+    let api = 0;
+    while api < len(w_api_group) {
+      if get(ref w_api_group, api) == group { count = count + 1; }
+      api = api + 1;
+    }
+    let z = 0;
+    while z <= count {
+      let q = 0;
+      while q < 8 { append_u8(ref data, 0); q = q + 1; }
+      z = z + 1;
+    }
+    group = group + 1;
+  }
+  group = 0;
+  while group < len(w_dll_names) {
+    push(ref w_dll_name_at, len(data));
+    append_bytes(ref data, get(ref w_dll_names, group));
+    append_u8(ref data, 0);
+    group = group + 1;
+  }
+  let api = 0;
+  while api < len(w_api_name) {
+    while len(data) % 8 != 0 { append_u8(ref data, 0); }
+    push(ref w_thunk_at, len(data));
+    append_u8(ref data, 0); // import-by-name hint
+    append_u8(ref data, 0);
+    let name = get(ref w_api_name, api);
+    let k = 0;
+    while k < len(name) {
+      append_u8(ref data, byte_at(name, k));
+      k = k + 1;
+    }
+    append_u8(ref data, 0);
+    push(ref w_slot, get(ref w_dll_iat_at, get(ref w_api_group, api)) +
+                     8 * get(ref w_api_group_index, api));
+    api = api + 1;
+  }
+  while len(data) % 8 != 0 { append_u8(ref data, 0); }
+  w_imp_len = len(data) - w_imp_off;
+}
+
+// The reserved block, filled now that the data RVA is known. Every address it
+// holds is an RVA: PE tables are relative to the image base, and the loader
+// may move the image even though Seed asks it not to.
+pub fn w_fill_imports(ref db: bytes, data_rva: int) {
+  let group = 0;
+  while group < len(w_dll_names) {
+    let descriptor = w_imp_off + 20 * group;
+    w_img32(ref db, descriptor, data_rva + get(ref w_dll_int_at, group));
+    w_img32(ref db, descriptor + 4, 0); // reproducible timestamp
+    w_img32(ref db, descriptor + 8, 0); // forward chain
+    w_img32(ref db, descriptor + 12, data_rva + get(ref w_dll_name_at, group));
+    w_img32(ref db, descriptor + 16, data_rva + get(ref w_dll_iat_at, group));
+    group = group + 1;
+  }
+  let i = 0;
+  while i < len(w_api_name) {
+    let thunk = data_rva + get(ref w_thunk_at, i);
+    let group = get(ref w_api_group, i);
+    let index = get(ref w_api_group_index, i);
+    w_img64(ref db, get(ref w_dll_int_at, group) + 8 * index, thunk);
+    w_img64(ref db, get(ref w_slot, i), thunk);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(w_api_name) {
+    let name = get(ref w_api_name, i);
+    let at = get(ref w_thunk_at, i);
+    w_img32(ref db, at, 0);                     // hint: 0, so import by name
+    let k = 0;
+    while k < len(name) {
+      w_img8(ref db, at + 2 + k, byte_at(name, k));
+      k = k + 1;
+    }
+    i = i + 1;
+  }
+}
+
+// Base-relocation blocks let the Windows loader move this image away from its
+// preferred ImageBase. Absolute code pointers and absolute pointers in .data
+// are the only sites that need DIR64 entries.
+pub fn w_make_relocs(ref patches: List[int], code_rva: int,
+                     ref data_slots: List[int], data_rva: int) -> bytes {
+  let sites = List[int]();
+  let i = 0;
+  while i < len(patches) {
+    if get(ref patches, i + 1) == 3 {
+      push(ref sites, code_rva + get(ref patches, i));
+    }
+    i = i + 3;
+  }
+  i = 0;
+  while i < len(data_slots) {
+    push(ref sites, data_rva + get(ref data_slots, i));
+    i = i + 1;
+  }
+  // Keep entries ordered and grouped by page for PE loader compatibility.
+  i = 1;
+  while i < len(sites) {
+    let value = get(ref sites, i);
+    let j = i;
+    while j > 0 && get(ref sites, j - 1) > value {
+      set(ref sites, j, get(ref sites, j - 1));
+      j = j - 1;
+    }
+    set(ref sites, j, value);
+    i = i + 1;
+  }
+  let out = Buf();
+  i = 0;
+  while i < len(sites) {
+    let page = (get(ref sites, i) / 4096) * 4096;
+    let end = i;
+    while end < len(sites) &&
+          (get(ref sites, end) / 4096) * 4096 == page {
+      end = end + 1;
+    }
+    let count = end - i;
+    let block_size = 8 + count * 2;
+    if block_size % 4 != 0 { block_size = block_size + 2; }
+    w_put32(ref out, page);
+    w_put32(ref out, block_size);
+    while i < end {
+      let entry = 40960 + get(ref sites, i) - page; // type 10: DIR64
+      append_u8(ref out, entry & 255);
+      append_u8(ref out, entry >> 8);
+      i = i + 1;
+    }
+    if count % 2 != 0 {
+      append_u8(ref out, 0);
+      append_u8(ref out, 0);
+    }
+  }
+  let res = bytes(out);
+  return res;
+}
+
+pub fn w_align_file(v: int) -> int {
+  return ((v + PE_FILE_ALIGN - 1) / PE_FILE_ALIGN) * PE_FILE_ALIGN;
+}
+
+pub fn w_total(data_foff: int, data_len: int) -> int {
+  return data_foff + w_align_file(data_len);
+}
+
+pub fn w_data_foff(code_foff: int, code_len: int) -> int {
+  return code_foff + w_align_file(code_len);
+}
+
+fn w_sec(ref img: bytes, at: int, n0: int, n1: int, vsize: int, rva: int,
+         raw: int, foff: int, chars: int) {
+  w_img32(ref img, at, n0);                      // Name[8] as two dwords
+  w_img32(ref img, at + 4, n1);
+  w_img32(ref img, at + 8, vsize);
+  w_img32(ref img, at + 12, rva);
+  w_img32(ref img, at + 16, raw);
+  w_img32(ref img, at + 20, foff);
+  w_img32(ref img, at + 36, chars);
+}
+
+// PE/COFF image: the same code and data bytes the ELF writer places, seen
+// through a second coordinate system. `entry` is an RVA here, where ELF's
+// e_entry is a VA.
+pub fn emit_pe_header(ref img: bytes, code_len: int, data_len: int,
+                      code_rva: int, data_rva: int, data_foff: int,
+                      entry: int, reloc_rva: int, reloc_len: int) {
+  w_img8(ref img, 0, 77);                        // 'M'
+  w_img8(ref img, 1, 90);                        // 'Z'
+  w_img32(ref img, 60, PE_E_LFANEW);
+  w_img8(ref img, 64, 80);                       // 'P'
+  w_img8(ref img, 65, 69);                       // 'E'
+  w_img8(ref img, 68, PE_MACHINE & 0xff);
+  w_img8(ref img, 69, PE_MACHINE >> 8);
+  w_img8(ref img, 70, PE_SECT_NUM);
+  w_img8(ref img, 84, PE_OPT_SIZE & 0xff);       // SizeOfOptionalHeader
+  w_img8(ref img, 85, PE_OPT_SIZE >> 8);
+  w_img8(ref img, 86, PE_CHARS & 0xff);
+  w_img8(ref img, 87, PE_CHARS >> 8);
+  // Offsets below are measured from the start of the *optional* header, which
+  // is PE_OPT_HDR bytes into the file. The trap in this table: a field list
+  // indexed from the NT header start (signature + COFF header = 24 bytes) or
+  // from the PE32 layout (BaseOfData at +24, which PE32+ dropped) shifts every
+  // value by four bytes, and the loader then reads a valid-looking header whose
+  // entry point, alignment and import directory are somewhere else.
+  w_img32(ref img, PE_OPT_HDR, PE_MAGIC | (PE_LINKER_VERSION << 16));
+  w_img32(ref img, PE_OPT_HDR + 4, w_align_file(code_len));
+  w_img32(ref img, PE_OPT_HDR + 8, w_align_file(data_len));
+  // The allocator arena lives in a real zero-filled .bss section.
+  w_img32(ref img, PE_OPT_HDR + 12, HEAP);
+  w_img32(ref img, PE_OPT_HDR + 16, entry);
+  w_img32(ref img, PE_OPT_HDR + 20, code_rva);   // BaseOfCode
+  w_img64(ref img, PE_OPT_HDR + 24, PE_IMAGE_BASE);
+  w_img32(ref img, PE_OPT_HDR + 32, PE_SECTION_ALIGN);
+  w_img32(ref img, PE_OPT_HDR + 36, PE_FILE_ALIGN);
+  w_img16(ref img, PE_OPT_HDR + 40, PE_OS_VERSION);   // major OS, minor stays 0
+  w_img16(ref img, PE_OPT_HDR + 48, PE_OS_VERSION);   // major subsystem
+  w_img32(ref img, PE_OPT_HDR + 56,
+        ((w_bss_rva(data_rva, data_len) + HEAP + PE_SECTION_ALIGN - 1)
+         / PE_SECTION_ALIGN) * PE_SECTION_ALIGN);
+  w_img32(ref img, PE_OPT_HDR + 60, PE_SIZEOF_HEADERS);
+  let subsystem = PE_SUBSYSTEM_CUI;
+  if g_windows_gui == 1 { subsystem = PE_SUBSYSTEM_GUI; }
+  w_img16(ref img, PE_OPT_HDR + 68, subsystem);
+  let dllchars = PE_DLLCHARS;
+  if reloc_len > 0 { dllchars = dllchars | 64; } // DYNAMIC_BASE
+  w_img16(ref img, PE_OPT_HDR + 70, dllchars);
+  w_img64(ref img, PE_OPT_HDR + 72, PE_STACK);   // SizeOfStackReserve
+  w_img64(ref img, PE_OPT_HDR + 80, PE_STACK);   // == SizeOfStackCommit, see above
+  w_img64(ref img, PE_OPT_HDR + 88, PE_HEAP_RESERVE);
+  w_img64(ref img, PE_OPT_HDR + 96, PE_HEAP_COMMIT);
+  w_img32(ref img, PE_OPT_HDR + 108, PE_NDIRS);  // LoaderFlags at +104 stays 0
+  w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_IMPORT, data_rva + w_imp_off);
+  w_img32(ref img, PE_OPT_HDR + 116 + 8 * PE_DIR_IMPORT, w_imp_len);
+  if reloc_len > 0 {
+    w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_BASERELOC, reloc_rva);
+    w_img32(ref img, PE_OPT_HDR + 116 + 8 * PE_DIR_BASERELOC, reloc_len);
+  }
+  w_sec(ref img, PE_SECT_HDRS, 0x7865742e, 0x00000074, code_len, code_rva,
+        w_align_file(code_len), PE_SIZEOF_HEADERS, PE_SCN_RX);
+  w_sec(ref img, PE_SECT_HDRS + PE_SECT_SIZE, 0x7461642e, 0x00000061,
+        data_len, data_rva, w_align_file(data_len), data_foff, PE_SCN_RW);
+  w_sec(ref img, PE_SECT_HDRS + 2 * PE_SECT_SIZE, 0x7373622e, 0,
+        HEAP, w_bss_rva(data_rva, data_len), 0, 0, PE_SCN_BSS);
+}
+
+pub fn w_bss_rva(data_rva: int, data_len: int) -> int {
+  return ((data_rva + data_len + PE_SECTION_ALIGN - 1) / PE_SECTION_ALIGN)
+         * PE_SECTION_ALIGN;
+}
+
+// ---- the Win64 call shape ------------------------------------------------
+// SysV passes in rdi, rsi, rdx, r10, r8, r9; Win64 in rcx, rdx, r8, r9 and
+// [rsp+32] up. A Windows API may clobber rdx, r8, r9 and r10, where a Seed
+// site can still hold live values (Linux preserves them across `syscall`), so
+// the four are pushed for the duration. rcx and r11 need no care: the syscall
+// instruction already destroys both.
+//
+// OS calls are emitted inline, so their incoming rsp can have either
+// alignment. Save it after preserving live syscall registers, align rsp for
+// Win64, reserve shadow/local space, and restore the exact value in w_epi.
+pub fn w_pro(ref em: Buf) {
+  eb(ref em, 0x52);                                     // push rdx
+  eb(ref em, 0x41); eb(ref em, 0x50);                   // push r8
+  eb(ref em, 0x41); eb(ref em, 0x51);                   // push r9
+  eb(ref em, 0x41); eb(ref em, 0x52);                   // push r10
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe3); // mov r11,rsp
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe4); eb(ref em, 0xf0); // and rsp,-16
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 64);  // sub rsp,64
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c); // save old rsp at +56
+  eb(ref em, 0x24); eb(ref em, 0x38);
+}
+
+pub fn w_epi(ref em: Buf) {
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5c); // restore exact rsp
+  eb(ref em, 0x24); eb(ref em, 0x38);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xdc); // mov rsp,r11
+  eb(ref em, 0x41); eb(ref em, 0x5a);                   // pop r10
+  eb(ref em, 0x41); eb(ref em, 0x59);                   // pop r9
+  eb(ref em, 0x41); eb(ref em, 0x58);                   // pop r8
+  eb(ref em, 0x5a);                                     // pop rdx
+}
+
+pub fn w_call(ref em: Buf, svc: int) {
+  eb(ref em, 0xff); eb(ref em, 0x15);                  // call qword [rip+IAT]
+  w_add_patch(len(em), 2, w_slot_off(svc));
+  e32(ref em, 0);
+}
+
+// Map the two-byte Linux getrandom request to the system-preferred Windows
+// CSPRNG. Inputs follow the runtime's syscall convention: rdi=buffer,
+// rsi=count. The caller's requested size is fixed at two bytes.
+fn w_dns_open_hosts_file(ref em: Buf, fallback: int, opened: int) {
+  let failed = w_nlabel();
+  // Save the nonvolatile registers touched by REP MOVSW without changing
+  // stack alignment at the Win64 API call sites.
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 2112); // [rsp+2112] = rsi, beyond W_LOCAL path buffer
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 2120); // [rsp+2120] = rdi
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, W_LOCAL);                               // rcx=system directory buffer
+  eb(ref em, 0xba); e32(ref em, 1024);                // edx=buffer capacity
+  w_call(ref em, SVC_GET_SYSTEM_DIRECTORY);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, failed);
+  // The suffix is appended at 2*length inside the W_LOCAL buffer, and this
+  // function's saved registers sit immediately past it: a directory longer
+  // than the buffer minus the suffix would put the path over those slots.
+  eb(ref em, 0x3d); e32(ref em, W_PATH_CHARS - 19);          // cmp eax,chars left
+  w_jcc(ref em, 0x87, failed);                               // ja failed
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, W_LOCAL);                               // rdi=system directory
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1); // rcx=length
+  eb(ref em, 0x48); eb(ref em, 0xd1); eb(ref em, 0xe1); // chars -> bytes
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xcf); // append destination
+  w_lea(ref em, 0x48, 0x35, w_dns_hosts_suffix_off);  // rsi=suffix
+  eb(ref em, 0xb9); e32(ref em, 19);                  // 18 chars + NUL
+  eb(ref em, 0x66); eb(ref em, 0xf3); eb(ref em, 0xa5); // rep movsw
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 2112);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 2120);
+
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, W_LOCAL);                               // rcx=hosts path
+  eb(ref em, 0xba); e32(ref em, GENERIC_READ);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, FILE_SHARE_ALL);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20);
+  e32(ref em, 3);                                    // OPEN_EXISTING
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28);
+  e32(ref em, FILE_ATTRIBUTE_NORMAL);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  w_call(ref em, SYS_OPEN);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, failed);
+  w_jmp(ref em, opened);
+  w_bind(ref em, failed);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 2112);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 2120);
+  w_jmp(ref em, fallback);
+}
+
+fn w_dns_open_resolver_file(ref em: Buf, fallback: int, opened: int) {
+  let fail_open = w_nlabel();
+  let fail_handle = w_nlabel();
+  let success = w_nlabel();
+  let adapter_loop = w_nlabel();
+  let adapter_next = w_nlabel();
+  let dns_loop = w_nlabel();
+  let dns_next = w_nlabel();
+  let servers_done = w_nlabel();
+
+  // Keep Win64 nonvolatile registers above all API shadow and stack argument slots.
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xa4); eb(ref em, 0x24);
+  e32(ref em, 2112);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xac); eb(ref em, 0x24);
+  e32(ref em, 2120);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 2128);
+
+  eb(ref em, 0xb9); e32(ref em, 1024);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+  e32(ref em, W_LOCAL);
+  w_call(ref em, SVC_GET_TEMP_PATH);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail_open);
+  // GetTempFileNameW copies this directory plus the generated name into the
+  // 1040-byte w_dns_temp_path slot, so the directory has to leave room for the
+  // 8.3 name and its NUL. A longer one would write past the image data.
+  eb(ref em, 0x3d); e32(ref em, 506);                        // cmp eax,(1040/2)-14
+  w_jcc(ref em, 0x87, fail_open);                            // ja fail_open
+
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, W_LOCAL);
+  w_lea(ref em, 0x48, 0x15, w_dns_temp_prefix_off);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_lea(ref em, 0x4c, 0x0d, w_dns_temp_path_off);
+  w_call(ref em, SVC_GET_TEMP_FILE_NAME);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail_open);
+
+  w_lea(ref em, 0x48, 0x0d, w_dns_temp_path_off);
+  eb(ref em, 0xba); e32(ref em, GENERIC_RW);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, FILE_SHARE_ALL);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20);
+  e32(ref em, 2);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28);
+  e32(ref em, 67109120);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  w_call(ref em, SYS_OPEN);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, fail_open);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x50);
+
+  // GetAdaptersAddresses(AF_UNSPEC, flags, NULL, buffer, &size).
+  // [rsp+48] is free local storage; [rsp+56] belongs to w_pro and holds the
+  // saved pre-call stack pointer used by w_epi.
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30);
+  e32(ref em, 65536);
+  eb(ref em, 0x31); eb(ref em, 0xc9);
+  eb(ref em, 0xba); e32(ref em, 38);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_lea(ref em, 0x4c, 0x0d, w_dns_adapters_off); // r9 = adapter buffer
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  w_call(ref em, SVC_GET_ADAPTERS_ADDRESSES);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, fail_handle);
+  w_jmp(ref em, success);
+
+  w_bind(ref em, fail_handle);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x50);
+  w_call(ref em, SYS_CLOSE);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xa4); eb(ref em, 0x24);
+  e32(ref em, 2112);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xac); eb(ref em, 0x24);
+  e32(ref em, 2120);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 2128);
+  w_jmp(ref em, fallback);
+
+  w_bind(ref em, success);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xf6); // r14d=none written
+  w_lea(ref em, 0x4c, 0x25, w_dns_adapters_off);        // r12=adapter list
+  w_bind(ref em, adapter_loop);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xe4);
+  w_jcc(ref em, 0x84, servers_done);
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 104); eb(ref em, 1);                      // OperStatus == Up
+  w_jcc(ref em, 0x85, adapter_next);
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 100); eb(ref em, 24);                     // skip loopback
+  w_jcc(ref em, 0x84, adapter_next);
+  eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x6c); eb(ref em, 0x24);
+  eb(ref em, 48);                                      // FirstDnsServerAddress
+  w_bind(ref em, dns_loop);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xed);
+  w_jcc(ref em, 0x84, adapter_next);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x4d); eb(ref em, 16);
+  eb(ref em, 0x41); eb(ref em, 0x8b); eb(ref em, 0x55); eb(ref em, 24);
+  w_lea(ref em, 0x4c, 0x05, w_dns_host_off);            // r8=host buffer
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, 128); // r9=host length
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 0);                    // service name=NULL
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28); e32(ref em, 0);                    // service length=0
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 1);                    // NI_NUMERICHOST
+  w_call(ref em, SVC_GET_NAME_INFO);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, dns_next);
+
+  // Write one resolv.conf directive per address.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x50);
+  w_lea(ref em, 0x48, 0x15, w_dns_line_prefix_off);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 11);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 0);
+  w_call(ref em, SYS_WRITE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail_handle);
+  w_lea(ref em, 0x48, 0x0d, w_dns_host_off);            // rcx=host
+  w_call(ref em, SVC_LSTRLEN_A);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, dns_next);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x50);
+  w_lea(ref em, 0x48, 0x15, w_dns_host_off);
+  eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xc0); // r8d=host length
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x0d);
+  w_add_patch(len(em), 2, w_written_off); e32(ref em, 0); // r9=&written
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 0);
+  w_call(ref em, SYS_WRITE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail_handle);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x50);
+  w_lea(ref em, 0x48, 0x15, w_dns_crlf_off);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 2);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x0d);
+  w_add_patch(len(em), 2, w_written_off); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 0);
+  w_call(ref em, SYS_WRITE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail_handle);
+  eb(ref em, 0x41); eb(ref em, 0xbe); e32(ref em, 1);
+
+  w_bind(ref em, dns_next);
+  eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x6d); eb(ref em, 8);
+  w_jmp(ref em, dns_loop);
+  w_bind(ref em, adapter_next);
+  eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x64); eb(ref em, 0x24);
+  eb(ref em, 8); // IP_ADAPTER_ADDRESSES.Next follows Length and IfIndex
+  w_jmp(ref em, adapter_loop);
+  w_bind(ref em, servers_done);
+  eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xf6);
+  w_jcc(ref em, 0x84, fail_handle);
+
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x50);
+  eb(ref em, 0x31); eb(ref em, 0xd2);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc0);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  w_call(ref em, SVC_SEEK);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail_handle);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x50);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xa4); eb(ref em, 0x24);
+  e32(ref em, 2112);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xac); eb(ref em, 0x24);
+  e32(ref em, 2120);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 2128);
+  w_jmp(ref em, opened);
+
+  w_bind(ref em, fail_open);
+  w_lea(ref em, 0x48, 0x0d, w_dns_temp_path_off);
+  w_call(ref em, SVC_DELETE_FILE);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xa4); eb(ref em, 0x24);
+  e32(ref em, 2112);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xac); eb(ref em, 0x24);
+  e32(ref em, 2120);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 2128);
+  w_jmp(ref em, fallback);
+}
+fn w_random_u16(ref em: Buf) {
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x31); eb(ref em, 0xc9);                   // rcx=NULL algorithm
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfa); // rdx=buffer
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf0); // r8=count
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, 2);  // r9d=system RNG flag
+  w_call(ref em, SVC_BCRYPT_RANDOM);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                   // test eax,eax (NTSTATUS)
+  w_jcc(ref em, 0x85, failed);
+  eb(ref em, 0xb8); e32(ref em, 2);                     // rax=two bytes filled
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); // rax=-EIO
+  e32(ref em, 0 - EIO);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+fn w_wsa_errno_arm(ref em: Buf, code: int, err: int) {
+  eb(ref em, 0x3d); e32(ref em, code);                    // cmp eax,WSA error
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1); // rcx=-errno
+  e32(ref em, 0 - err);
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x44); // cmovz rdx,rcx
+  eb(ref em, 0xd1);
+}
+
+fn w_wsa_error(ref em: Buf) {
+  w_call(ref em, SVC_WSA_LASTERROR);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); // rdx=-EIO default
+  e32(ref em, 0 - EIO);
+  w_wsa_errno_arm(ref em, 10004, 4);  // WSAEINTR
+  w_wsa_errno_arm(ref em, 10009, 9);  // WSAEBADF
+  w_wsa_errno_arm(ref em, 10022, 22); // WSAEINVAL
+  w_wsa_errno_arm(ref em, 10035, 11); // WSAEWOULDBLOCK
+  w_wsa_errno_arm(ref em, 10038, 88); // WSAENOTSOCK
+  w_wsa_errno_arm(ref em, 10048, 98); // WSAEADDRINUSE
+  w_wsa_errno_arm(ref em, 10049, 99); // WSAEADDRNOTAVAIL
+  w_wsa_errno_arm(ref em, 10050, 100); // WSAENETDOWN
+  w_wsa_errno_arm(ref em, 10051, 101); // WSAENETUNREACH
+  w_wsa_errno_arm(ref em, 10054, 104);// WSAECONNRESET
+  w_wsa_errno_arm(ref em, 10060, 110);// WSAETIMEDOUT
+  w_wsa_errno_arm(ref em, 10061, 111);// WSAECONNREFUSED
+  w_wsa_errno_arm(ref em, 10064, 112);// WSAEHOSTDOWN
+  w_wsa_errno_arm(ref em, 10065, 113);// WSAEHOSTUNREACH
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0); // rax=rdx
+}
+
+// Input is the Seed-visible socket descriptor in rdi. On success rcx is the
+// native SOCKET and the table index is saved at [rsp+40].
+fn w_socket_unwrap(ref em: Buf, invalid: int) {
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, SOCKET_FD_BASE);
+  w_jcc(ref em, 0x82, invalid);                         // jb invalid descriptor
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf8); // rax=rdi
+  eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, SOCKET_FD_BASE);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, SOCKET_SLOTS);
+  w_jcc(ref em, 0x83, invalid);                         // jae out of range
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // save slot
+  w_lea(ref em, 0x4c, 0x15, w_sockets_off);            // r10=socket table
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xc2); // rcx=[r10+rax*8]
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+  w_jcc(ref em, 0x84, invalid);
+}
+
+// The socket and file-handle tables are shared by Seed tasks. XCHG on memory
+// is atomic on x86; this lock protects slot allocation and retirement.
+fn w_socket_lock(ref em: Buf) {
+  let retry = w_nlabel();
+  w_lea(ref em, 0x4c, 0x15, w_socket_lock_off);
+  w_bind(ref em, retry);
+  eb(ref em, 0xb8); e32(ref em, 1);                    // eax=locked
+  eb(ref em, 0x41); eb(ref em, 0x87); eb(ref em, 0x02); // xchg [r10],eax
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, retry);
+}
+
+fn w_socket_unlock(ref em: Buf) {
+  w_lea(ref em, 0x4c, 0x15, w_socket_lock_off);
+  eb(ref em, 0x31); eb(ref em, 0xc0);                   // eax=unlocked
+  eb(ref em, 0x41); eb(ref em, 0x87); eb(ref em, 0x02); // xchg [r10],eax
+}
+
+// Input is a native SOCKET in rax; return a synthetic descriptor, or close
+// the native socket and return -EMFILE if the bounded table is full.
+fn w_socket_wrap(ref em: Buf) {
+  let scan = w_nlabel();
+  let found = w_nlabel();
+  let full = w_nlabel();
+  let done = w_nlabel();
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20); // raw SOCKET local
+  w_socket_lock(ref em);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                   // index=0
+  w_lea(ref em, 0x4c, 0x15, w_sockets_off);            // r10=socket table
+  w_bind(ref em, scan);
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0x3c); eb(ref em, 0xd2); eb(ref em, 0x00); // slot == 0
+  w_jcc(ref em, 0x84, found);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2); // ++index
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, SOCKET_SLOTS);
+  w_jcc(ref em, 0x82, scan);
+  w_jmp(ref em, full);
+  w_bind(ref em, found);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20); // rcx=raw
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x0c); eb(ref em, 0xd2); // table[index]=SOCKET
+  w_socket_unlock(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0); // rax=index
+  eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, SOCKET_FD_BASE);
+  w_jmp(ref em, done);
+  w_bind(ref em, full);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20); // rcx=raw
+  w_call(ref em, SVC_CLOSESOCKET);
+  w_socket_unlock(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); // rax=-EMFILE
+  e32(ref em, 0 - EMFILE);
+  w_bind(ref em, done);
+}
+
+fn w_socket_create(ref em: Buf) {
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd0); // r8=protocol
+  eb(ref em, 0x89); eb(ref em, 0xf2);                   // edx=type
+  eb(ref em, 0x89); eb(ref em, 0xf9);                   // ecx=family
+  let family_ready = w_nlabel();
+  eb(ref em, 0x83); eb(ref em, 0xf9); eb(ref em, 10);  // Linux AF_INET6?
+  w_jcc(ref em, 0x85, family_ready);
+  eb(ref em, 0xb9); e32(ref em, 23);                     // Winsock AF_INET6
+  w_bind(ref em, family_ready);
+  w_call(ref em, SVC_SOCKET);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff); // SOCKET_ERROR?
+  w_jcc(ref em, 0x84, failed);
+  w_socket_wrap(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+fn w_socket_bind_connect(ref em: Buf, svc: int) {
+  let invalid = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd0); // r8=addrlen
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2); // rdx=address
+  // Linux and Winsock share AF_INET but number AF_INET6 differently.
+  // Runtime sockaddr records are temporary stack objects, so translate their
+  // family field in place before the native call.
+  let family_ready = w_nlabel();
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x3a); eb(ref em, 10);
+  w_jcc(ref em, 0x85, family_ready);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x02); eb(ref em, 23); eb(ref em, 0);
+  w_bind(ref em, family_ready);
+  if svc == SYS_BIND { w_call(ref em, SVC_BIND); }
+  else { w_call(ref em, SVC_CONNECT); }
+  eb(ref em, 0x85); eb(ref em, 0xc0);                   // test eax,eax
+  w_jcc(ref em, 0x88, failed);                          // js SOCKET_ERROR
+  eb(ref em, 0x31); eb(ref em, 0xc0);                   // success=0
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); // -EBADF
+  e32(ref em, 0 - 9);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+// Connect with a fixed upper bound. Winsock ignores SO_SNDTIMEO for connect,
+// so use a nonblocking socket and wait for write/error readiness with WSAPoll.
+// SO_ERROR decides whether the completed handshake succeeded. The socket is
+// restored to blocking mode before returning so later Seed reads/writes retain
+// their usual semantics.
+fn w_socket_connect(ref em: Buf) {
+  let invalid = w_nlabel();
+  let ioctl_failed = w_nlabel();
+  let connect_failed = w_nlabel();
+  let pending = w_nlabel();
+  let poll_failed = w_nlabel();
+  let timed_out = w_nlabel();
+  let poll_ready = w_nlabel();
+  let option_failed = w_nlabel();
+  let error_value = w_nlabel();
+  let restore = w_nlabel();
+  let restore_failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  // Keep the original address arguments across Win64 calls. Extra stack space
+  // leaves the first 32 bytes available as each API's shadow space.
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 64);
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x74); eb(ref em, 0x24); eb(ref em, 64); // address
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 72); // length
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 80); // SOCKET
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 112); e32(ref em, 1); // FIONBIO=on
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 80);
+  eb(ref em, 0xba); e32(ref em, 0x8004667e); // FIONBIO
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 112);
+  w_call(ref em, SVC_IOCTL_SOCKET);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, ioctl_failed);
+
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 80);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 64);
+  // This specialized path bypasses w_socket_bind_connect, so translate the
+  // temporary Linux sockaddr_in6 family field here as well.
+  let address_family_ready = w_nlabel();
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x3a); eb(ref em, 10);
+  w_jcc(ref em, 0x85, address_family_ready);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x02); eb(ref em, 23); eb(ref em, 0);
+  w_bind(ref em, address_family_ready);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 72);
+  w_call(ref em, SVC_CONNECT);
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, connect_failed);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88); e32(ref em, 0);
+  w_jmp(ref em, restore);
+
+  w_bind(ref em, connect_failed);
+  w_call(ref em, SVC_WSA_LASTERROR);
+  eb(ref em, 0x3d); e32(ref em, 10035); // WSAEWOULDBLOCK means handshake pending
+  w_jcc(ref em, 0x84, pending);
+  eb(ref em, 0x3d); e32(ref em, 10036); // WSAEINPROGRESS
+  w_jcc(ref em, 0x84, pending);
+  eb(ref em, 0x3d); e32(ref em, 10037); // WSAEALREADY
+  w_jcc(ref em, 0x84, pending);
+  w_wsa_error(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88);
+  w_jmp(ref em, restore);
+
+  w_bind(ref em, pending);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 80);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 96); // WSAPOLLFD.fd
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 104); eb(ref em, 0x10); eb(ref em, 0); // POLLWRNORM
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 106); eb(ref em, 0); eb(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 96);
+  eb(ref em, 0xba); e32(ref em, 1);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, NET_CONNECT_TIMEOUT_SECONDS * 1000);
+  w_call(ref em, SVC_WSA_POLL);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x88, poll_failed);
+  w_jcc(ref em, 0x84, timed_out);
+
+  // getsockopt(SOL_SOCKET, SO_ERROR) returns the final asynchronous connect
+  // error. The fifth parameter is at [rsp+32] in the Win64 ABI.
+  w_bind(ref em, poll_ready);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88); e32(ref em, 0);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 112); e32(ref em, 4);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 80);
+  eb(ref em, 0xba); e32(ref em, 0xffff); // Winsock SOL_SOCKET
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 0x1007); // SO_ERROR
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 88);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 112);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 32);
+  w_call(ref em, SVC_GETSOCKOPT);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, option_failed);
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88); // SO_ERROR
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, error_value);
+  w_jmp(ref em, restore);
+
+  w_bind(ref em, timed_out);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88); e32(ref em, 0 - 110); // -ETIMEDOUT
+  w_jmp(ref em, restore);
+  w_bind(ref em, poll_failed);
+  w_wsa_error(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88);
+  w_jmp(ref em, restore);
+  w_bind(ref em, option_failed);
+  w_wsa_error(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88);
+  w_jmp(ref em, restore);
+
+  w_bind(ref em, error_value);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, 0 - EIO);
+  w_wsa_errno_arm(ref em, 10004, 4);
+  w_wsa_errno_arm(ref em, 10009, 9);
+  w_wsa_errno_arm(ref em, 10022, 22);
+  w_wsa_errno_arm(ref em, 10035, 11);
+  w_wsa_errno_arm(ref em, 10038, 88);
+  w_wsa_errno_arm(ref em, 10048, 98);
+  w_wsa_errno_arm(ref em, 10049, 99);
+  w_wsa_errno_arm(ref em, 10051, 101);
+  w_wsa_errno_arm(ref em, 10054, 104);
+  w_wsa_errno_arm(ref em, 10060, 110);
+  w_wsa_errno_arm(ref em, 10061, 111);
+  w_wsa_errno_arm(ref em, 10065, 113);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88);
+  w_jmp(ref em, restore);
+
+  w_bind(ref em, restore);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 112); e32(ref em, 0); // FIONBIO=off
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 80);
+  eb(ref em, 0xba); e32(ref em, 0x8004667e);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 112);
+  w_call(ref em, SVC_IOCTL_SOCKET);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, restore_failed);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 88);
+  w_jmp(ref em, done);
+  w_bind(ref em, restore_failed);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 88); eb(ref em, 0);
+  w_jcc(ref em, 0x85, done);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+
+  w_bind(ref em, ioctl_failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_bind(ref em, done);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 64);
+  w_epi(ref em);
+}
+
+fn w_socket_listen(ref em: Buf) {
+  let invalid = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x89); eb(ref em, 0xf2);                   // edx=backlog
+  w_call(ref em, SVC_LISTEN);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x88, failed);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+fn w_socket_accept(ref em: Buf) {
+  let invalid = w_nlabel();
+  let failed = w_nlabel();
+  let ioctl_failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2); // rdx=addr=NULL
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd0); // r8=addrlen=NULL
+  w_call(ref em, SVC_ACCEPT);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, failed);
+  // An accepted socket can inherit the listener's nonblocking mode on
+  // Winsock. net_accept_wait temporarily marks its shared listener nonblocking
+  // so concurrent workers can safely accept after WSAPoll; restore each client
+  // socket to blocking mode before publishing it to ordinary Seed I/O.
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20); // save SOCKET
+  eb(ref em, 0x89); eb(ref em, 0xc1);                   // ecx=SOCKET
+  eb(ref em, 0xba); e32(ref em, 0x8004667e);            // FIONBIO
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 0);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28);
+  w_call(ref em, SVC_IOCTL_SOCKET);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, ioctl_failed);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20); // restore SOCKET
+  w_socket_wrap(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, ioctl_failed);
+  w_wsa_error(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); // save mapped error
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20);
+  w_call(ref em, SVC_CLOSESOCKET);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+// Adapt the runtime's F_GETFL/F_SETFL and accept4 sequence to Winsock. The
+// listener is shared by the waiting workers and remains nonblocking after the
+// first call; WSAPoll provides the blocking wait in the runtime helper.
+fn w_socket_fcntl(ref em: Buf) {
+  let invalid = w_nlabel();
+  let bad_command = w_nlabel();
+  let get_flags = w_nlabel();
+  let set_flags = w_nlabel();
+  let duplicate = w_nlabel();
+  let duplicate_scan = w_nlabel();
+  let duplicate_found = w_nlabel();
+  let duplicate_full = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  w_socket_unwrap(ref em, invalid);
+  // Preserve the native SOCKET across the API call.
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 3); // F_GETFL
+  w_jcc(ref em, 0x84, get_flags);
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 4); // F_SETFL
+  w_jcc(ref em, 0x84, set_flags);
+  eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 1030); // F_DUPFD_CLOEXEC
+  w_jcc(ref em, 0x84, duplicate);
+  w_jmp(ref em, bad_command);
+  w_bind(ref em, get_flags);
+  eb(ref em, 0x31); eb(ref em, 0xc0); // blocking flags are 0; F_SETFL below controls actual mode
+  w_jmp(ref em, done);
+  w_bind(ref em, set_flags);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xc2); e32(ref em, 0x800);
+  let mode_ready = w_nlabel();
+  w_jcc(ref em, 0x84, mode_ready);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 1);
+  w_bind(ref em, mode_ready);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0xba); e32(ref em, 0x8004667e); // FIONBIO
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28);
+  w_call(ref em, SVC_IOCTL_SOCKET);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x85, failed);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_jmp(ref em, done);
+  w_bind(ref em, duplicate);
+  w_socket_lock(ref em);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                   // index=0
+  w_lea(ref em, 0x4c, 0x15, w_sockets_off);
+  w_bind(ref em, duplicate_scan);
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0x3c); eb(ref em, 0xd2); eb(ref em, 0x00);
+  w_jcc(ref em, 0x84, duplicate_found);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, SOCKET_SLOTS);
+  w_jcc(ref em, 0x82, duplicate_scan);
+  w_jmp(ref em, duplicate_full);
+  w_bind(ref em, duplicate_found);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x0c); eb(ref em, 0xd2);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0);
+  eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, SOCKET_FD_BASE);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30);
+  w_socket_unlock(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30);
+  w_jmp(ref em, done);
+  w_bind(ref em, duplicate_full);
+  w_socket_unlock(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - EMFILE);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_jmp(ref em, done);
+  w_bind(ref em, bad_command);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 22);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+fn w_socket_setsockopt(ref em: Buf) {
+  let invalid = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  // Preserve optval and optlen in locals; descriptor lookup uses r10 and
+  // [rsp+40] for its socket table address and slot index.
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20);
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x18); // save SOCKET
+  eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xd0); // r8d=option
+  // Linux SO_SNDTIMEO/SO_RCVTIMEO are 21/20; Winsock uses 0x1005/0x1006.
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 21);
+  let recv_timeout = w_nlabel();
+  let option_done = w_nlabel();
+  w_jcc(ref em, 0x85, recv_timeout);                      // jne
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 0x1005);
+  w_jmp(ref em, option_done);
+  w_bind(ref em, recv_timeout);
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 20);
+  let set_option = w_nlabel();
+  w_jcc(ref em, 0x85, set_option);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 0x1006);
+  w_bind(ref em, set_option);
+  // Linux SO_REUSEADDR=2; Winsock assigns it 4. TCP_NODELAY remains 1.
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 2);
+  let reuse_done = w_nlabel();
+  w_jcc(ref em, 0x85, reuse_done);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 4);
+  w_bind(ref em, reuse_done);
+  w_bind(ref em, option_done);
+  // Linux timeouts are timeval { seconds, microseconds }; Winsock expects a
+  // four-byte millisecond DWORD. The runtime's values are whole milliseconds.
+  let convert_timeout = w_nlabel();
+  let value_ready = w_nlabel();
+  eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 0x1005);
+  w_jcc(ref em, 0x84, convert_timeout);
+  eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 0x1006);
+  w_jcc(ref em, 0x85, value_ready);
+  w_bind(ref em, convert_timeout);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); // rax=Linux timeval
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x08); // rcx=seconds
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc9); e32(ref em, 1000);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x40); eb(ref em, 0x08); // rax=microseconds
+  eb(ref em, 0x31); eb(ref em, 0xd2);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, 1000);
+  eb(ref em, 0x49); eb(ref em, 0xf7); eb(ref em, 0xf2); // div r10
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc1); // add rcx,rax
+  eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x10); // DWORD timeout
+  // GetTickCount64 is millisecond-valued but can advance at a coarser system
+  // tick. Let receive waits cross that tick before an absolute-deadline caller
+  // checks the clock, so a Winsock timeout is not mistaken for an early read
+  // failure. Send timeouts retain their requested duration.
+  let receive_timeout_ready = w_nlabel();
+  eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 0x1006);
+  w_jcc(ref em, 0x85, receive_timeout_ready);
+  eb(ref em, 0x83); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x10); eb(ref em, 16); // add dword [rsp+16],16
+  w_bind(ref em, receive_timeout_ready);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x10); // r9=&timeout
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20); e32(ref em, 4); // optlen=4
+  w_bind(ref em, value_ready);
+  // Linux SOL_SOCKET is 1 while Winsock SOL_SOCKET is 0xffff. IPPROTO_TCP
+  // keeps the same value (6); option values are mapped separately below.
+  eb(ref em, 0x89); eb(ref em, 0xf2);                   // edx=level
+  eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 1);
+  let level_ready = w_nlabel();
+  w_jcc(ref em, 0x85, level_ready);
+  eb(ref em, 0xba); e32(ref em, 0xffff);                // edx=Winsock SOL_SOCKET
+  w_bind(ref em, level_ready);
+  // The option value remains a four-byte integer on both ABIs.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x18); // rcx=SOCKET
+  let timeout_value_ready = w_nlabel();
+  eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 0x1005);
+  w_jcc(ref em, 0x84, timeout_value_ready);
+  eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 0x1006);
+  w_jcc(ref em, 0x84, timeout_value_ready);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30); // r9=optval
+  w_bind(ref em, timeout_value_ready);
+  w_call(ref em, SVC_SETSOCKOPT);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x88, failed);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+fn w_socket_recv(ref em: Buf) {
+  let invalid = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd0); // r8=count
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2); // rdx=buffer
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9); // r9d=flags
+  w_call(ref em, SVC_RECV);
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff); // SOCKET_ERROR?
+  w_jcc(ref em, 0x84, failed);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+fn w_socket_send(ref em: Buf) {
+  let invalid = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd0); // r8=count
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2); // rdx=buffer
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9); // r9d=flags (MSG_NOSIGNAL ignored)
+  // The Seed UDP runtime connects its socket before sending, so Winsock send
+  // preserves the Linux connected sendto semantics for both address families.
+  w_call(ref em, SVC_SEND);
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, failed);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+// Adapt the two-entry Linux pollfd array used by net_wait_readable to the
+// 16-byte WSAPOLLFD records and native SOCKET handles required by WSAPoll.
+fn w_socket_poll(ref em: Buf) {
+  let invalid = w_nlabel();
+  let failed = w_nlabel();
+  let no_first = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  // Keep both WSAPOLLFD records above Win64's 32-byte call shadow space.
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 32);
+  // Save the original array and timeout before descriptor unwrapping/call.
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x40);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x48);
+  // WSAPOLLFD[0]: native socket, POLLRDNORM, no events yet.
+  eb(ref em, 0x8b); eb(ref em, 0x3f); // edi=[pollfd].fd
+  w_socket_unwrap(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 0x0100);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x2c); e32(ref em, 0);
+  // WSAPOLLFD[1] at +16 from the second Linux pollfd record.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x40);
+  eb(ref em, 0x8b); eb(ref em, 0x7f); eb(ref em, 0x08);
+  w_socket_unwrap(ref em, invalid);
+  // The second unwrap reuses [rsp+40] as its table index, so restore the
+  // first WSAPOLLFD events field after it completes.
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 0x0100);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38); e32(ref em, 0x0100);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x3c); e32(ref em, 0);
+  // WSAPoll(fdArray, 2, timeout_ms).
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0xba); e32(ref em, 2);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x48);
+  w_call(ref em, SVC_WSA_POLL);
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, failed);
+  // Translate revents to the Linux POLLIN bit expected by the runtime mask.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x40);
+  eb(ref em, 0x31); eb(ref em, 0xd2);
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x2a); eb(ref em, 0x00);
+  w_jcc(ref em, 0x84, no_first);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x06); eb(ref em, 1);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x07); eb(ref em, 0);
+  w_bind(ref em, no_first);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x40);
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x3a); eb(ref em, 0x00);
+  w_jcc(ref em, 0x84, done);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x0e); eb(ref em, 1);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x0f); eb(ref em, 0);
+  w_jmp(ref em, done);
+  w_bind(ref em, invalid);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x40);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x06); eb(ref em, 0);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x07); eb(ref em, 0);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x0e); eb(ref em, 0);
+  eb(ref em, 0xc6); eb(ref em, 0x41); eb(ref em, 0x0f); eb(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  w_wsa_error(ref em);
+  w_bind(ref em, done);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 32);
+  w_epi(ref em);
+}
+
+// Install a process-wide console handler and return the synthetic descriptor
+// consumed by the HTTP library's existing signalfd/poll/read sequence.
+fn w_signalfd_create(ref em: Buf) {
+  let existing = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  let handler = w_nlabel();
+  let after_handler = w_nlabel();
+  w_pro(ref em);
+  w_lea(ref em, 0x4c, 0x15, w_signal_handler_off);
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0x3a); eb(ref em, 0x00);
+  w_jcc(ref em, 0x85, existing);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05);
+  w_add_patch(len(em), 5, handler); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1); // rcx=handler
+  eb(ref em, 0xba); e32(ref em, 1);                     // add=TRUE
+  w_call(ref em, SVC_SET_CONSOLE_HANDLER);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, failed);
+  w_lea(ref em, 0x4c, 0x15, w_signal_handler_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x02); // save callback pointer
+  w_lea(ref em, 0x4c, 0x15, w_signal_flag_off);
+  eb(ref em, 0x41); eb(ref em, 0xc7); eb(ref em, 0x02); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, WINDOWS_SIGNAL_FD);
+  w_jmp(ref em, done);
+  w_bind(ref em, existing);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, WINDOWS_SIGNAL_FD);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - EIO);
+  w_bind(ref em, done);
+  w_epi(ref em);
+  w_jmp(ref em, after_handler);
+
+  // BOOL WINAPI handler(DWORD type): capture console control events and let
+  // the supervisor perform its bounded graceful shutdown.
+  w_bind(ref em, handler);
+  let unsupported_control = w_nlabel();
+  eb(ref em, 0x83); eb(ref em, 0xf9); eb(ref em, 1); // only CTRL_C and CTRL_BREAK
+  w_jcc(ref em, 0x87, unsupported_control);
+  eb(ref em, 0xb8); e32(ref em, 1);
+  eb(ref em, 0x87); eb(ref em, 0x05);
+  w_add_patch(len(em), 2, w_signal_flag_off); e32(ref em, 0);
+  eb(ref em, 0xb8); e32(ref em, 1);
+  eb(ref em, 0xc3);
+  w_bind(ref em, unsupported_control);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  eb(ref em, 0xc3);
+  w_bind(ref em, after_handler);
+}
+
+fn w_signalfd_close(ref em: Buf) {
+  let empty = w_nlabel();
+  let failed = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  w_lea(ref em, 0x4c, 0x15, w_signal_handler_off);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x0a); // rcx=handler
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+  w_jcc(ref em, 0x84, empty);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                  // remove=FALSE
+  w_call(ref em, SVC_SET_CONSOLE_HANDLER);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, failed);
+  w_lea(ref em, 0x4c, 0x15, w_signal_handler_off);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x02); e32(ref em, 0);
+  w_bind(ref em, empty);
+  w_lea(ref em, 0x4c, 0x15, w_signal_flag_off);
+  eb(ref em, 0x41); eb(ref em, 0xc7); eb(ref em, 0x02); e32(ref em, 0);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_jmp(ref em, done);
+  w_bind(ref em, failed);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - EIO);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+fn w_signalfd_read(ref em: Buf) {
+  let no_signal = w_nlabel();
+  let short_buffer = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa); e32(ref em, 128);
+  w_jcc(ref em, 0x82, short_buffer);
+  w_lea(ref em, 0x4c, 0x15, w_signal_flag_off);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  eb(ref em, 0x41); eb(ref em, 0x87); eb(ref em, 0x02); // atomically consume pending event
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, no_signal);
+  eb(ref em, 0xb8); e32(ref em, 128);
+  w_jmp(ref em, done);
+  w_bind(ref em, no_signal);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 11);
+  w_jmp(ref em, done);
+  w_bind(ref em, short_buffer);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 22);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+// Adapt the signal descriptor embedded in a Linux pollfd array. If it is the
+// second entry, duplicate the first socket for WSAPoll and then replace that
+// entry's readiness with the atomic control flag. A third entry is left for
+// net_accept_wait_signal's listener, shutdown, signal layout.
+fn w_signal_poll(ref em: Buf) {
+  let check_third = w_nlabel();
+  let call_socket_poll = w_nlabel();
+  let no_signal_entry = w_nlabel();
+  let no_pending = w_nlabel();
+  let signal_third = w_nlabel();
+  let return_poll = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x74); eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 2);
+  w_jcc(ref em, 0x85, check_third);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x81); eb(ref em, 0x7f); eb(ref em, 0x08); e32(ref em, WINDOWS_SIGNAL_FD);
+  w_jcc(ref em, 0x85, no_signal_entry);
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, 1);
+  eb(ref em, 0x8b); eb(ref em, 0x07);
+  eb(ref em, 0x89); eb(ref em, 0x47); eb(ref em, 0x08);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x47); eb(ref em, 0x0e); eb(ref em, 0); eb(ref em, 0);
+  w_jmp(ref em, call_socket_poll);
+  w_bind(ref em, check_third);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 3);
+  w_jcc(ref em, 0x85, no_signal_entry);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x81); eb(ref em, 0x7f); eb(ref em, 0x10); e32(ref em, WINDOWS_SIGNAL_FD);
+  w_jcc(ref em, 0x85, no_signal_entry);
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, 2);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x47); eb(ref em, 0x16); eb(ref em, 0); eb(ref em, 0);
+  w_jmp(ref em, call_socket_poll);
+  w_bind(ref em, no_signal_entry);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  w_bind(ref em, call_socket_poll);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x74); eb(ref em, 0x24); eb(ref em, 0x28);
+  let timeout_ready = w_nlabel();
+  eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xc9);
+  w_jcc(ref em, 0x84, timeout_ready);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0);
+  w_jcc(ref em, 0x8d, timeout_ready);
+  eb(ref em, 0xba); e32(ref em, 100);
+  w_bind(ref em, timeout_ready);
+  w_socket_poll(ref em);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0); // r8=poll result
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x88, return_poll);
+  eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xc9);
+  w_jcc(ref em, 0x84, return_poll);
+  w_lea(ref em, 0x4c, 0x15, w_signal_flag_off);
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0x3a); eb(ref em, 0);
+  w_jcc(ref em, 0x84, no_pending);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xf9); eb(ref em, 1);
+  w_jcc(ref em, 0x85, signal_third);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x47); eb(ref em, 0x0e); eb(ref em, 1); eb(ref em, 0);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc0);
+  w_jmp(ref em, return_poll);
+  w_bind(ref em, signal_third);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x47); eb(ref em, 0x16); eb(ref em, 1); eb(ref em, 0);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc0);
+  w_jmp(ref em, return_poll);
+  w_bind(ref em, no_pending);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xf9); eb(ref em, 1);
+  w_jcc(ref em, 0x85, return_poll);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x47); eb(ref em, 0x0e); eb(ref em, 0); eb(ref em, 0);
+  w_bind(ref em, return_poll);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc0);
+  w_epi(ref em);
+
+}
+
+// lea reg,[rip+data slot]: rex 0x48 for rax, 0x4c for r9.
+pub fn w_lea(ref em: Buf, rex: int, modrm: int, off: int) {
+  eb(ref em, rex); eb(ref em, 0x8d); eb(ref em, modrm);
+  w_add_patch(len(em), 2, off);
+  e32(ref em, 0);
+}
+
+// The BOOL -> count conversion. A failed ReadFile/WriteFile must capture
+// GetLastError before another API call and translate it to the errno-shaped
+// result the Linux sites consume. Keep the scratch in rdx/rcx: rdx is saved by
+// w_pro/w_epi and rcx is already volatile across syscall, so rsi/rdi and the
+// callee-saved registers retain their Linux syscall contract.
+fn w_result(ref em: Buf) {
+  let fail = w_nlabel();
+  let out = w_nlabel();
+  eb(ref em, 0x85); eb(ref em, 0xc0);                   // test eax,eax (the BOOL)
+  w_jcc(ref em, 0x84, fail);                            // je fail
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); // eax=[rsp+48]
+  w_jmp(ref em, out);
+  w_bind(ref em, fail);
+  w_call(ref em, SVC_LASTERROR);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); // mov rdx,-EIO default
+  e32(ref em, 0 - EIO);
+  w_errno_value_arm(ref em, 2, ENOENT);                 // ERROR_FILE_NOT_FOUND
+  w_errno_value_arm(ref em, 3, ENOENT);                 // ERROR_PATH_NOT_FOUND
+  w_errno_value_arm(ref em, 5, EACCES);                 // ERROR_ACCESS_DENIED
+  w_errno_value_arm(ref em, 6, ERR_BADF);               // ERROR_INVALID_HANDLE
+  w_errno_value_arm(ref em, 32, EACCES);                // ERROR_SHARING_VIOLATION
+  w_errno_value_arm(ref em, 33, EACCES);                // ERROR_LOCK_VIOLATION
+  w_errno_value_arm(ref em, 39, ENOSPC);                // ERROR_HANDLE_DISK_FULL
+  w_errno_value_arm(ref em, 112, ENOSPC);               // ERROR_DISK_FULL
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0); // mov rax,rdx
+  w_bind(ref em, out);
+}
+
+// mmap(2) grows the main allocator arena. Reserve the requested virtual range,
+// commit its first 64 KiB, and let the allocator commit the next aligned chunk
+// only when its cursor reaches the committed frontier. For a nonzero address,
+// this row commits at that frontier and returns the new frontier.
+fn w_mmap(ref em: Buf) {
+  let reserve = w_nlabel();
+  let keep_amount = w_nlabel();
+  let reserve_amount_done = w_nlabel();
+  let commit_fail = w_nlabel();
+  let fail = w_nlabel();
+  let out = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xff); // test rdi,rdi
+  w_jcc(ref em, 0x84, reserve);
+
+  // Commit one chunk, shortened at the end of the reserved range.
+  w_lea(ref em, 0x48, 0x05, w_reserved_end_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x08); // rcx=reserved end
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xf9); // cmp rcx,rdi
+  w_jcc(ref em, 0x86, fail);                            // jbe no reservation left
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc8); // rax=reserved end
+  eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xf8); // remaining=end-address
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xf0); // cmp rax,rsi
+  w_jcc(ref em, 0x86, keep_amount);                      // jbe use remaining
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf0); // rax=requested chunk
+  w_bind(ref em, keep_amount);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // [rsp+40]=amount
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x30); // [rsp+48]=address
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf9); // rcx=address
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28); // rdx=amount
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, VA_MEM_COMMIT);
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, VA_PAGE_READWRITE);
+  w_call(ref em, SYS_MMAP);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); // rax=address
+  eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // rax+=amount
+  w_jmp(ref em, out);
+
+  // Reserve a new region and commit the first chunk before publishing it.
+  w_bind(ref em, reserve);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf9); // rcx=NULL hint
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2); // rdx=requested length
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, VA_MEM_RESERVE);
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, VA_PAGE_NOACCESS);
+  w_call(ref em, SYS_MMAP);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); // [rsp+48]=base
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1); // rcx=base
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xf1); // rcx+=reserved size
+  w_lea(ref em, 0x48, 0x05, w_reserved_end_off);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08); // reserved_end=base+size
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf0); // amount=min(size,chunk)
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, VA_COMMIT_CHUNK);
+  w_jcc(ref em, 0x86, reserve_amount_done);
+  eb(ref em, 0xb8); e32(ref em, VA_COMMIT_CHUNK);
+  w_bind(ref em, reserve_amount_done);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // [rsp+40]=amount
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30); // rcx=base
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28); // rdx=amount
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, VA_MEM_COMMIT);
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, VA_PAGE_READWRITE);
+  w_call(ref em, SYS_MMAP);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, commit_fail);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); // rax=base
+  w_jmp(ref em, out);
+
+  w_bind(ref em, commit_fail);
+  // A reservation whose first commit failed is not published; release it.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30); // rcx=base
+  eb(ref em, 0x31); eb(ref em, 0xd2);                    // rdx=0
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, VA_MEM_RELEASE);
+  w_call(ref em, SVC_MMAP_RELEASE);
+  w_bind(ref em, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - ERR_NOMEM);
+  w_bind(ref em, out);
+  w_epi(ref em);
+}
+
+// If eax is a Win32 error code, select -errno in rdx. `mov` preserves the
+// compare flags, so cmovz applies each matching arm without a branch chain.
+fn w_errno_value_arm(ref em: Buf, code: int, err: int) {
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, code);  // cmp eax,code
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1); // mov rcx,-errno
+  e32(ref em, 0 - err);
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x44); // cmovz rdx,rcx
+  eb(ref em, 0xd1);                                     // cmovz rdx,rcx
+}
+
+// rdi = fd, rsi = buffer, rdx = count, in the SysV form the sites leave.
+fn w_stream_args(ref em: Buf, svc: int) {
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd0); // mov r8,rdx (count)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2); // mov rdx,rsi (buffer)
+  w_lea(ref em, 0x48, 0x05, w_handles_off);             // lea rax,[rip+handles]
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c);
+  eb(ref em, 0xf8);                                     // mov rcx,[rax+rdi*8]
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x4c); // r9=&stack-local count
+  eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); // written=0
+  eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);
+  eb(ref em, 0x24); eb(ref em, 0x20); e32(ref em, 0);   // mov qword [rsp+32],0
+  w_call(ref em, svc);
+}
+
+// One OS call, chosen by the service the site recorded. Anything else refuses
+// rather than emitting a Linux instruction into a PE.
+// open(2) as CreateFileW. The Linux site hands over a NUL-terminated UTF-8
+// path in rdi and a flag word in esi, and wants back a number it can pass to
+// read/write/close; Windows wants UTF-16, two separate enumerations instead of
+// the flag bits, and a HANDLE instead of a number. The handle therefore goes
+// into the table the other rows already read, and the *index* is the number
+// that comes back: the fd-shaped stubs above this line do not change, and a
+// closed slot reads back as NULL, which is how a stale handle fails loudly
+// instead of writing into whatever the loader put in its place.
+fn w_open(ref em: Buf) {
+  let conv_fail = w_nlabel();
+  let open_fail = w_nlabel();
+  let path_ok = w_nlabel();
+  let dns_miss = w_nlabel();
+  let dns_fail = w_nlabel();
+  let file_opened = w_nlabel();
+  let wildcard_scan = w_nlabel();
+  let wildcard_done = w_nlabel();
+  let dir_found = w_nlabel();
+  let dir_empty = w_nlabel();
+  let dir_error = w_nlabel();
+  let regular_file = w_nlabel();
+  let dir_ready = w_nlabel();
+  let dir_not_open = w_nlabel();
+  let open_error_code = w_nlabel();
+  let no_search_close = w_nlabel();
+  let no_append = w_nlabel();
+  let scan = w_nlabel();
+  let found = w_nlabel();
+  let exhausted = w_nlabel();
+  let out = w_nlabel();
+  eb(ref em, 0x56);                                         // preserve rsi (flags)
+  w_pro(ref em);
+  w_socket_lock(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);      // sub rsp,OPEN_FRAME
+  e32(ref em, OPEN_FRAME);
+  // MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, W_PATH_CHARS). cbMultiByte
+  // of -1 is what makes the API copy the terminator too, and the terminator is
+  // the only thing CreateFileW can be given as "the whole string".
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);                    // mov ecx,CP_UTF8
+  eb(ref em, 0x31); eb(ref em, 0xd2);                        // xor edx,edx
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf8);      // mov r8,rdi
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1);      // mov r9,-1
+  e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84);      // lea rax,[rsp+W_LOCAL]
+  eb(ref em, 0x24); e32(ref em, W_LOCAL);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);      // mov [rsp+32],rax
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);      // mov dword [rsp+40],
+  eb(ref em, 0x28); e32(ref em, W_PATH_CHARS);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);     // save UTF-16 unit count
+  eb(ref em, 0x24); eb(ref em, 0x38);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                        // test eax,eax
+  w_jcc(ref em, 0x84, conv_fail);                             // jz
+  eb(ref em, 0xf7); eb(ref em, 0xc6); e32(ref em, 65536);    // test esi,O_DIRECTORY
+  w_jcc(ref em, 0x84, path_ok);
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38); // eax=count
+  eb(ref em, 0x3d); e32(ref em, W_PATH_CHARS - 2);
+  w_jcc(ref em, 0x87, conv_fail);                             // suffix needs two units + NUL
+  w_bind(ref em, path_ok);
+  if g_use_windows_dns == 1 {
+    eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 17);
+    w_jcc(ref em, 0x85, dns_miss);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+    e32(ref em, W_LOCAL);                               // rcx=wide path
+    eb(ref em, 0xba); e32(ref em, 16);                  // edx=path chars
+    w_lea(ref em, 0x4c, 0x05, w_dns_resolv_path_off);   // r8=expected path
+    eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, 16);// r9d=path chars
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);
+    eb(ref em, 0x24); eb(ref em, 0x20); e32(ref em, 0); // case-sensitive
+    w_call(ref em, 1013);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 2); // CSTR_EQUAL
+    w_jcc(ref em, 0x85, dns_miss);
+    w_dns_open_resolver_file(ref em, dns_fail, file_opened);
+    w_bind(ref em, dns_miss);
+    let hosts_miss = w_nlabel();
+    eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 11);
+    w_jcc(ref em, 0x85, hosts_miss);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+    e32(ref em, W_LOCAL);
+    eb(ref em, 0xba); e32(ref em, 10);
+    w_lea(ref em, 0x4c, 0x05, w_dns_hosts_path_off);
+    eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, 10);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);
+    eb(ref em, 0x24); eb(ref em, 0x20); e32(ref em, 0);
+    w_call(ref em, 1013);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 2);
+    w_jcc(ref em, 0x85, hosts_miss);
+    w_dns_open_hosts_file(ref em, dns_fail, file_opened);
+    w_bind(ref em, hosts_miss);
+  }
+  // CreateFileW(wide, acc[flags&3], share, NULL, disp[create*2+trunc], attrs,
+  // NULL). rdi is free now that the path pointer has been consumed, and it is
+  // the only register that can hold a table base while rax indexes into it.
+  // rcx — the name pointer, arg 1 — is loaded last, just before the call: the
+  // disposition index below is built in ecx, and doing it the other way round
+  // hands CreateFileW a small integer where the wide name should be.
+  eb(ref em, 0x89); eb(ref em, 0xf0);                        // mov eax,esi
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 3);         // and eax,3
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+acc_tab]
+  w_add_patch(len(em), 2, w_acc_tab);
+  e32(ref em, 0);
+  eb(ref em, 0x8b); eb(ref em, 0x14); eb(ref em, 0x87);      // mov edx,[rdi+rax*4]
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, FILE_SHARE_ALL);  // mov r8d,share
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);      // xor r9d,r9d
+  eb(ref em, 0x89); eb(ref em, 0xf0);                        // mov eax,esi
+  eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 6);         // shr eax,O_CREAT_BIT
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 1);         // and eax,1
+  eb(ref em, 0x89); eb(ref em, 0xc1);                        // mov ecx,eax
+  eb(ref em, 0xc1); eb(ref em, 0xe1); eb(ref em, 1);         // shl ecx,1
+  eb(ref em, 0x89); eb(ref em, 0xf0);                        // mov eax,esi
+  eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 9);         // shr eax,O_TRUNC_BIT
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 1);         // and eax,1
+  eb(ref em, 0x0b); eb(ref em, 0xc1);                        // or eax,ecx
+  w_lea(ref em, 0x48, 0x3d, w_disp_tab);                     // lea rdi,[rip+disp_tab]
+  eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x87);      // mov eax,[rdi+rax*4]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);      // mov [rsp+32],rax
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);      // mov dword [rsp+40],attrs
+  eb(ref em, 0x28); e32(ref em, FILE_ATTRIBUTE_NORMAL);
+  eb(ref em, 0xf7); eb(ref em, 0xc6); e32(ref em, 65536);    // test esi,O_DIRECTORY
+  w_jcc(ref em, 0x84, dir_not_open);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);      // directory attrs
+  eb(ref em, 0x28); e32(ref em, FILE_FLAG_BACKUP_SEMANTICS);
+  w_bind(ref em, dir_not_open);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);      // mov qword [rsp+48],0
+  eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c);      // lea rcx,[rsp+W_LOCAL]
+  eb(ref em, 0x24); e32(ref em, W_LOCAL);
+  w_call(ref em, SYS_OPEN);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8);      // cmp rax,-1
+  eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, open_fail);                             // je
+  w_bind(ref em, file_opened);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);      // save CreateFile HANDLE
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0xf7); eb(ref em, 0xc6); e32(ref em, 65536);    // directory open?
+  w_jcc(ref em, 0x84, regular_file);
+  // FindFirstFileW receives path + "\\*" and fills the shared WIN32_FIND_DATAW.
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc);      // rdi=&wide path
+  eb(ref em, 0x24); e32(ref em, W_LOCAL);
+  w_bind(ref em, wildcard_scan);
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x3f); eb(ref em, 0);
+  w_jcc(ref em, 0x84, wildcard_done);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7); eb(ref em, 2);
+  w_jmp(ref em, wildcard_scan);
+  w_bind(ref em, wildcard_done);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x07); eb(ref em, 92); eb(ref em, 0); // '\\'
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x47); eb(ref em, 2); eb(ref em, 42); eb(ref em, 0); // '*'
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x47); eb(ref em, 4); eb(ref em, 0); eb(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c);     // rcx=&wide pattern start
+  eb(ref em, 0x24); e32(ref em, W_LOCAL);
+  w_lea(ref em, 0x48, 0x15, w_finddata_temp_off);            // rdx=&open scratch
+  w_call(ref em, SVC_FIND_FIRST);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x85, dir_found);                            // handle != INVALID_HANDLE
+  w_jmp(ref em, dir_error);
+  w_bind(ref em, dir_found);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);     // save search HANDLE
+  eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // state=first pending
+  eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 1);
+  w_jmp(ref em, dir_ready);
+  w_bind(ref em, dir_error);
+  w_call(ref em, SVC_LASTERROR);
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 2);        // empty directory?
+  w_jcc(ref em, 0x84, dir_empty);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);     // save error across close
+  eb(ref em, 0x24); eb(ref em, 0x38);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);     // rcx=CreateFile HANDLE
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  w_call(ref em, SYS_CLOSE);
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38); // eax=error
+  w_jmp(ref em, open_error_code);
+  w_bind(ref em, dir_empty);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // search handle=0
+  eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // state=EOF
+  eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
+  w_jmp(ref em, dir_ready);
+  w_bind(ref em, regular_file);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // no search handle
+  eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // no search state
+  eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
+  w_bind(ref em, dir_ready);
+  // Save the search state into the caller's reserved shadow/local space
+  // before dropping the large UTF-16 conversion frame.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);  // rax=CreateFile HANDLE
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, OPEN_FRAME + 32);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);  // rax=[rsp+40]
+  eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, OPEN_FRAME + 40);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);  // rax=[rsp+48]
+  eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, OPEN_FRAME + 48);
+  // The deep frame ends here; the common paths below use w_pro's 64-byte area.
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);      // add rsp,OPEN_FRAME
+  e32(ref em, OPEN_FRAME);
+  // Mode "a": O_APPEND means every write lands at the end, and one seek to the
+  // end before the first write says the same thing while the target has one
+  // thread. M3.5 is where that stops being true, and this line moves with it.
+  eb(ref em, 0x89); eb(ref em, 0xf0);                        // mov eax,esi
+  eb(ref em, 0x25); e32(ref em, O_APPEND_FLAG);              // and eax,O_APPEND
+  eb(ref em, 0x85); eb(ref em, 0xc0);                        // test eax,eax
+  w_jcc(ref em, 0x84, no_append);                            // je: only "a" seeks
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);      // mov rcx,[rsp+32]
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                        // xor edx,edx (offset 0)
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc0);      // xor r8d,r8d (no high half)
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, FILE_END); // mov r9d,FILE_END
+  w_call(ref em, SVC_SEEK);
+  w_bind(ref em, no_append);
+  w_lea(ref em, 0x48, 0x3d, w_handles_off);                  // lea rdi,[rip+handles]
+  // Slots 0..2 are the standard handles, and win_start publishes them with
+  // whatever GetStdHandle answered — NULL for an image without a console. A
+  // scan that starts at 0 hands one of those fds to the next open().
+  eb(ref em, 0xb9); e32(ref em, 3);                          // mov ecx,3
+  w_bind(ref em, scan);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0x3c);      // cmp qword [rdi+rcx*8],0
+  eb(ref em, 0xcf); e32(ref em, 0);
+  w_jcc(ref em, 0x84, found);                                 // je
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc1);      // inc rcx
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);      // cmp rcx,HANDLE_SLOTS
+  e32(ref em, HANDLE_SLOTS);
+  w_jcc(ref em, 0x82, scan);                                  // jb
+  w_jmp(ref em, exhausted);
+  w_bind(ref em, found);
+  // Publish this directory's first result in its own descriptor slot. The
+  // global scratch is safe here because w_open holds the descriptor lock.
+  eb(ref em, 0x51);                                         // preserve fd index
+  eb(ref em, 0x57);                                         // preserve handle table
+  eb(ref em, 0x56);                                         // preserve open flags
+  eb(ref em, 0x52);                                         // preserve file handle
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc8);     // rax=fd
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);     // rax*=W_FIND_DATA_BYTES
+  e32(ref em, W_FIND_DATA_BYTES);
+  w_lea(ref em, 0x48, 0x3d, w_finddata_off);                 // rdi=finddata table
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc7);     // rdi+=fd*stride
+  w_lea(ref em, 0x48, 0x35, w_finddata_temp_off);            // rsi=open scratch
+  eb(ref em, 0xb9); e32(ref em, W_FIND_DATA_BYTES);          // ecx=copy size
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  eb(ref em, 0x5a);                                         // restore file handle
+  eb(ref em, 0x5e);                                         // restore open flags
+  eb(ref em, 0x5f);                                         // restore handle table
+  eb(ref em, 0x59);                                         // restore fd index
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54);      // mov rdx,[rsp+32]
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x14);      // mov [rdi+rcx*8],rdx
+  eb(ref em, 0xcf);
+  w_lea(ref em, 0x48, 0x3d, w_search_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x14); eb(ref em, 0xcf);
+  w_lea(ref em, 0x48, 0x3d, w_search_state_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x14); eb(ref em, 0xcf);
+  eb(ref em, 0x89); eb(ref em, 0xc8);                        // mov eax,ecx (the new fd)
+  // Both this path and the two error arms below converge on `out`, which is
+  // bound *after* them: `win_call` is emitted inline at the site, so the stub
+  // must fall through to whatever the site does next. A `ret` here would return
+  // from the whole runtime helper, and a `write_file` site would open the file,
+  // hand its file descriptor back as the call's result, and never write.
+  w_jmp(ref em, out);
+  w_bind(ref em, exhausted);
+  // The table is full: the handle cannot simply be dropped, or a program that
+  // opened sixty-five files would leak one per attempt.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);      // rcx=search HANDLE
+  eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+  w_jcc(ref em, 0x84, no_search_close);
+  w_call(ref em, SVC_FIND_CLOSE);
+  w_bind(ref em, no_search_close);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);      // mov rcx,[rsp+32]
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  w_call(ref em, SYS_CLOSE);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);      // mov rax,-EMFILE
+  e32(ref em, 0 - EMFILE);
+  w_jmp(ref em, out);
+  // GetLastError, mapped to the errnos the Result wrappers name. The chain is
+  // `cmp/jne/mov` pairs over a default, because every arm is five bytes and no
+  // branch has to be sized: the same shape the errno message switch uses.
+  w_bind(ref em, open_fail);
+  w_call(ref em, SVC_LASTERROR);
+  w_bind(ref em, open_error_code);
+  eb(ref em, 0xbe); e32(ref em, EIO);                         // mov esi,EIO
+  w_errno_arm(ref em, 2, ENOENT);                             // ERROR_FILE_NOT_FOUND
+  w_errno_arm(ref em, 3, ENOENT);                             // ERROR_PATH_NOT_FOUND
+  w_errno_arm(ref em, 5, EACCES);                             // ERROR_ACCESS_DENIED
+  w_errno_arm(ref em, 6, ERR_BADF);                            // ERROR_INVALID_HANDLE
+  w_errno_arm(ref em, 32, EACCES);                            // ERROR_SHARING_VIOLATION
+  w_errno_arm(ref em, 33, EACCES);                            // ERROR_LOCK_VIOLATION
+  w_errno_arm(ref em, 39, ENOSPC);                            // ERROR_HANDLE_DISK_FULL
+  w_errno_arm(ref em, 112, ENOSPC);                           // ERROR_DISK_FULL
+  w_errno_arm32(ref em, 267, 20);                             // ERROR_DIRECTORY -> ENOTDIR
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);      // add rsp,OPEN_FRAME
+  e32(ref em, OPEN_FRAME);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xde);      // neg rsi
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf0);      // mov rax,rsi
+  w_jmp(ref em, out);
+  w_bind(ref em, conv_fail);
+  // The name did not fit the window. Windows has no ENAMETOOLONG of its own at
+  // this call: the conversion says "no", and the only honest answer is the one
+  // Linux gives for a path it will not open either.
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);      // add rsp,OPEN_FRAME
+  e32(ref em, OPEN_FRAME);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);      // mov rax,-ENAMETOOLONG
+  e32(ref em, 0 - ENAMETOOLONG);
+  w_jmp(ref em, out);
+  if g_use_windows_dns == 1 {
+    w_bind(ref em, dns_fail);
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
+    e32(ref em, OPEN_FRAME);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0 - ENOENT);
+    w_jmp(ref em, out);
+  }
+  // Every path has now put rsp back where w_pro left it, so one epilogue serves
+  // them all and the site's own code follows without a `ret` in between.
+  w_bind(ref em, out);
+  eb(ref em, 0x50);                                      // preserve result across unlock
+  w_socket_unlock(ref em);
+  eb(ref em, 0x58);                                      // restore result
+  w_epi(ref em);
+  eb(ref em, 0x5e);                                          // pop rsi (open flags)
+}
+
+// One arm of the GetLastError switch: if the code is not `code`, skip the
+// five-byte `mov esi,imm32` that follows.
+fn w_errno_arm(ref em: Buf, code: int, err: int) {
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, code);      // cmp eax,code
+  eb(ref em, 0x75); eb(ref em, 5);                            // jne +5 (past the mov)
+  eb(ref em, 0xbe); e32(ref em, err);                         // mov esi,err
+}
+
+fn w_errno_arm32(ref em: Buf, code: int, err: int) {
+  eb(ref em, 0x3d); e32(ref em, code);                        // cmp eax,imm32
+  eb(ref em, 0x75); eb(ref em, 5);                            // jne +5 (past the mov)
+  eb(ref em, 0xbe); e32(ref em, err);                         // mov esi,err
+}
+
+// fstat(fd, buf) as GetFileSizeEx. Only st_size is read by any Seed stub, so
+// the API writes straight into the stat record's offset instead of building a
+// struct the caller would ignore.
+fn w_fstat(ref em: Buf) {
+  let slot_stat = w_nlabel();
+  let fstat_out = w_nlabel();
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, HANDLE_SLOTS);
+  w_jcc(ref em, 0x82, slot_stat);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - ERR_BADF);
+  w_jmp(ref em, fstat_out);
+  w_bind(ref em, slot_stat);
+  w_pro(ref em);
+  w_lea(ref em, 0x48, 0x05, w_handles_off);                  // lea rax,[rip+handles]
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c);      // mov rcx,[rax+rdi*8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2);      // mov rdx,rsi
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc2);      // add rdx,STAT_SIZE_OFFSET
+  eb(ref em, STAT_SIZE_OFFSET);
+  w_call(ref em, SYS_FSTAT);                                 // BOOL, size into [rsi+48]
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2);      // mov rdx,-EBADF
+  e32(ref em, 0 - ERR_BADF);
+  eb(ref em, 0xb9); e32(ref em, 0);                         // mov ecx,0 (preserve test flags)
+  eb(ref em, 0x85); eb(ref em, 0xc0);                        // test eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x44);      // cmovz rax,rdx
+  eb(ref em, 0xc2);
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x45);      // cmovnz rax,rcx
+  eb(ref em, 0xc1);
+  w_epi(ref em);
+  w_bind(ref em, fstat_out);
+}
+
+// The three file services the stubs above this line ask for, plus what Close
+// now owes the handle table.
+fn w_read(ref em: Buf) {
+  let file_read = w_nlabel();
+  let done = w_nlabel();
+  if g_use_winsock == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, SOCKET_FD_BASE);
+    w_jcc(ref em, 0x82, file_read);
+    w_socket_recv(ref em);
+    w_jmp(ref em, done);
+  }
+  w_bind(ref em, file_read);
+  // A file fd is an index into the handle table. Past the table the load hands
+  // ReadFile some other qword of the data segment to write into.
+  let slot_read = w_nlabel();
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, HANDLE_SLOTS);
+  w_jcc(ref em, 0x82, slot_read);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - ERR_BADF);
+  w_jmp(ref em, done);
+  w_bind(ref em, slot_read);
+  w_pro(ref em);
+  w_stream_args(ref em, SYS_READ);
+  w_result(ref em);
+  w_epi(ref em);
+  w_bind(ref em, done);
+}
+
+fn w_write(ref em: Buf) {
+  let file_write = w_nlabel();
+  let done = w_nlabel();
+  if g_use_winsock == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, SOCKET_FD_BASE);
+    w_jcc(ref em, 0x82, file_write);
+    w_socket_send(ref em);
+    w_jmp(ref em, done);
+  }
+  w_bind(ref em, file_write);
+  let slot_write = w_nlabel();
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, HANDLE_SLOTS);
+  w_jcc(ref em, 0x82, slot_write);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - ERR_BADF);
+  w_jmp(ref em, done);
+  w_bind(ref em, slot_write);
+  w_pro(ref em);
+  w_stream_args(ref em, SYS_WRITE);
+  w_result(ref em);
+  w_epi(ref em);
+  w_bind(ref em, done);
+}
+
+// Return one Linux dirent64-compatible record per call. The portable runtime
+// remains responsible for filtering dot entries and formatting rows; the
+// cached WIN32_FIND_DATAW supplies the immediately following stat request.
+fn w_getdents(ref em: Buf) {
+  let next_entry = w_nlabel();
+  let current_entry = w_nlabel();
+  let eof = w_nlabel();
+  let fail = w_nlabel();
+  let out = w_nlabel();
+  let regular = w_nlabel();
+  let type_done = w_nlabel();
+  w_pro(ref em);
+  // finddata[fd], search[fd] and state[fd] are each HANDLE_SLOTS long, and two
+  // of the three are written below, so an fd outside the table stores past it
+  // rather than merely reading a NULL like the handle table does.
+  let slot_dir = w_nlabel();
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, HANDLE_SLOTS);
+  w_jcc(ref em, 0x82, slot_dir);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - ERR_BADF);
+  w_jmp(ref em, out);
+  w_bind(ref em, slot_dir);
+  // Each directory descriptor owns a separate WIN32_FIND_DATAW snapshot.
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf8);     // rax=fd
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);     // rax*=stride
+  e32(ref em, W_FIND_DATA_BYTES);
+  w_lea(ref em, 0x4c, 0x15, w_finddata_off);                 // r10=finddata table
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xd0);     // rax+=r10
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // [rsp+40]=entry
+  // state[fd]: 0=end, 1=FindFirst result pending, 2=call FindNextFileW.
+  w_lea(ref em, 0x48, 0x05, w_search_state_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xf8); // rcx=state[fd]
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+  w_jcc(ref em, 0x84, eof);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9); eb(ref em, 1);
+  w_jcc(ref em, 0x85, next_entry);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0xf8); e32(ref em, 2);
+  w_jmp(ref em, current_entry);
+
+  w_bind(ref em, next_entry);
+  w_lea(ref em, 0x48, 0x05, w_search_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xf8); // rcx=search[fd]
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28); // rdx=finddata[fd]
+  w_call(ref em, SVC_FIND_NEXT);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                       // test eax,eax
+  w_jcc(ref em, 0x85, current_entry);
+  w_call(ref em, SVC_LASTERROR);                            // capture immediately
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 18);       // ERROR_NO_MORE_FILES
+  w_jcc(ref em, 0x85, fail);
+  w_lea(ref em, 0x48, 0x05, w_search_state_off);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0xf8); e32(ref em, 0);
+  w_jmp(ref em, eof);
+
+  w_bind(ref em, current_entry);
+  // UTF-16 filename -> UTF-8 at dirent.d_name (offset 19), including NUL.
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // r8=finddata[fd]
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 44); // r8=&cFileName
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 64);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x46); eb(ref em, 19); // rax=rsi+19
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 4077);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, 1005);                                    // WideCharToMultiByte
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 64);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x8e, fail);
+  // reclen = align8(19 + converted_bytes_including_NUL).
+  eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 26);
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 0xf8);
+  eb(ref em, 0x66); eb(ref em, 0x89); eb(ref em, 0x46); eb(ref em, 16); // d_reclen
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // rax=finddata[fd]
+  eb(ref em, 0x8b); eb(ref em, 0x08);                      // ecx=dwFileAttributes
+  eb(ref em, 0xf7); eb(ref em, 0xc1); e32(ref em, 16);     // test ecx,FILE_ATTRIBUTE_DIRECTORY
+  w_jcc(ref em, 0x84, regular);
+  eb(ref em, 0xc6); eb(ref em, 0x46); eb(ref em, 18); eb(ref em, 4); // DT_DIR
+  w_jmp(ref em, type_done);
+  w_bind(ref em, regular);
+  eb(ref em, 0xc6); eb(ref em, 0x46); eb(ref em, 18); eb(ref em, 8); // DT_REG
+  w_bind(ref em, type_done);
+  // dirent.d_ino is not exposed by the Seed wrapper; carry the 64-bit size
+  // there so concurrent directory readers do not need one global stat cache.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // rax=finddata[fd]
+  eb(ref em, 0x8b); eb(ref em, 0x40); eb(ref em, 32);      // eax=size low
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28); // rdx=finddata[fd]
+  eb(ref em, 0x8b); eb(ref em, 0x52); eb(ref em, 28);      // edx=size high
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe2); eb(ref em, 32); // shl rdx,32
+  eb(ref em, 0x48); eb(ref em, 0x09); eb(ref em, 0xd0);  // or rax,rdx
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x06);  // [rsi]=size
+  eb(ref em, 0x0f); eb(ref em, 0xb7); eb(ref em, 0x46); eb(ref em, 16); // eax=d_reclen
+  w_jmp(ref em, out);
+  w_bind(ref em, eof);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_jmp(ref em, out);
+  w_bind(ref em, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - EIO);
+  w_jmp(ref em, out);
+  w_bind(ref em, out);
+  w_epi(ref em);
+}
+
+fn w_newfstatat(ref em: Buf) {
+  let regular = w_nlabel();
+  let mode_done = w_nlabel();
+  w_pro(ref em);
+  w_lea(ref em, 0x48, 0x05, w_finddata_off);               // rax=&WIN32_FIND_DATAW
+  eb(ref em, 0x8b); eb(ref em, 0x08);                      // ecx=dwFileAttributes
+  eb(ref em, 0xf7); eb(ref em, 0xc1); e32(ref em, 16);     // test ecx,FILE_ATTRIBUTE_DIRECTORY
+  w_jcc(ref em, 0x84, regular);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x42); eb(ref em, 24); e32(ref em, 16384); // S_IFDIR
+  w_jmp(ref em, mode_done);
+  w_bind(ref em, regular);
+  // If this entry is not a directory, the type field must identify a regular file.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x42); eb(ref em, 24); e32(ref em, 32768); // S_IFREG
+  w_bind(ref em, mode_done);
+  // size = (nFileSizeHigh<<32)|nFileSizeLow, at WIN32_FIND_DATAW offsets 28/32.
+  w_lea(ref em, 0x48, 0x05, w_finddata_off + 32);
+  eb(ref em, 0x8b); eb(ref em, 0x00);                     // eax=size low
+  w_lea(ref em, 0x48, 0x0d, w_finddata_off + 28);
+  eb(ref em, 0x8b); eb(ref em, 0x09);                     // ecx=size high
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe1); eb(ref em, 32);
+  eb(ref em, 0x48); eb(ref em, 0x09); eb(ref em, 0xc8);  // or rax,rcx
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x42); eb(ref em, 48); // [stat+48]=size
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_epi(ref em);
+}
+
+// Compare final, handle-resolved paths so `..` and reparse points cannot make
+// try_read_file_beneath return bytes from outside the opened root.
+fn w_beneath_check(ref em: Buf) {
+  let bad = w_nlabel();
+  let outside = w_nlabel();
+  let compare = w_nlabel();
+  let root_boundary = w_nlabel();
+  let allowed = w_nlabel();
+  let out = w_nlabel();
+  eb(ref em, 0x56);                                         // preserve syscall rsi
+  w_pro(ref em);
+  // Inputs: rdi=root fd, rsi=candidate fd, rdx=two 32768-WCHAR buffers.
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28); // [rsp+40]=buffers
+  w_lea(ref em, 0x48, 0x05, w_handles_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xf8); // rcx=root HANDLE
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28); // rdx=buffers
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 32768); // r8d=capacity
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);  // r9d=flags
+  w_call(ref em, 1012);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x8e, bad);                                  // <=0
+  eb(ref em, 0x3d); e32(ref em, 32768);
+  w_jcc(ref em, 0x83, bad);                                  // >= capacity
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); // root chars [rsp+48]
+  w_lea(ref em, 0x48, 0x05, w_handles_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xf0); // rcx=candidate HANDLE
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc2); e32(ref em, 65536); // rdx=second WCHAR buffer
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 32768);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  w_call(ref em, 1012);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x8e, bad);
+  eb(ref em, 0x3d); e32(ref em, 32768);
+  w_jcc(ref em, 0x83, bad);
+  eb(ref em, 0x89); eb(ref em, 0xc6);                     // esi=candidate chars
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30); // rcx=root chars
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9); eb(ref em, 1);
+  w_jcc(ref em, 0x86, bad);                                  // root path must be nonempty
+  // Drop one trailing slash from the comparison prefix, if present.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc9);     // rcx=rootLen-1
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // rax=buffers
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0xb7); eb(ref em, 0x04); eb(ref em, 0x48); // movzx eax,word [rax+rcx*2]
+  eb(ref em, 0x3d); e32(ref em, 92);
+  w_jcc(ref em, 0x85, compare);                              // not slash: keep length
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30); // rootLen--
+  w_bind(ref em, compare);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30); // rcx=trimmed rootLen
+  eb(ref em, 0x39); eb(ref em, 0xce);                        // cmp esi,ecx (candidate >= root prefix)
+  w_jcc(ref em, 0x82, outside);
+  // If the root has no trailing slash, require a separator after the prefix.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0x39); eb(ref em, 0xce);
+  w_jcc(ref em, 0x84, root_boundary);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 65536); // child buffer
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0xb7); eb(ref em, 0x04); eb(ref em, 0x48);
+  eb(ref em, 0x3d); e32(ref em, 92);
+  w_jcc(ref em, 0x84, root_boundary);
+  eb(ref em, 0x3d); e32(ref em, 47);
+  w_jcc(ref em, 0x85, outside);
+  w_bind(ref em, root_boundary);
+  // Compare the resolved prefix case-sensitively. That is conservative for
+  // directories marked case-sensitive and cannot admit a differently-cased
+  // sibling as a false prefix match.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x28); // rcx=root
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x30); // rdx=rootLen
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // r8=buffers
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xc0); e32(ref em, 65536); // r8=child buffer
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd1);     // r9=rootLen
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x20); e32(ref em, 0); // case-sensitive
+  w_call(ref em, 1013);
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 2);       // CSTR_EQUAL
+  w_jcc(ref em, 0x85, outside);
+  // A matching prefix is contained only at a directory boundary.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0x39); eb(ref em, 0xce);                       // candidate length == root prefix?
+  w_jcc(ref em, 0x84, allowed);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc2); e32(ref em, 65536);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x30);
+  eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0xb7); eb(ref em, 0x04); eb(ref em, 0x4a); // movzx eax,word [rdx+rcx*2]
+  eb(ref em, 0x3d); e32(ref em, 92);
+  w_jcc(ref em, 0x85, outside);
+  w_bind(ref em, allowed);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_jmp(ref em, out);
+  w_bind(ref em, outside);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 18); // -EXDEV
+  w_jmp(ref em, out);
+  w_bind(ref em, bad);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - EIO);
+  w_bind(ref em, out);
+  w_epi(ref em);
+  eb(ref em, 0x5e);                                         // restore syscall rsi
+}
+
+pub fn win_call(ref em: Buf, svc: int) {
+  if svc == SYS_GETRANDOM {
+    w_random_u16(ref em);
+    return;
+  }
+  if svc == 289 && g_use_windows_signal == 1 {
+    w_signalfd_create(ref em);
+    return;
+  }
+  if svc == SYS_POLL && g_use_windows_signal == 1 {
+    w_signal_poll(ref em);
+    return;
+  }
+  if svc == SYS_READ && g_use_windows_signal == 1 {
+    let ordinary_read = w_nlabel();
+    let read_done = w_nlabel();
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, WINDOWS_SIGNAL_FD);
+    w_jcc(ref em, 0x85, ordinary_read);
+    w_signalfd_read(ref em);
+    w_jmp(ref em, read_done);
+    w_bind(ref em, ordinary_read);
+    w_read(ref em);
+    w_bind(ref em, read_done);
+    return;
+  }
+  if g_use_winsock == 1 {
+    if svc == SYS_SOCKET { w_socket_create(ref em); return; }
+    if svc == SYS_BIND { w_socket_bind_connect(ref em, svc); return; }
+    if svc == SYS_CONNECT { w_socket_connect(ref em); return; }
+    if svc == SYS_LISTEN { w_socket_listen(ref em); return; }
+    if svc == SYS_ACCEPT { w_socket_accept(ref em); return; }
+    if svc == SYS_ACCEPT4 { w_socket_accept(ref em); return; }
+    if svc == SYS_POLL { w_socket_poll(ref em); return; }
+    if svc == SYS_FCNTL { w_socket_fcntl(ref em); return; }
+    if svc == SYS_SETSOCKOPT { w_socket_setsockopt(ref em); return; }
+    if svc == SYS_SENDTO { w_socket_send(ref em); return; }
+    if svc == SYS_RECVFROM { w_socket_recv(ref em); return; }
+  }
+  if svc == SYS_OPEN {
+    w_open(ref em);
+    return;
+  }
+  if svc == SYS_READ {
+    w_read(ref em);
+    return;
+  }
+  if svc == SYS_FSTAT {
+    w_fstat(ref em);
+    return;
+  }
+  if svc == SYS_GETDENTS64 {
+    w_getdents(ref em);
+    return;
+  }
+  if svc == SYS_NEWFSTATAT {
+    // movabs rax,-38: -ENOSYS, Windows read_dir uses getdents metadata. The
+    // runtime module's rx_movi64 is private to that module, so the bytes are
+    // spelled here with the shared encoder.
+    eb(ref em, 0x48); eb(ref em, 0xb8);
+    e64(ref em, 0 - 38);
+    eb(ref em, 0xc3);
+    return;
+  }
+  if svc == SVC_BENEATH_CHECK {
+    w_beneath_check(ref em);
+    return;
+  }
+  if svc == SYS_WRITE {
+    w_write(ref em);
+    return;
+  }
+  if svc == SYS_CLOCK_GETTIME {
+    // GetTickCount64 has the same observable contract as the Linux wrapper:
+    // monotonic milliseconds from an unspecified origin, returned in rax.
+    w_pro(ref em);
+    w_call(ref em, SYS_CLOCK_GETTIME);
+    w_epi(ref em);
+    return;
+  }
+  if svc == SYS_NANOSLEEP {
+    // The join backoff passes a Linux timespec at rdi. Convert it to the
+    // nearest whole millisecond rounded up; Sleep takes a DWORD timeout.
+    w_pro(ref em);
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x07); // mov r8,[rdi] seconds
+    eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0); // imul r8,r8,1000
+    e32(ref em, 1000);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x47); eb(ref em, 8); // nanos
+    eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 999999); // ceil division
+    eb(ref em, 0x31); eb(ref em, 0xd2);                   // xor edx,edx
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 1000000);
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1); // div rcx
+    eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc0); // add rax,r8
+    eb(ref em, 0x89); eb(ref em, 0xc1);                   // mov ecx,eax (DWORD ms)
+    w_call(ref em, SYS_NANOSLEEP);
+    eb(ref em, 0x31); eb(ref em, 0xc0);                   // nanosleep returns 0
+    w_epi(ref em);
+    return;
+  }
+  if svc == SYS_EXIT || svc == SYS_EXIT_GROUP {
+    // One API serves both Linux numbers: ExitProcess ends the process and every
+    // thread in it, which is exactly why the panic path asks for exit_group.
+    w_pro(ref em);
+    eb(ref em, 0x89); eb(ref em, 0xf9);                 // mov ecx,edi (exit code)
+    w_call(ref em, SYS_EXIT);                           // does not return
+    eb(ref em, 0x0f); eb(ref em, 0x0b);                  // ud2 if ExitProcess returns
+    w_epi(ref em);
+    return;
+  }
+  if svc == SYS_MMAP {
+    w_mmap(ref em);
+    return;
+  }
+  if svc == SYS_CLOSE {
+    // The one file service the skeleton carried, because the generic release
+    // helper (`mem_release`, tag 5) jumps to it unconditionally: a PE that
+    // could not link would not be a skeleton. CloseHandle returns TRUE/FALSE,
+    // the site expects 0 or -errno, and the argument is a *slot index* now that
+    // `open` publishes handles through the table — so the handle comes out of
+    // the table and the slot goes back to zero. A stale descriptor then reads
+    // as NULL instead of as some other file's handle.
+    let file_close = w_nlabel();
+    let closed = w_nlabel();
+    let close_done = 0 - 1;
+    let normal_close = 0 - 1;
+    if g_use_windows_signal == 1 {
+      close_done = w_nlabel();
+      normal_close = w_nlabel();
+      eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, WINDOWS_SIGNAL_FD);
+      w_jcc(ref em, 0x85, normal_close);
+      w_signalfd_close(ref em);
+      w_jmp(ref em, close_done);
+      w_bind(ref em, normal_close);
+    }
+    w_pro(ref em);
+    if g_use_winsock == 1 {
+      let bad_socket = w_nlabel();
+      let socket_failed = w_nlabel();
+      let invalid_socket = w_nlabel();
+      let scan_alias = w_nlabel();
+      let alias_found = w_nlabel();
+      let no_alias = w_nlabel();
+      let clear_socket = w_nlabel();
+      eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, SOCKET_FD_BASE);
+      w_jcc(ref em, 0x82, file_close);
+      eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf8); // rax=synthetic fd
+      eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, SOCKET_FD_BASE);
+      eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, SOCKET_SLOTS);
+      w_jcc(ref em, 0x83, bad_socket);
+      eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // save slot index
+      w_socket_lock(ref em);
+      eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // restore slot index
+      w_lea(ref em, 0x4c, 0x15, w_sockets_off);
+      eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xc2); // rcx=SOCKET
+      eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+      w_jcc(ref em, 0x84, invalid_socket);
+      eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20); // raw SOCKET
+      eb(ref em, 0x31); eb(ref em, 0xd2); // scan for another descriptor with the same SOCKET
+      w_lea(ref em, 0x4c, 0x15, w_sockets_off);
+      w_bind(ref em, scan_alias);
+      eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28); // cmp rdx,own index
+      let next_alias = w_nlabel();
+      w_jcc(ref em, 0x84, next_alias);
+      eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xd2); // rcx=table[index]
+      eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20); // compare raw
+      w_jcc(ref em, 0x84, alias_found);
+      w_bind(ref em, next_alias);
+      eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);
+      eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, SOCKET_SLOTS);
+      w_jcc(ref em, 0x82, scan_alias);
+      w_jmp(ref em, no_alias);
+      w_bind(ref em, no_alias);
+      eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24); eb(ref em, 0x20); // rcx=raw
+      w_call(ref em, SVC_CLOSESOCKET);
+      eb(ref em, 0x85); eb(ref em, 0xc0);
+      w_jcc(ref em, 0x85, socket_failed);
+      w_jmp(ref em, clear_socket);
+      w_bind(ref em, alias_found);
+      w_jmp(ref em, clear_socket);
+      w_bind(ref em, clear_socket);
+      eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28);
+      w_lea(ref em, 0x4c, 0x15, w_sockets_off);
+      eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0xc2); e32(ref em, 0); // clear slot
+      w_socket_unlock(ref em);
+      eb(ref em, 0x31); eb(ref em, 0xc0);
+      w_jmp(ref em, closed);
+      w_bind(ref em, socket_failed);
+      w_wsa_error(ref em);
+      w_socket_unlock(ref em);
+      w_jmp(ref em, closed);
+      w_bind(ref em, invalid_socket);
+      w_socket_unlock(ref em);
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+      w_jmp(ref em, closed);
+      w_bind(ref em, bad_socket);
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 9);
+      w_jmp(ref em, closed);
+    }
+    w_bind(ref em, file_close);
+    // The search tables are indexed by the same fd, so an out-of-range one
+    // would zero qwords past the handle table on its way out.
+    let slot_close = w_nlabel();
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xff); e32(ref em, HANDLE_SLOTS);
+    w_jcc(ref em, 0x82, slot_close);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - ERR_BADF);
+    w_jmp(ref em, closed);
+    w_bind(ref em, slot_close);
+    w_socket_lock(ref em);
+    w_lea(ref em, 0x48, 0x05, w_handles_off);               // lea rax,[rip+handles]
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c);  // mov rcx,[rax+rdi*8]
+    eb(ref em, 0xf8);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c);  // save fd across API call
+    eb(ref em, 0x24); eb(ref em, 0x20);
+    w_call(ref em, SYS_CLOSE);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);  // save BOOL result
+    eb(ref em, 0x24); eb(ref em, 0x28);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c);  // restore fd
+    eb(ref em, 0x24); eb(ref em, 0x20);
+    let no_search = w_nlabel();
+    w_lea(ref em, 0x48, 0x05, w_search_off);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0c); eb(ref em, 0xf8); // search[fd]
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+    w_jcc(ref em, 0x84, no_search);
+    w_call(ref em, SVC_FIND_CLOSE);
+    w_bind(ref em, no_search);
+    w_lea(ref em, 0x48, 0x05, w_handles_off);               // API may clobber volatile regs
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04);  // mov qword [rax+rdi*8],0
+    eb(ref em, 0xf8); e32(ref em, 0);
+    w_lea(ref em, 0x48, 0x05, w_search_off);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0xf8); e32(ref em, 0);
+    w_lea(ref em, 0x48, 0x05, w_search_state_off);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0xf8); e32(ref em, 0);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);  // restore BOOL result
+    eb(ref em, 0x24); eb(ref em, 0x28);
+    eb(ref em, 0x85); eb(ref em, 0xc0);                   // test eax,eax (the BOOL)
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); // mov rdx,-EBADF
+    e32(ref em, 0 - ERR_BADF);
+    eb(ref em, 0xb9); e32(ref em, 0);                    // mov ecx,0 (preserve test flags)
+    eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x44);
+    eb(ref em, 0xc2);                                     // cmovz rax,rdx
+    eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x45);
+    eb(ref em, 0xc1);                                     // cmovnz rax,rcx
+    eb(ref em, 0x50);                                      // preserve close result
+    w_socket_unlock(ref em);
+    eb(ref em, 0x58);                                      // restore close result
+    w_bind(ref em, closed);
+    w_epi(ref em);
+    if g_use_windows_signal == 1 { w_bind(ref em, close_done); }
+    return;
+  }
+  die("seedc: windows: OS service " + str(svc) + " is not available on the " +
+      "Windows target yet (M3 row of WINDOWS_PORT.md §5)");
+}
+
+// The entry stub's Windows part: align the stack to the convention Seed's
+// frames assume, resolve the three standard handles, publish the stack floor,
+// and construct the language argument list from the Win32 command line.
+pub fn win_start(ref em: Buf) {
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe4); eb(ref em, 0xf0);  // and rsp,-16
+  // Each Windows thread owns its allocator desk through the TEB's
+  // ArbitraryUserPointer slot. The main thread starts with the image desk.
+  w_lea(ref em, 0x48, 0x05, g_desk_ptr_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x00);   // rax=[desk pointer slot]
+  eb(ref em, 0x65); eb(ref em, 0x48); eb(ref em, 0x89);   // gs:[0x28]=rax
+  eb(ref em, 0x04); eb(ref em, 0x25); e32(ref em, 40);
+  let fd = 0;
+  while fd < 3 {
+    // 48 bytes: 32 of shadow space, which the ABI requires the caller to
+    // reserve, and 16 that keep rsp aligned to 16 at the call.
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 48);  // sub rsp,48
+    eb(ref em, 0xb9); e32(ref em, (0 - 10) - fd);                          // mov ecx,nStdHandle
+    w_call(ref em, SVC_STDHANDLES);                                        // GetStdHandle
+    w_lea(ref em, 0x48, 0x3d, w_handles_off);                              // lea rdi,[rip+handles]
+    // 89 /r with modrm 47: mod 01 (disp8), reg 000 (rax, the source), rm 111
+    // (rdi). No SIB — the scale/index byte form of this address would make
+    // rdi the *index* and leave the displacement to be read as an instruction.
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x47);
+    eb(ref em, fd * 8);                                   // mov [rdi+fd*8],rax
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 48);  // add rsp,48
+    fd = fd + 1;
+  }
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0); // mov rax,rsp
+  eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, STACK_FLOOR);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05); // mov [rip+floor],rax
+  w_add_patch(len(em), 2, w_floor_off);
+  e32(ref em, 0);
+  win_args(ref em);
+  if g_use_winsock == 1 {
+    let started = w_nlabel();
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 48);
+    eb(ref em, 0xb9); e32(ref em, 0x0202);              // WSA version 2.2
+    w_lea(ref em, 0x48, 0x15, w_wsa_data_off);        // rdx=&WSADATA
+    w_call(ref em, SVC_WSA_STARTUP);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 48);
+    eb(ref em, 0x85); eb(ref em, 0xc0);
+    w_jcc(ref em, 0x84, started);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 48);
+    eb(ref em, 0xb9); e32(ref em, 1);                   // exit code 1
+    w_call(ref em, SYS_EXIT);
+    eb(ref em, 0x0f); eb(ref em, 0x0b);                  // ud2 if ExitProcess returns
+    w_bind(ref em, started);
+  }
+}
+
+// Decode the Windows command line with the OS parser, then copy the four
+// language-visible arguments into a process-lifetime UTF-8 buffer. args()
+// deliberately excludes argv[0], matching the ELF entry contract.
+pub fn win_args(ref em: Buf) {
+  let loop_args = w_nlabel();
+  let done_args = w_nlabel();
+  let no_args = w_nlabel();
+  // GetCommandLineW(); CommandLineToArgvW(command, &argc).
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 48);
+  w_call(ref em, 1004);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1); // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x15); // lea rdx,[rip+argc]
+  w_add_patch(len(em), 2, w_argc_off); e32(ref em, 0);
+  w_call(ref em, 1007);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05); // save argv pointer
+  w_add_patch(len(em), 2, w_wargv_off); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 48);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, no_args);
+  // r14 = wide argv, r15 = argc, r12 = index, rbx/r13 = UTF-8 buffer/cursor.
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x35); // mov r14,[rip+wargv]
+  w_add_patch(len(em), 2, w_wargv_off); e32(ref em, 0);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x3d); // mov r15,[rip+argc]
+  w_add_patch(len(em), 2, w_argc_off); e32(ref em, 0);
+  w_lea(ref em, 0x48, 0x1d, w_argbuf_off);            // lea rbx,[rip+argbuf]
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xdd); // mov r13,rbx
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc4); // mov r12,1
+  e32(ref em, 1);
+  w_bind(ref em, loop_args);
+  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xfc); // cmp r12,r15
+  w_jcc(ref em, 0x8d, done_args);                       // jge: no more argv
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xfc); eb(ref em, 5);
+  w_jcc(ref em, 0x83, done_args);                       // cap at four user args
+  // WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, cursor, remaining, NULL, NULL)
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);               // mov ecx,65001
+  eb(ref em, 0x31); eb(ref em, 0xd2);                   // xor edx,edx
+  eb(ref em, 0x4b); eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0xe6); // rax=[r14+r12*8]
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0); // mov r8,rax
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); // r9=-1
+  e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 64);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x6c); eb(ref em, 0x24); eb(ref em, 0x20); // arg5 cursor
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x83); e32(ref em, W_ARGBUF_BYTES); // rax=end
+  eb(ref em, 0x4c); eb(ref em, 0x29); eb(ref em, 0xe8); // rax-=cursor
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // arg6 capacity
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, 1005);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 64);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x8e, done_args);                       // conversion failure -> stop
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc2); // r10=bytes including NUL
+  // rdi = descriptor[i-1], ptr/len; elem[i-1] = descriptor.
+  eb(ref em, 0x4b); eb(ref em, 0x8d); eb(ref em, 0x04); eb(ref em, 0xa4); // rax=i*5
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 3); // *8
+  w_lea(ref em, 0x48, 0x3d, g_sdesc_off);               // lea rdi,[rip+sdesc]
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc7); // + i*40
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xef); eb(ref em, 40); // -40
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x2f); // descriptor.ptr=cursor
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd2); // rdx=bytes
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xca); // len=bytes-1
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57); eb(ref em, 8);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0); // rax=i
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc8); // rax=i-1
+  w_lea(ref em, 0x48, 0x0d, g_elem_off);                // lea rcx,[rip+elem]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x3c); eb(ref em, 0xc1); // elem[i-1]=rdi
+  eb(ref em, 0x4d); eb(ref em, 0x01); eb(ref em, 0xd5); // cursor+=bytes
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc4); // i++
+  w_jmp(ref em, loop_args);
+  w_bind(ref em, done_args);
+  // List descriptor points at its four element words; length is min(argc-1,4).
+  w_lea(ref em, 0x48, 0x05, g_elem_off - 8);             // rax=&elem[-1]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
+  w_add_patch(len(em), 2, g_ldesc_off - 8); e32(ref em, 0);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0); // rax=i
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc8); // i-1
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 4);
+  w_jcc(ref em, 0x8e, no_args);                        // length <= 4
+  eb(ref em, 0xb8); e32(ref em, 4);                    // clamp to four
+  w_bind(ref em, no_args);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
+  w_add_patch(len(em), 2, g_ldesc_off); e32(ref em, 0);
+  // Release CommandLineToArgvW's temporary array.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);
+  w_add_patch(len(em), 2, w_wargv_off); e32(ref em, 0);
+  w_call(ref em, 1006);
+}
+
+// Windows keeps gs at the TEB. The executable and created threads use a full
+// stack commit, so StackLimit at gs:[0x10] is a stable per-thread floor.
+pub fn w_guard_cmp(ref em: Buf, reg: int) {
+  if reg == 15 {
+    // REX.R, not REX.B: in `3b /r` the compared register is the reg field.
+    eb(ref em, 0x65); eb(ref em, 0x4c); eb(ref em, 0x3b);  // cmp r15,gs:[0x10]
+    eb(ref em, 0x3c); eb(ref em, 0x25); e32(ref em, 16);
+  } else {
+    eb(ref em, 0x65); eb(ref em, 0x48); eb(ref em, 0x3b);  // cmp rax,gs:[0x10]
+    eb(ref em, 0x04); eb(ref em, 0x25); e32(ref em, 16);
+  }
+}

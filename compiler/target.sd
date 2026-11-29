@@ -1,0 +1,129 @@
+// target.sd — per-target descriptor: the x86-64/ELF64/Linux facts that the walker, the
+// header writer and the runtime stubs used to spell as bare literals.
+// Every value is exactly the number its sites spelled before extraction —
+// this module moves the reachability of target knowledge into one place;
+// it must not change a single emitted byte.
+//
+// The stage-0 binding constraint is that a const is one integer literal —
+// compositions appear at the use sites as
+// expressions (e.g. `PAGE >> 8`), where they fold at parse time.
+// A second target would add a sibling module, not a branch in the walker.
+
+// ---- ELF64 identity ------------------------------------------------------
+const ELF_CLASS64 = 2;            // EI_CLASS
+const ELF_DATA_LITTLE = 1;        // EI_DATA
+const ELF_VERSION = 1;            // EI_VERSION (and e_version)
+const ELF_TYPE_EXEC = 2;          // e_type: fixed-address executable
+const ELF_MACHINE_X86_64 = 62;    // e_machine
+
+// ---- ELF64 header geometry (offsets stay in emit_header; these are the
+// ---- values it stores) ---------------------------------------------------
+const ELF_PHOFF = 64;             // e_phoff: the program headers start here
+const ELF_HDR_SIZE = 64;          // e_ehsize (same number, different field)
+const ELF_PH_ENTSIZE = 56;        // e_phentsize
+const ELF_PH_NUM = 3;             // e_phnum: PT_LOAD(RX) + PT_LOAD(RW) + PT_NOTE
+
+// ---- program header facts ------------------------------------------------
+const PT_LOAD = 1;
+const PT_NOTE = 4;
+const PF_X = 1;
+const PF_W = 2;
+const PF_R = 4;
+const PF_RX = 5;                  // W^X: code segment is R+X, never writable
+const PF_RW = 6;                  // W^X: data segment + reservation, never exec
+const PF_R_ONLY = 4;              // the PT_NOTE flags
+const PAGE = 4096;                // p_align
+
+// ---- addresses and sizes -------------------------------------------------
+const VADDR = 4194304;            // 0x400000 image base
+const CODE_OFF = 272;             // 3 phdrs end at 232; note 240..260; code at 272
+const NOTE_OFF = 240;             // PVH note after the 3 program headers (16-aligned)
+const DYNAMIC_CODE_OFF = 432;     // 6 program headers, then PVH note, then code
+const DYNAMIC_NOTE_OFF = 400;
+const FRAME = 32768;              // 4096 slots of 8 bytes
+const STACK_FLOOR = 7340032;      // initial rsp - 7 MiB: the Linux guard floor
+                                  // (1 MiB of the 8 MiB default left for panic)
+const HEAP = 67108864;            // initial 64 MiB arena; rt_alloc grows by mmap
+const ARENA_FLOOR = 268435456;    // rt_alloc growth floor (256 MiB)
+const PAGE_MASK = 4095;           // (x + PAGE_MASK) & -PAGE
+
+// ---- PVH note ------------------------------------------------------------
+const NOTE_NAMESZ = 4;
+const NOTE_DESCSZ = 4;
+const NOTE_TYPE_PHYS32_ENTRY = 18;
+const NOTE_TOTAL = 20;            // 12 note header + 4 desc + 4 name
+
+// ---- struct stat (Linux x86-64) ------------------------------------------
+const STAT_BYTES = 144;           // sizeof(struct stat)
+const STAT_SIZE_OFFSET = 48;      // offsetof(struct stat, st_size)
+
+// ---- Linux x86-64 syscall numbers ----------------------------------------
+const SYS_READ = 0;
+const SYS_WRITE = 1;
+const SYS_OPEN = 2;
+const SYS_CLOSE = 3;
+const SYS_POLL = 7;
+const SYS_FCNTL = 72;
+const SYS_OPENAT2 = 437;
+const SYS_FSTAT = 5;
+const SYS_GETDENTS64 = 217;      // getdents64(fd, buf, count)
+const SYS_NEWFSTATAT = 262;      // fstatat(dirfd, path, stat, flags)
+const SYS_SOCKET = 41;
+const SYS_CONNECT = 42;
+const SYS_ACCEPT = 43;
+const SYS_ACCEPT4 = 288;
+const SYS_BIND = 49;
+const SYS_LISTEN = 50;
+const SYS_SENDTO = 44;
+const SYS_RECVFROM = 45;
+const SYS_SETSOCKOPT = 54;
+const SYS_GETRANDOM = 318;
+const SYS_NANOSLEEP = 35;         // clock_nanosleep(CLOCK_MONOTONIC, ...) in the sleep path
+const SYS_MMAP = 9;
+const SYS_CLONE = 56;
+const SYS_ARCH_PRCTL = 158;
+const SYS_EXIT = 60;
+const SYS_EXIT_GROUP = 231;             // a panic kills the program, not one thread
+const SYS_FUTEX = 202;                  // B1b: the task wait sleeps here, not in a spin
+const FUTEX_WAIT_PRIVATE = 128;         // sleep while the word still equals the expected value
+const FUTEX_WAKE_PRIVATE = 129;         // wake whoever sleeps on the word
+// N5.2 S3: a thread shares the address space, the file table and the signal
+// handlers; it has no TLS (the runtime keeps its state in registers and data), so
+// CLONE_SETTLS is not requested.
+const CLONE_THREAD = 0x10f00;          // VM|FS|FILES|SIGHAND|THREAD|SYSVSEM
+const TASK_STACK = 65536;              // 64 KiB per task
+const PAR_BLOCKS = 4;                  // threads behind one `parallel for`
+// Below this many iterations one flow is cheaper than a clone: a block costs about
+// 15us (clone + mmap + arena chunk), so 2000
+// `parallel for 0..2` loops cost 60ms with two blocks and nothing in one flow.
+const PAR_MIN = 8;                  // below this, the caller runs the loop alone
+
+// ---- ABI immediates the stubs pass ---------------------------------------
+const FD_STDOUT = 1;
+const FD_STDERR = 2;
+const OPEN_WRONLY_CREAT_TRUNC = 577;   // O_WRONLY|O_CREAT|O_TRUNC
+const OPEN_MODE_0644 = 420;
+const MMAP_PROT_RW = 3;                // PROT_READ|PROT_WRITE
+const MMAP_FLAGS_PRIV_ANON = 34;       // MAP_PRIVATE|MAP_ANONYMOUS
+const ITOS_DOT = 46;                   // the '.' byte print(f64) pushes
+
+// ---- register roles ------------------------------------------------------
+// The fixed roles the emitted code assigns today. Numbers are the ModRM
+// encodings; the L3 encoder consumes them, the walker must never name them
+// again. (REG_DIV is also the idiv constraint: the divisor must be rbx.)
+const REG_ACC = 0;                // rax: accumulator, syscall return
+const REG_DIV = 3;                // rbx: idiv divisor
+const REG_LIVE = 13;              // r13: live bytes counter
+const REG_POOL_A = 12;            // r12: copy/append source pool
+const REG_POOL_B = 14;            // r14: copy/append cursor
+const REG_TASK = 15;              // r15: task pointer (the no-TLS decision)
+const REG_IDX = 1;                // rcx: indexed-address / shift-count scratch
+const REG_RDX = 2;                // rdx: idiv high half, syscall out, byte arg
+const REG_SP = 4;                 // rsp
+const REG_FP = 5;                 // rbp
+const REG_ARG1 = 6;               // rsi: second call argument
+const REG_ARG0 = 7;               // rdi: first call argument
+const REG_R8 = 8;                 // r8: syscall arg 3 / helper
+const REG_R9 = 9;                 // r9: syscall arg 4 (fd in read paths)
+const REG_R10 = 10;               // r10: syscall arg 4 / grow-mode flag
+const REG_R11 = 11;               // r11: syscall-clobbered scratch

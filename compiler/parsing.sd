@@ -1,0 +1,208 @@
+// parsing.sd — token helpers and type parsing for seedc (module split M2b).
+// Flattened into seedc.sd via import; Token/Node structs and TK_* enums stay
+// in seedc.sd (shared contract). fail_at/die use the g_msg_* globals there.
+
+
+pub fn tok(ref tokens: List[Token], pos: int) -> Token {
+  if pos >= len(tokens) {
+    return Token { kind: TK_EOF, start: 0, len: 0, line: 0 };
+  }
+  return get(ref tokens, pos);
+}
+
+pub fn ttext(ref tokens: List[Token], pos: int, src: string) -> string {
+  let t = tok(ref tokens, pos);
+  return src[t.start..(t.start + t.len)];
+}
+
+// decodes a TK_RUNE token body (one escape or one UTF-8 sequence) to a
+// codepoint, without materializing an intermediate string
+pub fn rune_value(ref tokens: List[Token], pos: int, src: string) -> int {
+  let t = tok(ref tokens, pos);
+  let st = t.start;
+  if t.len == 2 && byte_at(src, st) == 92 {
+    let c = byte_at(src, st + 1);
+    if c == 110 {
+      return 10;
+    }
+    if c == 116 {
+      return 9;
+    }
+    if c == 114 {
+      return 13;
+    }
+    if c == 48 {
+      return 0;
+    }
+    if c == 39 {
+      return 39;
+    }
+    if c == 34 {
+      return 34;
+    }
+    if c == 92 {
+      return 92;
+    }
+    die("seedc: line " + str(t.line) + ": unknown rune escape");
+  }
+  let b0 = byte_at(src, st);
+  if t.len == 1 && b0 < 128 {
+    return b0;
+  }
+  if t.len == 2 && b0 >= 194 && b0 <= 223 {
+    return ((b0 - 192) * 64) + (byte_at(src, st + 1) - 128);
+  }
+  if t.len == 3 && b0 >= 224 && b0 <= 239 {
+    return ((b0 - 224) * 4096) +
+           ((byte_at(src, st + 1) - 128) * 64) +
+           (byte_at(src, st + 2) - 128);
+  }
+  if t.len == 4 && b0 >= 240 && b0 <= 244 {
+    return ((b0 - 240) * 262144) +
+           ((byte_at(src, st + 1) - 128) * 4096) +
+           ((byte_at(src, st + 2) - 128) * 64) +
+           (byte_at(src, st + 3) - 128);
+  }
+  die("seedc: line " + str(t.line) +
+      ": rune literal must hold exactly one rune");
+}
+
+// Token comparisons do not need to materialize a substring in the arena.
+fn token_text_eq(t: Token, src: string, expected: string) -> bool {
+  if t.len != len(expected) {
+    return false;
+  }
+  let i = 0;
+  while i < t.len {
+    if byte_at(src, t.start + i) != byte_at(expected, i) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn fail_at(ref tokens: List[Token], pos: int, msg: string) {
+  let t = tok(ref tokens, pos);
+  die("seedc: line " + str(t.line) + ": " + msg);
+}
+
+pub fn is_punct(ref tokens: List[Token], pos: int, src: string,
+            ch: string) -> bool {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_PUNCT {
+    return false;
+  }
+  return token_text_eq(t, src, ch);
+}
+
+pub fn is_word(ref tokens: List[Token], pos: int, src: string,
+            word: string) -> bool {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT {
+    return false;
+  }
+  return token_text_eq(t, src, word);
+}
+
+pub fn expect_punct(ref tokens: List[Token], ref pos: int, src: string,
+                ch: string) {
+  if !is_punct(ref tokens, pos, src, ch) {
+    fail_at(ref tokens, pos, "expected '" + ch + "'");
+  }
+  pos = pos + 1;
+}
+
+pub fn expect_ident(ref tokens: List[Token], ref pos: int, src: string,
+                name: string) {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT || !token_text_eq(t, src, name) {
+    fail_at(ref tokens, pos, "expected '" + name + "'");
+  }
+  pos = pos + 1;
+}
+
+// Base type token: a name, or a pointer formation "ptr T". Fixed arrays
+// "[N]T" are handled by parse_ann_type.
+pub fn take_type(ref tokens: List[Token], ref pos: int, src: string) -> string {
+  if is_word(ref tokens, pos, src, "ptr") {
+    pos = pos + 1;
+    return "ptr " + take_type(ref tokens, ref pos, src);
+  }
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT {
+    fail_at(ref tokens, pos, "expected type");
+  }
+  let name = ttext(ref tokens, pos, src);
+  pos = pos + 1;
+  return name;
+}
+
+// Annotation type: a plain name or a fixed array "[N]T".
+pub fn parse_ann_type(src: string, ref tokens: List[Token],
+                  ref pos: int) -> string {
+  if is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let t = tok(ref tokens, pos);
+    if t.kind != TK_INT {
+      fail_at(ref tokens, pos, "expected array size");
+    }
+    let ntxt = ttext(ref tokens, pos, src);
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, "]");
+    let inner = parse_ann_type(src, ref tokens, ref pos);
+    return "[" + ntxt + "]" + inner;
+  }
+  if tok(ref tokens, pos).kind == TK_IDENT {
+    let base = ttext(ref tokens, pos, src);
+    if (base == "Result" || base == "Option") &&
+       is_punct(ref tokens, pos + 1, src, "[") {
+      return parse_type(src, ref tokens, ref pos);
+    }
+  }
+  return take_type(ref tokens, ref pos, src);
+}
+
+pub fn parse_type(src: string, ref tokens: List[Token], ref pos: int) -> string {
+  let t = take_type(ref tokens, ref pos, src);
+  if t == "List" && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let et = take_type(ref tokens, ref pos, src);
+    expect_punct(ref tokens, ref pos, src, "]");
+    return "List[" + et + "]";
+  }
+  if t == "Map" && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let kt = take_type(ref tokens, ref pos, src);
+    expect_punct(ref tokens, ref pos, src, ",");
+    let vt = take_type(ref tokens, ref pos, src);
+    expect_punct(ref tokens, ref pos, src, "]");
+    return "Map[" + kt + "," + vt + "]";
+  }
+  if t == "Result" && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let a = parse_type(src, ref tokens, ref pos);
+    expect_punct(ref tokens, ref pos, src, ",");
+    let b = parse_type(src, ref tokens, ref pos);
+    expect_punct(ref tokens, ref pos, src, "]");
+    return std_result(a, b);
+  }
+  if t == "Option" && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let a = parse_type(src, ref tokens, ref pos);
+    expect_punct(ref tokens, ref pos, src, "]");
+    return std_option(a);
+  }
+  return t;
+}
+
+pub fn take_ident(ref tokens: List[Token], ref pos: int, src: string) -> string {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT {
+    fail_at(ref tokens, pos, "expected identifier");
+  }
+  let name = ttext(ref tokens, pos, src);
+  pos = pos + 1;
+  return name;
+}
+

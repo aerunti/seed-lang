@@ -1,0 +1,5019 @@
+// checker.sd — semantic checker (N9 P5) for seedc (module split M2d).
+// Flattened via import. Exposes `compile`, which runs this pass before every
+// emission (`--check` runs it alone and stops); every other rule is private
+// to this module.
+
+// `seedc FILE OUT` and `seedc --check FILE` both run the front end and this
+// pass: fail-closed, every form not covered here is rejected. Type parity and
+// ownership/move rules live in the slices recorded in docs/DEVELOPMENT.md; the
+// pass never emits.
+
+let g_check_mode = 0;
+let g_ck_fn = "";
+let g_ck_loops = 0;
+let g_par_depth = 0;
+let g_par_var = "";
+let g_par_decl = Map[string, int]();
+let g_par_marks = List[string]();
+let g_par_written = Map[string, int]();
+let g_par_wlist = List[string]();
+let g_ck_arr_names = List[string]();  // fixed [N]T locals; scoped per function
+let g_ck_arr_types = List[string]();
+let g_ck_arr_start = 0;
+let g_ck_moved = Map[string, int]();  // "<fn>#<scope>#<var>": definitely moved/closed
+let g_ck_maybe = Map[string, int]();  // "<fn>#<scope>#<var>": moved on some path
+let g_ck_rec_names = List[string]();  // moves recorded for the enclosing join
+let g_ck_dead = 0;                    // 1 = branch/operand cannot execute
+let g_ck_scope = 0;                   // current branch/loop scope id
+let g_ck_scope_next = 1;              // next fresh scope id
+let g_ck_scope_stack = List[int]();   // enclosing scope ids
+let g_ck_refparam = Map[string, int]();  // "<fn>#<param>": ref parameter
+// Locals moved into a struct literal's `file` field. Recorded now, flushed
+// after the child traversal, so the read of the source in the same literal is
+// not a use-after-move.
+let g_ck_fpending = List[string]();
+
+fn ck_move_key(name: string) -> string {
+  return g_ck_fn + "#" + str(g_ck_scope) + "#" + name;
+}
+
+fn ck_moved_at(scope: int, name: string) -> bool {
+  let k = g_ck_fn + "#" + str(scope) + "#" + name;
+  return has(ref g_ck_moved, k) || has(ref g_ck_maybe, k);
+}
+
+// A variable is unusable if it was moved in the current scope or in any
+// enclosing one. Sibling branch scopes are not in the stack, so one branch
+// never sees the other's moves.
+fn ck_var_moved(name: string) -> bool {
+  if ck_moved_at(g_ck_scope, name) {
+    return true;
+  }
+  let i = len(g_ck_scope_stack);
+  while i > 0 {
+    i = i - 1;
+    if ck_moved_at(get(ref g_ck_scope_stack, i), name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn ck_scope_enter() -> int {
+  let old = g_ck_scope;
+  push(ref g_ck_scope_stack, old);
+  g_ck_scope = g_ck_scope_next;
+  g_ck_scope_next = g_ck_scope_next + 1;
+  return old;
+}
+
+fn ck_scope_leave(old: int) {
+  g_ck_scope = old;
+  pop(ref g_ck_scope_stack);
+}
+
+fn ck_is_refparam(name: string) -> bool {
+  return has(ref g_ck_refparam, g_ck_fn + "#" + name);
+}
+
+// Every move marks the current scope (so a use later in the same branch is
+// caught) and records the name for the enclosing join. Dead code records
+// nothing.
+fn ck_rec_move(name: string) {
+  if g_ck_dead != 0 {
+    return;
+  }
+  set(ref g_ck_moved, ck_move_key(name), 1);
+  push(ref g_ck_rec_names, name);
+}
+
+// Called after leaving a construct scope: the moves recorded by its branches
+// become "maybe" in the parent scope and stay in the list for the next join up.
+fn ck_maybe_from(start: int) {
+  let i = start;
+  while i < len(g_ck_rec_names) {
+    set(ref g_ck_maybe, ck_move_key(get(ref g_ck_rec_names, i)), 1);
+    i = i + 1;
+  }
+}
+
+fn ck_trunc_names(start: int) {
+  while len(g_ck_rec_names) > start {
+    pop(ref g_ck_rec_names);
+  }
+}
+
+// Moves of an arm-local binding must not reach the match join: the binding
+// dies with the arm, and a later variable may reuse the name.
+fn ck_drop_set(start: int, ref names: List[string]) {
+  let kept = List[string]();
+  let i = 0;
+  while i < len(g_ck_rec_names) {
+    let nm = get(ref g_ck_rec_names, i);
+    let drop = false;
+    if i >= start {
+      let j = 0;
+      while j < len(names) {
+        if get(ref names, j) == nm {
+          drop = true;
+        }
+        j = j + 1;
+      }
+    }
+    if !drop {
+      push(ref kept, nm);
+    }
+    i = i + 1;
+  }
+  while len(g_ck_rec_names) > 0 {
+    pop(ref g_ck_rec_names);
+  }
+  i = 0;
+  while i < len(kept) {
+    push(ref g_ck_rec_names, get(ref kept, i));
+    i = i + 1;
+  }
+}
+// g_fn_effect is declared in seedc.sd: codegen.sd is imported before this
+// module and reads it, and the stage-0 binds globals at parse time.
+
+fn par_file_builtin(n: string) -> bool {
+  return n == "write_file" || n == "read_file" || n == "open" ||
+    n == "try_read_file_beneath" || n == "close" || n == "write" || n == "is_open" ||
+    n == "net_try_write" || n == "net_set_timeout" ||
+    n == "net_wait_readable" || n == "net_dup" || n == "net_accept_wait" ||
+    n == "net_accept_wait_signal" ||
+    n == "clock_monotonic_ms";
+}
+
+fn eff_walk(id: int, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  let acc = 0;
+  if n.kind == N_VAR {
+    if has(ref g_gneg, n.name) && !has(ref g_const, n.name) {
+      acc = 1;
+    }
+  }
+  if n.kind == N_CALL {
+    if par_file_builtin(n.name) || n.name == "die" || n.name == "exit" {
+      acc = 2;
+    }
+    if has(ref g_fextern, n.name) {
+      acc = acc | 8;
+    }
+    if has(ref g_fn_effect, n.name) {
+      acc = acc | get(ref g_fn_effect, n.name);
+    }
+    if n.name == "task_mark" || n.name == "task_pending" ||
+       n.name == "task_join_last" || n.name == "task_join_any" ||
+       n.name == "task_any_ready" {
+      acc = acc | 16;
+    }
+  }
+  if n.kind == N_EXPRSTMT && len(ks) > 0 {
+    if get(ref nodes, get(ref ks, 0)).kind == N_SPAWN {
+      acc = acc | 16;
+    }
+  }
+  if n.kind == N_SPAWN {
+    if has(ref g_fn_effect, n.name) {
+      acc = acc | get(ref g_fn_effect, n.name);
+    }
+  }
+  if n.kind == N_UNSAFE || n.kind == N_ADDR || n.kind == N_DEREF {
+    acc = acc | 4;
+  }
+  if n.kind == N_CALL && (is_raw_builtin(n.name) ||
+      (has(ref g_funsafe, n.name) && get(ref g_funsafe, n.name) == 1)) {
+    acc = acc | 4;
+  }
+  let i = 0;
+  while i < len(ks) {
+    acc = acc | eff_walk(get(ref ks, i), ref nodes);
+    i = i + 1;
+  }
+  return acc;
+}
+
+// Which optional runtime stubs does this program need? Asked before any label is
+// allocated: a pcall records the id it sees, so the id must exist (and be
+// final) before the call sites are emitted, or the patch would target whatever
+// id 0 is -- main. Bits: 1 = read_dir, 2 = socket I/O, 4 = confined file read,
+// 8 = monotonic clock.
+fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  let acc = 0;
+  if n.kind == N_CALL {
+    if n.name == "read_dir" {
+      acc = 1;
+    }
+    if n.name == "net_listen" || n.name == "net_listen6" ||
+       n.name == "net_accept" || n.name == "net_connect" ||
+       n.name == "net_connect6" || n.name == "net_dup" ||
+       n.name == "net_accept_wait" || n.name == "net_accept_wait_signal" ||
+       n.name == "net_read" ||
+       n.name == "net_try_read" || n.name == "net_try_write" ||
+       n.name == "net_set_timeout" || n.name == "net_wait_readable" {
+      acc = acc | 2;
+    }
+    if n.name == "net_udp_exchange" || n.name == "net_udp_exchange6" ||
+       n.name == "net_udp_exchange_timeout" ||
+       n.name == "net_udp_exchange6_timeout" ||
+       n.name == "net_random_u16" { acc = acc | 2; }
+    if n.name == "clock_monotonic_ms" { acc = acc | 8; }
+    if n.name == "try_read_file_beneath" { acc = acc | 4; }
+  }
+  let i = 0;
+  while i < len(ks) {
+    acc = acc | uses_broad_stub(get(ref ks, i), ref nodes);
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn program_calls(name: string, ref nodes: List[Node]) -> int {
+  let i = 0;
+  while i < len(nodes) {
+    let n = get(ref nodes, i);
+    if n.kind == N_CALL && n.name == name && !has(ref g_farity, name) {
+      return 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// P4 S2: alloc_walk moved to lower.sd (S2b) — codegen arms individual blocks
+// with it and the flatten order only resolves backward references; the
+// fixed-point below still consumes it.
+
+fn mark_par_written(name: string) {
+  if name == g_par_red {
+    return;                          // the reduction is folded atomically, see S7
+  }
+  if name != "" && par_outer(name) &&
+     !(has(ref g_par_written, name) && get(ref g_par_written, name) == 1) {
+    set(ref g_par_written, name, 1);
+    push(ref g_par_wlist, name);
+  }
+}
+
+fn collect_par_writes(id: int, ref nodes: List[Node]) {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  if n.kind == N_INDEXSET {
+    mark_par_written(n.name);
+  }
+  if n.kind == N_ASSIGN {
+    let t = get(ref nodes, get(ref ks, 0));
+    if t.kind == N_VAR {
+      mark_par_written(t.name);
+    }
+    if t.kind == N_INDEX {
+      mark_par_written(par_root(get(ref ks, 0), ref nodes));
+    }
+    if t.kind == N_FIELD {
+      let tk = t.kids;
+      let b = get(ref nodes, get(ref tk, 0));
+      if b.kind == N_VAR {
+        mark_par_written(b.name);
+      }
+    }
+  }
+  let i = 0;
+  while i < len(ks) {
+    collect_par_writes(get(ref ks, i), ref nodes);
+    i = i + 1;
+  }
+}
+
+fn check_par_reads(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  let i = 0;
+  if n.kind == N_INDEXSET {
+    while i < len(ks) {
+      check_par_reads(get(ref ks, i), ref nodes, ref slots);
+      i = i + 1;
+    }
+    return;
+  }
+  if n.kind == N_ASSIGN {
+    check_par_target(get(ref ks, 0), ref nodes, ref slots);
+    check_par_reads(get(ref ks, 1), ref nodes, ref slots);
+    return;
+  }
+  if n.kind == N_CALL {
+    if par_file_builtin(n.name) || n.name == "die" || n.name == "exit" {
+      die("seedc: check: '" + n.name + "' is not allowed inside a parallel loop");
+    }
+    if (is_raw_builtin(n.name) ||
+        (has(ref g_funsafe, n.name) && get(ref g_funsafe, n.name) == 1)) &&
+       !has(ref g_fn_effect, n.name) {
+      die("seedc: check: calling '" + n.name +
+          "' inside a parallel loop may perform unsafe operations");
+    }
+    if has(ref g_fn_effect, n.name) &&
+       (get(ref g_fn_effect, n.name) / 4) % 2 == 1 {
+      die("seedc: check: calling '" + n.name +
+          "' inside a parallel loop may perform unsafe operations");
+    }
+    if has(ref g_fn_effect, n.name) && get(ref g_fn_effect, n.name) != 0 {
+      die("seedc: check: calling '" + n.name +
+          "' inside a parallel loop would touch shared state");
+    }
+    while i < len(ks) {
+      check_par_reads(get(ref ks, i), ref nodes, ref slots);
+      i = i + 1;
+    }
+    return;
+  }
+  if n.kind == N_INDEX {
+    let rn = par_root(id, ref nodes);
+    if has(ref g_par_written, rn) && get(ref g_par_written, rn) == 1 &&
+       par_first_idx(id, ref nodes) != g_par_var {
+      die("seedc: check: parallel loop cannot read written variable '" + rn + "'");
+    }
+    let b = get(ref nodes, get(ref ks, 0));
+    if b.kind != N_VAR {
+      check_par_reads(get(ref ks, 0), ref nodes, ref slots);
+    }
+    let ci = 1;
+    while ci < len(ks) {
+      check_par_reads(get(ref ks, ci), ref nodes, ref slots);
+      ci = ci + 1;
+    }
+    return;
+  }
+  if n.kind == N_VAR {
+    if has(ref slots, n.name) &&
+       enc_tag(get(ref slots, n.name)) == TAG_FILE && par_outer(n.name) {
+      die("seedc: check: parallel loop cannot use outer file '" + n.name + "'");
+    }
+    if has(ref g_par_written, n.name) && get(ref g_par_written, n.name) == 1 {
+      die("seedc: check: parallel loop cannot read written variable '" + n.name + "'");
+    }
+    return;
+  }
+  while i < len(ks) {
+    check_par_reads(get(ref ks, i), ref nodes, ref slots);
+    i = i + 1;
+  }
+}
+
+
+// N5.2 S7: the reduction shape. One form is accepted -- `v = v + expr;` -- because a
+// wider shape would reopen the independence proof the rest of the parallel loop
+// depends on. OpenMP's reduction clause has the same purpose; the difference is that
+// this one is checked as a shape instead of being trusted per operator.
+fn ck_reduce_shape(id: int, red: string, ref nodes: List[Node]) {
+  let n = get(ref nodes, id);
+  let kids = n.kids;
+  if n.kind == N_ASSIGN {
+    let t = get(ref nodes, get(ref kids, 0));
+    if t.kind == N_VAR && t.name == red {
+      let v = get(ref nodes, get(ref kids, 1));
+      let ok = 0;
+      if v.kind == N_BIN && v.op == OP_ADD {
+        let vkids = v.kids;
+        let l = get(ref nodes, get(ref vkids, 0));
+        let r1 = get(ref nodes, get(ref vkids, 1));
+        if l.kind == N_VAR && l.name == red && r1.kind != N_VAR {
+          ok = 1;
+        }
+        if r1.kind == N_VAR && r1.name == red {
+          ok = 0;                        // `x + v` is fine, but `v + v` is not a fold
+        }
+      }
+      if ok == 0 {
+        die("seedc: check: reduction '" + red +
+            "' is written only as '" + red + " = " + red + " + expr;'");
+      }
+      ck_reduce_shape(get(ref kids, 1), red, ref nodes);
+      return;
+    }
+  }
+  let k = kids;
+  let i = 0;
+  while i < len(k) {
+    ck_reduce_shape(get(ref k, i), red, ref nodes);
+    i = i + 1;
+  }
+}
+
+fn check_par_target(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    return;
+  }
+  let ks = n.kids;
+  if n.kind == N_INDEX {
+    let b = get(ref nodes, get(ref ks, 0));
+    if b.kind == N_VAR {
+      check_par_reads(get(ref ks, 1), ref nodes, ref slots);
+      return;
+    }
+    check_par_target(get(ref ks, 0), ref nodes, ref slots);
+    check_par_reads(get(ref ks, 1), ref nodes, ref slots);
+    return;
+  }
+  if n.kind == N_FIELD {
+    check_par_target(get(ref ks, 0), ref nodes, ref slots);
+    return;
+  }
+  check_par_reads(id, ref nodes, ref slots);
+}
+
+fn is_ck_builtin(n: string) -> bool {
+  return n == "aesni_encrypt_blocks" || n == "xor_bytes16_at" ||
+    n == "ghash_table_rows_xor_window" || n == "clmul64" || n == "clmul64x3" || n == "sar64" ||
+    n == "load64le" || n == "load64be" || n == "store64be" || n == "xor_bytes3" ||
+    n == "gcm_counter_blocks" || n == "umul128" ||
+    n == "die" || n == "exit" || n == "read_file" || n == "write_file" ||
+    n == "len" || n == "byte_at" || n == "str" || n == "rune" ||
+    n == "int" || n == "u8" || n == "bytes" || n == "buffer" ||
+    n == "open" || n == "try_open" || n == "try_close" ||
+    n == "try_read_file" || n == "write" || n == "close" || n == "is_open" ||
+    n == "try_read_file_beneath" ||
+    n == "poke" || n == "outb" || n == "push" || n == "pop" ||
+    n == "get" || n == "set" || n == "has" || n == "key_at" ||
+    n == "value_at" || n == "append_u8" || n == "append_bytes" ||
+    n == "args" || n == "print" || n == "mem_live" || n == "mem_peak" ||
+    n == "disk_byte" || n == "disk_set_byte" ||
+    n == "read_dir" || n == "net_listen" || n == "net_listen6" ||
+    n == "net_accept" || n == "net_connect" || n == "net_connect6" ||
+    n == "net_dup" || n == "net_accept_wait" ||
+    n == "net_accept_wait_signal" ||
+    n == "net_read" || n == "net_try_read" ||
+    n == "net_try_write" ||
+    n == "net_set_timeout" || n == "net_wait_readable" ||
+    n == "net_udp_exchange" || n == "net_udp_exchange6" ||
+    n == "net_udp_exchange_timeout" || n == "net_udp_exchange6_timeout" ||
+    n == "net_random_u16" || n == "clock_monotonic_ms" ||
+    n == "task_mark" || n == "task_pending" || n == "task_join_last" ||
+    n == "task_join_any" || n == "task_any_ready" ||
+    n == "bytes_ptr" || n == "file_fd" ||
+    n == "string_from_bytes" ||
+    n == "clone";
+}
+
+fn ck_defined(name: string, ref slots: Map[string, int]) -> bool {
+  return has(ref slots, name) || has(ref g_gtag, name) ||
+    has(ref g_const, name);
+}
+
+fn ck_undef(name: string) {
+  die("seedc: check: undefined variable '" + name + "' in '" + g_ck_fn + "'");
+}
+
+fn par_outer(name: string) -> bool {
+  if g_par_depth == 0 {
+    return false;
+  }
+  if !has(ref g_par_decl, name) {
+    return false;
+  }
+  return get(ref g_par_decl, name) < g_par_depth;
+}
+
+fn par_root(id: int, ref nodes: List[Node]) -> string {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    return n.name;
+  }
+  if n.kind == N_INDEX || n.kind == N_FIELD {
+    let ks = n.kids;
+    return par_root(get(ref ks, 0), ref nodes);
+  }
+  return "";
+}
+
+fn par_first_idx(id: int, ref nodes: List[Node]) -> string {
+  let n = get(ref nodes, id);
+  if n.kind != N_INDEX {
+    return "";
+  }
+  let ks = n.kids;
+  let b = get(ref nodes, get(ref ks, 0));
+  if b.kind == N_VAR {
+    let iv = get(ref nodes, get(ref ks, 1));
+    if iv.kind == N_VAR {
+      return iv.name;
+    }
+    return "";
+  }
+  return par_first_idx(get(ref ks, 0), ref nodes);
+}
+
+fn ck_ref_builtin(n: string) -> bool {
+  return n == "push" || n == "pop" || n == "get" || n == "set" ||
+    n == "has" || n == "key_at" || n == "value_at" ||
+    n == "append_u8" || n == "append_bytes";
+}
+
+// Builtins are not in g_farity; this table is their arity, so a missing or
+// extra argument is refused by the checker instead of reaching the emitter.
+fn ck_builtin_arity(name: string, k: int) {
+  let want = -1;
+  if name == "aesni_encrypt_blocks" {
+    want = 2;
+  } else if name == "xor_bytes16_at" || name == "clmul64" {
+    want = 3;
+  } else if name == "clmul64x3" {
+    want = 7;
+  } else if name == "sar64" {
+    want = 2;
+  } else if name == "load64le" || name == "load64be" {
+    want = 2;
+  } else if name == "store64be" {
+    want = 3;
+  } else if name == "xor_bytes3" {
+    want = 4;
+  } else if name == "gcm_counter_blocks" {
+    want = 3;
+  } else if name == "umul128" {
+    want = 4;
+  } else if name == "ghash_table_rows_xor_window" {
+    want = 7;
+  } else if name == "die" || name == "exit" || name == "read_file" || name == "len" ||
+     name == "str" || name == "rune" || name == "int" || name == "u8" ||
+     name == "bytes" || name == "buffer" || name == "close" ||
+     name == "try_close" || name == "try_read_file" ||
+     name == "is_open" || name == "pop" || name == "print" ||
+     name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
+     name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
+     name == "net_dup" ||
+     name == "clone" {
+    want = 1;
+  } else if name == "write_file" || name == "open" || name == "try_open" ||
+            name == "try_read_file_beneath" ||
+            name == "write" || name == "byte_at" || name == "poke" ||
+            name == "outb" ||
+            name == "push" || name == "get" || name == "has" ||
+            name == "key_at" || name == "value_at" ||
+            name == "append_u8" || name == "append_bytes" ||
+            name == "net_read" || name == "net_try_read" ||
+            name == "net_try_write" || name == "net_set_timeout" {
+    want = 2;
+  } else if name == "net_wait_readable" {
+    want = 3;
+  } else if name == "net_accept_wait" {
+    want = 2;
+  } else if name == "net_accept_wait_signal" {
+    want = 3;
+  } else if name == "set" || name == "disk_set_byte" {
+    want = 3;
+  } else if name == "disk_byte" {
+    want = 2;
+  } else if name == "net_udp_exchange" || name == "net_udp_exchange6" {
+    want = 4;
+  } else if name == "net_udp_exchange_timeout" ||
+            name == "net_udp_exchange6_timeout" {
+    want = 5;
+  } else if name == "net_random_u16" || name == "args" ||
+            name == "mem_live" || name == "mem_peak" ||
+     name == "clock_monotonic_ms" || name == "task_mark" {
+    want = 0;
+  } else if name == "task_pending" || name == "task_join_last" ||
+            name == "task_join_any" || name == "task_any_ready" {
+    want = 1;
+  }
+  if (name == "net_listen" || name == "net_listen6" ||
+      name == "net_connect" || name == "net_connect6") && k == 2 {
+    want = 2;
+  }
+  if want >= 0 && k != want {
+    die("seedc: check: '" + name + "' expects " + str(want) +
+        " argument(s) in '" + g_ck_fn + "'");
+  }
+}
+
+fn is_raw_builtin(n: string) -> bool {
+  return n == "peek8" || n == "peek64" || n == "poke8" || n == "poke64" ||
+    n == "bytes_ptr" || n == "file_fd" || n == "syscall";
+}
+
+fn ck_ptr_index() {
+  if g_par_depth > 0 {
+    die("seedc: check: pointer indexing is not allowed inside a parallel loop");
+  }
+  die("seedc: check: pointer indexing is not supported; use explicit dereference");
+}
+
+fn spawn_param_ok(t: string) -> bool {
+  return t == "" || t == "int" || t == "bool" || t == "string" ||
+         t == "rune" || t == "file";
+}
+
+fn ck_spawn_site(node: Node, ref nodes: List[Node],
+                 ref slots: Map[string, int]) {
+  if cap_threads() == 0 {
+    die("seedc: check: 'spawn' is not available on the Windows target yet " +
+        "(CreateThread emission is M3.5) in '" + g_ck_fn + "'");
+  }
+  let fname = node.name;
+  if !has(ref g_farity, fname) {
+    die("seedc: check: cannot spawn '" + fname + "': not a task function");
+  }
+  if has(ref g_fref, fname) && get(ref g_fref, fname) != 0 {
+    die("seedc: check: cannot spawn function '" + fname +
+        "': it takes a 'ref' parameter");
+  }
+  if node.ival != 0 {
+    die("seedc: check: spawn arguments cannot use 'ref'");
+  }
+  let kids = node.kids;
+  if get(ref g_farity, fname) != len(kids) {
+    die("seedc: check: incorrect number of arguments to spawn '" +
+        fname + "'");
+  }
+  if len(kids) > 6 {
+    die("seedc: check: spawn is limited to 6 arguments (fail-closed)");
+  }
+  if has(ref g_void, fname) {
+    die("seedc: check: spawn of '" + fname + "' is not supported: the " +
+        "task function returns nothing (fail-closed)");
+  }
+  let ret = 0;
+  if has(ref g_fret, fname) {
+    ret = get(ref g_fret, fname);
+  }
+  if ret != 0 && ret != TAG_BYTES {
+    die("seedc: check: spawn of '" + fname + "' is not supported: the " +
+        "task result must be int or bytes (fail-closed)");
+  }
+  let ps = get(ref g_param_start, fname);
+  let ai = 0;
+  while ai < len(kids) {
+    let pt = get(ref g_param_types, ps + ai);
+    if !spawn_param_ok(pt) {
+      die("seedc: check: spawn of '" + fname + "' is not supported: " +
+          "parameter type '" + pt + "' (fail-closed)");
+    }
+    ck_expr(get(ref kids, ai), ref nodes, ref slots);
+    let atg = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+    if pt == "file" {
+      if atg != TAG_FILE {
+        die("seedc: check: spawn argument is not file for '" + fname + "'");
+      }
+      let arg = get(ref nodes, get(ref kids, ai));
+      if arg.kind == N_VAR {
+        if !has(ref slots, arg.name) || ck_is_refparam(arg.name) {
+          die("seedc: check: spawn can only move a local file handle");
+        }
+        ck_rec_move(arg.name);
+      }
+    }
+    if pt == "bool" && atg != 1 {
+      die("seedc: check: spawn argument is not bool for '" + fname + "'");
+    }
+    if pt == "string" && atg != TAG_STR {
+      die("seedc: check: spawn argument is not string for '" + fname + "'");
+    }
+    if pt == "rune" && atg != TAG_RUNE {
+      die("seedc: check: spawn argument is not rune for '" + fname + "'");
+    }
+    if pt == "int" && atg != 0 && atg != 1 {
+      die("seedc: check: spawn argument is not int for '" + fname + "'");
+    }
+    ai = ai + 1;
+  }
+  if has(ref g_fn_effect, fname) {
+    let e = get(ref g_fn_effect, fname);
+    if e % 2 == 1 {
+      die("seedc: check: task function '" + fname +
+          "' touches mutable global");
+    }
+    if (e / 8) % 2 == 1 && g_use_pthread_tasks != 1 &&
+       g_use_crt_tasks != 1 {
+      die("seedc: check: spawn of '" + fname + "' is not supported: " +
+          "it calls an extern function without isolated native thread-local " +
+          "storage (fail-closed)");
+    }
+    if (e / 16) % 2 == 1 {
+      die("seedc: task function '" + fname +
+          "' cannot access the parent task pool");
+    }
+    if g_par_depth > 0 && (e / 4) % 2 == 1 {
+      die("seedc: check: spawning '" + fname + "' inside a parallel loop " +
+          "may perform unsafe operations");
+    }
+    if g_par_depth > 0 && (e / 2) % 2 == 1 {
+      die("seedc: check: spawning '" + fname + "' inside a parallel loop " +
+          "may perform file or exit effects");
+    }
+  }
+  if has(ref g_funsafe, fname) && get(ref g_funsafe, fname) == 1 &&
+     g_ck_unsafe == 0 {
+    die("seedc: check: spawning unsafe function '" + fname +
+        "' requires an unsafe block");
+  }
+}
+
+fn ck_call_argtypes(node: Node, ref nodes: List[Node],
+                    ref slots: Map[string, int]) {
+  let kids = node.kids;
+  let n = len(kids);
+  let ai = 0;
+  while ai < n && ai < 63 && has(ref g_fints, node.name) {
+    let isint = (get(ref g_fints, node.name) / (1 << ai)) % 2 == 1;
+    let isbool = (get(ref g_fbools, node.name) / (1 << ai)) % 2 == 1;
+    let isstring = (get(ref g_fstrings, node.name) / (1 << ai)) % 2 == 1;
+    let argnode = get(ref nodes, get(ref kids, ai));
+    let container = 0;
+    if (get(ref g_fbufs, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_BUF;
+    } else if (get(ref g_flists, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_LIST;
+    } else if (get(ref g_fmaps, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_MAP;
+    } else if (get(ref g_fbytes, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_BYTES;
+    } else if (get(ref g_ffiles, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_FILE;
+    }
+    if container != 0 &&
+       (argnode.kind == N_VAR || argnode.kind == N_INT || argnode.kind == N_BOOL ||
+        argnode.kind == N_STR || argnode.kind == N_FLOAT ||
+        argnode.kind == N_LISTNEW || argnode.kind == N_MAPNEW ||
+        argnode.kind == N_BUFNEW || argnode.kind == N_BUFFERNEW ||
+        argnode.kind == N_BYTESOF) &&
+       expr_tag(get(ref kids, ai), ref nodes, ref slots) != container {
+      die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+    }
+    if container != 0 && argnode.kind == N_CALL {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if argtag == TAG_STR || argtag == TAG_F64 || argtag == TAG_RUNE {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    if container == TAG_LIST {
+      let expected = get(ref g_param_types, get(ref g_param_start, node.name) + ai);
+      let actual = list_expr_type(get(ref kids, ai), ref nodes, ref slots);
+      if actual != "" && actual != expected {
+        die("seedc: check: incompatible List element type");
+      }
+    }
+    if (isint && (argnode.kind == N_STR || argnode.kind == N_BOOL || argnode.kind == N_FLOAT || argnode.kind == N_RUNE)) ||
+       (isstring && (argnode.kind == N_INT || argnode.kind == N_BOOL || argnode.kind == N_FLOAT || argnode.kind == N_RUNE)) ||
+       (isbool && (argnode.kind == N_INT || argnode.kind == N_STR || argnode.kind == N_FLOAT || argnode.kind == N_RUNE)) {
+      die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+    }
+    // A view may travel to a `ref` parameter (a borrow of a borrow), never to a
+    // by-value one: that would need a copy, which is what the caller wanted to
+    // avoid — say so instead of copying silently.
+    if expr_is_view(get(ref kids, ai), ref nodes, ref slots, g_ck_fn) &&
+       (get(ref g_fref, node.name) / (1 << ai)) % 2 == 0 {
+      die("seedc: check: a view can only be passed to a 'ref' parameter; copy it " +
+          "with clone() to pass '" + node.name + "' by value in '" + g_ck_fn + "'");
+    }
+    let pw = width_of(get(ref g_param_types, get(ref g_param_start, node.name) + ai));
+    if pw > 0 && (argnode.kind == N_INT || argnode.kind == N_NEG) {
+      let lv = 0;
+      let haslv = 0;
+      if argnode.kind == N_INT {
+        lv = argnode.ival;
+        haslv = 1;
+      } else {
+        let agk = argnode.kids;
+        let cn = get(ref nodes, get(ref agk, 0));
+        if cn.kind == N_INT {
+          lv = 0 - cn.ival;
+          haslv = 1;
+        }
+      }
+      if haslv == 1 &&
+         ((pw == 1 && (lv < 0 || lv > 255)) ||
+          (pw == 2 && (lv < 0 || lv > 4294967295)) ||
+          (pw == 3 && (lv < -2147483648 || lv > 2147483647)) ||
+          (pw == 4 && lv < 0)) {
+        die("seedc: check: integer literal out of range for parameter");
+      }
+    }
+    if argnode.kind == N_VAR &&
+       (has(ref slots, argnode.name) || has(ref g_gtag, argnode.name)) {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if (isint && argtag != 0) || (isstring && argtag != TAG_STR) || (isbool && argtag != 1) {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    if argnode.kind == N_BIN || argnode.kind == N_NOT {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if (isint && argtag != 0) || (isstring && argtag != TAG_STR) || (isbool && argtag != 1) {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    if argnode.kind == N_CALL &&
+       (argnode.name == "str" || has(ref g_fret, argnode.name)) {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if (argtag != 0 && (isint || (isstring && argtag != TAG_STR))) ||
+         (isbool && argtag != 1) {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    ai = ai + 1;
+  }
+}
+
+fn ck_structlit(node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int]) {
+  let fvars = List[string]();
+  let sidx = struct_sidx(node.name);
+  let sd = struct_def(sidx);
+  let fields = sd.fields;
+  let ftypes = sd.ftypes;
+  let k = len(fields);
+  let fnames = node.fields;
+  let kids = node.kids;
+  if len(fnames) != k {
+    die("seedc: check: struct literal of '" + node.name + "' requires " +
+        str(k) + " fields");
+  }
+  let i = 0;
+  while i < k {
+    let j = literal_field_index(node, get(ref fields, i));
+    if j < 0 {
+      die("seedc: check: unknown field '" + get(ref fields, i) + "'");
+    }
+    let vid = get(ref kids, j);
+    let t = get(ref ftypes, i);
+    check_bool_field(t, vid, ref nodes, ref slots);
+    if t == "file" {
+      let vn = get(ref nodes, vid);
+      if vn.kind == N_VAR {
+        // A local handle may be moved into the field; the literal takes over
+        // its hold. The move is recorded after this literal's children are
+        // traversed (g_ck_fpending), so the read itself is not a use-after-move.
+        if ck_is_refparam(vn.name) {
+          die("seedc: check: cannot move out of a 'ref' parameter '" +
+              vn.name + "'");
+        }
+        if ck_var_moved(vn.name) {
+          die("seedc: check: use of moved value '" + vn.name + "'");
+        }
+        let d0 = 0;
+        while d0 < len(fvars) {
+          if get(ref fvars, d0) == vn.name {
+            die("seedc: check: duplicate file '" + vn.name +
+                "' in a struct literal");
+          }
+          d0 = d0 + 1;
+        }
+        if expr_tag(vid, ref nodes, ref slots) != TAG_FILE {
+          die("seedc: check: a file field requires a file handle in '" +
+              g_ck_fn + "'");
+        }
+        push(ref fvars, vn.name);
+        push(ref g_ck_fpending, vn.name);
+      } else if vn.kind != N_CALL || vn.name != "open" {
+        die("seedc: check: a file field is initialized by open(...) or a " +
+            "moved local handle");
+      }
+    }
+    if has(ref g_isres, t) {
+      // A nested resource owns handles, so the value must be a literal of that
+      // resource; the literal form keeps the count and the source itself out
+      // of the question (moving an existing one is not supported yet).
+      let vn3 = get(ref nodes, vid);
+      if vn3.kind != N_STRUCTLIT {
+        die("seedc: check: a nested resource field needs a '" + t +
+            "' literal in '" + g_ck_fn + "'");
+      }
+      if vn3.name != t {
+        die("seedc: check: nested resource field '" + t +
+            "' needs a '" + t + "' literal");
+      }
+    }
+    if is_list_type(t) {
+      let actual = list_expr_type(vid, ref nodes, ref slots);
+      if actual != "" && actual != t {
+        die("seedc: check: incompatible List element type in field");
+      }
+      let vn = get(ref nodes, vid);
+      if vn.kind != N_LISTNEW && !is_list_expr(vid, ref nodes, ref slots) {
+        die("seedc: check: List field only accepts List");
+      }
+      if vn.kind == N_VAR && ck_is_refparam(vn.name) {
+        // The field would own a borrow: its drop releases the caller's data.
+        die("seedc: check: cannot copy the 'ref' parameter '" + vn.name +
+            "' into a List field in '" + g_ck_fn + "'");
+      }
+    }
+    if is_array_type(t) {
+      let vna = get(ref nodes, vid);
+      if vna.kind != N_ARRAYLIT {
+        die("seedc: check: array field only accepts an array literal");
+      }
+      let akk = vna.kids;
+      if len(akk) != arr_size(t) {
+        die("seedc: check: array literal size does not match the type");
+      }
+      let ei = 0;
+      while ei < len(akk) {
+        if expr_tag(get(ref akk, ei), ref nodes, ref slots) != 0 {
+          die("seedc: check: array field elements must be integers");
+        }
+        ei = ei + 1;
+      }
+    }
+    i = i + 1;
+  }
+}
+
+fn ck_push_elem(node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int]) {
+  let kids = node.kids;
+  let tid = get(ref kids, 0);
+  let t0 = get(ref nodes, tid);
+  if t0.kind != N_VAR || !has(ref slots, t0.name) ||
+     enc_tag(get(ref slots, t0.name)) != TAG_LIST {
+    return;
+  }
+  let etag = list_elem_tag(ref slots, tid, ref nodes);
+  let st = etag >= 2 && etag < TAG_BUF;
+  let vid = get(ref kids, 1);
+  let vtag = expr_tag(vid, ref nodes, ref slots);
+  if (etag == TAG_STR && vtag != TAG_STR) ||
+     (etag != TAG_STR && vtag == TAG_STR) || (etag == 0 && vtag == 1) {
+    die("seedc: check: push of value incompatible with the List element");
+  }
+  if st && vtag != etag {
+    die("seedc: check: push of struct incompatible with the List element");
+  }
+  ck_view_stored(vid, ref nodes, ref slots);
+}
+
+fn ck_set_elem(node: Node, ref nodes: List[Node],
+               ref slots: Map[string, int]) {
+  let kids = node.kids;
+  let tid = get(ref kids, 0);
+  if is_map_expr(tid, ref nodes, ref slots) {
+    check_map_key(get(ref kids, 1), ref nodes, ref slots);
+    let value = get(ref nodes, get(ref kids, 2));
+    let vtag = expr_tag(get(ref kids, 2), ref nodes, ref slots);
+    if value.kind == N_STR || value.kind == N_BOOL ||
+       value.kind == N_FLOAT ||
+       (value.kind == N_VAR &&
+        (has(ref slots, value.name) || has(ref g_gtag, value.name)) &&
+        vtag != 0) {
+      die("seedc: check: Map value must be int");
+    }
+    return;
+  }
+  let t0 = get(ref nodes, tid);
+  if t0.kind != N_VAR || !has(ref slots, t0.name) ||
+     enc_tag(get(ref slots, t0.name)) != TAG_LIST {
+    return;
+  }
+  let etag = list_elem_tag(ref slots, tid, ref nodes);
+  let st = etag >= 2 && etag < TAG_BUF;
+  let vid = get(ref kids, 2);
+  let vnode = get(ref nodes, vid);
+  let vtag = expr_tag(vid, ref nodes, ref slots);
+  if (etag == TAG_STR && vtag != TAG_STR) ||
+     (etag != TAG_STR && vtag == TAG_STR) || (etag == 0 && vtag == 1) ||
+     (st && vtag != etag) {
+    die("seedc: check: set of value incompatible with the List element");
+  }
+  if st && vnode.kind != N_VAR && vnode.kind != N_STRUCTLIT {
+    die("seedc: check: set of struct in List requires variable or literal");
+  }
+}
+
+fn ck_view_stored(id: int, ref nodes: List[Node],
+                   ref slots: Map[string, int]) {
+  if expr_is_view(id, ref nodes, ref slots, g_ck_fn) {
+    die("seedc: check: a view cannot be stored: 'b[a..c]' of a borrowed buffer " +
+        "points into the caller's memory. Use it inside the expression, pass it " +
+        "to a ref parameter, or copy it with clone() in '" + g_ck_fn + "'");
+  }
+}
+
+fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
+  let node = get(ref nodes, id);
+  let kids = node.kids;
+  if node.kind == N_LISTNEW && is_user_resource(node.name) {
+    die("seedc: check: a user resource cannot be stored in a List in '" +
+        g_ck_fn + "'");
+  }
+  if node.kind == N_LISTNEW && len(kids) > 0 {
+    if len(kids) != 1 || expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 {
+      die("seedc: check: List constructor capacity must be one int");
+    }
+  }
+  if node.kind == N_ADDR || node.kind == N_DEREF {
+    if g_par_depth > 0 {
+      die("seedc: check: pointer operations are not allowed inside a " +
+          "parallel loop");
+    }
+    if g_ck_unsafe == 0 {
+      let sym = "&";
+      if node.kind == N_DEREF {
+        sym = "*";
+      }
+      die("seedc: check: '" + sym + "' requires an unsafe block");
+    }
+    ck_expr(get(ref kids, 0), ref nodes, ref slots);
+    return;
+  }
+  if node.kind == N_SLICE && len(kids) >= 3 {
+    if expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+       expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+      die("seedc: check: slice bounds must be integers");
+    }
+  }
+  if node.kind == N_INDEX && len(kids) > 0 {
+    let btag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+    if btag == TAG_PTR {
+      ck_ptr_index();
+    }
+    if btag == TAG_STR {
+      die("seedc: check: string has no byte indexing; iterate runes or slice");
+    }
+    if btag == TAG_LIST || btag == TAG_MAP {
+      die("seedc: check: container index syntax is not supported; use " +
+          "get(ref ...)");
+    }
+    if len(kids) > 1 &&
+       expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+      die("seedc: check: index must be an integer");
+    }
+  }
+  let k = len(kids);
+  let i = 0;
+  if node.kind == N_SPAWN {
+    die("seedc: check: spawn can only initialize a local: 'let t = " +
+        "spawn f(...)'");
+  }
+  if node.kind == N_VAR {
+    if !ck_defined(node.name, ref slots) {
+      ck_undef(node.name);
+    }
+    if ck_var_moved(node.name) {
+      die("seedc: check: use of moved value '" + node.name + "' in '" +
+          g_ck_fn + "'");
+    }
+    if has(ref slots, node.name) &&
+       enc_tag(get(ref slots, node.name)) == TAG_TASK {
+      die("seedc: check: a task handle can only be joined");
+    }
+    return;
+  }
+  if node.kind == N_CALL {
+    if node.name == "join" {
+      if k != 1 || node.ival != 0 {
+        die("seedc: check: join expects 1 argument without 'ref'");
+      }
+      let aj = get(ref nodes, get(ref kids, 0));
+      if aj.kind != N_VAR {
+        die("seedc: check: join expects a task variable");
+      }
+      if !ck_defined(aj.name, ref slots) {
+        ck_undef(aj.name);
+      }
+      if !has(ref slots, aj.name) ||
+         enc_tag(get(ref slots, aj.name)) != TAG_TASK {
+        die("seedc: check: join expects a task, found '" + aj.name + "'");
+      }
+      if has(ref g_task_moved, aj.name) &&
+         get(ref g_task_moved, aj.name) == 1 {
+        die("seedc: check: use of moved value '" + aj.name + "'");
+      }
+      set(ref g_task_moved, aj.name, 1);
+      return;
+    }
+    if g_par_depth > 0 && node.ival != 0 {
+      die("seedc: check: cannot pass 'ref' inside a parallel loop");
+    }
+    if is_raw_builtin(node.name) && !has(ref g_farity, node.name) {
+      if g_par_depth > 0 {
+        die("seedc: check: calling '" + node.name +
+            "' inside a parallel loop may perform unsafe operations");
+      }
+      if g_ck_unsafe == 0 {
+        die("seedc: check: '" + node.name + "' is only allowed inside unsafe");
+      }
+      if (node.name == "peek8" || node.name == "peek64") && k != 1 {
+        die("seedc: check: '" + node.name + "' expects one argument");
+      }
+      if (node.name == "poke8" || node.name == "poke64") && k != 2 {
+        die("seedc: check: '" + node.name + "' expects two arguments");
+      }
+      if (node.name == "bytes_ptr" || node.name == "file_fd") {
+        if k != 1 { die("seedc: check: '" + node.name + "' expects one argument"); }
+        let argument = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+        if node.name == "bytes_ptr" && argument != TAG_BYTES {
+          die("seedc: check: bytes_ptr expects bytes");
+        }
+        if node.name == "bytes_ptr" {
+          // The address is only usable while the storage behind the descriptor
+          // lives: a variable (local, global or ref parameter) or a view of
+          // one. Any other slice is a temporary whose descriptor is released
+          // when the statement ends, so a pointer taken from it would dangle
+          // by construction — the syscall would read freed frame slots.
+          let bp_arg = get(ref kids, 0);
+          let bp_node = get(ref nodes, bp_arg);
+          if bp_node.kind != N_VAR &&
+             !expr_is_view(bp_arg, ref nodes, ref slots, g_ck_fn) {
+            die("seedc: check: bytes_ptr needs a buffer or a view, not a " +
+                "temporary slice");
+          }
+        }
+        if node.name == "file_fd" && argument != TAG_FILE {
+          die("seedc: check: file_fd expects file");
+        }
+      }
+      if node.name == "syscall" {
+        if k != 7 {
+          die("seedc: check: 'syscall' expects the number and six arguments");
+        }
+        if node.ival != 0 {
+          die("seedc: check: 'syscall' takes values and pointers, not 'ref'");
+        }
+        // The number and the six argument registers are the Linux x86-64 calling
+        // convention; a target without that kernel has nothing to trap into.
+        if cap_syscall() == 0 && g_windows != 1 {
+          die("seedc: check: 'syscall' needs the Linux syscall ABI, which this " +
+              "bare-metal target does not have in '" + g_ck_fn + "'");
+        }
+        let saj = 0;
+        while saj < 7 {
+          let at = expr_tag(get(ref kids, saj), ref nodes, ref slots);
+          if at != 0 && at != TAG_PTR {
+            die("seedc: check: syscall argument " + str(saj + 1) +
+                " must be int or ptr");
+          }
+          saj = saj + 1;
+        }
+      }
+      if node.name == "string_from_bytes" {
+        if k != 2 || expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: string_from_bytes expects (bytes, length)");
+        }
+      }
+      let rai = 0;
+      while rai < k {
+        ck_expr(get(ref kids, rai), ref nodes, ref slots);
+        rai = rai + 1;
+      }
+      return;
+    }
+    if is_ck_builtin(node.name) && !has(ref g_farity, node.name) {
+      if node.name == "aesni_encrypt_blocks" {
+        if k != 2 || node.ival != 3 {
+          die("seedc: check: aesni_encrypt_blocks expects two ref bytes arguments");
+        }
+        let ai = 0;
+        while ai < 2 {
+          let an = get(ref nodes, get(ref kids, ai));
+          if an.kind != N_VAR || !has(ref slots, an.name) ||
+             expr_tag(get(ref kids, ai), ref nodes, ref slots) != TAG_BYTES {
+            die("seedc: check: aesni_encrypt_blocks expects local bytes variables");
+          }
+          ai = ai + 1;
+        }
+      } else if node.name == "clmul64" {
+        if k != 3 { die("seedc: check: clmul64 expects (ref bytes, int, int)"); }
+        let out = get(ref nodes, get(ref kids, 0));
+        if node.ival != 1 || out.kind != N_VAR ||
+           !has(ref slots, out.name) ||
+           expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+          die("seedc: check: clmul64 expects (ref bytes, int, int)");
+        }
+      } else if node.name == "clmul64x3" {
+        if k != 7 || node.ival != 1 {
+          die("seedc: check: clmul64x3 expects (ref bytes, int, int, int, int, int, int)");
+        }
+        let out = get(ref nodes, get(ref kids, 0));
+        if out.kind != N_VAR || !has(ref slots, out.name) ||
+           expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES {
+          die("seedc: check: clmul64x3 expects a local bytes output");
+        }
+        let ai = 1;
+        while ai < 7 {
+          if expr_tag(get(ref kids, ai), ref nodes, ref slots) != 0 {
+            die("seedc: check: clmul64x3 operands must be int");
+          }
+          ai = ai + 1;
+        }
+      } else if node.name == "sar64" {
+        if k != 2 || expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: sar64 expects (int, int)");
+        }
+      } else if node.name == "load64le" || node.name == "load64be" {
+        if k != 2 || expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: load64le/load64be expect (bytes, int)");
+        }
+        let data = get(ref nodes, get(ref kids, 0));
+        if data.kind != N_VAR || !has(ref slots, data.name) {
+          die("seedc: check: load64le/load64be require a local bytes value");
+        }
+      } else if node.name == "store64be" {
+        if k != 3 || node.ival != 1 ||
+           expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+          die("seedc: check: store64be expects (ref bytes, int, int)");
+        }
+        let data = get(ref nodes, get(ref kids, 0));
+        if data.kind != N_VAR || !has(ref slots, data.name) {
+          die("seedc: check: store64be requires a local bytes value");
+        }
+      } else if node.name == "xor_bytes3" {
+        if k != 4 || node.ival != 7 ||
+           expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 {
+          die("seedc: check: xor_bytes3 expects (ref bytes, ref bytes, ref bytes, int)");
+        }
+        let ai = 0;
+        while ai < 3 {
+          let arg = get(ref nodes, get(ref kids, ai));
+          if arg.kind != N_VAR || !has(ref slots, arg.name) ||
+             expr_tag(get(ref kids, ai), ref nodes, ref slots) != TAG_BYTES {
+            die("seedc: check: xor_bytes3 expects local bytes variables");
+          }
+          ai = ai + 1;
+        }
+      } else if node.name == "gcm_counter_blocks" {
+        if k != 3 || node.ival != 3 ||
+           expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+          die("seedc: check: gcm_counter_blocks expects (ref bytes, ref bytes, int)");
+        }
+        let ai = 0;
+        while ai < 2 {
+          let arg = get(ref nodes, get(ref kids, ai));
+          if arg.kind != N_VAR || !has(ref slots, arg.name) {
+            die("seedc: check: gcm_counter_blocks expects local bytes variables");
+          }
+          ai = ai + 1;
+        }
+      } else if node.name == "umul128" {
+        if k != 4 || node.ival != 3 ||
+           expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 {
+          die("seedc: check: umul128 expects (ref int, ref int, int, int)");
+        }
+        let lo = get(ref nodes, get(ref kids, 0));
+        let hi = get(ref nodes, get(ref kids, 1));
+        if lo.kind != N_VAR || hi.kind != N_VAR ||
+           !has(ref slots, lo.name) || !has(ref slots, hi.name) ||
+           lo.name == hi.name {
+          die("seedc: check: umul128 requires two distinct local output integers");
+        }
+      } else if node.name == "xor_bytes16_at" {
+        if k != 3 || node.ival != 3 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+          die("seedc: check: xor_bytes16_at expects (ref bytes, ref bytes, int)");
+        }
+        let ai = 0;
+        while ai < 2 {
+          let an = get(ref nodes, get(ref kids, ai));
+          if an.kind != N_VAR || !has(ref slots, an.name) ||
+             expr_tag(get(ref kids, ai), ref nodes, ref slots) != TAG_BYTES {
+            die("seedc: check: xor_bytes16_at expects local bytes variables");
+          }
+          ai = ai + 1;
+        }
+      } else if node.name == "ghash_table_rows_xor_window" {
+        // ref mask 23 = refs on args 0, 1, 2 and 4 (acc, scratch, table, window).
+        if k != 7 || node.ival != 23 ||
+           expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 5), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 6), ref nodes, ref slots) != 0 {
+          die("seedc: check: ghash_table_rows_xor_window expects four ref bytes arguments and three ints");
+        }
+        let ai = 0;
+        while ai < 7 {
+          if ai == 0 || ai == 1 || ai == 2 || ai == 4 {
+            let an = get(ref nodes, get(ref kids, ai));
+            if an.kind != N_VAR || !has(ref slots, an.name) ||
+               expr_tag(get(ref kids, ai), ref nodes, ref slots) != TAG_BYTES {
+              die("seedc: check: ghash_table_rows_xor_window expects local bytes variables");
+            }
+          }
+          ai = ai + 1;
+        }
+      } else if ck_ref_builtin(node.name) {
+        if k == 0 || node.ival != 1 {
+          die("seedc: check: container operation requires 'ref' on the " +
+              "first argument only: '" + node.name + "'");
+        }
+        let first = get(ref nodes, get(ref kids, 0));
+        if first.kind == N_FIELD {
+          // A List field of a local struct is mutable through the borrow (N3
+          // slice). Only List: Buf/Map/bytes fields stay refused.
+          if node.name != "push" && node.name != "pop" &&
+             node.name != "get" && node.name != "set" {
+            die("seedc: check: only List operations accept a field borrow: '" +
+                node.name + "'");
+          }
+          let fk = first.kids;
+          let base = get(ref nodes, get(ref fk, 0));
+          if base.kind != N_VAR {
+            die("seedc: check: a List field borrow needs a local struct in '" +
+                g_ck_fn + "'");
+          }
+          if !ck_defined(base.name, ref slots) {
+            ck_undef(base.name);
+          }
+          let benc = slot_of(ref slots, base.name);
+          if enc_tag(benc) < 2 {
+            die("seedc: check: field borrow of a value that is not a struct " +
+                "in '" + g_ck_fn + "'");
+          }
+          if ck_var_moved(base.name) {
+            die("seedc: check: use of moved value '" + base.name + "'");
+          }
+          let bidx = enc_tag(benc) - 1;
+          let bsd = struct_def(bidx);
+          let bft = bsd.ftypes;
+          if !is_list_type(get(ref bft, field_index(bidx, first.name))) {
+            die("seedc: check: field '" + first.name +
+                "' is not a List in '" + g_ck_fn + "'");
+          }
+        } else if first.kind != N_VAR {
+          die("seedc: check: container 'ref' requires a variable: '" +
+              node.name + "'");
+        }
+        if first.kind == N_VAR && !ck_defined(first.name, ref slots) {
+          ck_undef(first.name);
+        }
+      } else if node.ival != 0 {
+        die("seedc: check: '" + node.name +
+            "' does not accept 'ref' arguments");
+      }
+      if (node.name == "mem_live" || node.name == "mem_peak") && k != 0 {
+        die("seedc: check: '" + node.name + "' takes no arguments");
+      }
+      if node.name == "task_pending" || node.name == "task_join_last" ||
+         node.name == "task_join_any" || node.name == "task_any_ready" {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 {
+          die("seedc: check: " + node.name + " expects an int task mark");
+        }
+      }
+      if node.name == "clone" && k != 1 {
+        die("seedc: check: clone expects exactly one argument");
+      }
+      if node.name == "open" && k != 2 {
+        die("seedc: check: open expects two arguments");
+      }
+      if node.name == "write" && k != 2 {
+        die("seedc: check: write expects two arguments");
+      }
+      if (node.name == "close" || node.name == "is_open") && k != 1 {
+        die("seedc: check: '" + node.name + "' expects one argument");
+      }
+      if (node.name == "close" || node.name == "try_close" ||
+          node.name == "is_open") && k == 1 {
+        let atag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+        if atag != TAG_FILE &&
+           !(node.name == "close" && is_user_resource_tag(atag)) {
+          die("seedc: check: '" + node.name +
+              "' expects a file handle in '" + g_ck_fn + "'");
+        }
+        let harg = get(ref nodes, get(ref kids, 0));
+        if harg.kind != N_VAR {
+          die("seedc: check: '" + node.name + "' requires a handle " +
+              "variable, not an expression, in '" + g_ck_fn + "'");
+        }
+      }
+      if node.name == "try_close" && k == 1 {
+        let cvt = get(ref nodes, get(ref kids, 0));
+        if cvt.kind != N_VAR {
+          die("seedc: check: try_close expects a file variable in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "try_read_file" && k == 1 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_STR {
+          die("seedc: check: try_read_file expects a string path in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "try_read_file_beneath" && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_STR ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_STR {
+          die("seedc: check: try_read_file_beneath expects (string, string) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if (node.name == "open" || node.name == "try_open") && k == 2 {
+        let ptag0 = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+        let mtag0 = expr_tag(get(ref kids, 1), ref nodes, ref slots);
+        if ptag0 != TAG_STR || mtag0 != TAG_STR {
+          die("seedc: check: " + node.name + " expects (string, string)");
+        }
+      }
+      if node.name == "read_dir" && k == 1 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_STR {
+          die("seedc: check: read_dir expects a string path in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if (node.name == "net_listen" || node.name == "net_connect") && k == 1 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 {
+          die("seedc: check: " + node.name + " expects a port in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if (node.name == "net_listen" || node.name == "net_connect") && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: " + node.name +
+              " expects (IPv4 bytes, port) in '" + g_ck_fn + "'");
+        }
+      }
+      if (node.name == "net_listen6" || node.name == "net_connect6") && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: " + node.name +
+              " expects (IPv6 bytes[16], port) in '" + g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_accept" && k == 1 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE {
+          die("seedc: check: net_accept expects a listener handle in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_dup" && k == 1 &&
+         expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE {
+        die("seedc: check: net_dup expects a file handle in '" + g_ck_fn + "'");
+      }
+      if node.name == "net_wait_readable" && k == 3 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+          die("seedc: check: net_wait_readable expects " +
+              "(listener, control listener, timeout ms) in '" + g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_accept_wait" && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_FILE {
+          die("seedc: check: net_accept_wait expects two listener handles in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_accept_wait_signal" && k == 3 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+          die("seedc: check: net_accept_wait_signal expects " +
+              "(listener, control listener, signal fd) in '" + g_ck_fn + "'");
+        }
+      }
+      if (node.name == "net_read" || node.name == "net_try_read") && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: " + node.name + " expects (handle, max) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_try_write" && k == 2 {
+        let data_tag = expr_tag(get(ref kids, 1), ref nodes, ref slots);
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           (data_tag != TAG_STR && data_tag != TAG_BYTES) {
+          die("seedc: check: net_try_write expects (file, string or bytes) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_set_timeout" && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: net_set_timeout expects (file, milliseconds) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_udp_exchange" && k == 4 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 {
+          die("seedc: check: net_udp_exchange expects (IPv4 bytes, port, payload, max) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_udp_exchange6" && k == 4 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 {
+          die("seedc: check: net_udp_exchange6 expects (IPv6 bytes, port, payload, max) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if (node.name == "net_udp_exchange_timeout" ||
+          node.name == "net_udp_exchange6_timeout") && k == 5 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 4), ref nodes, ref slots) != 0 {
+          die("seedc: check: " + node.name +
+              " expects (address bytes, port, payload bytes, max, timeout_ms) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      // A struct literal is accepted as an argument only where the emitter
+      // materializes it in place (push/set).
+      if node.name != "push" && node.name != "set" {
+        let ai0 = 0;
+        while ai0 < k {
+          if get(ref nodes, get(ref kids, ai0)).kind == N_STRUCTLIT {
+            die("seedc: check: a struct literal argument is only accepted by " +
+                "push and set; bind it with let in '" + g_ck_fn + "'");
+          }
+          ai0 = ai0 + 1;
+        }
+      }
+      if node.name == "rune" && k == 1 {
+        // A constant scalar out of range, or a surrogate, is rejected here:
+        // the runtime check of the dynamic path cannot see a folded constant.
+        let rarg = get(ref nodes, get(ref kids, 0));
+        if rarg.kind == N_INT {
+          if rarg.ival > 1114111 || (rarg.ival >= 55296 && rarg.ival <= 57343) {
+            die("seedc: check: rune out of range in '" + g_ck_fn + "'");
+          }
+        }
+      }
+      if node.name == "str" && k == 1 {
+        // str(f64) has no implementation (the runtime has an integer formatter
+        // only): it silently produced a wrong string, e.g. str(3.5) = "100".
+        // Refuse it instead; print() has a float path and stays correct.
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_F64 {
+          die("seedc: check: str() of an f64 is not in the subset; use print " +
+              "in '" + g_ck_fn + "'");
+        }
+      }
+      if node.name == "exit" && k == 1 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 {
+          die("seedc: check: exit expects an int code in '" + g_ck_fn + "'");
+        }
+      }
+      if node.name == "write" && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE {
+          die("seedc: check: write expects a file handle in '" +
+              g_ck_fn + "'");
+        }
+      }
+      // N6: on the bare-metal target there is no kernel, no filesystem and no
+      // file descriptor, so the file builtins are refused by *name* instead of
+      // failing later: the block device is the honest interface there.
+      if g_bare == 1 && (node.name == "open" || node.name == "try_open" ||
+          node.name == "read_file" || node.name == "write_file" ||
+          node.name == "try_read_file" || node.name == "write" ||
+          node.name == "try_read_file_beneath" ||
+          node.name == "close" || node.name == "try_close" ||
+          node.name == "is_open" || node.name == "read_dir" ||
+          node.name == "net_listen" || node.name == "net_accept" ||
+          node.name == "net_listen6" || node.name == "net_connect" ||
+          node.name == "net_connect6" || node.name == "net_read" ||
+          node.name == "net_dup" ||
+          node.name == "net_accept_wait" ||
+          node.name == "net_accept_wait_signal" ||
+          node.name == "net_try_read" || node.name == "net_try_write" ||
+          node.name == "net_set_timeout" ||
+          node.name == "net_wait_readable" ||
+          node.name == "net_udp_exchange" || node.name == "net_udp_exchange6" ||
+          node.name == "net_udp_exchange_timeout" ||
+          node.name == "net_udp_exchange6_timeout" ||
+          node.name == "net_random_u16") {
+        die("seedc: check: '" + node.name + "' needs a filesystem, which this " +
+            "bare-metal target does not have; use disk_byte/disk_set_byte " +
+            "on '" + g_ck_fn + "'");
+      }
+      if g_bare == 1 && node.name == "clock_monotonic_ms" {
+        die("seedc: check: clock_monotonic_ms requires the Linux host target");
+      }
+      if g_bare != 1 && (node.name == "disk_byte" || node.name == "disk_set_byte") {
+        die("seedc: check: '" + node.name + "' is only available on the " +
+            "bare-metal target (here, use the file builtins) in '" + g_ck_fn + "'");
+      }
+      // The file builtins are the other half of the M3 row: their stubs are not
+      // in a PE skeleton at all, so the refusal belongs here, where the name is
+      // still the program's own, instead of an unresolved label later. The
+      // guard is `g_farity` because a program that defines `open` itself shadows
+      // the builtin and is not using the OS at all.
+      if cap_files() == 0 && !has(ref g_farity, node.name) &&
+          (node.name == "open" || node.name == "close" ||
+          node.name == "write" || node.name == "try_open" ||
+          node.name == "try_close" || node.name == "read_file" ||
+          node.name == "try_read_file" || node.name == "write_file") {
+        die("seedc: check: '" + node.name + "' is not available on the Windows " +
+            "target yet (file services are M3) in '" + g_ck_fn + "'");
+      }
+      // Directory reads and the `beneath` open have target-specific Windows
+      // adapters: FindFirstFileW produces the directory records, while final
+      // paths from the still-open root and file handles enforce containment.
+      if cap_dirent() == 0 && node.name == "read_dir" {
+        die("seedc: check: 'read_dir' is not available on the Windows target " +
+            "yet (FindFirstFileW emission is M3) in '" + g_ck_fn + "'");
+      }
+      if cap_beneath() == 0 && node.name == "try_read_file_beneath" {
+        die("seedc: check: 'try_read_file_beneath' is not available on the " +
+            "Windows target yet (no final-handle containment check) in '" +
+            g_ck_fn + "'");
+      }
+      if node.name == "disk_byte" && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: disk_byte expects (sector: int, offset: int) in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "disk_set_byte" && k == 3 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != 0 {
+          die("seedc: check: disk_set_byte expects (sector: int, offset: int, " +
+              "value: int) in '" + g_ck_fn + "'");
+        }
+      }
+      ck_builtin_arity(node.name, k);
+      if node.name == "len" && k == 1 {
+        let lt = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+        if !(lt == TAG_STR || lt == TAG_BYTES || lt == TAG_LIST ||
+             lt == TAG_MAP || lt == TAG_ARRAY || lt == TAG_BUF) {
+          die("seedc: check: len expects a string, bytes, container or array in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "byte_at" && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_STR ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: byte_at expects (string, int)");
+        }
+      }
+      // Refused here as well as in the emitter (the N0.2 rule: what the emitter
+      // refuses, --check refuses first).
+      // Any second argument that is not a string is refused here, with the type
+      // it actually got: before, only `bytes` was caught and an `int` slipped
+      // through to the emitter (the N0.2 rule is that --check refuses first), and
+      // the message said "not bytes" whatever the argument was.
+      if node.name == "append_bytes" && k == 2 {
+        let at2 = expr_tag(get(ref kids, 1), ref nodes, ref slots);
+        if at2 != TAG_STR {
+          die("seedc: check: append_bytes takes a string as its second argument, " +
+              "got '" + ck_tag_name(at2) + "': append the text directly, " +
+              "append_bytes(ref b, \"ab\") in '" + g_ck_fn + "'");
+        }
+      }
+      if node.name == "push" && k == 2 {
+        ck_push_elem(node, ref nodes, ref slots);
+      }
+      if node.name == "set" && k == 3 {
+        ck_set_elem(node, ref nodes, ref slots);
+      }
+      if node.name == "has" && k == 2 {
+        check_map_key(get(ref kids, 1), ref nodes, ref slots);
+      }
+      if node.name == "get" && k == 2 &&
+         is_map_expr(get(ref kids, 0), ref nodes, ref slots) {
+        check_map_key(get(ref kids, 1), ref nodes, ref slots);
+      }
+      while i < k {
+        ck_expr(get(ref kids, i), ref nodes, ref slots);
+        i = i + 1;
+      }
+      if (node.name == "close" || node.name == "try_close") && k == 1 {
+        let cv = get(ref nodes, get(ref kids, 0));
+        if cv.kind == N_VAR {
+          ck_rec_move(cv.name);
+        }
+      }
+      return;
+    }
+    if !has(ref g_farity, node.name) {
+      // A variant is not a function: `Ok(1)` reads right to everyone who has
+      // written Rust, and the bare "undefined function" says nothing (an LLM
+      // baseline run lost two attempts to it).
+      if node.name == "Ok" || node.name == "Err" {
+        die("seedc: check: '" + node.name + "' is a variant, not a function: " +
+            "write 'Result." + node.name + "(...)' in '" + g_ck_fn + "'");
+      }
+      if node.name == "Some" || node.name == "None" {
+        die("seedc: check: '" + node.name + "' is a variant, not a function: " +
+            "write 'Option." + node.name + "(...)' in '" + g_ck_fn + "'");
+      }
+      die("seedc: check: call to undefined function '" + node.name +
+          "' in '" + g_ck_fn + "'");
+    }
+    if has(ref g_funsafe, node.name) &&
+       get(ref g_funsafe, node.name) == 1 && g_ck_unsafe == 0 {
+      die("seedc: check: calling unsafe function '" + node.name +
+          "' requires an unsafe block");
+    }
+    if k != get(ref g_farity, node.name) {
+      die("seedc: check: wrong number of arguments to '" + node.name +
+          "' in '" + g_ck_fn + "'");
+    }
+    if has(ref g_fextern, node.name) {
+      let ei = 0;
+      while ei < k {
+        let et = get(ref g_param_types,
+                     get(ref g_param_start, node.name) + ei);
+        let actual = expr_tag(get(ref kids, ei), ref nodes, ref slots);
+        if (et == "int" && actual != 0) ||
+           (et == "bool" && actual != 1) ||
+           (is_ptr_type(et) && actual != TAG_PTR) {
+          die("seedc: check: incompatible argument " + str(ei + 1) +
+              " to extern '" + node.name + "'");
+        }
+        ei = ei + 1;
+      }
+    }
+    let refmask = 0;
+    if has(ref g_fref, node.name) {
+      refmask = get(ref g_fref, node.name);
+    }
+    if node.ival != refmask {
+      die("seedc: check: incompatible ref arguments to '" + node.name +
+          "' in '" + g_ck_fn + "'");
+    }
+    // A struct literal is only materialized in place by let, assignment,
+    // push and set; a user call refuses it, so the checker must too.
+    let ua = 0;
+    while ua < k {
+      if get(ref nodes, get(ref kids, ua)).kind == N_STRUCTLIT {
+        die("seedc: check: a struct literal argument is not accepted by '" +
+            node.name + "'; bind it with let in '" + g_ck_fn + "'");
+      }
+      ua = ua + 1;
+    }
+    ck_call_argtypes(node, ref nodes, ref slots);
+    while i < k {
+      let arg = get(ref nodes, get(ref kids, i));
+      if (refmask / (1 << i)) % 2 == 1 {
+        if arg.kind != N_VAR {
+          // A view is a borrow too, and both live only for the call, so passing
+          // one to a `ref` parameter is the sanctioned chaining (B3).
+          if !expr_is_view(get(ref kids, i), ref nodes, ref slots, g_ck_fn) {
+            die("seedc: check: 'ref' argument of '" + node.name +
+                "' must be a variable or a view");
+          }
+          ck_expr(get(ref kids, i), ref nodes, ref slots);
+          i = i + 1;
+          continue;
+        }
+        if has(ref g_const, arg.name) {
+          die("seedc: check: 'ref' argument of '" + node.name +
+              "' is a constant");
+        }
+        if !ck_defined(arg.name, ref slots) {
+          ck_undef(arg.name);
+        }
+        let j = 0;
+        while j < k {
+          if j != i {
+            let other = get(ref nodes, get(ref kids, j));
+            if other.kind == N_VAR && other.name == arg.name {
+              if (refmask / (1 << j)) % 2 == 1 {
+                die("seedc: check: same variable passed as two 'ref' " +
+                    "parameters of '" + node.name + "'");
+              }
+              die("seedc: check: same variable borrowed and copied in '" +
+                  node.name + "'");
+            }
+          }
+          j = j + 1;
+        }
+      }
+      ck_expr(get(ref kids, i), ref nodes, ref slots);
+      if (refmask / (1 << i)) % 2 == 0 {
+        let ptf = get(ref g_param_types, get(ref g_param_start, node.name) + i);
+        if ptf == "file" && arg.kind == N_VAR {
+          if ck_is_refparam(arg.name) {
+            die("seedc: check: cannot move out of a 'ref' parameter '" +
+                arg.name + "'");
+          }
+          ck_rec_move(arg.name);
+        }
+        if ptf == "file" && arg.kind == N_FIELD {
+          // Moving one field out of a resource would leave the owner with a
+          // stale handle: the callee drops it and the owner's drop closes the
+          // same descriptor again. Move the whole resource instead.
+          die("seedc: check: cannot move the file field '" + arg.name +
+              "' out of a resource; move the whole resource in '" +
+              g_ck_fn + "'");
+        }
+        if is_user_resource_tag(type_tag(ptf)) {
+          if arg.kind == N_VAR {
+            if ck_is_refparam(arg.name) {
+              die("seedc: check: cannot move out of a 'ref' parameter '" +
+                  arg.name + "'");
+            }
+            ck_rec_move(arg.name);
+          } else if arg.kind != N_CALL && arg.kind != N_STRUCTLIT {
+            die("seedc: check: a by-value resource argument must be a " +
+                "variable or a constructor in '" + g_ck_fn + "'");
+          }
+        }
+      }
+      i = i + 1;
+    }
+    return;
+  }
+  if node.kind == N_TRY {
+    let tkids = node.kids;
+    let inner = get(ref tkids, 0);
+    ck_expr(inner, ref nodes, ref slots);
+    let tsidx = expr_struct(inner, ref nodes, ref slots);
+    if tsidx == 0 || enum_variants(tsidx) == 0 {
+      die("seedc: check: '?' on value that is not an enum in '" +
+          g_ck_fn + "'");
+    }
+    if g_current_ret_tag != tsidx + 1 {
+      let want = "the declared return type";
+      if g_current_ret_tag >= 2 && g_current_ret_tag < TAG_BUF {
+        want = struct_def(g_current_ret_tag - 1).name;
+      }
+      die("seedc: check: '?' in '" + g_ck_fn + "' propagates " +
+          struct_def(tsidx).name + " but the function returns " + want +
+          "; use match to convert the payloads");
+    }
+    try_shape(tsidx);
+    return;
+  }
+  if node.kind == N_VARIANT {
+    let esidx = variant_sidx(node.name);
+    let resvars = List[string]();
+    let sb = get(ref g_epbase_s, esidx - 1);
+    let tb = get(ref g_epbase_t, esidx - 1);
+    let nb = get(ref g_epbase_n, esidx - 1);
+    let start = get(ref g_epflat_s, sb + node.ival);
+    let need = get(ref g_epflat_s, sb + node.ival + 1) - start;
+    let kids2 = node.kids;
+    if len(kids2) != need {
+      die("seedc: check: variant arity mismatch for '" + node.name +
+          "." + get(ref g_epflat_n, nb + node.ival) + "' in '" + g_ck_fn + "'");
+    }
+    let vi2 = 0;
+    while vi2 < need {
+      let t = get(ref g_epflat_t, tb + start + vi2);
+      let ktag = expr_tag(get(ref kids2, vi2), ref nodes, ref slots);
+      let want = 0;
+      if t == "string" {
+        want = TAG_STR;
+      }
+      if t == "bool" {
+        want = 1;
+      }
+      if t == "rune" {
+        want = TAG_RUNE;
+      }
+      if t == "file" {
+        want = TAG_FILE;
+      }
+      if is_list_type(t) {
+        want = TAG_LIST;
+      }
+      if has(ref g_isres, t) {
+        // A user-resource payload owns handles: the value is a literal of that
+        // resource, or a local moved in. The record takes over the handles.
+        let pvn0 = get(ref nodes, get(ref kids2, vi2));
+        if pvn0.kind == N_STRUCTLIT {
+          if pvn0.name != t {
+            die("seedc: check: a '" + t + "' payload needs a '" + t +
+                "' literal in '" + g_ck_fn + "'");
+          }
+        } else if pvn0.kind == N_VAR {
+          if ck_is_refparam(pvn0.name) {
+            die("seedc: check: cannot move out of a 'ref' parameter '" +
+                pvn0.name + "'");
+          }
+          push(ref resvars, pvn0.name);
+        } else {
+          die("seedc: check: a '" + t + "' payload needs a '" + t +
+              "' literal or a moved local in '" + g_ck_fn + "'");
+        }
+        want = struct_sidx(t) + 1;
+      }
+      if ktag != want {
+        die("seedc: check: incompatible enum payload in '" + g_ck_fn + "'");
+      }
+      ck_expr(get(ref kids2, vi2), ref nodes, ref slots);
+      if t == "file" {
+        let pv = get(ref nodes, get(ref kids2, vi2));
+        if pv.kind == N_VAR {
+          if ck_is_refparam(pv.name) {
+            die("seedc: check: cannot move out of a 'ref' parameter '" +
+                pv.name + "'");
+          }
+          ck_rec_move(pv.name);
+        }
+      }
+      vi2 = vi2 + 1;
+    }
+    // Moves of resource payloads are recorded after their children were read.
+    let rvi = 0;
+    while rvi < len(resvars) {
+      let rn = get(ref resvars, rvi);
+      if ck_var_moved(rn) {
+        die("seedc: check: use of moved value '" + rn + "'");
+      }
+      ck_rec_move(rn);
+      rvi = rvi + 1;
+    }
+    return;
+  }
+  if node.kind == N_STRUCTLIT {
+    if !has(ref g_sindex, node.name) {
+      die("seedc: check: unknown struct '" + node.name + "'");
+    }
+    ck_structlit(node, ref nodes, ref slots);
+  }
+  if node.kind == N_FIELD {
+    let fbase0 = get(ref nodes, get(ref kids, 0));
+    if fbase0.kind == N_STRUCTLIT {
+      // The emitter materializes a struct literal only in a let, an assignment,
+      // push or set; anywhere else it refuses after the checker accepted.
+      die("seedc: check: a struct literal cannot be the base of a field " +
+          "access; bind it with let in '" + g_ck_fn + "'");
+    }
+    ck_expr(get(ref kids, 0), ref nodes, ref slots);
+    let sidx = field_struct(node, ref nodes, ref slots);
+    field_index(sidx, node.name);
+    return;
+  }
+  if node.kind == N_TRUNC {
+    let wtag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+    if wtag == 1 || wtag == TAG_STR || wtag == TAG_F64 {
+      die("seedc: check: width cast requires an integer");
+    }
+  }
+  if node.kind == N_NEG {
+    let ntag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+    if ntag == 1 {
+      die("seedc: check: numeric negation does not accept bool");
+    }
+    if ntag == TAG_STR {
+      die("seedc: check: string negation not supported");
+    }
+  }
+  if node.kind == N_NOT {
+    if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 1 {
+      die("seedc: check: ! operator requires bool");
+    }
+  }
+  if node.kind == N_BIN {
+    let ltag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+    let rtag = expr_tag(get(ref kids, 1), ref nodes, ref slots);
+    if (node.op == OP_AND || node.op == OP_OR) &&
+       (ltag != 1 || rtag != 1) {
+      die("seedc: check: logical operators require bool");
+    }
+    if ltag == 1 || rtag == 1 {
+      if node.op == OP_EQ || node.op == OP_NE {
+        if ltag != 1 || rtag != 1 {
+          die("seedc: check: bool comparison requires two bool values");
+        }
+      } else if node.op != OP_AND && node.op != OP_OR {
+        die("seedc: check: numeric operation does not accept bool");
+      }
+    }
+    if ltag == TAG_STR || rtag == TAG_STR {
+      if !(ltag == TAG_STR && rtag == TAG_STR &&
+           (node.op == OP_ADD || (node.op >= OP_EQ && node.op <= OP_GE))) {
+        die("seedc: check: operation incompatible with string");
+      }
+    }
+    if ltag == TAG_BYTES || rtag == TAG_BYTES {
+      // Bytes use {len@0, ptr@8}; strings use {ptr@0, len@8, owner_base@16},
+      // so the string concatenation emitter cannot serve bytes: `a + b` on bytes
+      // added the two descriptors and printed garbage. Equality works; a
+      // concatenation needs its own emitter and has no consumer yet.
+      // Equality only: a bytes concatenation needs its own emitter, because the
+      // descriptor layout and the operand address both depend on the form (see
+      // DECISIONS); the Buf/append_bytes workaround exists.
+      if !(ltag == TAG_BYTES && rtag == TAG_BYTES &&
+           (node.op == OP_EQ || node.op == OP_NE)) {
+        die("seedc: check: bytes support only == and != in this subset; " +
+            "build the result with a Buf and append_bytes in '" + g_ck_fn + "'");
+      }
+    }
+    if ltag == TAG_F64 || rtag == TAG_F64 {
+      if ltag != TAG_F64 || rtag != TAG_F64 {
+        die("seedc: check: int and f64 do not mix; convert explicitly");
+      }
+      if node.op == OP_MOD || node.op == OP_BOR || node.op == OP_BXOR ||
+         node.op == OP_BAND || node.op == OP_SHL || node.op == OP_SHR {
+        die("seedc: check: this operator does not accept f64");
+      }
+    }
+  }
+  while i < k {
+    let saved_d = g_ck_dead;
+    let rstart = len(g_ck_rec_names);
+    let sc = 0;
+    let sdead = 0;
+    let sold = 0;
+    if node.kind == N_BIN && i == 1 &&
+       (node.op == OP_AND || node.op == OP_OR) {
+      sc = 1;
+      sold = ck_scope_enter();
+      let ln = get(ref nodes, get(ref kids, 0));
+      if (node.op == OP_AND && ln.kind == N_BOOL && ln.ival == 0) ||
+         (node.op == OP_OR && ln.kind == N_BOOL && ln.ival == 1) {
+        sdead = 1;
+        g_ck_dead = 1;
+      }
+    }
+    ck_expr(get(ref kids, i), ref nodes, ref slots);
+    g_ck_dead = saved_d;
+    if sc == 1 {
+      ck_scope_leave(sold);
+      if sdead == 0 {
+        ck_maybe_from(rstart);
+      } else {
+        ck_trunc_names(rstart);
+      }
+    }
+    i = i + 1;
+  }
+  // Flush the struct-literal file moves now that every child has been read.
+  while len(g_ck_fpending) > 0 {
+    ck_rec_move(get(ref g_ck_fpending, len(g_ck_fpending) - 1));
+    pop(ref g_ck_fpending);
+  }
+}
+
+fn ck_arr_elem(name: string) -> string {
+  let i = len(g_ck_arr_names);
+  while i > g_ck_arr_start {
+    i = i - 1;
+    if get(ref g_ck_arr_names, i) == name {
+      return get(ref g_ck_arr_types, i);
+    }
+  }
+  return "";
+}
+
+// An integer literal assigned to a narrower integer type must fit; the same
+// table serves `let` annotations, bytes elements and fixed-array elements.
+fn ck_literal_range(id: int, ann: string, ref nodes: List[Node]) {
+  if !int_literal_node(id, ref nodes) {
+    return;
+  }
+  let n = get(ref nodes, id);
+  let lv = 0;
+  if n.kind == N_INT {
+    lv = n.ival;
+  } else {
+    let lk = n.kids;
+    lv = 0 - get(ref nodes, get(ref lk, 0)).ival;
+  }
+  let w = width_of(ann);
+  if (w == 1 && (lv < 0 || lv > 255)) ||
+     (w == 2 && (lv < 0 || lv > 4294967295)) ||
+     (w == 3 && (lv < -2147483648 || lv > 2147483647)) ||
+     (w == 4 && lv < 0) {
+    die("seedc: check: integer literal out of range for '" + ann + "'");
+  }
+}
+
+// A fixed array stores scalar words inline. A handle or a struct element has
+// no inline form, so the emitter refuses it; reject it in the checker so
+// `--check` and emission agree (N0.2: no accepted program is refused later).
+fn ck_arr_elem_type(et: string) {
+  if et == "file" || is_user_resource(et) {
+    die("seedc: check: an array cannot hold '" + et +
+        "' elements; use a user resource or a variable in '" + g_ck_fn + "'");
+  }
+  if has(ref g_sindex, et) {
+    die("seedc: check: an array cannot hold struct '" + et +
+        "' elements; use a List in '" + g_ck_fn + "'");
+  }
+  // The emitter stores scalars inline and refuses everything else, so the
+  // checker refuses it first (N0.2: no accepted program is refused later).
+  if is_array_type(et) {
+    ck_arr_elem_type(arr_elem(et));   // nested arrays: the innermost is scalar
+    return;
+  }
+  if !(et == "int" || et == "i32" || et == "u32" || et == "u64" ||
+       et == "u8") {
+    die("seedc: check: an array element must be an integer type, not '" + et +
+        "' in '" + g_ck_fn + "'; use a List");
+  }
+}
+
+// An array literal holding a resource moves each source exactly once;
+// `[f, f]` duplicates the same handle and `[f]` consumes f.
+fn ck_array_res_lits(id: int, ref nodes: List[Node],
+                     ref slots: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind != N_ARRAYLIT {
+    return;
+  }
+  let kids = n.kids;
+  let seen = Map[string, int]();
+  let i = 0;
+  while i < len(kids) {
+    let e = get(ref nodes, get(ref kids, i));
+    if e.kind == N_VAR &&
+       expr_tag(get(ref kids, i), ref nodes, ref slots) == TAG_FILE {
+      if has(ref seen, e.name) {
+        die("seedc: check: duplicate resource '" + e.name +
+            "' in array literal");
+      }
+      set(ref seen, e.name, 1);
+      if ck_is_refparam(e.name) {
+        die("seedc: check: cannot move out of a 'ref' parameter '" +
+            e.name + "'");
+      }
+      if ck_var_moved(e.name) {
+        die("seedc: check: use of moved value '" + e.name + "'");
+      }
+      ck_rec_move(e.name);
+    }
+    i = i + 1;
+  }
+}
+
+fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
+  let node = get(ref nodes, id);
+  let kids = node.kids;
+  let k = len(kids);
+  let i = 0;
+  if node.kind == N_BLOCK {
+    while i < k {
+      ck_stmt(get(ref kids, i), ref nodes, ref slots);
+      i = i + 1;
+    }
+    return;
+  }
+  if node.kind == N_UNSAFE {
+    if g_par_depth > 0 {
+      die("seedc: check: 'unsafe' is not allowed inside a parallel loop");
+    }
+    let saved_u = g_ck_unsafe;
+    g_ck_unsafe = 1;
+    ck_stmt(get(ref kids, 0), ref nodes, ref slots);
+    g_ck_unsafe = saved_u;
+    return;
+  }
+  if node.kind == N_LET {
+    let value = get(ref kids, 0);
+    let vraw = get(ref nodes, value);
+    if vraw.kind == N_SPAWN {
+      if len(node.fields) > 0 {
+        die("seedc: check: a task handle cannot be annotated; write " +
+            "'let t = spawn f(...)'");
+      }
+      ck_spawn_site(vraw, ref nodes, ref slots);
+      set(ref slots, node.name, TAG_TASK);
+      set(ref g_par_decl, node.name, g_par_depth);
+      set(ref g_task_moved, node.name, 0);
+      if has(ref g_fret, vraw.name) {
+        set(ref g_task_ret, node.name, get(ref g_fret, vraw.name));
+      } else {
+        set(ref g_task_ret, node.name, 0);
+      }
+      return;
+    }
+    let vclone = get(ref nodes, value);
+    if vclone.kind == N_CALL && vclone.name == "clone" &&
+       len(vclone.kids) == 1 && vclone.ival == 0 {
+      let vckids = vclone.kids;
+      value = get(ref vckids, 0);
+    }
+    // Checked on the *raw* initializer: `clone(...)` is the sanctioned copy and
+    // must not be refused for containing a view.
+    ck_view_stored(get(ref kids, 0), ref nodes, ref slots);
+    ck_expr(value, ref nodes, ref slots);
+    ck_array_res_lits(value, ref nodes, ref slots);
+    let rsidx0 = expr_struct(value, ref nodes, ref slots);
+    if rsidx0 > 0 && enum_variants(rsidx0) > 0 &&
+       enum_holds_resource(rsidx0) && !enum_drop_files_only(rsidx0) {
+      die("seedc: check: a resource-bearing Result/Option cannot be bound; " +
+          "match it, use '?' or return it");
+    }
+    let vt = expr_tag(value, ref nodes, ref slots);
+    if vt == TAG_FILE {
+      let vmv = get(ref nodes, value);
+      if vmv.kind == N_FIELD {
+        // Moving one field out would leave the owner with a stale handle: both
+        // drops close the same descriptor (reproduced as a fatal I/O error).
+        die("seedc: check: cannot move the file field '" + vmv.name +
+            "' out of a resource; move the whole resource in '" +
+            g_ck_fn + "'");
+      }
+      if vmv.kind == N_VAR {
+        if ck_is_refparam(vmv.name) {
+          die("seedc: check: cannot move out of a 'ref' parameter '" +
+              vmv.name + "'");
+        }
+        ck_rec_move(vmv.name);
+      }
+    }
+    let afields = node.fields;
+    if len(afields) > 0 {
+      let ann = get(ref afields, 0);
+      if is_ptr_type(ann) {
+        set(ref g_pelem, node.name, ptr_elem_id(ann));
+        if vt != TAG_PTR {
+          die("seedc: check: pointer local requires a pointer value in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if ann == "int" && vt != 0 {
+        die("seedc: check: let int requires int in '" + g_ck_fn + "'");
+      }
+      if ann == "string" && vt != TAG_STR {
+        die("seedc: check: let string requires string in '" + g_ck_fn + "'");
+      }
+      if ann == "bool" && vt != 1 {
+        die("seedc: check: let bool requires bool in '" + g_ck_fn + "'");
+      }
+      if ann == "rune" && vt != TAG_RUNE {
+        die("seedc: check: let rune requires rune in '" + g_ck_fn + "'");
+      }
+      if ann == "f64" {
+        if vt != TAG_F64 && !int_literal_node(value, ref nodes) {
+          die("seedc: check: f64 requires f64 or integer literal in '" +
+              g_ck_fn + "'");
+        }
+        vt = TAG_F64;
+      }
+      if width_of(ann) > 0 && vt != 0 {
+        die("seedc: check: '" + ann + "' requires an integer in '" +
+            g_ck_fn + "'");
+      }
+      if width_of(ann) > 0 {
+        ck_literal_range(value, ann, ref nodes);
+      }
+      if is_array_type(ann) {
+        let vna = get(ref nodes, value);
+        if vna.kind != N_ARRAYLIT {
+          die("seedc: check: array local requires an array literal in '" +
+              g_ck_fn + "'");
+        }
+        if len(vna.kids) != arr_size(ann) {
+          die("seedc: check: array literal size does not match the type in '" +
+              g_ck_fn + "'");
+        }
+        ck_arr_elem_type(arr_elem(ann));
+        push(ref g_ck_arr_names, node.name);
+        push(ref g_ck_arr_types, ann);
+        vt = TAG_ARRAY;
+      }
+    }
+    let vn = get(ref nodes, value);
+    // A `ref` parameter is a borrow valid only during the call: copying it into
+    // a local would outlive the borrow and release memory the caller still
+    // owns (DECISIONS §4). Containers and buffers are the case the earlier rules
+    // missed.
+    if vn.kind == N_VAR && ck_is_refparam(vn.name) &&
+       (vt == TAG_BUF || vt == TAG_MAP || vt == TAG_BYTES || vt == TAG_FILE ||
+        vt == TAG_LIST) {
+      die("seedc: check: cannot copy the 'ref' parameter '" + vn.name +
+          "' into a local in '" + g_ck_fn + "'; pass it as 'ref'");
+    }
+    if vn.kind == N_STRUCTLIT && has(ref g_sindex, vn.name) {
+      vt = struct_sidx(vn.name) + 1;
+    }
+    if vn.kind == N_VARIANT {
+      vt = variant_sidx(vn.name) + 1;
+    }
+    if is_list_expr(value, ref nodes, ref slots) {
+      let lt = list_expr_type(value, ref nodes, ref slots);
+      push(ref g_list_names, node.name);
+      push(ref g_list_types, lt);
+      let elt = TAG_STR;
+      if !(vn.kind == N_CALL && vn.name == "args") {
+        elt = list_elem_tag(ref slots, value, ref nodes);
+      }
+      set(ref g_ltag, node.name, elt);
+      vt = TAG_LIST;
+    }
+    if vt == TAG_PTR && len(afields) == 0 {
+      if vn.kind == N_VAR && has(ref g_pelem, vn.name) {
+        set(ref g_pelem, node.name, get(ref g_pelem, vn.name));
+      } else {
+        die("seedc: check: pointer local needs a 'ptr T' annotation in '" +
+            g_ck_fn + "'");
+      }
+    }
+    if is_user_resource_tag(vt) {
+      let vrn = get(ref nodes, value);
+      if vrn.kind == N_VAR {
+        if ck_is_refparam(vrn.name) {
+          die("seedc: check: cannot move out of a 'ref' parameter '" +
+              vrn.name + "'");
+        }
+        let venc = slot_of(ref slots, vrn.name);
+        if enc_tag(venc) != vt {
+          die("seedc: check: incompatible user resource move in '" +
+              g_ck_fn + "'");
+        }
+        ck_rec_move(vrn.name);
+      } else if !(vrn.kind == N_STRUCTLIT && is_user_resource(vrn.name)) &&
+                vrn.kind != N_CALL && vrn.kind != N_TRY {
+        die("seedc: check: a user resource is constructed in place, moved " +
+            "or returned by a constructor in '" + g_ck_fn + "'");
+      }
+    }
+    set(ref slots, node.name, vt);
+    set(ref g_par_decl, node.name, g_par_depth);
+    return;
+  }
+  if node.kind == N_ASSIGN {
+    let target = get(ref nodes, get(ref kids, 0));
+    let value = get(ref kids, 1);
+    if target.kind == N_VAR && has(ref slots, target.name) &&
+       is_user_resource_tag(enc_tag(get(ref slots, target.name))) {
+      die("seedc: check: a user resource cannot be assigned in '" +
+          g_ck_fn + "'");
+    }
+    if target.kind == N_VAR && has(ref slots, target.name) &&
+       enc_tag(get(ref slots, target.name)) == TAG_ARRAY {
+      die("seedc: check: assignment to whole array not supported in '" +
+          g_ck_fn + "'");
+    }
+    if target.kind == N_VAR && has(ref slots, target.name) &&
+       enc_tag(get(ref slots, target.name)) == TAG_TASK {
+      die("seedc: check: a task handle cannot be reassigned; join it and " +
+          "spawn a new one");
+    }
+    ck_view_stored(value, ref nodes, ref slots);
+    ck_expr(value, ref nodes, ref slots);
+    // Storing a borrow outlives the call (DECISIONS §4): the destination would
+    // release memory the caller still owns.
+    let aval = get(ref nodes, value);
+    if aval.kind == N_VAR && ck_is_refparam(aval.name) {
+      let atag0 = expr_tag(value, ref nodes, ref slots);
+      if atag0 == TAG_BUF || atag0 == TAG_MAP || atag0 == TAG_BYTES ||
+         atag0 == TAG_FILE || atag0 == TAG_LIST ||
+         is_user_resource_tag(atag0) {
+        die("seedc: check: cannot assign the 'ref' parameter '" + aval.name +
+            "' to a variable in '" + g_ck_fn + "'; pass it as 'ref'");
+      }
+    }
+    let asidx0 = expr_struct(value, ref nodes, ref slots);
+    if asidx0 > 0 && enum_variants(asidx0) > 0 &&
+       enum_holds_resource(asidx0) {
+      die("seedc: check: a resource-bearing Result/Option cannot be " +
+          "assigned; match it, use '?' or return it");
+    }
+    if is_list_expr(get(ref kids, 0), ref nodes, ref slots) &&
+       is_list_expr(value, ref nodes, ref slots) {
+      let expected = list_expr_type(get(ref kids, 0), ref nodes, ref slots);
+      let actual = list_expr_type(value, ref nodes, ref slots);
+      if expected != "" && actual != "" && expected != actual {
+        die("seedc: check: incompatible List element type in assignment");
+      }
+    }
+    if target.kind == N_VAR {
+      if has(ref g_const, target.name) {
+        die("seedc: check: cannot assign to constant '" + target.name + "'");
+      }
+      if par_outer(target.name) && target.name != g_par_red {
+        die("seedc: check: parallel loop cannot write to outer variable '" +
+            target.name + "'");
+      }
+      if !ck_defined(target.name, ref slots) {
+        ck_undef(target.name);
+      }
+      let vtag = expr_tag(value, ref nodes, ref slots);
+      if vtag == TAG_FILE {
+        let vm = get(ref nodes, value);
+        if vm.kind == N_VAR {
+          if ck_is_refparam(vm.name) {
+            die("seedc: check: cannot move out of a 'ref' parameter '" +
+                vm.name + "'");
+          }
+          ck_rec_move(vm.name);
+        }
+      }
+      if has(ref slots, target.name) && !is_gref(target.name, ref slots) {
+        let dest_tag = enc_tag(get(ref slots, target.name));
+        if (dest_tag == 1 && vtag != 1) || (dest_tag != 1 && vtag == 1) {
+          die("seedc: check: assignment incompatible with bool in '" +
+              g_ck_fn + "'");
+        }
+        if (dest_tag == TAG_STR && vtag != TAG_STR) ||
+           (dest_tag != TAG_STR && vtag == TAG_STR) {
+          die("seedc: check: assignment incompatible with string in '" +
+              g_ck_fn + "'");
+        }
+        if dest_tag == TAG_F64 && vtag != TAG_F64 &&
+           !int_literal_node(value, ref nodes) {
+          die("seedc: check: f64 requires f64 or integer literal in '" +
+              g_ck_fn + "'");
+        }
+        if dest_tag == TAG_BYTES &&
+           has(ref g_bytes_ref, g_ck_fn + "." + target.name) {
+          die("seedc: check: reassignment of bytes ref parameter not " +
+              "supported");
+        }
+        if dest_tag != TAG_BUF && is_buf_expr(value, ref nodes, ref slots) {
+          die("seedc: check: assignment of Buf to variable that is not Buf");
+        }
+        if dest_tag != TAG_LIST && is_list_expr(value, ref nodes, ref slots) {
+          die("seedc: check: assignment of List to variable that is not List");
+        }
+        if dest_tag != TAG_MAP && is_map_expr(value, ref nodes, ref slots) {
+          die("seedc: check: assignment of Map to variable that is not Map");
+        }
+        let sidx = expr_struct(value, ref nodes, ref slots);
+        if sidx > 0 && dest_tag != sidx + 1 {
+          die("seedc: check: incompatible struct assignment in '" +
+              target.name + "'");
+        }
+        if dest_tag == TAG_LIST && is_list_expr(value, ref nodes, ref slots) {
+          let vlistn = get(ref nodes, value);
+          if vlistn.kind == N_VAR && has(ref g_ltag, vlistn.name) {
+            set(ref g_ltag, target.name, get(ref g_ltag, vlistn.name));
+          }
+        }
+      }
+      if has(ref g_gvar, target.name) {
+        let gtag = get(ref g_gtag, target.name);
+        if gtag == TAG_STR && vtag != TAG_STR {
+          die("seedc: check: assignment to global string requires string");
+        }
+        if gtag != TAG_STR && vtag == TAG_STR {
+          die("seedc: check: non-string global does not accept string");
+        }
+      }
+    } else if target.kind == N_FIELD {
+      ck_expr(get(ref kids, 0), ref nodes, ref slots);
+      let tkids = target.kids;
+      let base = get(ref nodes, get(ref tkids, 0));
+      if base.kind != N_VAR {
+        die("seedc: check: assignment to field of expression not supported");
+      }
+      if par_outer(base.name) {
+        die("seedc: check: parallel loop cannot write to outer variable '" +
+            base.name + "'");
+      }
+      let senc = slot_of(ref slots, base.name);
+      if enc_tag(senc) < 2 {
+        die("seedc: check: assignment to field of value that is not a struct");
+      }
+      let fsidx = enc_tag(senc) - 1;
+      let sd = struct_def(fsidx);
+      let sftypes = sd.ftypes;
+      let ft = get(ref sftypes, field_index(fsidx, target.name));
+      if ft == "file" {
+        // Overwriting a handle field would drop the old descriptor from the
+        // accounting without closing it (reproduced as a leaked fd with
+        // mem_live unchanged). Fail closed.
+        die("seedc: check: cannot assign a file field; a resource field is " +
+            "owned by its resource in '" + g_ck_fn + "'");
+      }
+      if has(ref g_sindex, ft) {
+        // A struct- or enum-typed field is several frame words and the field
+        // store emits one: the source leaves the value's address in rax and it
+        // lands inside the field. Reproduced before the refusal, with
+        // `struct O { h: H; k: int; }` and a two-element x: after `o.h = x`,
+        // len(o.h.l) read a stack address (140726620868616, so the digits move
+        // with ASLR) and o.h.n read 0 instead of 7, while o.k was untouched.
+        // Whole-value paths (`o = q`, `let o = O { h: x }`) copy correctly and
+        // stay accepted.
+        die("seedc: check: assignment to a struct field is not supported in '" +
+            g_ck_fn + "'");
+      }
+      check_bool_field(ft, value, ref nodes, ref slots);
+      if is_list_type(ft) && !is_list_expr(value, ref nodes, ref slots) {
+        die("seedc: check: List field only accepts List");
+      }
+    } else if target.kind == N_INDEX {
+      let p0 = get(ref kids, 0);
+      if par_outer(par_root(p0, ref nodes)) &&
+         par_first_idx(p0, ref nodes) != g_par_var {
+        die("seedc: check: parallel loop write must use the loop variable '" +
+            g_par_var + "' as the first index");
+      }
+      ck_expr(get(ref kids, 0), ref nodes, ref slots);
+      let tks = target.kids;
+      let bt = arr_type_at(get(ref tks, 0), ref nodes, ref slots);
+      if bt == "" {
+        die("seedc: check: unsupported assignment target in '" +
+            g_ck_fn + "'");
+      }
+      let et = arr_elem(bt);
+      if is_array_type(et) {
+        die("seedc: check: array assignment needs all indices");
+      }
+      if !(width_of(et) > 0 || et == "int") {
+        die("seedc: check: array element type not supported");
+      }
+      let vtag = expr_tag(value, ref nodes, ref slots);
+      if vtag == 1 || vtag == TAG_STR || vtag == TAG_F64 ||
+         vtag == TAG_BYTES || vtag == TAG_BUF || vtag == TAG_LIST ||
+         vtag == TAG_MAP || vtag == TAG_ARRAY || vtag == TAG_FILE {
+        die("seedc: check: array element assignment needs a number");
+      }
+    } else if target.kind == N_DEREF {
+      ck_expr(get(ref kids, 0), ref nodes, ref slots);
+      let dtag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+      let vtag2 = expr_tag(value, ref nodes, ref slots);
+      if dtag != vtag2 {
+        die("seedc: check: dereference assignment type mismatch in '" +
+            g_ck_fn + "'");
+      }
+    } else {
+      ck_expr(get(ref kids, 0), ref nodes, ref slots);
+      die("seedc: check: unsupported assignment target in '" + g_ck_fn + "'");
+    }
+    return;
+  }
+  if node.kind == N_PRINT {
+    let arg = get(ref kids, 0);
+    if expr_struct(arg, ref nodes, ref slots) > 0 {
+      die("seedc: check: print of struct not supported in the subset");
+    }
+    let ptag = expr_tag(arg, ref nodes, ref slots);
+    if ptag == TAG_FILE || is_user_resource_tag(ptag) {
+      die("seedc: check: print of a resource not supported in the subset");
+    }
+    if ptag == TAG_BUF || ptag == TAG_LIST || ptag == TAG_MAP ||
+       ptag == TAG_ARRAY {
+      die("seedc: check: print of container not supported in the subset");
+    }
+    ck_expr(arg, ref nodes, ref slots);
+    return;
+  }
+  if node.kind == N_EXPRSTMT {
+    let ex = get(ref kids, 0);
+    let exnode = get(ref nodes, ex);
+    if exnode.kind == N_SPAWN {
+      ck_spawn_site(exnode, ref nodes, ref slots);
+      if !has(ref g_fret, exnode.name) ||
+         get(ref g_fret, exnode.name) != 0 {
+        die("seedc: a spawn without a handle requires an int result; " +
+            "bind other task results with 'let t = spawn ...'");
+      }
+      return;
+    }
+    let exs = expr_struct(ex, ref nodes, ref slots);
+    if exs > 0 && enum_variants(exs) > 0 {
+      die("seedc: check: an enum value (Result/Option) cannot be discarded; " +
+          "bind it, match it or use '?'");
+    }
+    let extag = expr_tag(ex, ref nodes, ref slots);
+    if extag == TAG_FILE || is_user_resource_tag(extag) {
+      die("seedc: check: a resource cannot be discarded; bind it, close it " +
+          "or move it");
+    }
+    ck_expr(ex, ref nodes, ref slots);
+    return;
+  }
+  if node.kind == N_MATCH {
+    let mkids2 = node.kids;
+    ck_expr(get(ref mkids2, 0), ref nodes, ref slots);
+    let esidx = expr_struct(get(ref mkids2, 0), ref nodes, ref slots);
+    if esidx == 0 || enum_variants(esidx) == 0 {
+      die("seedc: check: match on value that is not an enum in '" +
+          g_ck_fn + "'");
+    }
+    let sb = get(ref g_epbase_s, esidx - 1);
+    let tb = get(ref g_epbase_t, esidx - 1);
+    let resource_enum = enum_holds_resource(esidx);
+    if resource_enum {
+      let sn0 = get(ref nodes, get(ref mkids2, 0));
+      if sn0.kind == N_VAR {
+        if ck_is_refparam(sn0.name) {
+          die("seedc: check: cannot move a resource payload out of a 'ref' " +
+              "parameter '" + sn0.name + "'");
+        }
+        ck_rec_move(sn0.name);
+      }
+    }
+    let nv = get(ref g_epn, esidx - 1);
+    let seen = List[int]();
+    let ci = 0;
+    while ci < nv {
+      push(ref seen, 0);
+      ci = ci + 1;
+    }
+    let arms = node.fields;
+    let na = node.ival;
+    let has_def = false;
+    let mstart = len(g_ck_rec_names);
+    let ai = 0;
+    while ai < na {
+      let aenc = get(ref arms, ai);
+      let semi = 0;
+      while semi < len(aenc) {
+        if byte_at(aenc, semi) == 59 {
+          break;
+        }
+        semi = semi + 1;
+      }
+      let vi = -1;
+      if byte_at(aenc, 0) != 42 {
+        vi = variant_index(esidx, aenc[0..semi]);
+        if vi < 0 {
+          die("seedc: check: unknown variant '" + aenc[0..semi] +
+              "' in '" + g_ck_fn + "'");
+        }
+      }
+      let btxt = aenc[semi + 1..len(aenc)];
+      let nb = 0;
+      let pj = 0;
+      while pj < len(btxt) {
+        if byte_at(btxt, pj) == 44 {
+          nb = nb + 1;
+        }
+        pj = pj + 1;
+      }
+      if len(btxt) > 0 {
+        nb = nb + 1;
+      }
+      let bl = List[string]();
+      if vi >= 0 {
+        set(ref seen, vi, 1);
+        let start = get(ref g_epflat_s, sb + vi);
+        let need = get(ref g_epflat_s, sb + vi + 1) - start;
+        if nb != need {
+          die("seedc: check: match arm binding count mismatch in '" +
+              g_ck_fn + "'");
+        }
+        let bj = 0;
+        let posb = 0;
+        while posb < len(btxt) {
+          let k2 = posb;
+          while k2 < len(btxt) && byte_at(btxt, k2) != 44 {
+            k2 = k2 + 1;
+          }
+          let bname = btxt[posb..k2];
+          let t = get(ref g_epflat_t, tb + start + bj);
+          if enum_payload_words(t) != 1 && !is_list_type(t) &&
+             !has(ref g_isres, t) {
+            die("seedc: check: match binding of a multi-word payload in '" +
+                g_ck_fn + "'");
+          }
+          let fk = (4000 + ai * 8 + bj) * TAG_SCALE + type_tag(t);
+          set(ref slots, bname, fk);
+          set(ref g_par_decl, bname, g_par_depth);
+          if is_list_type(t) {
+            let it = t[5..len(t) - 1];
+            set(ref g_ltag, bname, type_tag(it));
+            let ew = 1;
+            if it != "int" && it != "string" {
+              ew = struct_size(struct_sidx(it));
+            }
+            set(ref g_lel, bname, ew);
+          }
+          push(ref bl, bname);
+          bj = bj + 1;
+          posb = k2 + 1;
+        }
+      } else {
+        if resource_enum {
+          die("seedc: check: a resource-bearing Result/Option requires " +
+              "explicit arms (no '_') in '" + g_ck_fn + "'");
+        }
+        has_def = true;
+        if nb != 0 {
+          die("seedc: check: '_' arm cannot bind in '" + g_ck_fn + "'");
+        }
+      }
+      let aold = ck_scope_enter();
+      let astart = len(g_ck_rec_names);
+      ck_stmt(get(ref mkids2, ai + 1), ref nodes, ref slots);
+      if ck_terminates(get(ref mkids2, ai + 1), ref nodes) {
+        ck_trunc_names(astart);
+      }
+      ck_drop_set(astart, ref bl);
+      ck_scope_leave(aold);
+      ai = ai + 1;
+    }
+    if !has_def {
+      let si = 0;
+      while si < len(seen) {
+        if get(ref seen, si) == 0 {
+          die("seedc: check: match is not exhaustive in '" + g_ck_fn + "'");
+        }
+        si = si + 1;
+      }
+    }
+    ck_maybe_from(mstart);
+    return;
+  }
+  if node.kind == N_IF {
+    if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 1 {
+      die("seedc: check: if condition requires bool in '" + g_ck_fn + "'");
+    }
+    ck_expr(get(ref kids, 0), ref nodes, ref slots);
+    let cnode = get(ref nodes, get(ref kids, 0));
+    let litT = cnode.kind == N_BOOL && cnode.ival == 1;
+    let litF = cnode.kind == N_BOOL && cnode.ival == 0;
+    let jstart = len(g_ck_rec_names);
+    let saved_d = g_ck_dead;
+    let told = ck_scope_enter();
+    let tstart = len(g_ck_rec_names);
+    if litF {
+      g_ck_dead = 1;
+    }
+    ck_stmt(get(ref kids, 1), ref nodes, ref slots);
+    g_ck_dead = saved_d;
+    if ck_terminates(get(ref kids, 1), ref nodes) {
+      ck_trunc_names(tstart);
+    }
+    ck_scope_leave(told);
+    if k > 2 {
+      let eold = ck_scope_enter();
+      let estart = len(g_ck_rec_names);
+      if litT {
+        g_ck_dead = 1;
+      }
+      ck_stmt(get(ref kids, 2), ref nodes, ref slots);
+      g_ck_dead = saved_d;
+      if ck_terminates(get(ref kids, 2), ref nodes) {
+        ck_trunc_names(estart);
+      }
+      ck_scope_leave(eold);
+    }
+    ck_maybe_from(jstart);
+    return;
+  }
+  if node.kind == N_WHILE {
+    if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 1 {
+      die("seedc: check: while condition requires bool in '" + g_ck_fn + "'");
+    }
+    let wc = get(ref nodes, get(ref kids, 0));
+    let wdead = wc.kind == N_BOOL && wc.ival == 0;
+    let wstart = len(g_ck_rec_names);
+    let saved_wd = g_ck_dead;
+    let wold = ck_scope_enter();
+    ck_expr(get(ref kids, 0), ref nodes, ref slots);
+    if wdead {
+      g_ck_dead = 1;
+    }
+    g_ck_loops = g_ck_loops + 1;
+    ck_stmt(get(ref kids, 1), ref nodes, ref slots);
+    g_ck_loops = g_ck_loops - 1;
+    g_ck_dead = saved_wd;
+    let wonce = ck_loop_once(get(ref kids, 1), ref nodes);
+    let wmay2 = 1;
+    if wdead || wonce {
+      wmay2 = 0;
+    }
+    if wmay2 == 1 && len(g_ck_rec_names) > wstart {
+      die("seedc: check: resource moved inside a loop in '" + g_ck_fn + "'");
+    }
+    ck_scope_leave(wold);
+    ck_maybe_from(wstart);
+    return;
+  }
+  if node.kind == N_FOR {
+    if node.ival == 2 || node.ival == 3 {
+      if cap_threads() == 0 {
+        die("seedc: check: 'parallel for' is not available on the Windows " +
+            "target yet (CreateThread emission is M3.5) in '" + g_ck_fn + "'");
+      }
+      // N5.2 S7: `parallel for ... reduce(v)`. The variable must be a declared local
+      // int, and every write to it inside the body has exactly one accepted shape.
+      if node.ival == 3 {
+        let rn = get(ref nodes, get(ref kids, 3));
+        if !has(ref slots, rn.name) {
+          die("seedc: check: reduction variable '" + rn.name +
+              "' is not declared before the loop");
+        }
+        let renc = get(ref slots, rn.name);
+        if is_refslot(renc) || is_gslot(renc) || enc_tag(renc) != 0 {
+          die("seedc: check: reduction variable '" + rn.name +
+              "' must be a local int");
+        }
+        g_par_red = rn.name;
+        ck_reduce_shape(get(ref kids, 2), rn.name, ref nodes);
+      }
+      // N5.2 S4: a block carves its 512 KiB arena chunk from the CALLER's arena,
+      // and a task's arena is a single chunk, so four blocks inside a task ask for
+      // 2 MiB of a 512 KiB chunk and panic ("out of memory or invalid size").
+      // Fail closed until nesting has an arena budget (docs/DEVELOPMENT.md S4b).
+      if has(ref g_spawned, g_ck_fn) {
+        die("seedc: check: 'parallel for' inside task function '" + g_ck_fn +
+            "' has no arena: the blocks would carve from the task's own chunk");
+      }
+      if g_par_depth > 0 && has(ref slots, node.name) {
+        if node.name == g_par_var {
+          die("seedc: check: nested loop cannot shadow the parallel index");
+        }
+        die("seedc: check: nested loop cannot shadow an outer variable " +
+            "inside a parallel loop");
+      }
+      ck_expr(get(ref kids, 0), ref nodes, ref slots);
+      ck_expr(get(ref kids, 1), ref nodes, ref slots);
+      set(ref slots, node.name, 0);
+      set(ref g_par_decl, node.name, g_par_depth);
+      push(ref g_par_marks, g_par_var);
+      g_par_var = node.name;
+      let wm = len(g_par_wlist);
+      g_par_depth = g_par_depth + 1;
+      collect_par_writes(get(ref kids, 2), ref nodes);
+      check_par_reads(get(ref kids, 2), ref nodes, ref slots);
+      g_ck_loops = g_ck_loops + 1;
+      ck_stmt(get(ref kids, 2), ref nodes, ref slots);
+      g_ck_loops = g_ck_loops - 1;
+      g_par_depth = g_par_depth - 1;
+      while len(g_par_wlist) > wm {
+        set(ref g_par_written, pop(ref g_par_wlist), 0);
+      }
+      g_par_var = pop(ref g_par_marks);
+      return;
+    }
+    if g_par_depth > 0 && has(ref slots, node.name) {
+      if node.name == g_par_var {
+        die("seedc: check: nested loop cannot shadow the parallel index");
+      }
+      die("seedc: check: nested loop cannot shadow an outer variable " +
+          "inside a parallel loop");
+    }
+    if node.ival == 1 {
+      ck_expr(get(ref kids, 0), ref nodes, ref slots);
+      let fitag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+      if fitag != TAG_STR && fitag != TAG_ARRAY && fitag != TAG_LIST &&
+         fitag != TAG_MAP {
+        // A4: name the fix, not only the rule. A view is the case that costs a
+        // beginner the most, because the slice looks iterable.
+        if expr_is_view(get(ref kids, 0), ref nodes, ref slots, g_ck_fn) {
+          die("seedc: check: a view cannot be iterated in '" + g_ck_fn +
+              "'; use an index with len/byte_at, or clone(...) the slice");
+        }
+        die("seedc: check: for-in over a value iterates strings, arrays, Lists and Maps in this subset; to walk bytes use 'for i in 0..len(v)' with byte_at");
+      }
+      if fitag == TAG_STR {
+        set(ref slots, node.name, TAG_RUNE);
+      } else if fitag == TAG_MAP {
+        // for k in m yields the keys (strings) in insertion order.
+        let fmv = get(ref nodes, get(ref kids, 0));
+        if fmv.kind != N_VAR {
+          die("seedc: check: for-in over a Map needs a Map variable");
+        }
+        set(ref slots, node.name, TAG_STR);
+      } else if fitag == TAG_LIST {
+        // The bound variable takes the List's element type; a multi-word
+        // element needs a structured binding and is refused by the emitter.
+        let flv = get(ref nodes, get(ref kids, 0));
+        if flv.kind == N_FIELD {
+          // `for v in h.l`: a List field of a local or `ref` struct, the same
+          // base the mutation rules accept.
+          let ffk = flv.kids;
+          let fbase = get(ref nodes, get(ref ffk, 0));
+          if fbase.kind != N_VAR {
+            die("seedc: check: a List field iterated by for-in needs a local " +
+                "struct in '" + g_ck_fn + "'");
+          }
+          if !ck_defined(fbase.name, ref slots) {
+            ck_undef(fbase.name);
+          }
+          let fbenc = slot_of(ref slots, fbase.name);
+          if enc_tag(fbenc) < 2 {
+            die("seedc: check: field borrow of a value that is not a struct " +
+                "in '" + g_ck_fn + "'");
+          }
+          if ck_var_moved(fbase.name) {
+            die("seedc: check: use of moved value '" + fbase.name + "'");
+          }
+          let fbidx = enc_tag(fbenc) - 1;
+          let fbsd = struct_def(fbidx);
+          let fbft = fbsd.ftypes;
+          if !is_list_type(get(ref fbft, field_index(fbidx, flv.name))) {
+            die("seedc: check: field '" + flv.name + "' is not a List in '" +
+                g_ck_fn + "'");
+          }
+        } else if flv.kind != N_VAR {
+          die("seedc: check: for-in over a List needs a List variable or a " +
+              "List field; bind a temporary with let first");
+        }
+        // Words per element from the type: a struct element is multi-word and
+        // would need a structured binding the loop does not do.
+        let flt = list_expr_type(get(ref kids, 0), ref nodes, ref slots);
+        if flt != "" {
+          let fel = flt[5..len(flt) - 1];
+          if fel != "int" && fel != "string" && fel != "bool" &&
+             fel != "rune" && fel != "u8" && fel != "u32" && fel != "i32" &&
+             fel != "u64" && fel != "file" && fel != "f64" {
+            die("seedc: check: for-in over a List of multi-word elements is " +
+                "not supported yet");
+          }
+        }
+        set(ref slots, node.name,
+            list_elem_tag(ref slots, get(ref kids, 0), ref nodes));
+      } else {
+        set(ref slots, node.name, 0);
+      }
+      set(ref g_par_decl, node.name, g_par_depth);
+    } else {
+      ck_expr(get(ref kids, 0), ref nodes, ref slots);
+      ck_expr(get(ref kids, 1), ref nodes, ref slots);
+      set(ref slots, node.name, 0);
+      set(ref g_par_decl, node.name, g_par_depth);
+    }
+    let fdead = 0;
+    let fmay2 = 1;
+    if node.ival == 0 {
+      let sn = get(ref nodes, get(ref kids, 0));
+      let en = get(ref nodes, get(ref kids, 1));
+      if sn.kind == N_INT && en.kind == N_INT {
+        if en.ival - sn.ival <= 0 {
+          fdead = 1;
+          fmay2 = 0;
+        }
+        if en.ival - sn.ival == 1 {
+          fmay2 = 0;
+        }
+      }
+    }
+    let fstart = len(g_ck_rec_names);
+    let saved_fd = g_ck_dead;
+    let fbody = get(ref kids, len(kids) - 1);
+    let fold = ck_scope_enter();
+    if fdead == 1 {
+      g_ck_dead = 1;
+    }
+    g_ck_loops = g_ck_loops + 1;
+    ck_stmt(fbody, ref nodes, ref slots);
+    g_ck_loops = g_ck_loops - 1;
+    g_ck_dead = saved_fd;
+    if ck_loop_once(fbody, ref nodes) {
+      fmay2 = 0;
+    }
+    if fdead == 0 && fmay2 == 1 && len(g_ck_rec_names) > fstart {
+      die("seedc: check: resource moved inside a loop in '" + g_ck_fn + "'");
+    }
+    ck_scope_leave(fold);
+    ck_maybe_from(fstart);
+    return;
+  }
+  if node.kind == N_INDEXSET {
+    if !ck_defined(node.name, ref slots) {
+      ck_undef(node.name);
+    }
+    if enc_tag(slot_of(ref slots, node.name)) == TAG_PTR {
+      ck_ptr_index();
+    }
+    if par_outer(node.name) {
+      let ik0 = node.kids;
+      let fv0 = get(ref nodes, get(ref ik0, 0));
+      if !(fv0.kind == N_VAR && fv0.name == g_par_var) {
+        die("seedc: check: parallel loop write must use the loop variable '" +
+            g_par_var + "' as the first index");
+      }
+    }
+    let ckenc = slot_of(ref slots, node.name);
+    if enc_tag(ckenc) == TAG_ARRAY {
+      let ck2 = node.kids;
+      let cki = 0;
+      while cki < len(ck2) {
+        ck_expr(get(ref ck2, cki), ref nodes, ref slots);
+        cki = cki + 1;
+      }
+      let et = ck_arr_elem(node.name);
+      let vkid = get(ref ck2, len(ck2) - 1);
+      let ii2 = 0;
+      while ii2 < node.ival {
+        if expr_tag(get(ref ck2, ii2), ref nodes, ref slots) != 0 {
+          die("seedc: check: index must be an integer");
+        }
+        ii2 = ii2 + 1;
+      }
+      if et != "" {
+        let ii = 0;
+        while ii < node.ival && is_array_type(et) {
+          et = arr_elem(et);
+          ii = ii + 1;
+        }
+        if ii != node.ival {
+          die("seedc: check: too many indices on '" + node.name + "'");
+        }
+        let va = expr_tag(vkid, ref nodes, ref slots);
+        if !(et == "f64" && va == 0 && int_literal_node(vkid, ref nodes)) &&
+           va != type_tag(et) {
+          die("seedc: check: array element requires '" + et + "' in '" +
+              g_ck_fn + "'");
+        }
+        if width_of(et) > 0 {
+          ck_literal_range(vkid, et, ref nodes);
+        }
+      }
+      return;
+    }
+    if enc_tag(ckenc) != TAG_BYTES {
+      die("seedc: check: index assignment only on bytes or fixed arrays in '" +
+          g_ck_fn + "'");
+    }
+    if node.ival != 1 {
+      die("seedc: check: a byte has no further indices in '" + g_ck_fn + "'");
+    }
+    ck_expr(get(ref kids, 0), ref nodes, ref slots);
+    ck_expr(get(ref kids, 1), ref nodes, ref slots);
+    if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 {
+      die("seedc: check: index must be an integer");
+    }
+    if expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+      die("seedc: check: bytes element requires an integer (u8) in '" +
+          g_ck_fn + "'");
+    }
+    ck_literal_range(get(ref kids, 1), "u8", ref nodes);
+    return;
+  }
+  if node.kind == N_RETURN {
+    if g_par_depth > 0 {
+      die("seedc: check: 'return' is not allowed inside a parallel loop");
+    }
+    if k == 0 {
+      if !has(ref g_void, g_ck_fn) {
+        die("seedc: check: 'return' without value in function '" +
+            g_ck_fn + "'");
+      }
+      return;
+    }
+    if has(ref g_void, g_ck_fn) {
+      die("seedc: check: void function '" + g_ck_fn +
+          "' cannot return a value");
+    }
+    let rv = get(ref kids, 0);
+    ck_view_stored(rv, ref nodes, ref slots);
+    let expected = g_current_ret_tag;
+    let actual = expr_tag(rv, ref nodes, ref slots);
+    let rvr = get(ref nodes, rv);
+    if rvr.kind == N_VAR && ck_is_refparam(rvr.name) &&
+       (expected == TAG_BYTES || expected == TAG_FILE || expected == TAG_BUF ||
+        expected == TAG_MAP) {
+      die("seedc: check: cannot return a 'ref' parameter '" + rvr.name + "'");
+    }
+    if (expected == TAG_FILE || actual == TAG_FILE) && rvr.kind == N_FIELD {
+      // Returning one field leaves the owner with a stale handle: the caller
+      // registers a counted file that closes the descriptor a second time
+      // (reproduced as a fatal I/O error at scope exit).
+      die("seedc: check: cannot return the file field '" + rvr.name +
+          "' out of a resource in '" + g_ck_fn + "'");
+    }
+    if (expected == 1 && actual != 1) || (expected != 1 && actual == 1) {
+      die("seedc: check: return incompatible with bool in '" + g_ck_fn + "'");
+    }
+    if (expected == TAG_STR && actual != TAG_STR) ||
+       (expected != TAG_STR && actual == TAG_STR) {
+      die("seedc: check: return incompatible with string in '" +
+          g_ck_fn + "'");
+    }
+    if (expected == TAG_BYTES && actual != TAG_BYTES) ||
+       (expected != TAG_BYTES && actual == TAG_BYTES) {
+      die("seedc: check: return incompatible with bytes in '" +
+          g_ck_fn + "'");
+    }
+    if (expected == TAG_LIST && actual != TAG_LIST) ||
+       (expected != TAG_LIST && actual == TAG_LIST) {
+      die("seedc: check: return incompatible with List in '" +
+          g_ck_fn + "'");
+    }
+    if actual == TAG_LIST {
+      let rvn0 = get(ref nodes, rv);
+      if rvn0.kind == N_VAR && ck_is_refparam(rvn0.name) {
+        die("seedc: check: cannot return a 'ref' List out of '" +
+            g_ck_fn + "'");
+      }
+    }
+    let res_move = false;
+    let res_name = "";
+    if is_user_resource_tag(expected) || is_user_resource_tag(actual) {
+      if expected != actual {
+        die("seedc: check: incompatible user resource return in '" +
+            g_ck_fn + "'");
+      }
+      let rvn1 = get(ref nodes, rv);
+      if rvn1.kind == N_STRUCTLIT {
+        // constructor literal
+      } else if rvn1.kind == N_VAR {
+        if ck_is_refparam(rvn1.name) {
+          die("seedc: check: cannot return a 'ref' resource out of '" +
+              g_ck_fn + "'");
+        }
+        res_move = true;
+        res_name = rvn1.name;
+      } else {
+        die("seedc: check: a user resource is returned as a literal, a " +
+            "move or a constructor call in '" + g_ck_fn + "'");
+      }
+    }
+    if expected == TAG_BYTES {
+      let rvn = get(ref nodes, rv);
+      if rvn.kind != N_VAR && rvn.kind != N_CALL {
+        die("seedc: check: bytes return not supported in '" + g_ck_fn + "'");
+      }
+    }
+    ck_expr(rv, ref nodes, ref slots);
+    if res_move {
+      ck_rec_move(res_name);
+    }
+    return;
+  }
+  if node.kind == N_BREAK || node.kind == N_CONTINUE {
+    if g_par_depth > 0 {
+      die("seedc: check: 'break'/'continue' is not allowed inside a parallel loop");
+    }
+    if g_ck_loops == 0 {
+      die("seedc: check: 'break'/'continue' outside a loop in '" +
+          g_ck_fn + "'");
+    }
+    return;
+  }
+  die("seedc: check: statement form not covered in '" + g_ck_fn +
+      "' (kind=" + str(node.kind) + ")");
+}
+
+fn ck_param_tag(t: string) -> int {
+  if t == "string" {
+    return TAG_STR;
+  }
+  if t == "bool" {
+    return 1;
+  }
+  if t == "Buf" {
+    return TAG_BUF;
+  }
+  if t == "bytes" {
+    return TAG_BYTES;
+  }
+  if t == "rune" {
+    return TAG_RUNE;
+  }
+  if t == "f64" {
+    return TAG_F64;
+  }
+  if is_list_type(t) {
+    return TAG_LIST;
+  }
+  if is_map_type(t) {
+    return TAG_MAP;
+  }
+  if t == "file" {
+    return TAG_FILE;
+  }
+  if t == "int" || t == "u8" || t == "u32" || t == "u64" || t == "i32" {
+    return 0;
+  }
+  if is_ptr_type(t) {
+    ptr_elem_id(t);
+    return TAG_PTR;
+  }
+  return struct_sidx(t) + 1;
+}
+
+// Return-path analysis: a function that declares a non-void return must
+// return on every path. Conservative: while/for never count (they may not
+// run), an if counts only with an else, a match only when every arm returns.
+fn ck_flow_ends(id: int, ref nodes: List[Node], with_break: bool,
+                with_continue: bool) -> bool {
+  let n = get(ref nodes, id);
+  let kids = n.kids;
+  let k = len(kids);
+  if n.kind == N_RETURN {
+    return true;
+  }
+  if n.kind == N_BREAK {
+    return with_break;
+  }
+  if n.kind == N_CONTINUE {
+    return with_continue;
+  }
+  if n.kind == N_BLOCK {
+    let i = 0;
+    while i < k {
+      if ck_flow_ends(get(ref kids, i), ref nodes, with_break, with_continue) {
+        return true;
+      }
+      i = i + 1;
+    }
+    return false;
+  }
+  if n.kind == N_IF {
+    if k < 3 {
+      return false;
+    }
+    return ck_flow_ends(get(ref kids, 1), ref nodes, with_break, with_continue) &&
+           ck_flow_ends(get(ref kids, 2), ref nodes, with_break, with_continue);
+  }
+  if n.kind == N_MATCH {
+    if k < 2 {
+      return false;
+    }
+    let i = 1;
+    while i < k {
+      if !ck_flow_ends(get(ref kids, i), ref nodes, with_break, with_continue) {
+        return false;
+      }
+      i = i + 1;
+    }
+    return true;
+  }
+  if n.kind == N_UNSAFE {
+    return ck_flow_ends(get(ref kids, 0), ref nodes, with_break, with_continue);
+  }
+  if n.kind == N_EXPRSTMT {
+    let e = get(ref nodes, get(ref kids, 0));
+    if e.kind == N_CALL && e.name == "die" {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn ck_always_returns(id: int, ref nodes: List[Node]) -> bool {
+  return ck_flow_ends(id, ref nodes, false, false);
+}
+
+// For a branch join: a branch that returns, breaks, continues or dies does
+// not fall through to the code after the construct.
+fn ck_terminates(id: int, ref nodes: List[Node]) -> bool {
+  return ck_flow_ends(id, ref nodes, true, true);
+}
+
+// A loop body that always breaks or returns (but never continues) runs at
+// most once per path, so a move inside it cannot be seen by a second
+// iteration.
+fn ck_loop_once(id: int, ref nodes: List[Node]) -> bool {
+  return ck_flow_ends(id, ref nodes, true, false);
+}
+
+// A by-value result that holds a handle has no drop (DEVELOPMENT §3), so the
+// callee that receives one must consume it in a top-level `match`; otherwise
+// the payload leaks. Conservative on purpose: a match nested in a branch does
+// not prove every path consumes it. Fail closed.
+fn ck_matched_toplevel(body: int, name: string, ref nodes: List[Node]) -> bool {
+  let b = get(ref nodes, body);
+  let kids = b.kids;
+  let i = 0;
+  while i < len(kids) {
+    let s = get(ref nodes, get(ref kids, i));
+    if s.kind == N_MATCH {
+      let sk = s.kids;
+      if len(sk) > 0 {
+        let scrut = get(ref nodes, get(ref sk, 0));
+        if scrut.kind == N_VAR && scrut.name == name {
+          return true;
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// By-value parameters whose type is an enum holding a handle: the callee owns
+// the payload and must consume it (ck_matched_toplevel). `ref` parameters are
+// borrowed and skip the rule.
+fn ck_result_params(f: Fn, refmask: int, ref nodes: List[Node]) {
+  let ps = f.params;
+  let pt = f.ptypes;
+  let j = 0;
+  while j < len(ps) {
+    let pname = get(ref ps, j);
+    let ptx = get(ref pt, j);
+    if !((refmask / (1 << j)) % 2 == 1) && has(ref g_sindex, ptx) {
+      let psidx = get(ref g_sindex, ptx) + 1;
+      if enum_holds_resource(psidx) &&
+         !ck_matched_toplevel(f.body, pname, ref nodes) {
+        die("seedc: check: parameter '" + pname + "' carries a resource in '" +
+            f.name + "' and is never consumed; match it in the body");
+      }
+    }
+    j = j + 1;
+  }
+}
+
+fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
+  let fi0 = 0;
+  while fi0 < len(fns) {
+    let f0 = get(ref fns, fi0);
+    set(ref g_fn_effect, f0.name, 0);
+    fi0 = fi0 + 1;
+  }
+  let ech = 1;
+  let eg = 0;
+  while ech == 1 && eg <= len(fns) {
+    ech = 0;
+    let fr = 0;
+    while fr < len(fns) {
+      let frr = get(ref fns, fr);
+      let e = 0;
+      if !has(ref g_fextern, frr.name) {
+        e = eff_walk(frr.body, ref nodes);
+      }
+      if e != get(ref g_fn_effect, frr.name) {
+        set(ref g_fn_effect, frr.name, e);
+        ech = 1;
+      }
+      fr = fr + 1;
+    }
+    eg = eg + 1;
+  }
+  // P4 S2: the allocation analysis, its own fixpoint and its own map. The
+  // bound mirrors the effect walk: any change re-arms the pass, and len(fns)+1
+  // rounds suffice because one round propagates at least one link of the
+  // caller chain.
+  let fi1 = 0;
+  while fi1 < len(fns) {
+    let f1 = get(ref fns, fi1);
+    set(ref g_fn_allocs, f1.name, 0);
+    let local_allocs = 0;
+    if !has(ref g_fextern, f1.name) {
+      local_allocs = alloc_local_walk(f1.body, ref nodes);
+    }
+    set(ref g_fn_localallocs, f1.name, local_allocs);
+    // P4 S2b: implicit work per call. A by-value (non-ref) bytes parameter
+    // deep-copies its payload inside the callee's prologue, which the tree
+    // walk cannot see. Callers arm through g_fn_icallocs; the callee itself
+    // stays unarmed so a hot callee pays no mark/epi-scan of its own — its
+    // dead copy is reclaimed by the caller's body scan instead.
+    let ia = 0;
+    let pi1 = 0;
+    let f1pts = f1.ptypes;
+    while pi1 < f1.nparams {
+      if !has(ref g_fextern, f1.name) && get(ref f1pts, pi1) == "bytes" {
+        let rbit = false;
+        if has(ref g_fref, f1.name) {
+          rbit = (get(ref g_fref, f1.name) / (1 << pi1)) % 2 == 1;
+        }
+        if rbit == false {
+          ia = 1;
+        }
+      }
+      pi1 = pi1 + 1;
+    }
+    set(ref g_fn_icallocs, f1.name, ia);
+    fi1 = fi1 + 1;
+  }
+  let ach = 1;
+  let ag = 0;
+  while ach == 1 && ag <= len(fns) {
+    ach = 0;
+    let ar = 0;
+    while ar < len(fns) {
+      let arr = get(ref fns, ar);
+      let a = 0;
+      if !has(ref g_fextern, arr.name) {
+        a = alloc_walk(arr.body, ref nodes);
+      }
+      if a != get(ref g_fn_allocs, arr.name) {
+        set(ref g_fn_allocs, arr.name, a);
+        ach = 1;
+      }
+      ar = ar + 1;
+    }
+    ag = ag + 1;
+  }
+  let i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    if has(ref g_fextern, f.name) {
+      if f.nparams > 6 {
+        die("seedc: check: extern supports at most six integer/pointer arguments");
+      }
+      let extern_ptypes = f.ptypes;
+      let ep = 0;
+      while ep < f.nparams {
+        let pt = get(ref extern_ptypes, ep);
+        if pt != "int" && pt != "bool" && !is_ptr_type(pt) {
+          die("seedc: check: unsupported extern parameter type '" + pt +
+              "' in '" + f.name + "'");
+        }
+        if (get(ref g_fref, f.name) / (1 << ep)) % 2 == 1 {
+          die("seedc: check: extern parameters cannot use ref");
+        }
+        ep = ep + 1;
+      }
+      if f.ret != "" && f.ret != "int" && f.ret != "bool" &&
+         !is_ptr_type(f.ret) {
+        die("seedc: check: unsupported extern return type '" + f.ret +
+            "' in '" + f.name + "'");
+      }
+      i = i + 1;
+      continue;
+    }
+    let slots = Map[string, int]();
+    g_ck_fn = f.name;
+    g_ck_scope = 0;
+    while len(g_ck_scope_stack) > 0 {
+      pop(ref g_ck_scope_stack);
+    }
+    let fstart = len(g_ck_rec_names);
+    g_ck_loops = 0;
+    g_par_depth = 0;
+    g_ck_unsafe = 0;
+    if has(ref g_funsafe, f.name) && get(ref g_funsafe, f.name) == 1 {
+      g_ck_unsafe = 1;
+    }
+    g_par_var = "";
+    g_current_ret_tag = type_tag(f.ret);
+    g_current_fn = f.name;
+    let gsi = 0;
+    while gsi < len(g_gsym) {
+      let gn = get(ref g_gsym, gsi);
+      set(ref slots, gn, get(ref g_gneg, gn));
+      set(ref g_par_decl, gn, 0);
+      gsi = gsi + 1;
+    }
+    let j = 0;
+    let ps = f.params;
+    let pt = f.ptypes;
+    g_list_local_start = len(g_list_names);
+    g_ck_arr_start = len(g_ck_arr_names);
+    let refmaskf = 0;
+    if has(ref g_fref, f.name) {
+      refmaskf = get(ref g_fref, f.name);
+    }
+    while j < len(ps) {
+      let pname = get(ref ps, j);
+      let ptx = get(ref pt, j);
+      set(ref slots, pname, ck_param_tag(ptx));
+      if is_ptr_type(ptx) {
+        set(ref g_pelem, pname, ptr_elem_id(ptx));
+      }
+      set(ref g_par_decl, pname, 0);
+      if (refmaskf / (1 << j)) % 2 == 1 {
+        set(ref g_ck_refparam, f.name + "#" + pname, 1);
+      }
+      if is_list_type(ptx) {
+        let pel = ptx[5..len(ptx) - 1];
+        if is_user_resource(pel) {
+          die("seedc: check: a List of user resources is not supported " +
+              "in '" + f.name + "'");
+        }
+        push(ref g_list_names, pname);
+        push(ref g_list_types, ptx);
+        set(ref g_ltag, pname, type_tag(pel));
+      }
+      if ptx == "bytes" && (refmaskf / (1 << j)) % 2 == 1 {
+        set(ref g_bytes_ref, f.name + "." + pname, 1);
+      }
+      j = j + 1;
+    }
+    ck_stmt(f.body, ref nodes, ref slots);
+    ck_result_params(f, refmaskf, ref nodes);
+    if f.ret != "" && !ck_always_returns(f.body, ref nodes) {
+      die("seedc: check: '" + f.name + "' declares -> " + f.ret +
+          " but does not return on every path");
+    }
+    ck_trunc_names(fstart);
+    i = i + 1;
+  }
+}
+
+// N6: write the 512-byte boot image (see experiments/r8/boot.S for the source and
+// the gate that keeps the blob honest).
+pub fn emit_boot_mbr(path: string) {
+  let b = Buf();
+  hex_into(ref b, g_boot_hex0);
+  hex_into(ref b, g_boot_hex1);
+  hex_into(ref b, g_boot_hex2);
+  hex_into(ref b, g_boot_hex3);
+  // stage 2 follows the MBR, padded to whole sectors (the MBR reads 4 of them)
+  hex_into(ref b, g_boot2_hex);
+  while len(b) < 512 * 5 {
+    append_u8(ref b, 0);
+  }
+  write_file(path, bytes(b));
+  return;
+}
+
+// Position just after the 8-byte magic in the boot sector, or -1.
+fn find_magic(ref out: bytes) -> int {
+  let i = 0;
+  while i + 16 <= 512 {
+    let k = 0;
+    let ok = 1;
+    while k < 8 {
+      // g_boot_magic is hex *text*; compare byte by byte against its nibbles.
+      let hi = hex_digit(byte_at(g_boot_magic, 2 * k));
+      let lo = hex_digit(byte_at(g_boot_magic, 2 * k + 1));
+      if out[i + k] != u8(hi * 16 + lo) {
+        ok = 0;
+        k = 8;
+      } else {
+        k = k + 1;
+      }
+    }
+    if ok == 1 {
+      return i + 8;
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+// Decode hex pairs into a bytes image at off; returns the next offset.
+fn hex_into_img(ref img: bytes, all: string, off: int) -> int {
+  let i = 0;
+  while i < len(all) {
+    let hi = hex_digit(byte_at(all, i));
+    let lo = hex_digit(byte_at(all, i + 1));
+    put8(ref img, off, hi * 16 + lo);
+    off = off + 1;
+    i = i + 2;
+  }
+  return off;
+}
+
+fn hex_digit(c: int) -> int {
+  if c >= 97 {
+    return c - 87;
+  }
+  return c - 48;
+}
+
+fn hex_into(ref b: Buf, all: string) {
+  let i = 0;
+  while i < len(all) {
+    let c = byte_at(all, i);
+    let hi = 0;
+    if c >= 97 {
+      hi = c - 87;
+    } else {
+      hi = c - 48;
+    }
+    let d = byte_at(all, i + 1);
+    let lo = 0;
+    if d >= 97 {
+      lo = d - 87;
+    } else {
+      lo = d - 48;
+    }
+    append_u8(ref b, u8(hi * 16 + lo));
+    i = i + 2;
+  }
+}
+
+fn ffi_append_u32(ref b: Buf, value: int) {
+  append_u8(ref b, u8(value)); append_u8(ref b, u8(value >> 8));
+  append_u8(ref b, u8(value >> 16)); append_u8(ref b, u8(value >> 24));
+}
+
+fn ensure_ffi_import(name: string, library: string) {
+  let i = 0;
+  while i < len(g_ext_names) {
+    if get(ref g_ext_names, i) == name {
+      if get(ref g_ext_libs, i) != library {
+        die("seedc: internal: runtime import '" + name +
+            "' is required from '" + library + "'");
+      }
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_ext_names, name);
+  push(ref g_ext_libs, library);
+}
+
+fn ffi_append_u64(ref b: Buf, value: int) {
+  let i = 0;
+  while i < 8 {
+    append_u8(ref b, u8(value >> (8 * i)));
+    i = i + 1;
+  }
+}
+
+fn ffi_append_buffer(ref dst: Buf, src: bytes) {
+  let i = 0;
+  while i < len(src) {
+    append_u8(ref dst, src[i]);
+    i = i + 1;
+  }
+}
+
+fn ffi_align_data(ref data: Buf, alignment: int) {
+  while len(data) % alignment != 0 { append_u8(ref data, 0); }
+}
+
+// Append the ELF dynamic-loader tables for the declared imports. The current
+// ABI is deliberately narrow: eager GLOB_DAT relocations, SysV hash, no PLT.
+fn ffi_append_dynamic_data(ref data: Buf, image_data_off: int,
+                           ref interp_off: int, ref interp_len: int,
+                           ref dynamic_off: int, ref dynamic_len: int) {
+  let interp = "/lib64/ld-linux-x86-64.so.2";
+  interp_off = image_data_off + len(data);
+  interp_len = len(interp) + 1;
+  append_bytes(ref data, interp);
+  append_u8(ref data, 0);
+
+  let needed = List[string]();
+  let lib_names = Map[string, int]();
+  let i = 0;
+  while i < len(g_ext_names) {
+    let library = get(ref g_ext_libs, i);
+    if !has(ref lib_names, library) {
+      set(ref lib_names, library, len(needed));
+      push(ref needed, library);
+    }
+    i = i + 1;
+  }
+
+  let dynstr = Buf();
+  append_u8(ref dynstr, 0);
+  let needed_name_offsets = List[int]();
+  i = 0;
+  while i < len(needed) {
+    push(ref needed_name_offsets, len(dynstr));
+    append_bytes(ref dynstr, get(ref needed, i));
+    append_u8(ref dynstr, 0);
+    i = i + 1;
+  }
+  let symbol_name_offsets = List[int]();
+  i = 0;
+  while i < len(g_ext_names) {
+    push(ref symbol_name_offsets, len(dynstr));
+    append_bytes(ref dynstr, get(ref g_ext_names, i));
+    append_u8(ref dynstr, 0);
+    i = i + 1;
+  }
+  ffi_align_data(ref data, 8);
+  let dynstr_off = image_data_off + len(data);
+  ffi_append_buffer(ref data, bytes(dynstr));
+
+  ffi_align_data(ref data, 8);
+  let dynsym_off = image_data_off + len(data);
+  let dynsym = Buf();
+  let z = 0;
+  while z < 24 { append_u8(ref dynsym, 0); z = z + 1; }
+  i = 0;
+  while i < len(g_ext_names) {
+    ffi_append_u32(ref dynsym, get(ref symbol_name_offsets, i));
+    append_u8(ref dynsym, 0x12); // STB_GLOBAL | STT_FUNC
+    append_u8(ref dynsym, 0);
+    append_u8(ref dynsym, 0); append_u8(ref dynsym, 0); // SHN_UNDEF
+    ffi_append_u64(ref dynsym, 0);
+    ffi_append_u64(ref dynsym, 0);
+    i = i + 1;
+  }
+  ffi_append_buffer(ref data, bytes(dynsym));
+
+  ffi_align_data(ref data, 8);
+  let hash_off = image_data_off + len(data);
+  let hash = Buf();
+  ffi_append_u32(ref hash, 1); // one bucket: deterministic and sufficient here
+  ffi_append_u32(ref hash, len(g_ext_names) + 1);
+  if len(g_ext_names) > 0 { ffi_append_u32(ref hash, 1); }
+  else { ffi_append_u32(ref hash, 0); }
+  // SysV hash chains are indexed by dynamic symbol index; chain[0] is
+  // reserved. Omitting it shifted every link and made large extern tables
+  // walk into the relocation table while the loader searched for a symbol.
+  ffi_append_u32(ref hash, 0);
+  i = 1;
+  while i <= len(g_ext_names) {
+    if i < len(g_ext_names) { ffi_append_u32(ref hash, i + 1); }
+    else { ffi_append_u32(ref hash, 0); }
+    i = i + 1;
+  }
+  ffi_append_buffer(ref data, bytes(hash));
+
+  ffi_align_data(ref data, 8);
+  let rela_off = image_data_off + len(data);
+  let rela = Buf();
+  i = 0;
+  while i < len(g_ext_names) {
+    ffi_append_u64(ref rela, g_vaddr + image_data_off +
+                   get(ref g_ext_got, get(ref g_ext_names, i)));
+    ffi_append_u64(ref rela, (i + 1) * 4294967296 + 6); // R_X86_64_GLOB_DAT
+    ffi_append_u64(ref rela, 0);
+    i = i + 1;
+  }
+  ffi_append_buffer(ref data, bytes(rela));
+
+  ffi_align_data(ref data, 8);
+  dynamic_off = image_data_off + len(data);
+  dynamic_len = (len(needed) + 9) * 16;
+  let dynamic = Buf();
+  i = 0;
+  while i < len(needed) {
+    ffi_append_u64(ref dynamic, 1); // DT_NEEDED
+    ffi_append_u64(ref dynamic, get(ref needed_name_offsets, i));
+    i = i + 1;
+  }
+  ffi_append_u64(ref dynamic, 4); // DT_HASH
+  ffi_append_u64(ref dynamic, g_vaddr + hash_off);
+  ffi_append_u64(ref dynamic, 5); // DT_STRTAB
+  ffi_append_u64(ref dynamic, g_vaddr + dynstr_off);
+  ffi_append_u64(ref dynamic, 6); // DT_SYMTAB
+  ffi_append_u64(ref dynamic, g_vaddr + dynsym_off);
+  ffi_append_u64(ref dynamic, 10); // DT_STRSZ
+  ffi_append_u64(ref dynamic, len(dynstr));
+  ffi_append_u64(ref dynamic, 11); // DT_SYMENT
+  ffi_append_u64(ref dynamic, 24);
+  ffi_append_u64(ref dynamic, 7); // DT_RELA
+  ffi_append_u64(ref dynamic, g_vaddr + rela_off);
+  ffi_append_u64(ref dynamic, 8); // DT_RELASZ
+  ffi_append_u64(ref dynamic, len(g_ext_names) * 24);
+  ffi_append_u64(ref dynamic, 9); // DT_RELAENT
+  ffi_append_u64(ref dynamic, 24);
+  ffi_append_u64(ref dynamic, 0); // DT_NULL
+  ffi_append_u64(ref dynamic, 0);
+  ffi_append_buffer(ref data, bytes(dynamic));
+}
+
+// The name of a value tag, for diagnostics that have to say what the program
+// actually passed next to what the builtin wanted.
+fn ck_tag_name(tag: int) -> string {
+  if tag == 0 {
+    return "int";
+  }
+  if tag == 1 {
+    return "bool";
+  }
+  if tag == TAG_STR {
+    return "string";
+  }
+  if tag == TAG_BYTES {
+    return "bytes";
+  }
+  if tag == TAG_RUNE {
+    return "rune";
+  }
+  if tag == TAG_F64 {
+    return "f64";
+  }
+  if tag == TAG_BUF {
+    return "Buf";
+  }
+  if tag == TAG_LIST {
+    return "List";
+  }
+  if tag == TAG_MAP {
+    return "Map";
+  }
+  if tag == TAG_FILE {
+    return "file";
+  }
+  if tag == TAG_TASK {
+    return "task";
+  }
+  if tag == TAG_PTR {
+    return "pointer";
+  }
+  if tag == TAG_ARRAY {
+    return "array";
+  }
+  if tag >= TAG_WIDTH {
+    return "width type";
+  }
+  return "struct";
+}
+
+pub fn compile(src: string, out_path: string) {
+  let data = Buf();
+  let z = 0;
+  // N5.1: the arena desk is contiguous (cursor@0, end@8) and reached through a
+  // pointer, so a task can be given its own arena by repointing one word.
+  g_desk_off = 0;
+  g_cursor_off = 0;
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);                                 // cursor
+    z = z + 1;
+  }
+  g_heap_end_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);                                 // end
+    z = z + 1;
+  }
+  g_desk_growable_off = len(data);
+  z = 0;
+  while z < 80 {
+    append_u8(ref data, 0);   // growable, live, peak, lock, free, parent, used,
+                              // segment, first, region (P4: marks die on bump)
+    z = z + 1;
+  }
+  // N5.2 S3: gs:0 is the desk pointer and gs:8 the stack floor, so the two words
+  // are one slot and a thread points fs at a pair of its own. (The first version
+  // put the floor at gs:8 without reserving it: the store landed on argc, argc
+  // overwrote it, and the recursion test segfaulted instead of panicking.)
+  g_desk_ptr_off = len(data);
+  z = 0;
+  while z < 16 {
+    append_u8(ref data, 0);                                 // desk pointer, stack floor
+    z = z + 1;
+  }
+  g_argc_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  // The stack floor is per-thread at gs:8, not in the arena desk.
+  g_argv_off = len(data);
+  // These were hand-maintained absolute offsets (32/64/136) that happened to match
+  // the layout; adding one word in front of them silently broke argv and the
+  // entry stub's zeroing. They are derived now, so the layout can move.
+  g_elem_off = g_argv_off + 8;      // 4 argv element pointers (32 B)
+  g_sdesc_off = g_elem_off + 32;    // 4 string descriptors (96 B)
+  g_ldesc_off = g_sdesc_off + 4 * STR_DESC_BYTES + 8; // gap for list data pointer at -8
+  z = 0;
+  while z < g_ldesc_off - g_argv_off + 16 {
+    // argv string owner_base fields stay zero; the four static descriptors
+    // (argv args[i] and panic messages) get category 1 (immortal).
+    let here = g_argv_off + z;
+    let cat = 0;
+    if here >= g_sdesc_off + 32 {
+      let rel = here - g_sdesc_off - 32;
+      if rel % STR_DESC_BYTES == 0 && rel / STR_DESC_BYTES < 4 {
+        cat = 1;
+      }
+    }
+    append_u8(ref data, u8(cat));
+    z = z + 1;
+  }
+  // B1: the two per-thread task pools. They live at a fixed offset from the desk
+  // -- the main thread's desk is this image, a task's desk is its stub frame -- so
+  // the offset must be settled before anything the source contributes lands here
+  // (literals, global Maps, the panic strings). Right after the descriptor block
+  // is the last point that is the same for every program: the guard is what says so.
+  if len(data) > TASK_POOL_OFF {
+    die("seedc: static desk header is " + str(len(data)) +
+        " bytes, TASK_POOL_OFF must be larger");
+  }
+  while len(data) < TASK_POOL_OFF {
+    append_u8(ref data, 0);
+  }
+  z = 0;
+  while z < 2 * TASK_POOL_BYTES {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  g_true_off = len(data);
+  append_bytes(ref data, "true\n");
+  g_false_off = len(data);
+  append_bytes(ref data, "false\n");
+  g_msg_buf_off = len(data);
+  g_msg_buf_len = append_uesc(ref data, g_msg_buf);
+  g_msg_list_off = len(data);
+  g_msg_list_len = append_uesc(ref data, g_msg_list);
+  g_msg_index_off = len(data);
+  g_msg_index_len = append_uesc(ref data, g_msg_index);
+  g_msg_arr_off = len(data);
+  g_msg_arr_len = append_uesc(ref data, g_msg_arr);
+  g_msg_pop_off = len(data);
+  g_msg_pop_len = append_uesc(ref data, g_msg_pop);
+  g_msg_div_off = len(data);
+  g_msg_div_len = append_uesc(ref data, g_msg_div);
+  g_msg_stack_off = len(data);
+  g_msg_stack_len = append_uesc(ref data, g_msg_stack);
+  g_msg_shift_off = len(data);
+  g_msg_shift_len = append_uesc(ref data, g_msg_shift);
+  g_msg_rune_off = len(data);
+  g_msg_rune_len = append_uesc(ref data, g_msg_rune);
+  g_msg_boundary_off = len(data);
+  g_msg_boundary_len = append_uesc(ref data, g_msg_boundary);
+  g_msg_map_off = len(data);
+  g_msg_map_len = append_uesc(ref data, g_msg_map);
+  g_msg_key_off = len(data);
+  g_msg_key_len = append_uesc(ref data, g_msg_key);
+  g_msg_int_off = len(data);
+  g_msg_int_len = append_uesc(ref data, g_msg_int);
+  g_msg_io_off = len(data);
+  g_msg_io_len = append_uesc(ref data, g_msg_io);
+  g_msg_invalid_utf8_off = len(data);
+  g_msg_invalid_utf8_len = append_uesc(ref data, g_msg_invalid_utf8);
+  g_msg_enoent_off = len(data);
+  g_msg_enoent_len = append_uesc(ref data, g_msg_enoent);
+  g_msg_eacces_off = len(data);
+  g_msg_eacces_len = append_uesc(ref data, g_msg_eacces);
+  g_msg_eisdir_off = len(data);
+  g_msg_eisdir_len = append_uesc(ref data, g_msg_eisdir);
+  g_msg_enotdir_off = len(data);
+  g_msg_enotdir_len = append_uesc(ref data, g_msg_enotdir);
+  g_msg_enospc_off = len(data);
+  g_msg_enospc_len = append_uesc(ref data, g_msg_enospc);
+  g_msg_io_short_off = len(data);
+  g_msg_io_short_len = append_uesc(ref data, g_msg_io_short);
+  g_msg_mode_off = len(data);
+  g_msg_mode_len = append_uesc(ref data, g_msg_mode);
+  g_msg_memory_off = len(data);
+  g_msg_memory_len = append_uesc(ref data, g_msg_memory);
+  g_msg_match_off = len(data);
+  g_msg_match_len = append_uesc(ref data, g_msg_match);
+  g_msg_task_off = len(data);
+  g_msg_task_len = append_uesc(ref data, g_msg_task);
+  g_msg_task_thread_off = len(data);
+  g_msg_task_thread_len = append_uesc(ref data, g_msg_task_thread);
+  g_msg_par_arena_off = len(data);
+  g_msg_par_arena_len = append_uesc(ref data, g_msg_par_arena);
+  g_msg_mmio_off = len(data);
+  g_msg_mmio_len = append_uesc(ref data, g_msg_mmio);
+  g_msg_disk_off = len(data);
+  g_msg_disk_len = append_uesc(ref data, g_msg_disk);
+  g_msg_diskio_off = len(data);
+  g_msg_diskio_len = append_uesc(ref data, g_msg_diskio);
+  // N5.2 S2: the live/peak counters live in the desk, not beside it, so a task's
+  // allocations are counted in the task's arena (and visible only there).
+  g_mem_live_off = 24;
+  g_mem_peak_off = 32;
+  g_disk_buf_off = len(data);   // 0 = the sector buffer is not allocated yet
+  z = 0;
+  while z < 16 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  g_disk_sec_off = g_disk_buf_off + 8;   // sector in the buffer, -1 = none
+  g_nl_off = len(data);
+  append_u8(ref data, 10);
+  let nodes = List[Node]();
+  let fns = List[Fn]();
+  parse_program(src, ref data, ref nodes, ref fns);
+  // Select Windows network imports before laying out the PE import block.
+  if g_windows == 1 {
+    g_use_net = 0;
+    g_use_winsock = 0;
+    g_use_windows_signal = 0;
+    g_use_windows_dns = 0;
+    let net_node = 0;
+    while net_node < len(nodes) {
+      let n = get(ref nodes, net_node);
+      if n.kind == N_CALL && n.name == "net_accept_wait_signal" {
+        // This builtin is in the predeclared arity table, so detect it before
+        // the user-function shadowing guard below.
+        g_use_windows_signal = 1;
+      }
+      if n.kind == N_CALL && (n.name == "net_dns_ipv4_system" ||
+         n.name == "net_dns_ipv6_system") {
+        g_use_windows_dns = 1;
+      }
+      if n.kind == N_CALL && !has(ref g_farity, n.name) {
+        if n.name == "syscall" {
+          let syscall_kids = n.kids;
+          if len(syscall_kids) == 7 {
+            let syscall_num_id = get(ref syscall_kids, 0);
+            let nr = get(ref nodes, syscall_num_id);
+            if nr.kind == N_INT && nr.ival == 289 {
+              g_use_windows_signal = 1;
+            }
+          }
+        }
+        if n.name == "net_random_u16" {
+          g_use_net = 1;
+        }
+        if n.name == "net_listen" || n.name == "net_connect" ||
+           n.name == "net_accept" || n.name == "net_read" ||
+           n.name == "net_try_write" || n.name == "net_listen6" ||
+           n.name == "net_connect6" || n.name == "net_wait_readable" ||
+           n.name == "net_try_read" || n.name == "net_set_timeout" ||
+           n.name == "net_udp_exchange" || n.name == "net_udp_exchange6" ||
+           n.name == "net_udp_exchange_timeout" ||
+           n.name == "net_udp_exchange6_timeout" ||
+           n.name == "net_accept_wait" || n.name == "net_accept_wait_signal" {
+          g_use_net = 1;
+          g_use_winsock = 1;
+        }
+      }
+      net_node = net_node + 1;
+    }
+  }
+  // Each extern declaration is an explicit link dependency, even if this
+  // compilation unit does not call it. This matches the source-level contract
+  // and keeps the dependency tables deterministic.
+  if g_bare == 1 && len(g_ext_names) > 0 {
+    die("seedc: extern functions are unavailable in the bare target");
+  }
+  g_list_global_end = len(g_list_names);
+  if len(fns) == 0 {
+    die("seedc: empty program");
+  }
+  // Raw clone threads inherit the parent's FS base, which is unsafe for
+  // glibc/native TLS. FFI executables that spawn tasks use pthread_create for
+  // independent TLS while keeping Seed's GS arena setup task-local.
+  g_use_pthread_tasks = 0;
+  g_use_crt_tasks = 0;
+  if g_windows == 0 && len(g_ext_names) > 0 && len(g_spawn_list) > 0 {
+    g_use_pthread_tasks = 1;
+    ensure_ffi_import("pthread_create", "libpthread.so.0");
+    ensure_ffi_import("pthread_detach", "libpthread.so.0");
+  }
+  if g_windows == 1 && len(g_ext_names) > 0 && len(g_spawn_list) > 0 {
+    g_use_crt_tasks = 1;
+    ensure_ffi_import("_beginthreadex", "ucrtbase.dll");
+  }
+  if g_windows == 1 {
+    // Parse extern declarations first so the PE import table can include all
+    // required DLL symbols in one descriptor set.
+    w_alloc_data(ref data);
+  }
+  let ext_i = 0;
+  if g_windows == 0 {
+    while len(data) % 8 != 0 { append_u8(ref data, 0); }
+  }
+  while ext_i < len(g_ext_names) {
+    let ext_name = get(ref g_ext_names, ext_i);
+    if g_windows == 1 {
+      set(ref g_ext_got, ext_name,
+          w_ffi_slot(ext_name, get(ref g_ext_libs, ext_i)));
+    } else {
+      set(ref g_ext_got, ext_name, len(data));
+      let zero = 0;
+      while zero < 8 {
+        append_u8(ref data, 0);
+        zero = zero + 1;
+      }
+    }
+    ext_i = ext_i + 1;
+  }
+  let flabels = Map[string, int]();
+  let labels = List[int]();
+  let patches = List[int]();
+  let i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    if !has(ref g_fextern, f.name) {
+      set(ref flabels, f.name, nlabel(ref labels));
+    }
+    if f.ret == "string" {
+      set(ref g_ret, f.name, 1);
+    } else {
+      set(ref g_ret, f.name, 0);
+    }
+    set(ref g_fret, f.name, type_tag(f.ret));
+    set(ref g_fret_tidx, f.name, len(g_fret_types));
+    push(ref g_fret_types, f.ret);
+    if f.ret == "" {
+      set(ref g_void, f.name, 1);
+    }
+    i = i + 1;
+  }
+  if has(ref g_fextern, "main") {
+    die("seedc: extern declaration cannot be the program entry point");
+  }
+  if !has(ref flabels, "main") {
+    die("seedc: program without 'fn main'");
+  }
+  check_all(ref nodes, ref fns);
+  if g_check_mode == 1 {
+    return;
+  }
+  let mio = 0;
+  while mio < len(nodes) {
+    let min_ = get(ref nodes, mio);
+    if min_.kind == N_CALL &&
+       (min_.name == "peek8" || min_.name == "peek64" ||
+        min_.name == "poke8" || min_.name == "poke64") &&
+       !has(ref g_farity, min_.name) {
+      if cap_mmio() == 0 {
+        die("seedc: check: '" + min_.name + "' is not available on the Windows " +
+            "target: the window is a fixed-address mapping, and there is no " +
+            "address the OS will hand out at 0x1000");
+      }
+      g_needs_mmio = 1;
+    }
+    mio = mio + 1;
+  }
+  let ub = 0;
+  let ubi = 0;
+  if g_windows == 1 {
+    // Functions and stub labels are image-local; the compiler can build
+    // multiple targets in one long-lived process (the Windows corpus does).
+    g_rt_net_listen = 0;
+    g_rt_net_connect = 0;
+    g_rt_net_listen_addr = 0;
+    g_rt_net_connect_addr = 0;
+    g_rt_net_listen6 = 0;
+    g_rt_net_connect6 = 0;
+    g_rt_net_accept = 0;
+    g_rt_net_dup = 0;
+    g_rt_net_accept_wait = 0;
+    g_rt_net_accept_wait_signal = 0;
+    g_rt_net_wait_readable = 0;
+    g_rt_net_read = 0;
+    g_rt_net_try_read = 0;
+    g_rt_net_try_write = 0;
+    g_rt_net_set_timeout = 0;
+    g_rt_net_udp_exchange = 0;
+    g_rt_net_udp_exchange6 = 0;
+    g_rt_net_udp_exchange_timeout = 0;
+    g_rt_net_udp_exchange6_timeout = 0;
+    g_rt_net_random_u16 = 0;
+  }
+  while ubi < len(fns) {
+    if !has(ref g_fextern, get(ref fns, ubi).name) {
+      ub = ub | uses_broad_stub(get(ref fns, ubi).body, ref nodes);
+    }
+    ubi = ubi + 1;
+  }
+  if (ub & 1) != 0 {
+    g_use_read_dir = 1;
+    g_rt_read_dir_soft = nlabel(ref labels);
+  }
+  if (ub & 2) != 0 {
+    g_use_net = 1;
+    if g_windows == 0 {
+      g_rt_net_listen = nlabel(ref labels);
+      g_rt_net_connect = nlabel(ref labels);
+      g_rt_net_listen_addr = nlabel(ref labels);
+      g_rt_net_connect_addr = nlabel(ref labels);
+      g_rt_net_listen6 = nlabel(ref labels);
+      g_rt_net_connect6 = nlabel(ref labels);
+      g_rt_net_accept = nlabel(ref labels);
+      g_rt_net_dup = nlabel(ref labels);
+      g_rt_net_accept_wait = nlabel(ref labels);
+      g_rt_net_accept_wait_signal = nlabel(ref labels);
+      g_rt_net_wait_readable = nlabel(ref labels);
+      g_rt_net_read = nlabel(ref labels);
+      g_rt_net_try_read = nlabel(ref labels);
+      g_rt_net_try_write = nlabel(ref labels);
+      g_rt_net_set_timeout = nlabel(ref labels);
+      g_rt_net_udp_exchange = nlabel(ref labels);
+      g_rt_net_udp_exchange6 = nlabel(ref labels);
+      g_rt_net_udp_exchange_timeout = nlabel(ref labels);
+      g_rt_net_udp_exchange6_timeout = nlabel(ref labels);
+      g_rt_net_random_u16 = nlabel(ref labels);
+    } else {
+      if program_calls("net_listen", ref nodes) == 1 {
+        g_rt_net_listen = nlabel(ref labels);
+        g_rt_net_listen_addr = nlabel(ref labels);
+      }
+      if program_calls("net_connect", ref nodes) == 1 {
+        g_rt_net_connect = nlabel(ref labels);
+        g_rt_net_connect_addr = nlabel(ref labels);
+      }
+      if program_calls("net_listen6", ref nodes) == 1 { g_rt_net_listen6 = nlabel(ref labels); }
+      if program_calls("net_connect6", ref nodes) == 1 { g_rt_net_connect6 = nlabel(ref labels); }
+      if program_calls("net_accept", ref nodes) == 1 { g_rt_net_accept = nlabel(ref labels); }
+      if program_calls("net_dup", ref nodes) == 1 { g_rt_net_dup = nlabel(ref labels); }
+      if program_calls("net_accept_wait", ref nodes) == 1 { g_rt_net_accept_wait = nlabel(ref labels); }
+      if program_calls("net_accept_wait_signal", ref nodes) == 1 { g_rt_net_accept_wait_signal = nlabel(ref labels); }
+      if program_calls("net_wait_readable", ref nodes) == 1 { g_rt_net_wait_readable = nlabel(ref labels); }
+      if program_calls("net_read", ref nodes) == 1 { g_rt_net_read = nlabel(ref labels); }
+      if program_calls("net_try_read", ref nodes) == 1 { g_rt_net_try_read = nlabel(ref labels); }
+      if program_calls("net_try_write", ref nodes) == 1 { g_rt_net_try_write = nlabel(ref labels); }
+      if program_calls("net_set_timeout", ref nodes) == 1 { g_rt_net_set_timeout = nlabel(ref labels); }
+      if program_calls("net_udp_exchange", ref nodes) == 1 { g_rt_net_udp_exchange = nlabel(ref labels); }
+      if program_calls("net_udp_exchange6", ref nodes) == 1 { g_rt_net_udp_exchange6 = nlabel(ref labels); }
+      if program_calls("net_udp_exchange_timeout", ref nodes) == 1 { g_rt_net_udp_exchange_timeout = nlabel(ref labels); }
+      if program_calls("net_udp_exchange6_timeout", ref nodes) == 1 { g_rt_net_udp_exchange6_timeout = nlabel(ref labels); }
+      if program_calls("net_random_u16", ref nodes) == 1 { g_rt_net_random_u16 = nlabel(ref labels); }
+    }
+  }
+  if (ub & 4) != 0 {
+    g_use_read_file_beneath = 1;
+    g_msg_efbig_off = len(data);
+    g_msg_efbig_len = append_uesc(ref data, g_msg_efbig);
+  }
+  if (ub & 8) != 0 {
+    g_use_clock_monotonic_ms = 1;
+    g_rt_clock_monotonic_ms = nlabel(ref labels);
+  }
+  let stl = 0;
+  while stl < len(g_spawn_list) {
+    set(ref g_stub_label, get(ref g_spawn_list, stl), nlabel(ref labels));
+    stl = stl + 1;
+  }
+  let em = Buf();
+  emit_runtime_stub(ref em, ref patches, get(ref flabels, "main"),
+                    ref labels);
+  let rt = nlabel(ref labels);
+  g_rt_alloc = nlabel(ref labels);
+  g_rt_map_find = nlabel(ref labels);
+  g_rt_str_int = nlabel(ref labels);
+  g_rt_str_retain = nlabel(ref labels);
+  g_rt_str_release = nlabel(ref labels);
+  g_rt_str_retain_chars = nlabel(ref labels);
+  g_rt_str_rune = nlabel(ref labels);
+  g_rt_utf8_at = nlabel(ref labels);
+  g_rt_mem_add = nlabel(ref labels);
+  g_rt_mem_size = nlabel(ref labels);
+  g_rt_mem_hold = nlabel(ref labels);
+  g_rt_mem_release = nlabel(ref labels);
+  g_rt_file_open_raw = nlabel(ref labels);
+  g_rt_file_open = nlabel(ref labels);
+  g_rt_file_write = nlabel(ref labels);
+  g_rt_file_release_raw = nlabel(ref labels);
+  g_rt_file_release = nlabel(ref labels);
+  g_rt_list_reserve = nlabel(ref labels);
+  g_rt_list_grow = nlabel(ref labels);
+  g_rt_list_copy = nlabel(ref labels);
+  g_rt_write_file = nlabel(ref labels);
+  g_rt_read_file = nlabel(ref labels);
+  g_rt_read_file_soft = nlabel(ref labels);
+  if g_use_read_file_beneath == 1 {
+    g_rt_read_file_beneath = nlabel(ref labels);
+  }
+  g_rt_pathz = nlabel(ref labels);
+  g_rt_die = nlabel(ref labels);
+  g_rt_scope_scan = nlabel(ref labels);
+  g_rt_scope_scan_single = nlabel(ref labels);
+  g_rt_region_bump = nlabel(ref labels);
+  g_rt_append_bytes = nlabel(ref labels);
+  let ini = 0;
+  while ini < len(fns) {
+    if !has(ref g_fextern, get(ref fns, ini).name) {
+      inl_register(ref nodes, get(ref fns, ini));
+    }
+    ini = ini + 1;
+  }
+  i = 0;
+  while i < len(fns) {
+    let func = get(ref fns, i);
+    if !has(ref g_fextern, func.name) {
+      let flabel = get(ref flabels, func.name);
+      emit_fn(ref em, func, flabel, ref flabels,
+              ref labels, ref patches, ref nodes, rt);
+    }
+    i = i + 1;
+  }
+  let sti = 0;
+  while sti < len(g_spawn_list) {
+    let snm = get(ref g_spawn_list, sti);
+    bindl(ref em, ref labels, get(ref g_stub_label, snm));
+    emit_task_stub(ref em, snm, ref flabels, ref patches, ref labels);
+    sti = sti + 1;
+  }
+  // Helpers may request more helpers; never expand recursive List types inline.
+  let lci = 0;
+  while lci < len(g_list_copy_sidx) {
+    bindl(ref em, ref labels, get(ref g_list_copy_labels, lci));
+    emit_list_copy_helper(ref em, ref labels, ref patches,
+                          get(ref g_list_copy_sidx, lci));
+    lci = lci + 1;
+  }
+  emit_list_walks(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, rt);
+  emit_runtime(ref em);
+  bindl(ref em, ref labels, g_rt_alloc);
+  emit_rt_alloc(ref em, ref labels, ref patches, g_cursor_off);
+  bindl(ref em, ref labels, g_rt_map_find);
+  emit_rt_map_find(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_str_int);
+  emit_rt_str_int(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_str_retain);
+  emit_rt_str_retain(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_str_release);
+  emit_rt_str_release(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_str_retain_chars);
+  emit_rt_str_retain_chars(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_str_rune);
+  emit_rt_str_rune(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_utf8_at);
+  emit_rt_utf8_at(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_mem_add);
+  emit_rt_mem_add(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_mem_size);
+  emit_rt_mem_size(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_mem_hold);
+  emit_rt_mem_hold(ref em, ref patches);
+  bindl(ref em, ref labels, g_rt_mem_release);
+  emit_rt_mem_release(ref em, ref labels, ref patches);
+  if cap_files() == 1 {
+    // The whole-file and open/write stubs, emitted as one block because they
+    // are one capability: a target that cannot open a handle cannot serve any
+    // of them. On Linux the test is always true, so the emitted bytes are the
+    // bytes this block emitted before the Windows target existed.
+    bindl(ref em, ref labels, g_rt_file_open_raw);
+    emit_rt_file_open_raw(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_file_open);
+    emit_rt_file_open(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_file_write);
+    emit_rt_file_write(ref em, ref labels, ref patches);
+  }
+  // The release pair stays: `mem_release` dispatches on the record tag and
+  // jumps to file_release for a handle, so the target that links mem_release
+  // has to resolve that jump — which is why CloseHandle is emitted here and
+  // not with the open/write group.
+  bindl(ref em, ref labels, g_rt_file_release_raw);
+  emit_rt_file_release_raw(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_file_release);
+  emit_rt_file_release(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_list_reserve);
+  emit_rt_list_reserve(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_list_grow);
+  emit_rt_list_grow(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_list_copy);
+  emit_rt_list_copy(ref em, ref labels, ref patches);
+  if cap_files() == 1 {
+    bindl(ref em, ref labels, g_rt_write_file);
+    emit_rt_write_file(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_read_file);
+    emit_rt_read_file(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_read_file_soft);
+    emit_rt_read_file_soft(ref em, ref labels, ref patches);
+  }
+  if g_use_read_file_beneath == 1 {
+    bindl(ref em, ref labels, g_rt_read_file_beneath);
+    emit_rt_read_file_beneath(ref em, ref labels, ref patches);
+  }
+  if g_use_read_dir == 1 {
+    bindl(ref em, ref labels, g_rt_read_dir_soft);
+    emit_rt_read_dir_soft(ref em, ref labels, ref patches);
+  }
+  if g_use_net == 1 {
+    if g_windows == 1 {
+      if program_calls("net_listen", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_listen);
+        emit_rt_net_listen(ref em, ref labels, ref patches);
+        bindl(ref em, ref labels, g_rt_net_listen_addr);
+        emit_rt_net_listen_addr(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_connect", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_connect);
+        emit_rt_net_connect(ref em, ref labels, ref patches);
+        bindl(ref em, ref labels, g_rt_net_connect_addr);
+        emit_rt_net_connect_addr(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_listen6", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_listen6);
+        emit_rt_net_listen6(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_connect6", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_connect6);
+        emit_rt_net_connect6(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_accept", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_accept);
+        emit_rt_net_accept(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_dup", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_dup);
+        emit_rt_net_dup(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_accept_wait", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_accept_wait);
+        emit_rt_net_accept_wait(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_accept_wait_signal", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_accept_wait_signal);
+        emit_rt_net_accept_wait_signal(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_wait_readable", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_wait_readable);
+        emit_rt_net_wait_readable(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_read", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_read);
+        emit_rt_net_read(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_try_read", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_try_read);
+        emit_rt_net_try_read(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_try_write", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_try_write);
+        emit_rt_net_try_write(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_set_timeout", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_set_timeout);
+        emit_rt_net_set_timeout(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_udp_exchange", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_udp_exchange);
+        emit_rt_net_udp_exchange_impl(ref em, ref labels, ref patches, false);
+      }
+      if program_calls("net_udp_exchange6", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_udp_exchange6);
+        emit_rt_net_udp_exchange6_impl(ref em, ref labels, ref patches, false);
+      }
+      if program_calls("net_udp_exchange_timeout", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_udp_exchange_timeout);
+        emit_rt_net_udp_exchange_impl(ref em, ref labels, ref patches, true);
+      }
+      if program_calls("net_udp_exchange6_timeout", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_udp_exchange6_timeout);
+        emit_rt_net_udp_exchange6_impl(ref em, ref labels, ref patches, true);
+      }
+      if program_calls("net_random_u16", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_random_u16);
+        emit_rt_net_random_u16(ref em, ref labels, ref patches);
+      }
+    } else {
+    bindl(ref em, ref labels, g_rt_net_listen);
+    emit_rt_net_listen(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_connect);
+    emit_rt_net_connect(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_listen_addr);
+    emit_rt_net_listen_addr(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_connect_addr);
+    emit_rt_net_connect_addr(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_listen6);
+    emit_rt_net_listen6(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_connect6);
+    emit_rt_net_connect6(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_accept);
+    emit_rt_net_accept(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_dup);
+    emit_rt_net_dup(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_accept_wait);
+    emit_rt_net_accept_wait(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_accept_wait_signal);
+    emit_rt_net_accept_wait_signal(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_wait_readable);
+    emit_rt_net_wait_readable(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_read);
+    emit_rt_net_read(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_try_read);
+    emit_rt_net_try_read(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_try_write);
+    emit_rt_net_try_write(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_set_timeout);
+    emit_rt_net_set_timeout(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_udp_exchange);
+    emit_rt_net_udp_exchange_impl(ref em, ref labels, ref patches, false);
+    bindl(ref em, ref labels, g_rt_net_udp_exchange6);
+    emit_rt_net_udp_exchange6_impl(ref em, ref labels, ref patches, false);
+    bindl(ref em, ref labels, g_rt_net_udp_exchange_timeout);
+    emit_rt_net_udp_exchange_impl(ref em, ref labels, ref patches, true);
+    bindl(ref em, ref labels, g_rt_net_udp_exchange6_timeout);
+    emit_rt_net_udp_exchange6_impl(ref em, ref labels, ref patches, true);
+    bindl(ref em, ref labels, g_rt_net_random_u16);
+    emit_rt_net_random_u16(ref em, ref labels, ref patches);
+    }
+  }
+  if g_use_clock_monotonic_ms == 1 {
+    bindl(ref em, ref labels, g_rt_clock_monotonic_ms);
+    emit_rt_clock_monotonic_ms(ref em, ref labels, ref patches);
+  }
+  bindl(ref em, ref labels, g_rt_pathz);
+  emit_rt_pathz(ref em, ref patches);
+  bindl(ref em, ref labels, g_rt_die);
+  emit_rt_die(ref em);
+  bindl(ref em, ref labels, g_rt_scope_scan);
+  emit_rt_scope_scan(ref em, ref labels, ref patches, 0);
+  bindl(ref em, ref labels, g_rt_scope_scan_single);
+  emit_rt_scope_scan(ref em, ref labels, ref patches, 1);
+  bindl(ref em, ref labels, g_rt_region_bump);
+  emit_rt_region_bump(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_append_bytes);
+  emit_rt_append_bytes(ref em, ref labels, ref patches);
+
+  let code = bytes(em);
+  let code_len = len(code);
+  // An ELF layout fuses two roles into one number: where a section lives in
+  // the file and where it lives in the image. They coincide because p_align is
+  // a page and p_offset == p_vaddr mod PAGE holds by construction. PE keeps
+  // them apart (FileAlignment 0x200, SectionAlignment 0x1000), so the assembly
+  // carries a pair per section and each consumer names the one it means: the
+  // relocation pass and every address the code reads are RVAs, the placement
+  // loops and the header's raw pointers are file offsets.
+  let code_rva = CODE_OFF;
+  let code_foff = CODE_OFF;
+  let note_off = NOTE_OFF;
+  if g_windows == 0 && len(g_ext_names) > 0 {
+    code_rva = DYNAMIC_CODE_OFF;
+    code_foff = DYNAMIC_CODE_OFF;
+    note_off = DYNAMIC_NOTE_OFF;
+  }
+  if g_windows == 1 {
+    code_rva = PE_CODE_RVA;
+    code_foff = PE_SIZEOF_HEADERS;
+  }
+  let data_rva = ((code_rva + code_len + PAGE_MASK) / PAGE) * PAGE;
+  let data_foff = ((code_foff + code_len + PAGE_MASK) / PAGE) * PAGE;
+  let interp_off = 0;
+  let interp_len = 0;
+  let dynamic_off = 0;
+  let dynamic_len = 0;
+  if g_windows == 0 && len(g_ext_names) > 0 {
+    ffi_append_dynamic_data(ref data, data_rva, ref interp_off,
+                            ref interp_len, ref dynamic_off, ref dynamic_len);
+  }
+  if g_windows == 1 {
+    data_foff = w_data_foff(code_foff, code_len);
+  }
+  let data_bytes = bytes(data);
+  if g_windows == 1 {
+    // The block was reserved with these addresses already known; only the RVAs
+    // it stores needed the data section's position, and that is this moment.
+    w_fill_imports(ref data_bytes, data_rva);
+  }
+  let data_base = data_rva - code_rva;
+  let wp = 0;
+  while wp < len(w_patches) {
+    push(ref patches, get(ref w_patches, wp));
+    wp = wp + 1;
+  }
+  // W^X (Slice C): the data segment starts on a fresh page; the file
+  // zero-pads the gap between the end of code so p_offset == p_vaddr mod
+  // PAGE holds for both LOAD segments.
+  patch_code(ref code, ref labels, ref patches, data_base, code_rva);
+  let reloc_rva = 0;
+  let reloc_len = 0;
+  if g_windows == 1 {
+    // These qwords are written as absolute VAs in the data image below.
+    let data_slots = List[int]();
+    push(ref data_slots, g_cursor_off);
+    push(ref data_slots, g_heap_end_off);
+    push(ref data_slots, g_desk_ptr_off);
+    let gi = 0;
+    while gi < len(g_gstr_desc) {
+      push(ref data_slots, get(ref g_gstr_desc, gi));
+      push(ref data_slots, get(ref g_gstr_slot, gi));
+      gi = gi + 1;
+    }
+    let relocs = w_make_relocs(ref patches, code_rva, ref data_slots, data_rva);
+    reloc_rva = data_rva + len(data_bytes);
+    reloc_len = len(relocs);
+    if reloc_len > 0 {
+      // append_bytes takes text, and both blocks here are already bytes, so the
+      // relocation table is joined after the data image the same way the image
+      // itself is copied below: one byte per store.
+      let data_words = len(data_bytes);
+      let joined = buffer(data_words + reloc_len);
+      let ji = 0;
+      while ji < data_words + reloc_len {
+        if ji < data_words { joined[ji] = data_bytes[ji]; }
+        else { joined[ji] = relocs[ji - data_words]; }
+        ji = ji + 1;
+      }
+      data_bytes = joined;
+    }
+  }
+  let data_len = len(data_bytes);
+  let total = data_foff + data_len;
+  if g_windows == 1 {
+    total = w_total(data_foff, data_len);
+  }
+  let img = buffer(total);   // bss does not need to exist in the image: the loader zeroes it
+  if g_windows == 1 {
+    // The entry is an RVA, where ELF's e_entry is a VA. The stub sits at code
+    // offset 0, so the two are the same number here.
+    emit_pe_header(ref img, code_len, data_len, code_rva, data_rva,
+                   data_foff, code_rva, reloc_rva, reloc_len);
+  } else if g_windows == 0 && len(g_ext_names) > 0 {
+    emit_dynamic_header(ref img, data_foff, data_foff, data_len,
+                        g_vaddr + code_rva, interp_off, interp_len,
+                        dynamic_off, dynamic_len, note_off);
+  } else {
+    emit_header(ref img, data_foff, data_foff, data_len, g_vaddr + code_rva);
+  }
+  i = 0;
+  while i < code_len {
+    img[code_foff + i] = code[i];
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(data_bytes) {
+    img[data_foff + i] = data_bytes[i];
+    i = i + 1;
+  }
+  // The arena serves 16-byte physical headers {size_total,state}; size_total
+  // is a multiple of 16, so rounding the first cursor up to 16 keeps every
+  // header and payload 16-aligned for the whole arena lifetime.
+  let heap_start = g_vaddr + data_rva + data_len;
+  if g_windows == 1 {
+    heap_start = g_vaddr + w_bss_rva(data_rva, data_len);
+  } else {
+    heap_start = ((heap_start + 15) / 16) * 16;
+  }
+  let heap = HEAP;
+  if g_bare == 1 {
+    heap = 4 * 1024 * 1024;   // the identity map covers 16 MiB and the stack sits at 15
+  }
+  let heap_end = heap_start + heap;
+  i = 0;
+  while i < 8 {
+    put8(ref img, data_foff + g_cursor_off + i,
+         heap_start >> (8 * i));
+    put8(ref img, data_foff + g_heap_end_off + i,
+         heap_end >> (8 * i));
+    i = i + 1;
+  }
+  put8(ref img, data_foff + g_desk_growable_off, 1);
+  // The allocator reads the desk through this word; pointing it at the desk is
+  // what a task switch changes.
+  let desk_vaddr = g_vaddr + data_rva + g_desk_off;
+  i = 0;
+  while i < 8 {
+    put8(ref img, data_foff + g_desk_ptr_off + i,
+         desk_vaddr >> (8 * i));
+    i = i + 1;
+  }
+  let gq = 0;
+  while gq < len(g_gint_off) {
+    let ioff = get(ref g_gint_off, gq);
+    let ival = get(ref g_gint_val, gq);
+    let k0 = 0;
+    while k0 < 8 {
+      put8(ref img, data_foff + ioff + k0, ival >> (8 * k0));
+      k0 = k0 + 1;
+    }
+    gq = gq + 1;
+  }
+  let gi = 0;
+  while gi < len(g_gstr_desc) {
+    let doff = get(ref g_gstr_desc, gi);
+    let toff = get(ref g_gstr_text, gi);
+    let slen = get(ref g_gstr_len, gi);
+    let saddr = g_vaddr + data_rva + toff;
+    let k2 = 0;
+    while k2 < 8 {
+      put8(ref img, data_foff + doff + k2, saddr >> (8 * k2));
+      k2 = k2 + 1;
+    }
+    let k3 = 0;
+    while k3 < 8 {
+      put8(ref img, data_foff + doff + 8 + k3, slen >> (8 * k3));
+      k3 = k3 + 1;
+    }
+    let pslot = get(ref g_gstr_slot, gi);
+    let daddr = g_vaddr + data_rva + doff;
+    let k4 = 0;
+    while k4 < 8 {
+      put8(ref img, data_foff + pslot + k4, daddr >> (8 * k4));
+      k4 = k4 + 1;
+    }
+    gi = gi + 1;
+  }
+  // ---- symbols (host tooling only, not on the bare target) ----------------
+  // The ELF carries no section headers at all, so `gdb` and `readelf` see bare
+  // addresses: a crash is a hex number and a function is unknowable. Appending
+  // .symtab/.strtab/.shstrtab (outside every LOAD segment, so nothing is mapped
+  // or loaded) gives the names back without touching the code or the layout.
+  // They are ELF sections, so a PE build leaves them out: the COFF symbol
+  // table (or none) is its own decision.
+  if g_bare == 0 && g_windows == 0 {
+    let sym_names = List[string]();
+    let sym_vals = List[int]();
+    push(ref sym_names, "");
+    push(ref sym_vals, 0);
+    let sfi = 0;
+    while sfi < len(fns) {
+      let sfname = get(ref fns, sfi).name;
+      if has(ref flabels, sfname) {
+        push(ref sym_names, sfname);
+        push(ref sym_vals,
+             g_vaddr + code_rva + get(ref labels, get(ref flabels, sfname)));
+      }
+      sfi = sfi + 1;
+    }
+    let strtab = Buf();
+    append_u8(ref strtab, 0);
+    let sym_off = List[int]();
+    let si2 = 0;
+    while si2 < len(sym_names) {
+      push(ref sym_off, len(strtab));
+      append_bytes(ref strtab, get(ref sym_names, si2));
+      append_u8(ref strtab, 0);
+      si2 = si2 + 1;
+    }
+    let strtab_bytes = bytes(strtab);
+    // ".text\0.data\0.symtab\0.strtab\0.shstrtab\0"
+    let shstr = Buf();
+    let shnames = List[string]();
+    push(ref shnames, "");
+    push(ref shnames, ".text");
+    push(ref shnames, ".data");
+    push(ref shnames, ".symtab");
+    push(ref shnames, ".strtab");
+    push(ref shnames, ".shstrtab");
+    let sh_off = List[int]();
+    let sj = 0;
+    while sj < len(shnames) {
+      push(ref sh_off, len(shstr));
+      append_bytes(ref shstr, get(ref shnames, sj));
+      append_u8(ref shstr, 0);
+      sj = sj + 1;
+    }
+    let shstr_bytes = bytes(shstr);
+    let symtab_off = total;
+    let symtab_len = 24 * len(sym_names);
+    let strtab_off = symtab_off + symtab_len;
+    let strtab_len = len(strtab_bytes);
+    let shstr_off2 = strtab_off + strtab_len;
+    let shstr_len = len(shstr_bytes);
+    let shoff_un = shstr_off2 + shstr_len;
+    let shoff = ((shoff_un + 7) / 8) * 8;
+    let shnum = 6;
+    let newtotal = shoff + 64 * shnum;
+    let img2 = buffer(newtotal);
+    let cp = 0;
+    while cp < total {
+      img2[cp] = img[cp];
+      cp = cp + 1;
+    }
+    // symtab: Elf64_Sym = name(4) info(1) other(1) shndx(2) value(8) size(8)
+    let sy = 0;
+    while sy < len(sym_names) {
+      let at = symtab_off + 24 * sy;
+      put32(ref img2, at, get(ref sym_off, sy));
+      if sy > 0 {
+        put8(ref img2, at + 4, 0x12);      // STB_GLOBAL << 4 | STT_FUNC
+        put8(ref img2, at + 6, 1);         // st_shndx = .text
+        put32(ref img2, at + 8, get(ref sym_vals, sy));   // st_value
+        put8(ref img2, at + 12, get(ref sym_vals, sy) >> 32);
+      }
+      sy = sy + 1;
+    }
+    let st = 0;
+    while st < strtab_len {
+      put8(ref img2, strtab_off + st, strtab_bytes[st]);
+      st = st + 1;
+    }
+    let sh = 0;
+    while sh < shstr_len {
+      put8(ref img2, shstr_off2 + sh, shstr_bytes[sh]);
+      sh = sh + 1;
+    }
+    // section headers: 64 bytes each
+    let sec = 0;
+    while sec < shnum {
+      let h = shoff + 64 * sec;
+      put32(ref img2, h, get(ref sh_off, sec));   // sh_name
+      if sec == 1 {
+        put32(ref img2, h + 4, 1);                // PROGBITS
+        put8(ref img2, h + 8, 6);                 // ALLOC | EXECINSTR
+        put32(ref img2, h + 16, g_vaddr + code_rva);  // sh_addr
+        put32(ref img2, h + 24, code_foff);        // sh_offset
+        put32(ref img2, h + 32, code_len);        // sh_size
+        put32(ref img2, h + 48, 16);              // sh_addralign
+      }
+      if sec == 2 {
+        put32(ref img2, h + 4, 1);                // PROGBITS
+        put8(ref img2, h + 8, 3);                 // ALLOC | WRITE
+        put32(ref img2, h + 16, g_vaddr + data_rva);
+        put32(ref img2, h + 24, data_foff);
+        put32(ref img2, h + 32, data_len);
+        put32(ref img2, h + 48, 8);
+      }
+      if sec == 3 {
+        put32(ref img2, h + 4, 2);                // SYMTAB
+        put32(ref img2, h + 24, symtab_off);
+        put32(ref img2, h + 32, symtab_len);
+        put32(ref img2, h + 40, 4);               // sh_link = .strtab
+        put32(ref img2, h + 44, 1);               // sh_info = first non-local
+        put32(ref img2, h + 48, 8);
+        put32(ref img2, h + 56, 24);              // sh_entsize
+      }
+      if sec == 4 {
+        put32(ref img2, h + 4, 3);                // STRTAB
+        put32(ref img2, h + 24, strtab_off);
+        put32(ref img2, h + 32, strtab_len);
+        put32(ref img2, h + 48, 1);
+      }
+      if sec == 5 {
+        put32(ref img2, h + 4, 3);                // STRTAB
+        put32(ref img2, h + 24, shstr_off2);
+        put32(ref img2, h + 32, shstr_len);
+        put32(ref img2, h + 48, 1);
+      }
+      sec = sec + 1;
+    }
+    put32(ref img2, 40, shoff);                   // e_shoff
+    put8(ref img2, 58, 64);                       // e_shentsize
+    put8(ref img2, 60, shnum);                    // e_shnum
+    put8(ref img2, 62, 5);                        // e_shstrndx
+    img = img2;
+  }
+  if g_bare == 1 {
+    // Bootable image: 512-byte MBR (which loads the rest to 0x8000 and jumps to
+    // the entry) followed by this ELF image, based at 0x8000.
+    let sectors = (total + 511) / 512;
+    if sectors > 60 {
+      die("seedc: bare image too large for the 124-sector CHS loader");
+    }
+    let total2 = 512 + sectors * 512;
+    let out = buffer(total2);
+    let at = hex_into_img(ref out, g_boot_hex0, 0);
+    at = hex_into_img(ref out, g_boot_hex1, at);
+    at = hex_into_img(ref out, g_boot_hex2, at);
+    at = hex_into_img(ref out, g_boot_hex3, at);
+    if at != 512 {
+      die("seedc: internal: the boot sector blob is not 512 bytes");
+    }
+    // Find the patch table by its magic (the byte string is not hardcoded here).
+    let magic_at = find_magic(ref out);
+    if magic_at < 0 {
+      die("seedc: internal: the boot sector has no patch magic");
+    }
+    put8(ref out, magic_at, sectors);             // CHS sector count
+    put32(ref out, magic_at + 4, g_vaddr + CODE_OFF);  // entry point
+    let k = 0;
+    while k < total {
+      out[512 + k] = img[k];
+      k = k + 1;
+    }
+    while k < total2 - 512 {
+      out[512 + k] = u8(0);
+      k = k + 1;
+    }
+    write_file(out_path, out);
+    return;
+  }
+  // The symbol sections live past `total` (outside every LOAD segment), so the
+  // file is written whole when they exist.
+  write_file(out_path, img[0..len(img)]);
+  if g_lir == 1 {
+    lir_flush_pending();
+    let dmp = "";
+    let kl = 0;
+    while kl < len(g_lir_lines) {
+      dmp = dmp + get(ref g_lir_lines, kl) + "\n";
+      kl = kl + 1;
+    }
+    write_file("/dev/stdout", dmp);
+  }
+}
+
+fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
+                     ref labels: List[int]) {
+  // STACK_FLOOR = initial rsp - STACK_LIMIT. 7 MiB of the default 8 MiB stack:
+  // a frame is a fixed 32 KiB, so the corpus's deepest chain (manyfn, ~199
+  // calls) already uses ~6.4 MiB; 1 MiB of margin is left for the panic path,
+  // which does not build a frame.
+  // N5.2 S3: the desk is found through gs, so the process's own gs base has to be
+  // the desk slot in data. This comes first: the syscall clobbers rax. Bare metal
+  // has no threads and no arch_prctl, so there the static word stays the desk
+  // pointer (emit_desk_load knows the difference).
+  if g_windows == 1 {
+    // Windows puts no argc/argv on the stack and keeps gs on the TEB, so the
+    // entry does three things of its own: align the stack to the convention
+    // the frames assume, resolve the three standard handles into the table the
+    // OS calls read, and publish the floor word the guards compare against.
+    win_start(ref em);
+  } else {
+  if g_bare == 0 {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,0x1001 (ARCH_SET_GS)
+    e32(ref em, 0x1001);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x35);    // lea rsi,[rip+slot]
+    let qs = len(em); e32(ref em, 0);
+    add_patch(ref patches, qs, 2, g_desk_ptr_off);
+    lower_movi(ref em, REG_ACC, SYS_ARCH_PRCTL, 0);
+    os_service(SYS_ARCH_PRCTL);          // mov eax,158
+    os_enter(ref em);
+  }
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0);      // mov rax,rsp
+  eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, STACK_FLOOR);  // sub rax, 7 MiB
+  eb(ref em, 0x65); eb(ref em, 0x48); eb(ref em, 0x89);      // mov gs:[8],rax (floor)
+  eb(ref em, 0x04); eb(ref em, 0x25); e32(ref em, 8);
+  }
+  if g_windows == 0 {
+  // The loader's argv block: argc at [rsp], the strings from [rsp+8]. Reading
+  // it on Windows would take the return-address slot for a count and then
+  // dereference it, so the whole scan is skipped and argc stays 0 (decoded
+  // from GetCommandLineW in M3).
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x04);      // mov rax,[rsp]
+  eb(ref em, 0x24);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);      // mov [rip+argc],rax
+  let q1 = len(em); e32(ref em, 0); add_patch(ref patches, q1, 2, g_argc_off);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c);      // lea rcx,[rsp+8]
+  eb(ref em, 0x24); eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0d);      // mov [rip+argv],rcx
+  let q2 = len(em); e32(ref em, 0); add_patch(ref patches, q2, 2, g_argv_off);
+  let slen = nlabel(ref labels);
+  let sdone = nlabel(ref labels);
+  let snone = nlabel(ref labels);
+  let snone3 = nlabel(ref labels);
+  let snone4 = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
+  let sz = len(em); e32(ref em, 0); add_patch(ref patches, sz, 2, g_argc_off);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,2
+  eb(ref em, 0x02);
+  pjcc(ref em, ref patches, 0x82, snone);                    // jb snone
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+16]
+  eb(ref em, 0x24); eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc]
+  let q3 = len(em); e32(ref em, 0); add_patch(ref patches, q3, 2, g_sdesc_off);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
+  bindl(ref em, ref labels, slen);
+  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
+  eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, sdone);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
+  pjmp(ref em, ref patches, slen);
+  bindl(ref em, ref labels, sdone);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem]
+  let q4 = len(em); e32(ref em, 0); add_patch(ref patches, q4, 2, g_elem_off);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc-8]
+  let q5 = len(em); e32(ref em, 0); add_patch(ref patches, q5, 2, g_ldesc_off - 8);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x15);      // lea rdx,[rip+elem-8]
+  let q6 = len(em); e32(ref em, 0); add_patch(ref patches, q6, 2, g_elem_off - 8);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x11);      // mov [rcx],rdx
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x41);      // mov qword [rcx+8],1
+  eb(ref em, 0x08); e32(ref em, 1);
+  // second argument (argv[2]), if argc >= 3
+  let slen2 = nlabel(ref labels);
+  let sdone2 = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
+  let s2 = len(em); e32(ref em, 0); add_patch(ref patches, s2, 2, g_argc_off);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,3
+  eb(ref em, 0x03);
+  pjcc(ref em, ref patches, 0x82, snone);                    // jb snone
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+24]
+  eb(ref em, 0x24); eb(ref em, 0x18);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc2]
+  let s3 = len(em); e32(ref em, 0); add_patch(ref patches, s3, 2, g_sdesc_off + STR_DESC_BYTES);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
+  bindl(ref em, ref labels, slen2);
+  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
+  eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, sdone2);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
+  pjmp(ref em, ref patches, slen2);
+  bindl(ref em, ref labels, sdone2);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem+8]
+  let s4 = len(em); e32(ref em, 0); add_patch(ref patches, s4, 2, g_elem_off + 8);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc]
+  let s5 = len(em); e32(ref em, 0); add_patch(ref patches, s5, 2, g_ldesc_off);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],2
+  e32(ref em, 2);
+  // third argument (argv[3]), if argc >= 4 — seedc mode words
+  let slen3 = nlabel(ref labels);
+  let sdone3 = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
+  let s6 = len(em); e32(ref em, 0); add_patch(ref patches, s6, 2, g_argc_off);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,4
+  eb(ref em, 0x04);
+  pjcc(ref em, ref patches, 0x82, snone3);                   // jb snone3
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+32]
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc3]
+  let s7 = len(em); e32(ref em, 0); add_patch(ref patches, s7, 2, g_sdesc_off + 2 * STR_DESC_BYTES);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
+  bindl(ref em, ref labels, slen3);
+  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
+  eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, sdone3);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
+  pjmp(ref em, ref patches, slen3);
+  bindl(ref em, ref labels, sdone3);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem+16]
+  let s8 = len(em); e32(ref em, 0); add_patch(ref patches, s8, 2, g_elem_off + 16);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc]
+  let s9 = len(em); e32(ref em, 0); add_patch(ref patches, s9, 2, g_ldesc_off);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],3
+  e32(ref em, 3);
+  bindl(ref em, ref labels, snone3);
+  // fourth argument (argv[4]), if argc >= 5 — a second seedc mode word
+  let slen4 = nlabel(ref labels);
+  let sdone4 = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
+  let t1 = len(em); e32(ref em, 0); add_patch(ref patches, t1, 2, g_argc_off);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,5
+  eb(ref em, 0x05);
+  pjcc(ref em, ref patches, 0x82, snone4);                   // jb snone4
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+40]
+  eb(ref em, 0x24); eb(ref em, 0x28);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc4]
+  let t2 = len(em); e32(ref em, 0); add_patch(ref patches, t2, 2, g_sdesc_off + 3 * STR_DESC_BYTES);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
+  bindl(ref em, ref labels, slen4);
+  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
+  eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, sdone4);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
+  pjmp(ref em, ref patches, slen4);
+  bindl(ref em, ref labels, sdone4);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem+24]
+  let t3 = len(em); e32(ref em, 0); add_patch(ref patches, t3, 2, g_elem_off + 24);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc]
+  let t4 = len(em); e32(ref em, 0); add_patch(ref patches, t4, 2, g_ldesc_off);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],4
+  e32(ref em, 4);
+  bindl(ref em, ref labels, snone4);
+  bindl(ref em, ref labels, snone);
+  }
+  if g_needs_mmio == 1 {
+    // Boot-time fixed window [0x1000,0x5000) for unsafe peek/poke.
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 9);                                        // mov rax, 9 (mmap)
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+    e32(ref em, 0x1000);                                   // mov rdi, 0x1000
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, 0x4000);                                   // mov rsi, 0x4000
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2);
+    e32(ref em, 3);                                        // mov rdx, RW
+    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);
+    e32(ref em, 0x100022);                                 // mov r10, flags
+    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0xffffffff);                               // mov r8, -1
+    eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);  // xor r9, r9
+    os_enter(ref em);
+    eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0x1000); // cmp rax, 0x1000
+    let mmio_ok = nlabel(ref labels);
+    pjcc(ref em, ref patches, 0x84, mmio_ok);              // je mmio_ok
+    emit_panic(ref em, ref labels, ref patches, g_msg_mmio_off, g_msg_mmio_len);
+    bindl(ref em, ref labels, mmio_ok);
+  }
+  pcall(ref em, ref patches, main_label);                    // call main
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);      // mov rdi, rax
+  os_num(ref em, SYS_EXIT);                         // mov eax, 60
+  os_enter(ref em);
+}
+

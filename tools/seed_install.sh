@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Install the Seed toolchain: the native compiler plus a `seed` wrapper.
+#
+#   bash tools/seed_install.sh DIR [--cache DIR]
+#
+# Layout under DIR:
+#   DIR/lib/seed/          compiler and helpers for project commands
+#   DIR/bin/seed           unified command wrapper plus legacy FILE.sd mode
+#
+# `make install-check` runs this into a temporary DIR and compiles+runs hello
+# with the installed tool, which is the N7a "reproducible installation and first
+# use" evidence.
+set -u
+set -o pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DEST="${1:-}"
+[ -n "$DEST" ] || { echo "usage: seed_install.sh DIR [--cache DIR]" >&2; exit 2; }
+shift || true
+CACHE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cache) [ $# -ge 2 ] || { echo "seed_install: --cache needs a directory" >&2; exit 2; }
+             CACHE="$2"; shift 2 ;;
+    *) echo "seed_install: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$CACHE" ] || CACHE="${TMPDIR:-/tmp}/seed-install-cache"
+
+mkdir -p "$DEST/bin" "$DEST/lib/seed" || exit 1
+
+# Build the compiler through the normal cached path: seedbuild compiles
+# compiler/seedc.sd into a binary, which is the compiler itself.
+if ! bash "$ROOT/tools/seedbuild.sh" build "$ROOT/compiler/seedc.sd" \
+     --out "$DEST/lib/seed/seedc" --cache "$CACHE"; then
+  echo "seed_install: the compiler build failed" >&2
+  exit 1
+fi
+chmod 755 "$DEST/lib/seed/seedc"
+install -m 755 "$ROOT/tools/seed_project.sh" "$DEST/lib/seed/seed_project.sh"
+install -m 755 "$ROOT/tools/seeddeps.sh" "$DEST/lib/seed/seeddeps.sh"
+install -m 644 "$ROOT/tools/seed_units.sh" "$DEST/lib/seed/seed_units.sh"
+
+cat > "$DEST/bin/seed" <<'WRAPPER'
+#!/usr/bin/env bash
+set -u
+self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+libdir=$(dirname "$self")/../lib/seed
+compiler="$libdir/seedc"
+helper="$libdir/seed_project.sh"
+if [ ! -x "$compiler" ]; then echo "seed: compiler not found at $compiler" >&2; exit 1; fi
+if [ ! -x "$helper" ]; then echo "seed: project tools not found at $helper" >&2; exit 1; fi
+export SEEDC_BIN="$compiler" SEEDDEPS="$libdir/seeddeps.sh" SEED_UNITS_SH="$libdir/seed_units.sh"
+if [ $# -eq 0 ]; then echo "usage: seed <command> ... | seed FILE.sd [-o OUT]" >&2; exit 2; fi
+case "$1" in
+  --version|-V) echo "seed VERSION_PLACEHOLDER"; exit 0 ;;
+  --help|-h|help) exec bash "$helper" --help ;;
+  new|init|check|build|run|test|pkg) exec bash "$helper" "$@" ;;
+esac
+# Backward-compatible single-file compilation: seed FILE.sd [-o OUT].
+src=""; out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) [ $# -ge 2 ] || { echo "seed: -o needs a path" >&2; exit 2; }; out="$2"; shift 2 ;;
+    -o*) out="${1#-o}"; shift ;;
+    -h|--help) echo "usage: seed FILE.sd [-o OUT]" >&2; exit 0 ;;
+    -*) echo "seed: unknown option $1" >&2; exit 2 ;;
+    *) if [ -z "$src" ]; then src="$1"; else echo "seed: more than one input" >&2; exit 2; fi; shift ;;
+  esac
+done
+[ -n "$src" ] || { echo "usage: seed FILE.sd [-o OUT]" >&2; exit 2; }
+[ -n "$out" ] || out="${src%.sd}"
+"$compiler" "$src" "$out" || exit $?
+chmod +x "$out" 2>/dev/null || true
+WRAPPER
+# the release tag the manual and the quickstart quote (A6)
+VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || echo "unknown")"
+sed -i "s/VERSION_PLACEHOLDER/$VERSION/" "$DEST/bin/seed" 2>/dev/null \
+  || perl -pi -e "s/\QVERSION_PLACEHOLDER\E/$VERSION/" "$DEST/bin/seed"
+chmod 755 "$DEST/bin/seed"
+echo "seed_install: installed into $DEST (bin/seed, lib/seed/seedc)"

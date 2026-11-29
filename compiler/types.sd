@@ -1,0 +1,1012 @@
+// types.sd — type-string and layout helpers for seedc (module split M2f): array/
+// list/map/enum/struct type inspection, std result/option shapes. Flattened via import.
+
+pub fn arr_elem(t: string) -> string {
+  let k = 1;
+  while k < len(t) {
+    if byte_at(t, k) == 93 {
+      return t[k + 1..len(t)];
+    }
+    k = k + 1;
+  }
+  die("seedc: malformed array type");
+  return "";
+}
+
+pub fn arr_size(t: string) -> int {
+  let n = 0;
+  let k = 1;
+  while k < len(t) {
+    let c = byte_at(t, k);
+    if c == 93 {
+      return n;
+    }
+    n = n * 10 + (c - 48);
+    k = k + 1;
+  }
+  die("seedc: malformed array type");
+  return 0;
+}
+
+pub fn enum_payload_words(t: string) -> int {
+  if t == "int" || t == "bool" || t == "string" || t == "rune" {
+    return 1;
+  }
+  if t == "file" {
+    return 1;
+  }
+  if is_list_type(t) {
+    return 2;
+  }
+  if width_of(t) > 0 {
+    return 1;
+  }
+  if t == "Buf" || t == "Map" || t == "bytes" || t == "f64" || t == "f32" {
+    die("seedc: enum payload type outside the subset: " + t);
+  }
+  if has(ref g_sindex, t) {
+    return struct_size(struct_sidx(t));
+  }
+  die("seedc: enum payload type outside the subset: " + t);
+  return 0;
+}
+
+pub fn enum_variants(sidx: int) -> int {
+  return get(ref g_epn, sidx - 1);
+}
+
+// A variant holds a resource when a payload is an owning handle: a `file`, a
+// List (its data), or a user resource (the handles it owns).
+pub fn variant_holds_resource(sidx: int, vi: int) -> bool {
+  let sb = get(ref g_epbase_s, sidx - 1);
+  let tb = get(ref g_epbase_t, sidx - 1);
+  let start = get(ref g_epflat_s, sb + vi);
+  let stop = get(ref g_epflat_s, sb + vi + 1);
+  let j = start;
+  while j < stop {
+    let pt = get(ref g_epflat_t, tb + j);
+    if pt == "file" || is_list_type(pt) || has(ref g_isres, pt) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+pub fn enum_holds_resource(sidx: int) -> bool {
+  let n = enum_variants(sidx);
+  let i = 0;
+  while i < n {
+    if variant_holds_resource(sidx, i) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// N2 (A2): which resource-bearing enums can be DROPPED at scope exit today. The
+// drop is generated as "if the tag is this variant, release the file payload", so it
+// covers a `file` payload and scalars; a List, a nested resource or a struct payload
+// still needs its own release walk and keeps the old rule (match it, or return it).
+pub fn enum_drop_files_only(sidx: int) -> bool {
+  let n = enum_variants(sidx);
+  let sb = get(ref g_epbase_s, sidx - 1);
+  let tb = get(ref g_epbase_t, sidx - 1);
+  let i = 0;
+  while i < n {
+    let start = get(ref g_epflat_s, sb + i);
+    let stop = get(ref g_epflat_s, sb + i + 1);
+    let j = start;
+    while j < stop {
+      let pt = get(ref g_epflat_t, tb + j);
+      if is_list_type(pt) || has(ref g_isres, pt) || has(ref g_sindex, pt) ||
+         pt == "Buf" || pt == "Map" || pt == "bytes" {
+        return false;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn is_array_type(t: string) -> bool {
+  if len(t) < 3 {
+    return false;
+  }
+  return t[0..1] == "[";
+}
+
+pub fn is_list_type(t: string) -> bool {
+  if len(t) < 5 {
+    return false;
+  }
+  return t[0..5] == "List[";
+}
+
+pub fn is_map_type(t: string) -> bool {
+  if len(t) < 4 {
+    return false;
+  }
+  return t[0..4] == "Map[";
+}
+
+pub fn register_ep(names: List[string], starts: List[int],
+               types: List[string]) {
+  push(ref g_epn, len(names));
+  push(ref g_epbase_n, len(g_epflat_n));
+  push(ref g_epbase_s, len(g_epflat_s));
+  push(ref g_epbase_t, len(g_epflat_t));
+  let i = 0;
+  while i < len(names) {
+    push(ref g_epflat_n, get(ref names, i));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(starts) {
+    push(ref g_epflat_s, get(ref starts, i));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(types) {
+    push(ref g_epflat_t, get(ref types, i));
+    i = i + 1;
+  }
+}
+
+pub fn register_ep_zero() {
+  push(ref g_epn, 0);
+  push(ref g_epbase_n, len(g_epflat_n));
+  push(ref g_epbase_s, len(g_epflat_s));
+  push(ref g_epbase_t, len(g_epflat_t));
+}
+
+pub fn resolve_std_enum(base: string) -> int {
+  let prefix = base + "[";
+  let found = -1;
+  let i = 0;
+  while i < len(g_structs) {
+    let nm = get(ref g_structs, i).name;
+    if get(ref g_epn, i) > 0 && len(nm) > len(prefix) &&
+       nm[0..len(prefix)] == prefix {
+      if found >= 0 {
+        die("seedc: ambiguous instantiation of '" + base + "'");
+      }
+      found = i + 1;
+    }
+    i = i + 1;
+  }
+  return found;
+}
+
+pub fn struct_sidx(name: string) -> int {
+  if !has(ref g_sindex, name) {
+    die("seedc: unknown struct '" + name + "'");
+  }
+  return get(ref g_sindex, name) + 1;
+}
+
+pub fn is_user_resource(name: string) -> bool {
+  return has(ref g_isres, name);
+}
+
+pub fn is_user_resource_tag(tag: int) -> bool {
+  if tag < 2 || tag >= TAG_BUF {
+    return false;
+  }
+  let sidx = tag - 1;
+  if sidx < 1 || sidx > len(g_structs) {
+    return false;
+  }
+  return has(ref g_isres, struct_def(sidx).name);
+}
+
+pub fn struct_size(sidx: int) -> int {
+  let sd = struct_def(sidx);
+  return sd.size;
+}
+
+pub fn type_tag(t: string) -> int {
+  if t == "" {
+    return 0;                     // function without '->': void
+  }
+  if t == "string" {
+    return TAG_STR;
+  }
+  if is_list_type(t) {
+    return TAG_LIST;
+  }
+  if is_array_type(t) {
+    return TAG_ARRAY;
+  }
+  if t == "bytes" {
+    return TAG_BYTES;
+  }
+  if t == "Buf" {
+    return TAG_BUF;
+  }
+  if is_map_type(t) {
+    return TAG_MAP;
+  }
+  if t == "file" {
+    return TAG_FILE;
+  }
+  if t == "rune" {
+    return TAG_RUNE;
+  }
+  if t == "bool" {
+    return 1;
+  }
+  if t == "f64" {
+    return TAG_F64;
+  }
+  if t == "int" || t == "u8" || t == "u32" || t == "u64" || t == "i32" {
+    return 0;
+  }
+  if is_ptr_type(t) {
+    ptr_elem_id(t);
+    return TAG_PTR;
+  }
+  if t == "file" {
+    return TAG_FILE;
+  }
+  return struct_sidx(t) + 1;
+}
+
+pub fn type_words(t: string, sidx: int) -> int {
+  if is_list_type(t) {
+    return 2;
+  }
+  if is_array_type(t) {
+    return arr_size(t) * type_words(arr_elem(t), sidx);
+  }
+  if t == "int" || t == "string" || t == "rune" || t == "bool" || t == "f64" {
+    return 1;
+  }
+  if width_of(t) > 0 {
+    return 1;
+  }
+  if t == "file" {
+    return 1;
+  }
+  if is_ptr_type(t) {
+    return 1;
+  }
+  return struct_size(struct_sidx(t));
+}
+
+pub fn variant_index(sidx: int, vname: string) -> int {
+  let b = get(ref g_epbase_n, sidx - 1);
+  let n = get(ref g_epn, sidx - 1);
+  let i = 0;
+  while i < n {
+    if get(ref g_epflat_n, b + i) == vname {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn fn_ret_type(name: string) -> string {
+  if has(ref g_fret_tidx, name) {
+    return get(ref g_fret_types, get(ref g_fret_tidx, name));
+  }
+  return "";
+}
+
+pub fn variant_sidx(name: string) -> int {
+  if has(ref g_sindex, name) {
+    let s = struct_sidx(name);
+    if enum_variants(s) == 0 {
+      die("seedc: '" + name + "' is not an enum");
+    }
+    return s;
+  }
+  let f = resolve_std_enum(name);
+  if f >= 0 {
+    return f;
+  }
+  die("seedc: unknown enum '" + name + "'");
+  return 0;
+}
+
+pub fn width_of(t: string) -> int {
+  if t == "u8" {
+    return 1;
+  }
+  if t == "u32" {
+    return 2;
+  }
+  if t == "i32" {
+    return 3;
+  }
+  if t == "u64" {
+    return 4;
+  }
+  return 0;
+}
+
+pub fn std_result(a: string, b: string) -> string {
+  let t = "Result[" + a + "," + b + "]";
+  if !has(ref g_sindex, t) {
+    let fields = List[string]();
+    push(ref fields, "$tag");
+    let ftypes = List[string]();
+    push(ref ftypes, "int");
+    let foffs = List[int]();
+    push(ref foffs, 0);
+    let felem = List[int]();
+    push(ref felem, 1);
+    let penames = List[string]();
+    push(ref penames, "Ok");
+    push(ref penames, "Err");
+    let wa = enum_payload_words(a);
+    let wb = enum_payload_words(b);
+    let ptypes = List[string]();
+    push(ref ptypes, a);
+    push(ref ptypes, b);
+    let pstart = List[int]();
+    push(ref pstart, 0);
+    push(ref pstart, 1);
+    push(ref pstart, 2);
+    let size = 1;
+    if wb > size {
+      size = wb;
+    }
+    if wa > size {
+      size = wa;
+    }
+    let sd = StructDef { name: t, fields: fields, ftypes: ftypes,
+                         foffs: foffs, felem: felem, size: size + 1 };
+    set(ref g_sindex, t, len(g_structs));
+    push(ref g_structs, sd);
+    register_ep(penames, pstart, ptypes);
+  }
+  return t;
+}
+
+pub fn std_option(a: string) -> string {
+  let t = "Option[" + a + "]";
+  if !has(ref g_sindex, t) {
+    let fields = List[string]();
+    push(ref fields, "$tag");
+    let ftypes = List[string]();
+    push(ref ftypes, "int");
+    let foffs = List[int]();
+    push(ref foffs, 0);
+    let felem = List[int]();
+    push(ref felem, 1);
+    let penames = List[string]();
+    push(ref penames, "Some");
+    push(ref penames, "None");
+    let wa = enum_payload_words(a);
+    let ptypes = List[string]();
+    push(ref ptypes, a);
+    let pstart = List[int]();
+    push(ref pstart, 0);
+    push(ref pstart, 1);
+    push(ref pstart, 1);
+    let sd = StructDef { name: t, fields: fields, ftypes: ftypes,
+                         foffs: foffs, felem: felem, size: wa + 1 };
+    set(ref g_sindex, t, len(g_structs));
+    push(ref g_structs, sd);
+    register_ep(penames, pstart, ptypes);
+  }
+  return t;
+}
+
+pub fn arr_type_at(id: int, ref nodes: List[Node],
+               ref slots: Map[string, int]) -> string {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    if has(ref slots, n.name) &&
+       enc_tag(get(ref slots, n.name)) == TAG_ARRAY {
+      return arr_type_of(n.name);
+    }
+    return "";
+  }
+  if n.kind == N_FIELD {
+    let fk = n.kids;
+    let bs = expr_tag(get(ref fk, 0), ref nodes, ref slots);
+    if bs < 2 || bs >= TAG_BUF {
+      return "";
+    }
+    let fsd = struct_def(bs - 1);
+    let ftt = fsd.ftypes;
+    let ftv = get(ref ftt, field_index(bs - 1, n.name));
+    if is_array_type(ftv) {
+      return ftv;
+    }
+    return "";
+  }
+  if n.kind == N_INDEX {
+    let nk = n.kids;
+    let bt = arr_type_at(get(ref nk, 0), ref nodes, ref slots);
+    if bt == "" {
+      return "";
+    }
+    let et = arr_elem(bt);
+    if is_array_type(et) {
+      return et;
+    }
+    return "";
+  }
+  return "";
+}
+
+
+pub fn struct_def(sidx: int) -> StructDef {
+  if sidx < 1 || sidx > len(g_structs) {
+    die("seedc: invalid struct index");
+  }
+  return get(ref g_structs, sidx - 1);
+}
+
+
+pub fn is_ptr_type(t: string) -> bool {
+  if len(t) < 5 {
+    return false;
+  }
+  return t[0..4] == "ptr ";
+}
+
+
+pub fn ptr_elem_id(t: string) -> int {
+  let e = ptr_elem(t);
+  if e == "int" {
+    return 1;
+  }
+  if e == "u8" {
+    return 2;
+  }
+  if e == "u32" {
+    return 3;
+  }
+  if e == "u64" {
+    return 4;
+  }
+  if e == "i32" {
+    return 5;
+  }
+  if e == "bool" {
+    return 6;
+  }
+  if e == "rune" {
+    return 7;
+  }
+  die("seedc: pointer element type '" + e + "' is outside the subset");
+  return 0;
+}
+
+
+pub fn enc_tag(enc: int) -> int {
+  return enc % TAG_SCALE;
+}
+
+
+pub fn arr_type_of(name: string) -> string {
+  let i = len(g_arr_names);
+  while i > g_arr_local_start {
+    i = i - 1;
+    if get(ref g_arr_names, i) == name {
+      return get(ref g_arr_types, i);
+    }
+  }
+  die("seedc: array type lost for '" + name + "'");
+  return "";
+}
+
+
+pub fn expr_tag(id: int, ref nodes: List[Node],
+             ref slots: Map[string, int]) -> int {
+  let node = get(ref nodes, id);
+  if node.kind == N_ADDR {
+    return TAG_PTR;
+  }
+  if node.kind == N_DEREF {
+    let dk = node.kids;
+    let db = get(ref nodes, get(ref dk, 0));
+    if db.kind == N_VAR && has(ref g_pelem, db.name) {
+      if get(ref g_pelem, db.name) == 6 {
+        return 1;
+      }
+      return 0;
+    }
+    die("seedc: dereference of an untracked pointer");
+  }
+  if node.kind == N_SLICE {
+    let sk = node.kids;
+    if expr_tag(get(ref sk, 0), ref nodes, ref slots) == TAG_BYTES {
+      return TAG_BYTES;
+    }
+    return TAG_STR;
+  }
+  if node.kind == N_STR {
+    return TAG_STR;
+  }
+  if node.kind == N_RUNE {
+    return TAG_RUNE;
+  }
+  if node.kind == N_BOOL {
+    return 1;
+  }
+  if node.kind == N_FLOAT {
+    return TAG_F64;
+  }
+  if node.kind == N_BUFNEW {
+    return TAG_BUF;
+  }
+  if node.kind == N_LISTNEW {
+    return TAG_LIST;
+  }
+  if node.kind == N_MAPNEW {
+    return TAG_MAP;
+  }
+  if node.kind == N_BUFFERNEW || node.kind == N_BYTESOF {
+    return TAG_BYTES;
+  }
+  if node.kind == N_CALL && node.name == "read_file" {
+    return TAG_STR;
+  }
+  if node.kind == N_CALL && node.name == "aesni_encrypt_blocks" {
+    return 1;
+  }
+  if node.kind == N_CALL && (node.name == "xor_bytes16_at" || node.name == "clmul64" || node.name == "clmul64x3") {
+    return 1;
+  }
+  if node.kind == N_CALL && node.name == "sar64" {
+    return 0;
+  }
+  if node.kind == N_CALL && (node.name == "load64le" || node.name == "load64be") {
+    return 0;
+  }
+  if node.kind == N_CALL && node.name == "store64be" {
+    return 1;
+  }
+  if node.kind == N_CALL && node.name == "xor_bytes3" {
+    return 1;
+  }
+  if node.kind == N_CALL && node.name == "gcm_counter_blocks" {
+    return 1;
+  }
+  if node.kind == N_CALL && node.name == "umul128" {
+    return 1;
+  }
+  if node.kind == N_CALL && node.name == "ghash_table_rows_xor_window" {
+    return 1;
+  }
+  if node.kind == N_CALL && node.name == "try_open" {
+    return type_tag(std_result("file", "string"));
+  }
+  if node.kind == N_CALL && node.name == "try_close" {
+    return type_tag(std_result("int", "string"));
+  }
+  if node.kind == N_CALL && node.name == "try_read_file" {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && node.name == "try_read_file_beneath" {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_read" {
+    return TAG_STR;
+  }
+  if node.kind == N_CALL && node.name == "net_try_read" {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_try_write" {
+    return type_tag(std_result("int", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_set_timeout" {
+    return type_tag(std_result("int", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_wait_readable" {
+    return type_tag(std_result("int", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_dup" {
+    return type_tag(std_result("file", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_accept_wait" {
+    return type_tag(std_result("file", "int"));
+  }
+  if node.kind == N_CALL && node.name == "net_accept_wait_signal" {
+    return type_tag(std_result("file", "int"));
+  }
+  if node.kind == N_CALL && node.name == "task_any_ready" {
+    return 1;
+  }
+  if node.kind == N_CALL && node.name == "net_udp_exchange" {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_udp_exchange6" {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && (node.name == "net_udp_exchange_timeout" ||
+      node.name == "net_udp_exchange6_timeout") {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_random_u16" {
+    return type_tag(std_result("int", "string"));
+  }
+  if node.kind == N_CALL && node.name == "bytes_ptr" {
+    return type_tag("ptr u8");
+  }
+  if node.kind == N_CALL && node.name == "file_fd" {
+    return 0;
+  }
+  if node.kind == N_CALL && node.name == "string_from_bytes" {
+    return TAG_STR;
+  }
+  if node.kind == N_CALL && node.name == "read_dir" {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && (node.name == "net_listen" ||
+      node.name == "net_listen6" || node.name == "net_connect6" ||
+      node.name == "net_accept" || node.name == "net_connect") {
+    return type_tag(std_result("file", "string"));
+  }
+  if node.kind == N_CALL && node.name == "join" && len(node.kids) == 1 {
+    let jk2 = node.kids;
+    let jv2 = get(ref nodes, get(ref jk2, 0));
+    if jv2.kind == N_VAR && has(ref g_task_ret, jv2.name) {
+      return get(ref g_task_ret, jv2.name);
+    }
+  }
+  if node.kind == N_CALL && has(ref g_fret, node.name) {
+    return get(ref g_fret, node.name);
+  }
+  if node.kind == N_INDEX {
+    return 0;
+  }
+  if node.kind == N_TRUNC {
+    return 0;
+  }
+  if node.kind == N_ARRAYLIT {
+    return TAG_ARRAY;
+  }
+  if node.kind == N_STRUCTLIT {
+    if !has(ref g_sindex, node.name) {
+      die("seedc: unknown struct '" + node.name + "'");
+    }
+    return get(ref g_sindex, node.name) + 2;   // tag = 2 + struct index
+  }
+  if node.kind == N_VARIANT {
+    return variant_sidx(node.name) + 1;        // struct-like tag
+  }
+  if node.kind == N_TRY {
+    let tkids = node.kids;
+    let tsidx = expr_struct(get(ref tkids, 0), ref nodes, ref slots);
+    if tsidx == 0 || enum_variants(tsidx) == 0 {
+      return 0;
+    }
+    let oki = variant_index(tsidx, "Ok");
+    if oki < 0 {
+      oki = variant_index(tsidx, "Some");
+    }
+    if oki < 0 {
+      return 0;
+    }
+    let epsb = get(ref g_epbase_s, tsidx - 1);
+    let eptb = get(ref g_epbase_t, tsidx - 1);
+    return type_tag(get(ref g_epflat_t,
+              eptb + get(ref g_epflat_s, epsb + oki)));
+  }
+  if node.kind == N_FIELD {
+    return field_tag(node, ref nodes, ref slots);
+  }
+  if node.kind == N_VAR && has(ref g_gtag, node.name) {
+    return get(ref g_gtag, node.name);
+  }
+  if node.kind == N_VAR && has(ref slots, node.name) {
+    let st = enc_tag(get(ref slots, node.name));
+    if st > TAG_WIDTH && st <= TAG_WIDTH + 4 {
+      return 0;
+    }
+    return st;
+  }
+  let kids = node.kids;
+  if node.kind == N_NEG {
+    if expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_F64 {
+      return TAG_F64;
+    }
+    return 0;
+  }
+  if node.kind == N_NOT {
+    return 1;
+  }
+  if node.kind == N_BIN {
+    if is_bool_op(node.op) {
+      return 1;
+    }
+    // The children's tags are computed once. Computing them twice (once for the
+    // f64 check, once for the string/rune check) made this function four
+    // recursive calls per binary node, i.e. exponential in the chain length: a
+    // sum of 26 terms did not finish in 30 s. Measured now, linear.
+    if len(kids) == 2 {
+      let ltag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+      let rtag = expr_tag(get(ref kids, 1), ref nodes, ref slots);
+      if (node.op == OP_ADD || node.op == OP_SUB || node.op == OP_MUL ||
+          node.op == OP_DIV) {
+        if ltag == TAG_F64 || rtag == TAG_F64 {
+          return TAG_F64;
+        }
+      }
+      if (node.op == OP_ADD || node.op == OP_SUB) {
+        if ltag == TAG_STR && rtag == TAG_STR {
+          return TAG_STR;
+        }
+        if ltag == TAG_RUNE || rtag == TAG_RUNE {
+          if node.op == OP_SUB && ltag == TAG_RUNE && rtag == TAG_RUNE {
+            return 0;                                 // rune - rune -> int
+          }
+          return TAG_RUNE;
+        }
+      }
+    }
+  }
+  if node.kind == N_CALL {
+    if node.name == "clone" && len(kids) >= 1 {
+      return expr_tag(get(ref kids, 0), ref nodes, ref slots);
+    }
+    if node.name == "str" || node.name == "key_at" {
+      return TAG_STR;
+    }
+    if node.name == "open" && len(kids) == 2 {
+      return TAG_FILE;
+    }
+    if node.name == "is_open" && len(kids) == 1 {
+      return 1;
+    }
+    if node.name == "args" {
+      return TAG_LIST;
+    }
+    if node.name == "rune" {
+      return TAG_RUNE;
+    }
+    if node.name == "has" {
+      return 1;
+    }
+    if (node.name == "get" || node.name == "pop") && len(kids) >= 1 {
+      return list_elem_tag(ref slots, get(ref kids, 0), ref nodes);
+    }
+    if has(ref g_ret, node.name) && get(ref g_ret, node.name) == 1 {
+      return TAG_STR;
+    }
+  }
+  return 0;
+}
+
+
+// A non-escapable view (B3, 2026-11-14): a slice of a buffer that is *borrowed*
+// (a `ref bytes` parameter, or another view). It points into the caller's memory,
+// so it must never be stored — the checker refuses every position that would
+// outlive the call, which is the same rule `ref` parameters already obey
+// (MEMORY: a borrow is valid only during the call).
+pub fn expr_is_view(id: int, ref nodes: List[Node],
+                    ref slots: Map[string, int], fnname: string) -> bool {
+  let node = get(ref nodes, id);
+  if node.kind != N_SLICE {
+    return false;
+  }
+  let kids = node.kids;
+  let base = get(ref nodes, get(ref kids, 0));
+  if base.kind == N_SLICE {
+    return expr_is_view(get(ref kids, 0), ref nodes, ref slots, fnname);
+  }
+  if base.kind != N_VAR {
+    return false;
+  }
+  if has(ref g_bytes_ref, fnname + "." + base.name) {
+    return true;
+  }
+  // A `ref` slot encodes its frame position above 6144 (see codegen's
+  // is_refslot, which is not visible from this module).
+  if has(ref slots, base.name) &&
+     get(ref slots, base.name) / TAG_SCALE >= 6144 &&
+     enc_tag(get(ref slots, base.name)) == TAG_BYTES {
+    return true;
+  }
+  return false;
+}
+
+pub fn field_index(sidx: int, name: string) -> int {
+  let sd = struct_def(sidx);
+  let fields = sd.fields;
+  let i = 0;
+  while i < len(fields) {
+    if get(ref fields, i) == name {
+      return i;
+    }
+    i = i + 1;
+  }
+  die("seedc: unknown field '" + name + "' in '" + sd.name + "'");
+  return 0;
+}
+
+
+pub fn ptr_elem(t: string) -> string {
+  return t[4..len(t)];
+}
+
+
+pub fn expr_struct(id: int, ref nodes: List[Node],
+               ref slots: Map[string, int]) -> int {
+  let tag = expr_tag(id, ref nodes, ref slots);
+  if tag >= 2 && tag < TAG_BUF {
+    return tag - 1;
+  }
+  return 0;
+}
+
+
+pub fn field_tag(node: Node, ref nodes: List[Node],
+             ref slots: Map[string, int]) -> int {
+  let sidx = field_struct(node, ref nodes, ref slots);
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let fi = field_index(sidx, node.name);
+  return type_tag(get(ref ftypes, fi));
+}
+
+
+pub fn is_bool_op(op: int) -> bool {
+  return (op >= OP_EQ && op <= OP_GE) || op == OP_OR || op == OP_AND;
+}
+
+
+pub fn list_elem_tag(ref slots: Map[string, int], id: int,
+                 ref nodes: List[Node]) -> int {
+  let node = get(ref nodes, id);
+  if node.kind == N_LISTNEW {
+    if node.name == "string" {
+      return TAG_STR;
+    }
+    if node.name == "int" {
+      return 0;
+    }
+    if node.name == "f64" {
+      return TAG_F64;
+    }
+    return struct_sidx(node.name) + 1;
+  }
+  if node.kind == N_VAR && has(ref g_ltag, node.name) {
+    return get(ref g_ltag, node.name);
+  }
+  if node.kind == N_CALL {
+    let rt = fn_ret_type(node.name);
+    if is_list_type(rt) {
+      return type_tag(rt[5..len(rt) - 1]);
+    }
+  }
+  if node.kind == N_FIELD {
+    let fs = field_struct(node, ref nodes, ref slots);
+    let sd2 = struct_def(fs);
+    let ft2 = sd2.ftypes;
+    let fi2 = field_index(fs, node.name);
+    let t2 = get(ref ft2, fi2);
+    if is_list_type(t2) {
+      let inner = t2[5..len(t2) - 1];
+      return type_tag(inner);
+    }
+    return type_tag(t2);
+  }
+  if node.kind == N_TRY {
+    // `?` on a Result/Option whose success payload is a List.
+    let tk = node.kids;
+    let tsidx = expr_struct(get(ref tk, 0), ref nodes, ref slots);
+    if tsidx > 0 && enum_variants(tsidx) > 0 {
+      let okv = variant_index(tsidx, "Ok");
+      if okv < 0 {
+        okv = variant_index(tsidx, "Some");
+      }
+      if okv >= 0 {
+        let sb = get(ref g_epbase_s, tsidx - 1);
+        let tb = get(ref g_epbase_t, tsidx - 1);
+        let t = get(ref g_epflat_t, tb + get(ref g_epflat_s, sb + okv));
+        if is_list_type(t) {
+          return type_tag(t[5..len(t) - 1]);
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+
+pub fn field_struct(node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int]) -> int {
+  let kids = node.kids;
+  let btag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+  if btag < 2 || btag >= TAG_BUF {
+    die("seedc: field '" + node.name + "' of value that is not a struct");
+  }
+  return btag - 1;
+}
+
+pub fn emit_panic(ref em: Buf, ref labels: List[int],
+              ref patches: List[int], msg_off: int, msg_len: int) {
+  if g_bare == 1 {
+    // No kernel, so no write syscall: the message goes straight out of the
+    // serial port (poll the line-status register, then `out`). Only the raw
+    // byte emitters are visible from this module, which is why the loop is
+    // written out here instead of calling codegen's writer.
+    plea_data(ref em, ref patches, msg_off);
+    eb(ref em, 0xba); e32(ref em, msg_len);                 // mov edx, len
+    let loop = nlabel(ref labels);
+    let wait = nlabel(ref labels);
+    let done = nlabel(ref labels);
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf1);   // mov r9,rsi
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd0);   // mov r8,rdx
+    bindl(ref em, ref labels, loop);
+    eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);   // test r8,r8
+    pjcc(ref em, ref patches, 0x84, done);       // je (pjcc takes the opcode byte)
+    bindl(ref em, ref labels, wait);
+    eb(ref em, 0xba); e32(ref em, 0x3fd);                   // mov edx,LSR
+    eb(ref em, 0xec);                                       // in al,dx
+    eb(ref em, 0xa8); eb(ref em, 0x20);                     // test al,0x20
+    pjcc(ref em, ref patches, 0x84, wait);       // je
+    eb(ref em, 0xba); e32(ref em, 0x3f8);                   // mov edx,THR
+    eb(ref em, 0x41); eb(ref em, 0x8a); eb(ref em, 0x01);   // mov al,[r9]
+    eb(ref em, 0xee);                                       // out dx,al
+    eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc1);   // inc r9
+    eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc8);   // dec r8
+    pjmp(ref em, ref patches, loop);
+    bindl(ref em, ref labels, done);
+    eb(ref em, 0x0f); eb(ref em, 0x0b);                     // ud2 -> qemu resets
+    eb(ref em, 0xf4);                                       // hlt
+    eb(ref em, 0xeb); eb(ref em, 0xfd);                     // jmp $-1
+    return;
+  }
+  if g_windows == 1 {
+    // Keep the panic path on the same OS funnel as ordinary writes. The
+    // Windows row translates (fd, buffer, count) to WriteFile and maps the
+    // non-returning exit service to ExitProcess.
+    eb(ref em, 0xbf); e32(ref em, FD_STDERR);               // rdi=stderr fd
+    plea_data(ref em, ref patches, msg_off);                // rsi=message
+    eb(ref em, 0xba); e32(ref em, msg_len);                 // edx=length
+    os_service(SYS_WRITE);
+    os_enter(ref em);
+    eb(ref em, 0xbf); e32(ref em, 1);                       // rdi=exit code
+    os_service(SYS_EXIT_GROUP);
+    os_enter(ref em);
+    return;
+  }
+  os_num(ref em, SYS_WRITE);                         // mov eax, 1
+  eb(ref em, 0xbf); e32(ref em, FD_STDERR);                         // mov edi, 2
+  plea_data(ref em, ref patches, msg_off);
+  eb(ref em, 0xba); e32(ref em, msg_len);                   // mov edx, len
+  os_enter(ref em);
+  // N5.2 S3b: exit_group, not exit. A task is a thread now, and `exit` kills only
+  // that thread: the panic message was printed and the joiner spun forever.
+  os_num(ref em, SYS_EXIT_GROUP);                  // exit_group(1)
+  eb(ref em, 0xbf); e32(ref em, 1);
+  os_enter(ref em);
+}
+
+// Skip over the inline panic block that `emit_panic` just wrote, for the twelve
+// bounds/emptiness tests that need one in front of their continuation.
+//
+// The distance is not a constant: it is the length of the block, and the block
+// is target-specific. Linux's is `write(2,msg)` plus `exit_group(1)` = 36 bytes,
+// and the corpus hashes the `j<cc> 36` that follows from it, so that spelling
+// stays for the target that has it. Bare metal's block goes out of the serial
+// port instead and measures 66 bytes, so `eb 36` lands inside its own
+// `0f 84` -- the taken branch is the *in-range* path, which is why a bare
+// program with a dynamic index printed nothing after the boot banner. Windows
+// panics through WriteFile and ExitProcess, far longer than a rel8 can reach.
+// On both of those the skip is a labelled rel32 and the length is whatever the
+// emitters made.
+pub fn panic_over(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                  op: int, msg_off: int, msg_len: int) {
+  if g_windows == 0 && g_bare == 0 {
+    eb(ref em, op);
+    eb(ref em, 36);
+    emit_panic(ref em, ref labels, ref patches, msg_off, msg_len);
+    return;
+  }
+  let ok = nlabel(ref labels);
+  pjcc(ref em, ref patches, op + 16, ok);    // 0x70+cc -> 0x80+cc, the rel32 form
+  emit_panic(ref em, ref labels, ref patches, msg_off, msg_len);
+  bindl(ref em, ref labels, ok);
+}

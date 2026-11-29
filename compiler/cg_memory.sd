@@ -1,0 +1,1434 @@
+pub fn list_owned_sidx(t: string) -> int {
+  if !is_list_type(t) { return 0; }
+  let inner = t[5..len(t) - 1];
+  if has(ref g_sindex, inner) { return struct_sidx(inner); }
+  return 0;
+}
+
+pub fn mem_list_type(enc: int, sidx: int) {
+  let i = 0;
+  while i < len(g_list_slot_ids) {
+    if get(ref g_list_slot_ids, i) == enc {
+      set(ref g_list_slot_elems, i, sidx);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_list_slot_ids, enc);
+  push(ref g_list_slot_elems, sidx);
+}
+
+pub fn mem_list_sidx(enc: int) -> int {
+  let i = len(g_list_slot_ids) - 1;
+  while i >= 0 {
+    if get(ref g_list_slot_ids, i) == enc { return get(ref g_list_slot_elems, i); }
+    i = i - 1;
+  }
+  return 0;
+}
+
+fn list_walk_label(ref labels: List[int], sidx: int, hold: bool) -> int {
+  let mode = 0;
+  if hold { mode = 1; }
+  let i = 0;
+  while i < len(g_list_walk_sidx) {
+    if get(ref g_list_walk_sidx, i) == sidx &&
+       get(ref g_list_walk_hold, i) == mode {
+      return get(ref g_list_walk_labels, i);
+    }
+    i = i + 1;
+  }
+  let label = nlabel(ref labels);
+  push(ref g_list_walk_sidx, sidx);
+  push(ref g_list_walk_hold, mode);
+  push(ref g_list_walk_labels, label);
+  return label;
+}
+
+pub fn mem_list_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                      sidx: int, hold: bool) {
+  if sidx > 0 {
+    lower_call(ref em, ref patches, list_walk_label(ref labels, sidx, hold));
+    return;
+  }
+  lower_movi(ref em, REG_ARG1, RK_LIST, 0);
+  if hold { lower_call(ref em, ref patches, g_rt_mem_hold); }
+  else { lower_call(ref em, ref patches, g_rt_mem_release); }
+}
+
+fn mem_field_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                       t: string, offset: int, hold: bool) {
+  if !is_list_type(t) && !has(ref g_sindex, t) && t != "file" && t != "string" {
+    return;
+  }
+  // The accounting dispatcher rewrites rsi (and rdi becomes the delta), so
+  // both descriptors must be spilled around nested lifetime calls.
+  lower_push(ref em, REG_ARG1);
+  lower_push(ref em, REG_ARG0);
+  if offset != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, offset); }
+  if is_list_type(t) {
+    mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(t), hold);
+  } else if t == "file" {
+    if !hold { lower_call(ref em, ref patches, g_rt_file_release); }
+  } else if t == "string" {
+    // rdi points at the field word holding the descriptor: release zeroes
+    // that word in place, retain needs the descriptor itself loaded out.
+    if hold {
+      eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x3f); // mov rdi,[rdi]
+      lower_call(ref em, ref patches, g_rt_str_retain);
+    } else { lower_call(ref em, ref patches, g_rt_str_release); }
+  } else {
+    mem_struct_lifetime(ref em, ref labels, ref patches, struct_sidx(t), hold);
+  }
+  lower_pop(ref em, REG_ARG0);
+  lower_pop(ref em, REG_ARG1);
+}
+
+pub fn mem_struct_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                        sidx: int, hold: bool) {
+  let variants = enum_variants(sidx);
+  if variants > 0 {
+    let done = nlabel(ref labels);
+    let sb = get(ref g_epbase_s, sidx - 1);
+    let tb = get(ref g_epbase_t, sidx - 1);
+    let vi = 0;
+    while vi < variants {
+      let skip = nlabel(ref labels);
+      eb(ref em, 0x81); eb(ref em, 0x3f); e32(ref em, vi);
+      lower_jcond(ref em, ref patches, CC_NE, skip);
+      let pi = get(ref g_epflat_s, sb + vi);
+      let stop = get(ref g_epflat_s, sb + vi + 1);
+      let words = 1;
+      while pi < stop {
+        let t = get(ref g_epflat_t, tb + pi);
+        mem_field_lifetime(ref em, ref labels, ref patches, t, 0 - 8 * words, hold);
+        words = words + enum_payload_words(t);
+        pi = pi + 1;
+      }
+      pjmp(ref em, ref patches, done);
+      bindl(ref em, ref labels, skip);
+      vi = vi + 1;
+    }
+    bindl(ref em, ref labels, done);
+    return;
+  }
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let foffs = sd.foffs;
+  let i = 0;
+  while i < len(ftypes) {
+    mem_field_lifetime(ref em, ref labels, ref patches,
+                       get(ref ftypes, i), 0 - 8 * get(ref foffs, i), hold);
+    i = i + 1;
+  }
+}
+
+pub fn emit_list_walks(ref em: Buf, ref labels: List[int], ref patches: List[int]) {
+  let i = 0;
+  while i < len(g_list_walk_sidx) {
+    let sidx = get(ref g_list_walk_sidx, i);
+    let hold = get(ref g_list_walk_hold, i) == 1;
+    let width = 8 * struct_size(sidx);
+    bindl(ref em, ref labels, get(ref g_list_walk_labels, i));
+    // Same per-thread floor/panic and spill discipline as the copy helper:
+    // every cursor survives the nested hold/release calls.
+    lower_mov(ref em, REG_ACC, REG_SP);
+    lower_lea(ref em, REG_ACC, REG_ACC, 0 - 256);
+    emit_floor_guard(ref em, 0);          // cmp rax,<floor>
+    let safe = nlabel(ref labels);
+    lower_jcond(ref em, ref patches, CC_AE, safe);
+    emit_panic(ref em, ref labels, ref patches, g_msg_stack_off, g_msg_stack_len);
+    bindl(ref em, ref labels, safe);
+    lower_push(ref em, REG_FP);
+    lower_mov(ref em, REG_FP, REG_SP);
+    lower_push(ref em, REG_POOL_A);
+    lower_push(ref em, REG_LIVE);
+    lower_push(ref em, REG_POOL_B);
+    lower_push(ref em, REG_TASK);
+    lower_frame(ref em, 48, 1);
+    // rbp-40: descriptor; -48: element cursor; -56: remaining elements.
+    lower_st(ref em, REG_ARG0, REG_FP, 0 - 40);
+    lower_ld(ref em, REG_ACC, REG_ARG0, 0 - 8);
+    lower_st(ref em, REG_ACC, REG_FP, 0 - 48);
+    lower_ld(ref em, REG_ACC, REG_ARG0, 0);
+    lower_st(ref em, REG_ACC, REG_FP, 0 - 56);
+    let done = nlabel(ref labels);
+    let loop = nlabel(ref labels);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0); // test rax,rax
+    lower_jcond(ref em, ref patches, CC_E, done);
+    // The first element's cursor is the backing plus one element: reload the
+    // backing here, rax still holds the element count.
+    lower_ld(ref em, REG_ACC, REG_FP, 0 - 48);
+    lower_lea(ref em, REG_ACC, REG_ACC, width);
+    lower_st(ref em, REG_ACC, REG_FP, 0 - 48);
+    bindl(ref em, ref labels, loop);
+    lower_ld(ref em, REG_ARG0, REG_FP, 0 - 48);
+    mem_struct_lifetime(ref em, ref labels, ref patches, sidx, hold);
+    lower_ld(ref em, REG_ACC, REG_FP, 0 - 48);
+    lower_lea(ref em, REG_ACC, REG_ACC, width);
+    lower_st(ref em, REG_ACC, REG_FP, 0 - 48);
+    lower_ld(ref em, REG_ACC, REG_FP, 0 - 56);
+    lower_lea(ref em, REG_ACC, REG_ACC, 0 - 1);
+    lower_st(ref em, REG_ACC, REG_FP, 0 - 56);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+    lower_jcond(ref em, ref patches, CC_NE, loop);
+    bindl(ref em, ref labels, done);
+    lower_ld(ref em, REG_ARG0, REG_FP, 0 - 40);
+    lower_movi(ref em, REG_ARG1, RK_LIST, 0);
+    if hold { lower_call(ref em, ref patches, g_rt_mem_hold); }
+    else { lower_call(ref em, ref patches, g_rt_mem_release); }
+    // rsp still carries the 48-byte local area; without this the pops below
+    // would read the locals and ret would jump into the caller's frame.
+    lower_lea(ref em, REG_SP, REG_FP, 0 - 32);
+    lower_pop(ref em, REG_TASK);
+    lower_pop(ref em, REG_POOL_B);
+    lower_pop(ref em, REG_LIVE);
+    lower_pop(ref em, REG_POOL_A);
+    lower_pop(ref em, REG_FP);
+    eb(ref em, 0xc3);
+    i = i + 1;
+  }
+}
+
+pub fn mem_desc_disp(enc: int) -> int {
+  // A ref-style slot (6144+i) holds the descriptor in the argument area; a
+  // frame slot holds it at slot_addr. Map by value uses the former.
+  if is_refslot(enc) {
+    return ref_disp(enc);
+  }
+  return slot_addr(enc);
+}
+
+pub fn mem_hold_site(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                  enc: int, kind: int) {
+  lea_rdi_disp(ref em, mem_desc_disp(enc));
+  if kind == RK_LIST {
+    mem_list_lifetime(ref em, ref labels, ref patches, mem_list_sidx(enc), true);
+    return;
+  }
+  lower_movi(ref em, REG_ARG1, kind, 0);
+  lower_call(ref em, ref patches, g_rt_mem_hold);
+}
+
+// The string RC protocol (P3): rdi conventions differ from the mem desk, so
+// strings get their own runtime and site helpers. Retain takes rdi = the
+// descriptor itself; release takes rdi = the address of the frame word that
+// holds the descriptor pointer (it must zero the dropped slot).
+fn emit_str_lea_slot(ref em: Buf, ref patches: List[int], enc: int) {
+  // rdi = address of the word holding the descriptor (lea_var_rdi covers
+  // refslot, global and frame encodings with exactly these semantics).
+  lea_var_rdi(ref em, ref patches, enc);
+}
+
+fn mem_str_retain_site(ref em: Buf, ref patches: List[int], enc: int) {
+  // load the descriptor out of the slot word, then retain it
+  emit_str_lea_slot(ref em, ref patches, enc);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x3f);     // mov rdi,[rdi]
+  lower_call(ref em, ref patches, g_rt_str_retain);
+}
+
+// N2 (A2): the drop for an enum local at scope exit. The value is laid out with the
+// tag at the slot address and payload word w at [value - 8*(1+w)] (the same layout a
+// match arm reads), so the release target is a compile-time address: no scratch slot
+// and no new runtime.
+fn mem_release_enum(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                    enc: int, sidx: int) {
+  let n = enum_variants(sidx);
+  let sb = get(ref g_epbase_s, sidx - 1);
+  let tb = get(ref g_epbase_t, sidx - 1);
+  let vi = 0;
+  let base = slot_addr(enc);
+  while vi < n {
+    let start = get(ref g_epflat_s, sb + vi);
+    let stop = get(ref g_epflat_s, sb + vi + 1);
+    let j = start;
+    let any = 0;
+    while j < stop {
+      let pt = get(ref g_epflat_t, tb + j);
+      if pt == "file" {
+        let skip = nlabel(ref labels);
+        // 0x81 is the imm32 form; 0x83 takes an imm8 and the two extra bytes
+        // misalign everything after it (the same trap as the frame size in S8).
+        eb(ref em, 0x81); eb(ref em, 0xbd);                  // cmp dword [rbp+slot],vi
+        e32(ref em, base); e32(ref em, vi);
+        lower_jcond(ref em, ref patches, CC_NE, skip);
+        lea_rdi_disp(ref em, base - 8 * (1 + (j - start)));
+        lower_movi(ref em, REG_ARG1, RK_FILE, 0);            // mov esi,RK_FILE
+        lower_call(ref em, ref patches, g_rt_mem_release);
+        bindl(ref em, ref labels, skip);
+        any = 1;
+      }
+      j = j + 1;
+    }
+    vi = vi + 1;
+  }
+}
+
+pub fn mem_release_site(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                    enc: int, kind: int) {
+  if kind == RK_STR {
+    lea_rdi_disp(ref em, mem_desc_disp(enc));
+    lower_call(ref em, ref patches, g_rt_str_release);
+    return;
+  }
+  if kind == RK_LIST {
+    lea_rdi_disp(ref em, mem_desc_disp(enc));
+    mem_list_lifetime(ref em, ref labels, ref patches, mem_list_sidx(enc), false);
+    return;
+  }
+  if kind >= RK_ENUM_BASE {
+    mem_release_enum(ref em, ref labels, ref patches, enc, kind - RK_ENUM_BASE);
+    return;
+  }
+  if kind >= RK_USER_BASE {
+    // A user resource drops the resources it owns, in declaration order.
+    let sidx = kind - RK_USER_BASE;
+    let sd = struct_def(sidx);
+    let ftypes = sd.ftypes;
+    let foffs = sd.foffs;
+    let i = 0;
+    while i < len(ftypes) {
+      let ft = get(ref ftypes, i);
+      if ft == "file" {
+        lea_rdi_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
+        lower_call(ref em, ref patches, g_rt_file_release);
+      } else if is_list_type(ft) {
+        lea_rdi_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
+        mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(ft), false);
+      } else if has(ref g_sindex, ft) && !is_user_resource(ft) &&
+                struct_has_list(struct_sidx(ft)) {
+        // A plain struct field that holds List data: walk it the same way.
+        mem_release_site(ref em, ref labels, ref patches,
+                         enc + get(ref foffs, i) * TAG_SCALE,
+                         RK_USER_BASE + struct_sidx(ft));
+      } else if has(ref g_sindex, ft) && enum_variants(struct_sidx(ft)) > 0 &&
+                enum_holds_resource(struct_sidx(ft)) &&
+                enum_drop_files_only(struct_sidx(ft)) {
+        // N2 (A2): an enum field that owns a file payload.
+        mem_release_site(ref em, ref labels, ref patches,
+                         enc + get(ref foffs, i) * TAG_SCALE,
+                         RK_ENUM_BASE + struct_sidx(ft));
+      } else if has(ref g_isres, ft) {
+        // Inline nested resource: shift the encoding by the field offset so
+        // slot_addr lands on the field, then recurse in declaration order.
+        mem_release_site(ref em, ref labels, ref patches,
+                         enc + get(ref foffs, i) * TAG_SCALE,
+                         RK_USER_BASE + struct_sidx(ft));
+      }
+      i = i + 1;
+    }
+    return;
+  }
+  lea_rdi_disp(ref em, mem_desc_disp(enc));
+  lower_movi(ref em, REG_ARG1, kind, 0);
+  lower_call(ref em, ref patches, g_rt_mem_release);
+}
+
+pub fn emit_res_invalidate(ref em: Buf, enc: int, sidx: int) {
+  if enum_variants(sidx) > 0 {
+    // A moved-out enum leaves tag -1, which matches no variant, so its drop is inert.
+    lea_rcx_disp(ref em, slot_addr(enc));
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
+    e32(ref em, 0 - 1);                                   // mov qword [rcx],-1
+    return;
+  }
+  // A move/return transfers the owned handles: the source field becomes the
+  // closed/moved sentinel so its drop is inert.
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let foffs = sd.foffs;
+  let i = 0;
+  while i < len(ftypes) {
+    let ft = get(ref ftypes, i);
+    if ft == "file" {
+      lea_rcx_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
+      e32(ref em, 0 - 1);                                 // mov [rcx],-1
+    } else if has(ref g_isres, ft) {
+      emit_res_invalidate(ref em, enc + get(ref foffs, i) * TAG_SCALE,
+                          struct_sidx(ft));
+    }
+    i = i + 1;
+  }
+}
+
+// Hold every List field of a frame struct local, so the drop at scope exit can
+// release them. Called from the `let` and assignment paths after the struct is
+// stored (a literal copy, a variable copy, a call result and a field copy all
+// end up with their own data).
+// A struct owns List data directly (a List field) or through another struct
+// field that holds one: both are held and released by the same walk.
+// N2 (A2): does this struct own anything the scope drop must release? A List field
+// (S3-era rule) or an enum field whose payload is a file (A2).
+pub fn struct_has_drop(sidx: int) -> bool {
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let i = 0;
+  while i < len(ftypes) {
+    let ft = get(ref ftypes, i);
+    if has(ref g_sindex, ft) && enum_variants(struct_sidx(ft)) > 0 {
+      if enum_holds_resource(struct_sidx(ft)) &&
+         enum_drop_files_only(struct_sidx(ft)) {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return struct_has_list(sidx);
+}
+
+pub fn struct_has_list(sidx: int) -> bool {
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let i = 0;
+  while i < len(ftypes) {
+    let ft = get(ref ftypes, i);
+    if is_list_type(ft) {
+      return true;
+    }
+    if has(ref g_sindex, ft) && !is_user_resource(ft) &&
+       struct_has_list(struct_sidx(ft)) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn mem_hold_list_fields(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                        enc: int, sidx: int) {
+  if is_refslot(enc) || is_gslot(enc) {
+    return;
+  }
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let foffs = sd.foffs;
+  let i = 0;
+  while i < len(ftypes) {
+    let ft = get(ref ftypes, i);
+    let fenc = enc + get(ref foffs, i) * TAG_SCALE;
+    if is_list_type(ft) {
+      lea_rdi_disp(ref em, slot_addr(fenc));
+      mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(ft), true);
+    } else if has(ref g_sindex, ft) && !is_user_resource(ft) &&
+              struct_has_list(struct_sidx(ft)) {
+      mem_hold_list_fields(ref em, ref labels, ref patches, fenc, struct_sidx(ft));
+    }
+    i = i + 1;
+  }
+}
+
+pub fn mem_struct_lists_at(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                        enc: int, sidx: int, offset: int, hold: bool) {
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let foffs = sd.foffs;
+  let i = 0;
+  while i < len(ftypes) {
+    let ft = get(ref ftypes, i);
+    let off = offset - 8 * get(ref foffs, i);
+    if is_list_type(ft) {
+      lea_var_rdi(ref em, ref patches, enc);
+      if off != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, off); }
+      mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(ft), hold);
+    } else if has(ref g_sindex, ft) && !is_user_resource(ft) &&
+              struct_has_list(struct_sidx(ft)) {
+      mem_struct_lists_at(ref em, ref labels, ref patches, enc, struct_sidx(ft), off, hold);
+    }
+    i = i + 1;
+  }
+}
+
+pub fn mem_temp_forget(id: int) {
+  let n = len(g_temp_nodes);
+  if n > 0 && get(ref g_temp_nodes, n - 1) == id {
+    pop(ref g_temp_nodes);
+    pop(ref g_temp_slots);
+    pop(ref g_temp_kinds);
+  }
+}
+
+pub fn mem_slice_arg_temp(ref em: Buf, id: int, ref nodes: List[Node],
+                      ref slots: Map[string, int], ref next_slot: int) {
+  // A non-view bytes slice argument materialized a heap descriptor that
+  // bytes_arg_frame has just inlined into frame slots. The descriptor dies
+  // once the callee has consumed the copy: spill its pointer (still in
+  // REG_IDX) into a temp slot so the enclosing drain dead-marks it. Call
+  // results register themselves in emit_expr and variables have their own
+  // lifetimes, so neither may be released here.
+  let an = get(ref nodes, id);
+  if an.kind != N_SLICE {
+    return;
+  }
+  if expr_is_view(id, ref nodes, ref slots, g_current_fn) {
+    return;
+  }
+  let tenc = next_slot * TAG_SCALE + TAG_BYTES;
+  slot_bump(ref next_slot, 1);
+  if next_slot > MAX_SLOTS {
+    die("seedc: slice temporary does not fit in the frame");
+  }
+  lower_st(ref em, REG_IDX, REG_FP, slot_addr(tenc));
+  push(ref g_temp_nodes, id);
+  push(ref g_temp_slots, tenc);
+  push(ref g_temp_kinds, RK_SLICE);
+}
+
+pub fn mem_str_arg_temp(ref em: Buf, id: int, ref nodes: List[Node],
+                    ref next_slot: int) {  // A builtin argument that produced a fresh string descriptor (literal,
+  // slice, concat, call result) dies once the builtin has consumed it: spill
+  // the descriptor pointer into a temp slot so the enclosing drain releases
+  // it after the call. An alias read (var/field/index) shares a descriptor
+  // someone else owns and must not be released here.
+  let an = get(ref nodes, id);
+  if an.kind == N_VAR || an.kind == N_FIELD || an.kind == N_INDEX {
+    return;
+  }
+  let tenc = next_slot * TAG_SCALE + TAG_STR;
+  slot_bump(ref next_slot, 1);
+  if next_slot > MAX_SLOTS {
+    die("seedc: string temporary does not fit in the frame");
+  }
+  store_slot(ref em, tenc);
+  push(ref g_temp_nodes, id);
+  push(ref g_temp_slots, tenc);
+  push(ref g_temp_kinds, RK_STR);
+}
+
+pub fn mem_temp_release(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                    mark: int, consume: bool) {
+  if len(g_temp_slots) <= mark { return; }
+  lower_push(ref em, REG_ACC);
+  let i = len(g_temp_slots) - 1;
+  while i >= mark {
+    let enc = get(ref g_temp_slots, i);
+    let kind = get(ref g_temp_kinds, i);
+    if kind == RK_STR {
+      // A string temp stores the descriptor pointer at slot_addr, the same
+      // convention a let binding uses. There is nothing to adopt: the RC
+      // release reads the slot word directly and dead-marks the header.
+      mem_release_site(ref em, ref labels, ref patches, enc, kind);
+    } else if kind == RK_SLICE {
+      // A bytes-slice descriptor passed by value dies once the callee has
+      // consumed the frame copy bytes_arg_frame built. Dead-mark only the
+      // descriptor's own header: its +8 word is an interior view pointer
+      // with no header, and the descriptor's allocation is unaccounted, so
+      // no mem_live delta either. The backing stays owned by the sliced
+      // variable and is never touched here.
+      let rskip = nlabel(ref labels);
+      lea_rax_disp(ref em, slot_addr(enc));
+      lower_ld(ref em, REG_IDX, REG_ACC, 0);
+      eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);   // test rcx,rcx
+      lower_jcond(ref em, ref patches, CC_E, rskip);
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x41);   // movq $-1,[rcx-8]
+      eb(ref em, 0xf8);
+      e32(ref em, 0 - 1);
+      bindl(ref em, ref labels, rskip);
+    } else {
+      lower_ld32(ref em, REG_ACC, REG_FP, slot_addr(enc) - 16);
+      emit_adopt_return(ref em, ref patches, enc, kind, 0);
+      mem_release_site(ref em, ref labels, ref patches, enc, kind);
+    }
+    if consume {
+      pop(ref g_temp_nodes);
+      pop(ref g_temp_slots);
+      pop(ref g_temp_kinds);
+    }
+    i = i - 1;
+  }
+  lower_pop(ref em, REG_ACC);
+}
+
+pub fn mem_delta(ref em: Buf, ref patches: List[int], d: int) {
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);     // mov rdi,imm32
+  e32(ref em, d);
+  lower_call(ref em, ref patches, g_rt_mem_add);
+}
+
+pub fn mem_release_scope(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                     target: int) {
+  while len(g_res_slots) > target {
+    let kind = pop(ref g_res_kinds);
+    let enc = pop(ref g_res_slots);
+    mem_release_site(ref em, ref labels, ref patches, enc, kind);
+  }
+}
+
+pub fn mem_release_keep(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                    target: int, transferred: int) {
+  // Keep the compile-time resource stack intact for alternate control-flow paths.
+  let i = len(g_res_slots) - 1;
+  while i >= target {
+    let enc = get(ref g_res_slots, i);
+    if enc != transferred {
+      mem_release_site(ref em, ref labels, ref patches, enc,
+                       get(ref g_res_kinds, i));
+    }
+    i = i - 1;
+  }
+}
+
+pub fn emit_rt_mem_add(ref em: Buf, ref labels: List[int], ref patches: List[int]) {
+  // rdi = signed delta; live += rdi (clamped at 0), peak = max(peak, live).
+  // Preserves rax and every other caller register.
+  let lstore = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  lower_push(ref em, REG_ACC);                                         // push rax
+  lower_push(ref em, REG_RDX);                                         // push rdx
+  emit_desk_load(ref em, ref patches, 0x48, 0x15);          // mov rdx,[desk]
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x42);     // mov rax,[rdx+24]
+  eb(ref em, 0x18);                                        // (this arena's live)
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xf8);     // add rax,rdi
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  lower_jcond(ref em, ref patches, CC_G, lstore);                  // jg lstore
+  eb(ref em, 0x31); eb(ref em, 0xc0);                       // xor eax,eax (clamp)
+  bindl(ref em, ref labels, lstore);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x42);     // mov [rdx+24],rax
+  eb(ref em, 0x18);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4a);     // mov rcx,[rdx+32]
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc8);     // cmp rax,rcx
+  lower_jcond(ref em, ref patches, CC_LE, ldone);                   // jle ldone
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x42);     // mov [rdx+32],rax
+  eb(ref em, 0x20);
+  bindl(ref em, ref labels, ldone);
+  lower_pop(ref em, REG_RDX);                                         // pop rdx
+  lower_pop(ref em, REG_ACC);                                         // pop rax
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_mem_size(ref em: Buf, ref labels: List[int], ref patches: List[int]) {
+  // rdi = descriptor address (len slot), esi = RK_* kind -> rax = accounted
+  // bytes; clobbers rax, rcx.
+  let lbytes = nlabel(ref labels);
+  let lbuf = nlabel(ref labels);
+  let llist = nlabel(ref labels);
+  let lnotfile = nlabel(ref labels);
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 0x05);     // cmp esi,5
+  lower_jcond(ref em, ref patches, CC_NE, lnotfile);                // jne
+  lower_movi(ref em, REG_ACC, 1, 0);
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, lnotfile);
+  lower_ld(ref em, REG_ACC, REG_ARG0, 0);     // mov rax,[rdi]
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 0x02);     // cmp esi,2
+  lower_jcond(ref em, ref patches, CC_B, lbytes);                  // jb (kind 1)
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 0x02);     // cmp esi,2
+  lower_jcond(ref em, ref patches, CC_E, lbuf);                    // je
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 0x03);     // cmp esi,3
+  lower_jcond(ref em, ref patches, CC_E, llist);                   // je
+  lower_ld(ref em, REG_IDX, REG_ACC, 0);     // mov rcx,[rax] (map count)
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe1); eb(ref em, 0x04);
+  // shl rcx,4
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc1); eb(ref em, 0x10);
+  // add rcx,16
+  lower_mov(ref em, REG_ACC, REG_IDX);     // mov rax,rcx
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, lbytes);
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, lbuf);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x10);
+  // add rax,16
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, llist);
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 0x03);
+  // shl rax,3
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x10);
+  // add rax,16
+  eb(ref em, 0xc3);                                         // ret
+}
+
+fn emit_owned_base(ref em: Buf, ref labels: List[int], ref patches: List[int]) {
+  // Only owned frame descriptors reach this resolver; views and statics do not.
+  let lmap = nlabel(ref labels);
+  let lnone = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, RK_MAP);
+  lower_jcond(ref em, ref patches, CC_E, lmap);
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, RK_FILE);
+  lower_jcond(ref em, ref patches, CC_E, lnone);
+  lower_ld(ref em, REG_ACC, REG_ARG0, 0 - 8);
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lmap);
+  lower_ld(ref em, REG_ACC, REG_ARG0, 0);
+  eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, 8 * MAP_SLOTS);
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lnone);
+  lower_movi(ref em, REG_ACC, 0, 0);
+  bindl(ref em, ref labels, ldone);
+}
+
+pub fn emit_rt_mem_hold(ref em: Buf, ref patches: List[int]) {
+  lower_call(ref em, ref patches, g_rt_mem_size);
+  lower_mov(ref em, REG_ARG0, REG_ACC);     // mov rdi,rax
+  pjmp(ref em, ref patches, g_rt_mem_add);
+}
+
+pub fn emit_rt_mem_release(ref em: Buf, ref labels: List[int],
+                       ref patches: List[int]) {
+  let lfile = nlabel(ref labels);
+  let lnomark = nlabel(ref labels);
+  eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 0x05);     // cmp esi,5
+  lower_jcond(ref em, ref patches, CC_E, lfile);                   // je (file handle)
+  // P4: resolve the owned base and mark its header state dead so the scope
+  // scan can reclaim a range once every object in it is dead. Empty/static
+  // views resolve to 0 and are skipped by the guard.
+  lower_push(ref em, REG_ACC);                              // push rax
+  emit_owned_base(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  lower_jcond(ref em, ref patches, CC_E, lnomark);                 // jz (no base)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rax-8],-1 (dead)
+  bindl(ref em, ref labels, lnomark);
+  lower_pop(ref em, REG_ACC);                               // pop rax
+  lower_call(ref em, ref patches, g_rt_mem_size);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd8);     // neg rax
+  lower_mov(ref em, REG_ARG0, REG_ACC);     // mov rdi,rax
+  pjmp(ref em, ref patches, g_rt_mem_add);
+  bindl(ref em, ref labels, lfile);
+  pjmp(ref em, ref patches, g_rt_file_release);
+}
+
+// Native file handles: a handle is one frame word holding the fd; the
+// closed/moved-out state is the fd value -1. The helpers mirror the
+// interpreter's open/write/close and the live_files counter.
+pub fn emit_rt_file_open_raw(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  // rdi = path descriptor, rsi = mode descriptor -> rax = fd or -errno.
+  // The raw opener is the shared half; `open` panics on the negative, while
+  // `try_open` turns it into a Result.
+  lower_push(ref em, REG_ARG1);                                          // push rsi
+  lower_push(ref em, REG_ARG0);                                          // push rdi
+  lower_call(ref em, ref patches, g_rt_pathz);                    // rax = C path
+  lower_pop(ref em, REG_IDX);                                          // pop rcx
+  lower_pop(ref em, REG_ARG1);                                          // pop rsi
+  lower_mov(ref em, REG_ARG0, REG_ACC);      // mov rdi,rax
+  // The NUL copy pathz built dies as soon as the pointer is in rdi: the open
+  // syscall still reads the payload chars (not the header), and the dead
+  // header lets the scope scan reclaim the round.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x47);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rdi-8],-1 (dead)
+  lower_ld(ref em, REG_ACC, REG_ARG1, 0);      // mov rax,[rsi]
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0x00);      // movzx eax,byte[rax]
+  let lw = nlabel(ref labels);
+  let la = nlabel(ref labels);
+  let lr = nlabel(ref labels);
+  let lbad = nlabel(ref labels);
+  let lok = nlabel(ref labels);
+  eb(ref em, 0x3d); e32(ref em, 119);                        // cmp eax,119 'w'
+  lower_jcond(ref em, ref patches, CC_E, lw);                       // je
+  eb(ref em, 0x3d); e32(ref em, 97);                         // cmp eax,97 'a'
+  lower_jcond(ref em, ref patches, CC_E, la);                       // je
+  eb(ref em, 0x3d); e32(ref em, 114);                        // cmp eax,114 'r'
+  lower_jcond(ref em, ref patches, CC_E, lr);                       // je
+  pjmp(ref em, ref patches, lbad);                           // invalid mode
+  bindl(ref em, ref labels, lw);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6); e32(ref em, 577);
+  // mov esi,577 O_WRONLY|O_CREAT|O_TRUNC
+  pjmp(ref em, ref patches, lok);
+  bindl(ref em, ref labels, la);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6); e32(ref em, 1089);
+  // mov esi,1089 O_WRONLY|O_CREAT|O_APPEND
+  pjmp(ref em, ref patches, lok);
+  bindl(ref em, ref labels, lr);
+  eb(ref em, 0x31); eb(ref em, 0xf6);                        // xor esi,esi O_RDONLY
+  bindl(ref em, ref labels, lok);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, 420);
+  // mov edx,420
+  lower_movi(ref em, REG_ACC, SYS_OPEN, 0);
+  os_service(SYS_OPEN);
+  os_enter(ref em);
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, lbad);
+  emit_panic(ref em, ref labels, ref patches, g_msg_mode_off, g_msg_mode_len);
+}
+
+pub fn emit_rt_file_open(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  lower_call(ref em, ref patches, g_rt_file_open_raw);
+  let lfail = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lfail);                    // js
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, lfail);
+  emit_panic(ref em, ref labels, ref patches, g_msg_io_off, g_msg_io_len);
+}
+
+fn emit_result_err(ref em: Buf, ref labels: List[int],
+                   ref patches: List[int], efbig: int) {
+  // rax = negative errno. Builds [message descriptor][tag 1] and leaves the
+  // value pointer in rax; the text is short and mapped from the errno.
+  let regular = 0;
+  let done = 0;
+  if efbig == 1 {
+    regular = nlabel(ref labels);
+    done = nlabel(ref labels);
+    eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 27);
+    lower_jcond(ref em, ref patches, CC_NE, regular);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, STR_DESC_BYTES);
+    lower_call(ref em, ref patches, g_rt_alloc);
+    lower_mov(ref em, REG_POOL_B, REG_ACC);
+    plea_data(ref em, ref patches, g_msg_efbig_off);
+    lower_movi(ref em, REG_RDX, g_msg_efbig_len, 0);
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x36); // [r14]=message bytes
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x56); eb(ref em, 8);
+    lower_mov(ref em, REG_ACC, REG_POOL_B);
+    emit_str_owner(ref em, 0 - 1);
+    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x46); eb(ref em, 32);
+    e32(ref em, 1);                                        // static message
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+    lower_call(ref em, ref patches, g_rt_alloc);
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30); // [rax]=message desc
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 8);
+    e32(ref em, 1);                                        // Err tag
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 8);
+    pjmp(ref em, ref patches, done);
+    bindl(ref em, ref labels, regular);
+  }
+  let lnoent = nlabel(ref labels);
+  let lacces = nlabel(ref labels);
+  let lisdir = nlabel(ref labels);
+  let lnotdir = nlabel(ref labels);
+  let lnospc = nlabel(ref labels);
+  let ldefault = nlabel(ref labels);
+  let lbuilt = nlabel(ref labels);
+  lower_mov(ref em, REG_POOL_A, REG_ACC);    // mov r12, rax (errno)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, STR_DESC_BYTES);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_mov(ref em, REG_POOL_B, REG_ACC);    // mov r14, rax (message desc)
+  lower_mov(ref em, REG_ACC, REG_POOL_A);    // mov rax, r12
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 2);
+  lower_jcond(ref em, ref patches, CC_E, lnoent);                   // -ENOENT
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 13);
+  lower_jcond(ref em, ref patches, CC_E, lacces);                   // -EACCES
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 21);
+  lower_jcond(ref em, ref patches, CC_E, lisdir);                   // -EISDIR
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 20);
+  lower_jcond(ref em, ref patches, CC_E, lnotdir);                  // -ENOTDIR
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 28);
+  lower_jcond(ref em, ref patches, CC_E, lnospc);                   // -ENOSPC
+  pjmp(ref em, ref patches, ldefault);
+  bindl(ref em, ref labels, lnoent);
+  plea_data(ref em, ref patches, g_msg_enoent_off);
+  lower_movi(ref em, REG_RDX, g_msg_enoent_len, 0);
+  pjmp(ref em, ref patches, lbuilt);
+  bindl(ref em, ref labels, lacces);
+  plea_data(ref em, ref patches, g_msg_eacces_off);
+  lower_movi(ref em, REG_RDX, g_msg_eacces_len, 0);
+  pjmp(ref em, ref patches, lbuilt);
+  bindl(ref em, ref labels, lisdir);
+  plea_data(ref em, ref patches, g_msg_eisdir_off);
+  lower_movi(ref em, REG_RDX, g_msg_eisdir_len, 0);
+  pjmp(ref em, ref patches, lbuilt);
+  bindl(ref em, ref labels, lnotdir);
+  plea_data(ref em, ref patches, g_msg_enotdir_off);
+  lower_movi(ref em, REG_RDX, g_msg_enotdir_len, 0);
+  pjmp(ref em, ref patches, lbuilt);
+  bindl(ref em, ref labels, lnospc);
+  plea_data(ref em, ref patches, g_msg_enospc_off);
+  lower_movi(ref em, REG_RDX, g_msg_enospc_len, 0);
+  pjmp(ref em, ref patches, lbuilt);
+  bindl(ref em, ref labels, ldefault);
+  plea_data(ref em, ref patches, g_msg_io_short_off);
+  lower_movi(ref em, REG_RDX, g_msg_io_short_len, 0);
+  bindl(ref em, ref labels, lbuilt);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x36);
+  // mov [r14],rsi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x56); eb(ref em, 0x08);
+  // mov [r14+8],rdx
+  lower_mov(ref em, REG_ACC, REG_POOL_B);
+  emit_str_owner(ref em, 0 - 1);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x46);     // mov qword
+  eb(ref em, 32); e32(ref em, 1);                           //   [r14+32],1 (static)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30);      // mov [rax],r14
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 0x08);
+  e32(ref em, 1);                                            // mov [rax+8],1
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x08);
+  // add rax,8
+  if efbig == 1 { bindl(ref em, ref labels, done); }
+}
+
+pub fn emit_int_result(ref em: Buf, ref labels: List[int],
+                       ref patches: List[int]) {
+  // Convert a raw integer or negative errno in rax to Result[int, string].
+  let lerr = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lerr);
+  lower_push(ref em, REG_ACC);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_pop(ref em, REG_IDX);
+  lower_st(ref em, REG_IDX, REG_ACC, 0);                    // [rax]=value
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);
+  eb(ref em, 0x08); e32(ref em, 0);                         // tag=Ok
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 8);
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lerr);
+  emit_result_err(ref em, ref labels, ref patches, 0);
+  bindl(ref em, ref labels, ldone);
+}
+
+pub fn emit_string_result(ref em: Buf, node: Node, ref nodes: List[Node],
+                      ref slots: Map[string, int], ref labels: List[int],
+                      ref patches: List[int], ref flabels: Map[string, int],
+                      rt: int, ref next_slot: int, label: int, as_path: int) {
+  // try_read_file / read_dir -> Result[string, string]. The soft stub returns
+  // a heap string descriptor or -errno; the record is [payload][tag].
+  let kids = node.kids;
+  if len(kids) == 1 {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    if as_path == 1 {
+      mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+    }
+    lower_mov(ref em, REG_ARG0, REG_ACC);      // mov rdi,rax (path)
+  } else if len(kids) == 2 {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_ARG1, REG_ACC);
+    lower_pop(ref em, REG_ARG0);
+  } else {
+    // net_udp_exchange(bytes, port, payload, max). Preserve evaluated
+    // arguments while placing the four SysV registers for the runtime stub.
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    let address_node = get(ref nodes, get(ref kids, 0));
+    if address_node.kind != N_VAR {
+      bytes_arg_frame(ref em, ref next_slot);
+      mem_slice_arg_temp(ref em, get(ref kids, 0), ref nodes, ref slots,
+                         ref next_slot);
+    }
+    lower_push(ref em, REG_ACC);
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);
+    emit_expr(ref em, get(ref kids, 2), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    let payload_node = get(ref nodes, get(ref kids, 2));
+    if payload_node.kind != N_VAR {
+      bytes_arg_frame(ref em, ref next_slot);
+      mem_slice_arg_temp(ref em, get(ref kids, 2), ref nodes, ref slots,
+                         ref next_slot);
+    }
+    if as_path != 2 {
+      mem_str_arg_temp(ref em, get(ref kids, 2), ref nodes, ref next_slot);
+    }
+    lower_push(ref em, REG_ACC);
+    emit_expr(ref em, get(ref kids, 3), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_IDX, REG_ACC);                 // rcx=max
+    if len(kids) == 5 {
+      lower_push(ref em, REG_IDX);
+      emit_expr(ref em, get(ref kids, 4), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_mov(ref em, REG_R8, REG_ACC);                 // r8=timeout_ms
+      lower_pop(ref em, REG_IDX);                         // restore rcx=max
+    }
+    lower_pop(ref em, REG_RDX);
+    lower_pop(ref em, REG_ARG1);
+    lower_pop(ref em, REG_ARG0);
+  }
+  lower_call(ref em, ref patches, label);
+  let lerr = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lerr);                     // js err
+  lower_push(ref em, REG_ACC);                                      // push text
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_pop(ref em, REG_IDX);                                       // pop text
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08);      // mov [rax],rcx
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 0x08);
+  e32(ref em, 0);                                            // mov [rax+8],0
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x08);
+  // add rax,8
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lerr);
+  if as_path == 3 {
+    emit_result_err(ref em, ref labels, ref patches, 1);
+  } else {
+    emit_result_err(ref em, ref labels, ref patches, 0);
+  }
+  bindl(ref em, ref labels, ldone);
+}
+
+pub fn emit_try_read_file(ref em: Buf, node: Node, ref nodes: List[Node],
+                      ref slots: Map[string, int], ref labels: List[int],
+                      ref patches: List[int], ref flabels: Map[string, int],
+                      rt: int, ref next_slot: int) {
+  emit_string_result(ref em, node, ref nodes, ref slots, ref labels,
+                     ref patches, ref flabels, rt, ref next_slot,
+                     g_rt_read_file_soft, 1);
+}
+
+pub fn emit_handle_result(ref em: Buf, node: Node, ref nodes: List[Node],
+                      ref slots: Map[string, int], ref labels: List[int],
+                      ref patches: List[int], ref flabels: Map[string, int],
+                      rt: int, ref next_slot: int, label: int) {
+  // net_listen/net_accept/net_connect -> Result[file, string]. The stub
+  // returns an fd or -errno; the handle is live from the Ok arm on.
+  let kids = node.kids;
+  if len(kids) == 1 {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+  } else {
+    // Explicit IPv4 form: net_listen(address_bytes, port) and
+    // net_connect(address_bytes, port). Preserve the borrowed address across
+    // evaluation of the port expression and pass the SysV pair in rdi/rsi.
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_ARG1, REG_ACC);
+    lower_pop(ref em, REG_ARG0);
+  }
+  lower_call(ref em, ref patches, label);
+  let lerr = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lerr);                     // js err
+  lower_push(ref em, REG_ACC);                                      // push fd
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_pop(ref em, REG_IDX);                                       // pop fd
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08);      // mov [rax],rcx
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 0x08);
+  e32(ref em, 0);                                            // mov [rax+8],0
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x08);
+  // add rax,8
+  mem_delta(ref em, ref patches, 1);         // the handle is live now
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lerr);
+  emit_result_err(ref em, ref labels, ref patches, 0);
+  bindl(ref em, ref labels, ldone);
+}
+
+pub fn emit_handle_int_result(ref em: Buf, node: Node, ref nodes: List[Node],
+                      ref slots: Map[string, int], ref labels: List[int],
+                      ref patches: List[int], ref flabels: Map[string, int],
+                      rt: int, ref next_slot: int, label: int,
+                      sentinel: int) {
+  // Result[file, int]: negative syscall returns become positive errno values;
+  // one private sentinel maps to Err(-1), used for a control stop event.
+  let kids = node.kids;
+  emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lower_push(ref em, REG_ACC);
+  emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  if len(kids) == 2 {
+    lower_mov(ref em, REG_ARG1, REG_ACC);
+    lower_pop(ref em, REG_ARG0);
+  } else if len(kids) == 3 {
+    lower_push(ref em, REG_ACC);
+    emit_expr(ref em, get(ref kids, 2), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_RDX, REG_ACC);
+    lower_pop(ref em, REG_ARG1);
+    lower_pop(ref em, REG_ARG0);
+  } else {
+    die("seedc: internal: invalid handle-int-result arity");
+  }
+  lower_call(ref em, ref patches, label);
+  let lerr = nlabel(ref labels);
+  let lsentinel = nlabel(ref labels);
+  let lmakeerr = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  lower_jcond(ref em, ref patches, CC_S, lerr);
+  lower_push(ref em, REG_ACC);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_pop(ref em, REG_IDX);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08); // payload fd
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 0x08);
+  e32(ref em, 0); // tag Ok
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x08);
+  mem_delta(ref em, ref patches, 1);
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lerr);
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, sentinel);
+  pjcc(ref em, ref patches, 0x84, lsentinel);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd8); // neg rax -> errno
+  pjmp(ref em, ref patches, lmakeerr);
+  bindl(ref em, ref labels, lsentinel);
+  lower_movi(ref em, REG_ACC, 0 - 1, 1); // Err(-1)
+  bindl(ref em, ref labels, lmakeerr);
+  lower_push(ref em, REG_ACC);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_pop(ref em, REG_IDX);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08); // payload errno
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 0x08);
+  e32(ref em, 1); // tag Err
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x08);
+  bindl(ref em, ref labels, ldone);
+}
+
+pub fn emit_try_open(ref em: Buf, node: Node, ref nodes: List[Node],
+                 ref slots: Map[string, int], ref labels: List[int],
+                 ref patches: List[int], ref flabels: Map[string, int],
+                 rt: int, ref next_slot: int) {
+  // try_open(path, mode) -> Result[file, string]. The raw opener returns the
+  // fd or -errno; the compiler builds the two-word enum record (tag at +8,
+  // payload at +0) and the caller consumes it with `match` or `?`.
+  let kids = node.kids;
+  emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+  lower_push(ref em, REG_ACC);                                      // push path
+  emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  mem_str_arg_temp(ref em, get(ref kids, 1), ref nodes, ref next_slot);
+  lower_mov(ref em, REG_ARG1, REG_ACC);      // mov rsi,rax (mode)
+  lower_pop(ref em, REG_ACC);                                       // pop path
+  lower_mov(ref em, REG_ARG0, REG_ACC);      // mov rdi,rax
+  lower_call(ref em, ref patches, g_rt_file_open_raw);
+  let lerr = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lerr);                     // js err
+  // Ok: fd in rax, record = [fd][tag 0]
+  lower_push(ref em, REG_ACC);                                      // push fd
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  // mov rdi,16
+  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_pop(ref em, REG_IDX);                                       // pop fd
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08);      // mov [rax],rcx
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 0x08);
+  e32(ref em, 0);                                            // mov [rax+8],0
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x08);
+  // add rax,8 (value points at the tag word)
+  mem_delta(ref em, ref patches, 1);         // the handle is live now
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lerr);
+  emit_result_err(ref em, ref labels, ref patches, 0);
+  bindl(ref em, ref labels, ldone);
+}
+
+pub fn emit_try_close(ref em: Buf, node: Node, ref nodes: List[Node],
+                  ref slots: Map[string, int], ref labels: List[int],
+                  ref patches: List[int], ref flabels: Map[string, int],
+                  rt: int, ref next_slot: int) {
+  // try_close(f) -> Result[int, string]; the handle is consumed in both arms.
+  let kids = node.kids;
+  let cv = get(ref nodes, get(ref kids, 0));
+  if cv.kind != N_VAR || !has(ref slots, cv.name) {
+    die("seedc: try_close expects a file variable");
+  }
+  let enc = slot_of(ref slots, cv.name);
+  if is_refslot(enc) || is_gslot(enc) || enc_tag(enc) != TAG_FILE {
+    die("seedc: try_close requires a local file handle");
+  }
+  let lerr = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  // A handle already moved/closed is a defined error, not a silent success.
+  lea_rcx_disp(ref em, slot_addr(enc));
+  lower_ld(ref em, REG_ACC, REG_IDX, 0);     // mov rax,[rcx] (slot value)
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lerr);                     // js err
+  lea_rdi_disp(ref em, slot_addr(enc));
+  lower_call(ref em, ref patches, g_rt_file_release_raw);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lerr);                     // js err
+  // Ok(0): record = [0][tag 0]
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
+  lower_call(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x00); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 0x08);
+  e32(ref em, 0);                                            // mov [rax+8],0
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x08);
+  // add rax,8
+  pjmp(ref em, ref patches, ldone);
+  bindl(ref em, ref labels, lerr);
+  emit_result_err(ref em, ref labels, ref patches, 0);
+  bindl(ref em, ref labels, ldone);
+}
+
+pub fn emit_rt_file_write(ref em: Buf, ref labels: List[int],
+                      ref patches: List[int]) {
+  // rdi = fd, rsi = buffer, rdx = length
+  let lloop = nlabel(ref labels);
+  let ldone = nlabel(ref labels);
+  let lfail = nlabel(ref labels);
+  bindl(ref em, ref labels, lloop);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xd2);      // test rdx,rdx
+  lower_jcond(ref em, ref patches, CC_LE, ldone);                    // jle (also 0 len)
+  lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
+  os_service(SYS_WRITE);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_LE, lfail);                    // jle
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc6);      // add rsi,rax
+  eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xc2);      // sub rdx,rax
+  pjmp(ref em, ref patches, lloop);
+  bindl(ref em, ref labels, ldone);
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, lfail);
+  emit_panic(ref em, ref labels, ref patches, g_msg_io_off, g_msg_io_len);
+}
+
+pub fn emit_rt_file_release_raw(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  // rdi = address of the handle slot -> rax = 0 on close or -errno. The
+  // handle is consumed either way; -1 (already closed/moved) is EBADF.
+  let lskip = nlabel(ref labels);
+  lower_ld(ref em, REG_ACC, REG_ARG0, 0);      // mov rax,[rdi]
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lskip);                    // js (already -1)
+  lower_push(ref em, REG_ACC);                                          // push rax
+  lower_push(ref em, REG_ARG0);                                          // push rdi
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 0 - 1);
+  // mov rdi,-1 (delta: one live handle less)
+  lower_call(ref em, ref patches, g_rt_mem_add);
+  lower_pop(ref em, REG_ARG0);                                          // pop rdi
+  lower_pop(ref em, REG_ACC);                                          // pop rax
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x07); e32(ref em, 0 - 1);
+  // mov qword [rdi],-1
+  lower_mov(ref em, REG_ARG0, REG_ACC);      // mov rdi,rax
+  lower_movi(ref em, REG_ACC, SYS_CLOSE, 0);
+  os_service(SYS_CLOSE);
+  os_enter(ref em);
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, lskip);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);      // xor rax,rax
+  eb(ref em, 0xc3);                                          // ret (already closed: inert)
+}
+
+pub fn emit_rt_file_release(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  lower_call(ref em, ref patches, g_rt_file_release_raw);
+  let lfail = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);      // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, lfail);                    // js
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, lfail);
+  emit_panic(ref em, ref labels, ref patches, g_msg_io_off, g_msg_io_len);
+}
+
+// ---- O1 register promotion for a hot sequential loop ----------------------
+// `while i < n { total = total + i; i = i + 1; }` spends four of its eight
+// instructions reading `i` and `n` out of the frame. When the body makes no call
+// (so nothing can clobber a register) and never leaves before the test, the
+// induction variable lives in r13 (the carry role, free outside a parallel loop) and
+// the bound it is compared against in r12 (the copy/append pool register, whose users
+// are all calls, which this shape excludes). The loads run once before the loop and
+// the flush once after it; an unknown shape keeps the frame.
+pub fn promotion_blocked(id: int, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  let k = n.kind;
+  // print and the allocators are not N_CALL, but they expand to helper code
+  // (syscalls, rt_alloc, the copy loops that use r12/r14/r15), so a body that
+  // contains one is not promoted: the registers must survive every instruction in
+  // the loop, and "it happens not to clobber r13 today" is not a reason to rely on.
+  if k == N_CALL || k == N_SPAWN || k == N_RETURN || k == N_BREAK ||
+     k == N_CONTINUE || k == N_TRY || k == N_MATCH || k == N_PRINT ||
+     k == N_BYTESOF || k == N_LISTNEW || k == N_BUFNEW || k == N_MAPNEW ||
+     k == N_BUFFERNEW || k == N_STRUCTLIT || k == N_VARIANT {
+    return 1;
+  }
+  if k == N_FOR {
+    if n.ival != 1 {
+      return 1;
+    }
+  }
+  // An unsafe block may hold `let p: ptr int = &V`, and the write through that
+  // pointer lands in the frame slot the register copy was loaded from. The
+  // promoted loop then tests a value the program already changed: `while i < n`
+  // with `*p = *p - 1` inside runs n iterations instead of the half the slot
+  // arithmetic says. Nothing else in the list sees a pointer write -- there is no
+  // call, no allocation, no early exit -- so the block itself is the fact.
+  if k == N_UNSAFE {
+    return 1;
+  }
+  let ks = n.kids;
+  let i = 0;
+  while i < len(ks) {
+    if promotion_blocked(get(ref ks, i), ref nodes) == 1 {
+      return 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn promote_aliased(fnid: int, name: string, ref nodes: List[Node]) -> int {
+  // A register copy of a local is the variable only while nothing else can name its
+  // address. `&name` requires an unsafe block, and that block does not have to be in the
+  // loop: the pointer is born outside, sits in its own slot, and the write through it
+  // happens in a body with no unsafe node in it. So the alias question is answered over
+  // the function, not the body. No function tree is no answer, and no answer refuses.
+  if fnid == 0 {
+    return 1;
+  }
+  let addrs = List[int]();
+  bce_addr_uses(fnid, name, ref nodes, ref addrs);
+  if len(addrs) != 0 {
+    return 1;
+  }
+  return 0;
+}
+
+pub fn written_in(id: int, name: string, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  if n.kind == N_ASSIGN {
+    let ks = n.kids;
+    if len(ks) > 0 {
+      let t = get(ref nodes, get(ref ks, 0));
+      if t.kind == N_VAR && t.name == name {
+        return 1;
+      }
+    }
+  }
+  let ks2 = n.kids;
+  let i = 0;
+  while i < len(ks2) {
+    if written_in(get(ref ks2, i), name, ref nodes) == 1 {
+      return 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn promotable_enc(name: string, ref slots: Map[string, int]) -> int {
+  if !has(ref slots, name) {
+    return 0 - 1;
+  }
+  let enc = get(ref slots, name);
+  if is_refslot(enc) || is_gslot(enc) || is_r13(enc) {
+    return 0 - 1;
+  }
+  if enc_tag(enc) != 0 {
+    return 0 - 1;
+  }
+  return enc;
+}
+
+pub fn emit_promote_load(ref em: Buf, enc: int, role: int) {
+  if role == 13 {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xad);   // mov r13,[rbp+d]
+  } else {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xa5);   // mov r12,[rbp+d]
+  }
+  e32(ref em, slot_addr(enc));
+}
+
+pub fn emit_promote_flush(ref em: Buf, enc: int) {
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xad);     // mov [rbp+d],r13
+  e32(ref em, slot_addr(enc));
+}
+
+// P4 S2b: store the (cursor, region) mark pair of an armed scope into two
+// frame slots at scope entry. Same byte shape as the function prologue
+// stores, but the displacements are known at emission (the slots were taken
+// from next_slot immediately before), so no patching is needed.
+pub fn slot_bump(ref next_slot: int, k: int) {
+  // P4 S2b: every slot claim goes through here so g_slot_hw keeps the true
+  // per-function high-water. Scopes restore next_slot when they close (the
+  // alternative inflates each frame by two slots per armed block and overflowed
+  // the compiler's own stack in the limits gate), so next_slot at emit_fn is no
+  // longer the maximum; the frame width and the function mark pair patch from
+  // g_slot_hw instead.
+  next_slot = next_slot + k;
+  if next_slot > g_slot_hw {
+    g_slot_hw = next_slot;
+  }
+}
+
+pub fn emit_scan_arm(ref em: Buf, ref patches: List[int], d1: int, d2: int) {
+  emit_desk_load(ref em, ref patches, 0x48, 0x15);           // mov rdx,gs:[0]
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x02);      // mov rax,[rdx] (cursor)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x85);      // mov [rbp+d1],rax
+  e32(ref em, d1);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x42);      // mov rax,
+  eb(ref em, 0x58);                                          //   [rdx+88] (region)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x85);      // mov [rbp+d2],rax
+  e32(ref em, d2);
+}
+
+// P4 S2b: one scan call for the mark pair in frame slots d1/d2. The double
+// push keeps rax (a return value in flight) and the 16-byte call alignment;
+// the scan preserves rdi/rsi/rcx/rdx/r8/r9/flags and never touches r12-r15.
+pub fn emit_scan_call(ref em: Buf, ref patches: List[int], d1: int, d2: int) {
+  lower_push(ref em, REG_ACC);
+  lower_push(ref em, REG_ACC);
+  lower_ld32(ref em, REG_ARG0, REG_FP, d1);  // mov rdi,[rbp+d1] (cursor mark)
+  lower_ld32(ref em, REG_ARG1, REG_FP, d2);  // mov rsi,[rbp+d2] (region mark)
+  if g_task_on == 1 {
+    lower_call(ref em, ref patches, g_rt_scope_scan);
+  } else {
+    lower_call(ref em, ref patches, g_rt_scope_scan_single);
+  }
+  lower_pop(ref em, REG_ACC);
+  lower_pop(ref em, REG_ACC);
+}
+
+// P4 S2b: scans for every armed scope the exit at hand skips, innermost
+// first. At a break/continue/return the skipped blocks' releases have already
+// run on that path (or run nowhere), so the chain reclaims what their own
+// exit scans would have. Index 0 does not exist: the function mark is not on
+// this stack, the epi scan covers it.
+pub fn emit_scan_chain(ref em: Buf, ref patches: List[int], min: int) {
+  let i = len(g_scan_marks) - 1;
+  while i >= min {
+    emit_scan_call(ref em, ref patches, get(ref g_scan_marks, i),
+                   get(ref g_scan_regions, i));
+    i = i - 1;
+  }
+}
+
+pub fn emit_block(ref em: Buf, id: int, ref nodes: List[Node],
+              ref slots: Map[string, int], ref next_slot: int, epi: int,
+              ref labels: List[int], ref patches: List[int],
+              ref flabels: Map[string, int], rt: int) {
+  let node = get(ref nodes, id);
+  let kids = node.kids;
+  let memmark = len(g_res_slots);
+  // P4 S2b: arm this block only when the function arms and the block itself
+  // may heap-allocate. The mark pair is taken from next_slot at entry, so
+  // the displacements are final — the frame-width patch at emit_fn covers
+  // them because it patches from g_slot_hw, the high-water slot_bump keeps.
+  // The two claimed slots are released below when the block closes: marks are
+  // dead after their exit scan, so sibling scopes reuse the indices.
+  let arm_ns = next_slot;
+  let arm = 0;
+  let d1 = 0;
+  let d2 = 0;
+  if g_cur_armed == 1 {
+    let wants_scan = alloc_local_walk(id, ref nodes);
+    if wants_scan == 1 {
+      arm = 1;
+      d1 = slot_addr(next_slot * TAG_SCALE);
+      d2 = d1 - 8;
+      slot_bump(ref next_slot, 2);
+      if next_slot > MAX_SLOTS {
+        die("seedc: more than 512 local slots");
+      }
+      push(ref g_scan_marks, d1);
+      push(ref g_scan_regions, d2);
+      emit_scan_arm(ref em, ref patches, d1, d2);
+    }
+  }
+  let i = 0;
+  while i < len(kids) {
+    emit_stmt(ref em, get(ref kids, i), ref nodes, ref slots, ref next_slot,
+              epi, ref labels, ref patches, ref flabels, rt);
+    i = i + 1;
+  }
+  mem_release_scope(ref em, ref labels, ref patches, memmark);
+  if arm == 1 {
+    emit_scan_call(ref em, ref patches, d1, d2);
+    pop(ref g_scan_regions);
+    pop(ref g_scan_marks);
+  }
+  next_slot = arm_ns;
+}
+

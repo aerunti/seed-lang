@@ -1,0 +1,489 @@
+// encode.sd — x86-64 byte-encoder primitives for seedc (module split M2f):
+// emit bytes and label/data patch records into a Buf. Flattened via import.
+
+pub fn eb(ref em: Buf, v: int) {
+  append_u8(ref em, u8(v & 0xff));
+}
+
+pub fn e32(ref em: Buf, v: int) {
+  eb(ref em, v);
+  eb(ref em, v >> 8);
+  eb(ref em, v >> 16);
+  eb(ref em, v >> 24);
+}
+
+pub fn e64(ref em: Buf, v: int) {
+  e32(ref em, v);
+  e32(ref em, v >> 32);
+}
+
+pub fn nlabel(ref labels: List[int]) -> int {
+  push(ref labels, 0 - 1);
+  return len(labels) - 1;
+}
+
+pub fn bindl(ref em: Buf, ref labels: List[int], id: int) {
+  set(ref labels, id, len(em));
+}
+
+pub fn add_patch(ref patches: List[int], site: int, kind: int, arg: int) {
+  push(ref patches, site);
+  push(ref patches, kind);
+  push(ref patches, arg);
+}
+
+pub fn pjmp(ref em: Buf, ref patches: List[int], label: int) {
+  eb(ref em, 0xe9);
+  let site = len(em);
+  e32(ref em, 0);
+  add_patch(ref patches, site, 1, label);
+}
+
+pub fn pcall(ref em: Buf, ref patches: List[int], label: int) {
+  eb(ref em, 0xe8);
+  let site = len(em);
+  e32(ref em, 0);
+  add_patch(ref patches, site, 1, label);
+}
+
+pub fn pjcc(ref em: Buf, ref patches: List[int], op: int, label: int) {
+  eb(ref em, 0x0f);
+  eb(ref em, op);
+  let site = len(em);
+  e32(ref em, 0);
+  add_patch(ref patches, site, 1, label);
+}
+
+pub fn plea_rcx_data(ref em: Buf, ref patches: List[int], off: int) {
+  eb(ref em, 0x48);
+  eb(ref em, 0x8d);
+  eb(ref em, 0x0d);
+  let site = len(em);
+  e32(ref em, 0);
+  add_patch(ref patches, site, 2, off);
+}
+
+pub fn plea_data(ref em: Buf, ref patches: List[int], off: int) {
+  eb(ref em, 0x48);
+  eb(ref em, 0x8d);
+  eb(ref em, 0x35);
+  let site = len(em);
+  e32(ref em, 0);
+  add_patch(ref patches, site, 2, off);
+}
+
+// L3 (docs/DEVELOPMENT.md §3): the lowering records' encoder. These bytes are
+// the ones the walker emitted directly before the lowering layer existed;
+// moving them here is the point of the split — the sole home of register and
+// opcode knowledge, so byte identity across the move is the acceptance test.
+
+fn lir_cc_for_op(op: int) -> int {
+  let cc = 0x94;
+  if op == OP_NE {
+    cc = 0x95;
+  } else if op == OP_LT {
+    cc = 0x9c;
+  } else if op == OP_LE {
+    cc = 0x9e;
+  } else if op == OP_GT {
+    cc = 0x9f;
+  } else if op == OP_GE {
+    cc = 0x9d;
+  }
+  return cc;
+}
+
+fn lir_emit_setcc(ref em: Buf, cc: int) {
+  eb(ref em, 0x0f); eb(ref em, cc); eb(ref em, 0xc0);       // setcc al
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0xc0);     // movzx eax, al
+}
+
+fn lir_emit_binop(ref em: Buf, op: int) {
+  if op == OP_ADD {
+    eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd8);   // add rax, rbx
+    return;
+  }
+  if op == OP_SUB {
+    eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xd8);   // sub rax, rbx
+    return;
+  }
+  if op == OP_MUL {
+    eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0xaf); eb(ref em, 0xc3);
+    return;                                                 // imul rax, rbx
+  }
+  if op == OP_DIV || op == OP_MOD {
+    eb(ref em, 0x48); eb(ref em, 0x99);                     // cqo
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xfb);   // idiv rbx
+    if op == OP_MOD {
+      eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0); // mov rax, rdx
+    }
+    return;
+  }
+  if op == OP_BAND {
+    eb(ref em, 0x48); eb(ref em, 0x21); eb(ref em, 0xd8);   // and rax, rbx
+    return;
+  }
+  if op == OP_BOR {
+    eb(ref em, 0x48); eb(ref em, 0x09); eb(ref em, 0xd8);   // or rax, rbx
+    return;
+  }
+  if op == OP_BXOR {
+    eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd8);   // xor rax, rbx
+    return;
+  }
+  if op == OP_SHL || op == OP_SHR {
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd9);   // mov rcx, rbx
+    if op == OP_SHL {
+      eb(ref em, 0x48); eb(ref em, 0xd3); eb(ref em, 0xe0); // shl rax, cl
+    } else {
+      eb(ref em, 0x48); eb(ref em, 0xd3); eb(ref em, 0xe8); // shr rax, cl
+    }
+    return;
+  }
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xd8);     // cmp rax, rbx
+  lir_emit_setcc(ref em, lir_cc_for_op(op));
+}
+
+// Accumulator-immediate forms (Pillar B pass 3): the walker routes here only
+// when the right operand is a literal the chosen encoding holds — imm8 for
+// the 0x83/0x6B/c1-ib families, imm32 (sign-extending) otherwise.
+fn lir_emit_arithi(ref em: Buf, op: int, v: int) {
+  if op == OP_SHL || op == OP_SHR {
+    eb(ref em, 0x48); eb(ref em, 0xc1);
+    if op == OP_SHL {
+      eb(ref em, 0xe0);                                     // shl rax, imm8
+    } else {
+      eb(ref em, 0xe8);                                     // shr rax, imm8
+    }
+    eb(ref em, v & 0xff);
+    return;
+  }
+  let small = v >= -128 && v <= 127;
+  if op == OP_MUL {
+    if small {
+      eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); // imul rax, rax, imm8
+      eb(ref em, v & 0xff);
+    } else {
+      eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0); // imul rax, rax, imm32
+      e32(ref em, v);
+    }
+    return;
+  }
+  let reg = 0;                                              // 0x81/0x83 modrm reg field
+  if op == OP_ADD {
+    reg = 0;
+  } else if op == OP_BOR {
+    reg = 1;
+  } else if op == OP_BAND {
+    reg = 4;
+  } else if op == OP_SUB {
+    reg = 5;
+  } else if op == OP_BXOR {
+    reg = 6;
+  }
+  if op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE ||
+     op == OP_GT || op == OP_GE {
+    reg = 7;
+  }
+  let modrm = 0xc0 | (reg << 3);
+  if small {
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, modrm);  // op rax, imm8
+    eb(ref em, v & 0xff);
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, modrm);  // op rax, imm32
+    e32(ref em, v);
+  }
+  if reg == 7 {
+    lir_emit_setcc(ref em, lir_cc_for_op(op));
+  }
+}
+
+// The flags-setting half of a comparison, without the setcc/movzx pair: the
+// consumer is a branch, which reads the same flags (lower_jcond).
+fn lir_emit_cmponly(ref em: Buf, op: int) {
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xd8);     // cmp rax, rbx
+}
+
+fn lir_emit_pow2(ref em: Buf, op: int, divisor: int) {
+  // LANGUAGE.md §6.1 idiom: a constant power-of-two divisor becomes a biased
+  // shift, never a divide; tests/codegen_division.sh gates the emitted bytes
+  // and docs/BENCHMARKS.md measures the win.
+  let shift = 0;
+  let t = divisor;
+  while t > 1 {
+    t = t / 2;
+    shift = shift + 1;
+  }
+  if shift == 0 {
+    // divisor 1: x / 1 is x, x % 1 is 0
+    if op == OP_MOD {
+      eb(ref em, 0x31); eb(ref em, 0xc0);                   // xor eax, eax
+    }
+    return;
+  }
+  if op == OP_MOD {
+    // The remainder does not need the quotient, so it does not need cqo and a
+    // multiply back: bias by (sign & (d-1)), mask, unbias. Six instructions
+    // against eight, and the cqo chain is off the critical path (collatz does
+    // this 16 million times in the corpus).
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc2);   // mov rdx, rax
+    eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xfa);
+    eb(ref em, 0x3f);                                       // sar rdx, 63  (0 / -1)
+    eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xea);
+    eb(ref em, 64 - shift);                                 // shr rdx, 64-shift (d-1 / 0)
+    eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);   // add rax, rdx (bias)
+    eb(ref em, 0x48); eb(ref em, 0x25);                     // and rax, d-1
+    e32(ref em, divisor - 1);
+    eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xd0);   // sub rax, rdx (unbias)
+    return;
+  }
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx, rax
+  eb(ref em, 0x48); eb(ref em, 0x99);                       // cqo
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xe2);
+  e32(ref em, divisor - 1);                                 // and rdx, d-1
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);     // add rax, rdx
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xf8);
+  eb(ref em, shift);                                        // sar rax, shift
+}
+
+fn lir_emit_mov(ref em: Buf, dst: int, src: int) {
+  // ModRM 11 src dst with REX.R/REX.B extension for roles >= 8: the
+  // descriptor role numbers (§5) are the encoder's only input.
+  eb(ref em, 0x48 | ((0 - (src >> 3)) & 4) | ((0 - (dst >> 3)) & 1));
+  eb(ref em, 0x89);
+  eb(ref em, 0xc0 | ((src & 7) << 3) | (dst & 7));
+}
+
+fn lir_emit_mem(ref em: Buf, store: bool, data: int, base: int, disp: int, pin: int) {
+  eb(ref em, 0x48 | ((0 - (data >> 3)) & 4) | ((0 - (base >> 3)) & 1));
+  if store {
+    eb(ref em, 0x89);
+  } else {
+    eb(ref em, 0x8b);
+  }
+  let mod = 0;
+  if disp != 0 || (base & 7) == 5 {
+    mod = 1;
+    if disp < -128 || disp > 127 {
+      mod = 2;
+    }
+  }
+  if pin == 1 {
+    mod = 2;
+  }
+  if pin == 2 {
+    // disp8-pinned staging forms never carry an rsp/rbp-class base (those
+    // need a SIB byte and stay on the raw encoder path).
+    if (base & 7) == 4 {
+      die("seedc: disp8 pin requires a SIB-free base");
+    }
+    mod = 1;
+  }
+  eb(ref em, (mod << 6) | ((data & 7) << 3) | (base & 7));
+  if mod == 1 {
+    eb(ref em, disp & 0xff);
+  }
+  if mod == 2 {
+    e32(ref em, disp);
+  }
+}
+
+// [base + index*8 + disp], the SIB form. A List element's address is this shape:
+// the pointer plus the index times the word, so one address generation does what
+// an imul and two adds used to do. imm carries `base + 16*index + 768`.
+fn lir_emit_memix(ref em: Buf, store: bool, data: int, packed: int, disp: int) {
+  let base = packed % 16;
+  let index = (packed / 16) % 16;
+  eb(ref em, 0x48 | ((0 - (data >> 3)) & 4) | ((0 - (base >> 3)) & 1));
+  if store {
+    eb(ref em, 0x89);
+  } else {
+    eb(ref em, 0x8b);
+  }
+  let mod = 0;
+  if disp != 0 || (base & 7) == 5 {
+    mod = 1;
+    if disp < -128 || disp > 127 {
+      mod = 2;
+    }
+  }
+  eb(ref em, (mod << 6) | ((data & 7) << 3) | 4);
+  eb(ref em, 0xc0 | ((index & 7) << 3) | (base & 7));
+  if mod == 1 {
+    eb(ref em, disp & 0xff);
+  }
+  if mod == 2 {
+    e32(ref em, disp);
+  }
+}
+
+// Address computation, disp32 form: the pinned shapes the frame and
+// aggregate helpers historically emitted byte-for-byte.
+fn lir_emit_lea(ref em: Buf, dst: int, base: int, disp: int) {
+  eb(ref em, 0x48 | ((0 - (dst >> 3)) & 4) | ((0 - (base >> 3)) & 1));
+  eb(ref em, 0x8d);
+  eb(ref em, 0x80 | ((dst & 7) << 3) | (base & 7));
+  e32(ref em, disp);
+}
+
+// Stack adjustment: wide = 1 takes the imm32 form (the frame-size patch
+// site), wide = 0 the imm8 form (temporary buffer excursions).
+fn lir_emit_frame(ref em: Buf, bytes: int, wide: int) {
+  eb(ref em, 0x48);
+  // The imm8 form sign-extends: a byte >= 128 would grow the stack instead of
+  // shrinking it, which is silent corruption (S8 hit it with a 128-byte frame).
+  if wide == 1 || bytes > 127 {
+    eb(ref em, 0x81);
+    eb(ref em, 0xec);
+    e32(ref em, bytes);
+  } else {
+    eb(ref em, 0x83);
+    eb(ref em, 0xec);
+    eb(ref em, bytes);
+  }
+}
+
+fn lir_jcc_byte(cc: int) -> int {
+  if cc == CC_NE {
+    return 0x85;
+  }
+  if cc == CC_B {
+    return 0x82;
+  }
+  if cc == CC_AE {
+    return 0x83;
+  }
+  if cc == CC_A {
+    return 0x87;
+  }
+  if cc == CC_BE {
+    return 0x86;
+  }
+  if cc == CC_S {
+    return 0x88;
+  }
+  if cc == CC_NS {
+    return 0x89;
+  }
+  if cc == CC_GE {
+    return 0x8d;
+  }
+  if cc == CC_LE {
+    return 0x8e;
+  }
+  if cc == CC_G {
+    return 0x8f;
+  }
+  if cc == CC_L {
+    return 0x8c;
+  }
+  return 0x84;
+}
+
+pub fn lir_emit_push_pop(ref em: Buf, kind: int, role: int) {
+  let base = 0x50;
+  if kind == LIR_POP {
+    base = 0x58;
+  }
+  if role >= 8 {
+    eb(ref em, 0x41);                                        // REX.B
+  }
+  eb(ref em, base + (role & 7));
+}
+
+fn lir_emit_movi(ref em: Buf, r: LirRec) {  if r.disp == 1 {
+    // REX.W (+.B for roles >= 8) selects the 64-bit immediate form.
+    eb(ref em, 0x48 | ((0 - (r.op >> 3)) & 1));
+    eb(ref em, 0xb8 | (r.op & 7));
+    e64(ref em, r.imm);
+    return;
+  }
+  // A 32-bit immediate still needs REX.B for r8-r15: without it `mov r8,256`
+  // quietly became `mov eax,256` and the caller's loop counter came from
+  // nowhere (found while emitting the ATA sector loop).
+  if r.op >= 8 {
+    eb(ref em, 0x41);
+  }
+  eb(ref em, 0xb8 | (r.op & 7));
+  e32(ref em, r.imm);
+}
+
+pub fn lir_emit_jcc(ref em: Buf, ref patches: List[int], r: LirRec) {
+  pjcc(ref em, ref patches, lir_jcc_byte(r.op), r.imm);
+}
+
+pub fn lir_emit_call(ref em: Buf, ref patches: List[int], r: LirRec) {
+  pcall(ref em, ref patches, r.imm);
+}
+
+pub fn lir_emit_mova(ref em: Buf, ref patches: List[int], r: LirRec) {
+  // movabs role, imm64 — the eight bytes are a label address resolved at
+  // patch time (kind 3), the effects/call class's patch-time constant.
+  eb(ref em, 0x48 | ((0 - (r.op >> 3)) & 1));
+  eb(ref em, 0xb8 | (r.op & 7));
+  let st = len(em);
+  e64(ref em, 0);
+  add_patch(ref patches, st, 3, r.imm);
+}
+
+pub fn lir_emit(ref em: Buf, r: LirRec) {
+  if r.kind == LIR_LOADIX || r.kind == LIR_STOREIX {
+    lir_emit_memix(ref em, r.kind == LIR_STOREIX, r.op, r.imm, r.disp);
+    return;
+  }
+  if r.kind == LIR_PUSH || r.kind == LIR_POP {
+    lir_emit_push_pop(ref em, r.kind, r.op);
+    return;
+  }
+  if r.kind == LIR_FRAME {
+    lir_emit_frame(ref em, r.imm, r.disp);
+    return;
+  }
+  if r.kind == LIR_LEA {
+    lir_emit_lea(ref em, r.op, r.imm, r.disp);
+    return;
+  }
+  if r.kind == LIR_LOAD || r.kind == LIR_LOAD32 || r.kind == LIR_LOADD8 {
+    let pin = 0;
+    if r.kind == LIR_LOAD32 {
+      pin = 1;
+    }
+    if r.kind == LIR_LOADD8 {
+      pin = 2;
+    }
+    lir_emit_mem(ref em, false, r.op, r.imm, r.disp, pin);
+    return;
+  }
+  if r.kind == LIR_STORE || r.kind == LIR_STORE32 || r.kind == LIR_STORED8 {
+    let pin2 = 0;
+    if r.kind == LIR_STORE32 {
+      pin2 = 1;
+    }
+    if r.kind == LIR_STORED8 {
+      pin2 = 2;
+    }
+    lir_emit_mem(ref em, true, r.op, r.imm, r.disp, pin2);
+    return;
+  }
+  if r.kind == LIR_MOV {
+    lir_emit_mov(ref em, r.op, r.imm);
+    return;
+  }
+  if r.kind == LIR_MOVI {
+    lir_emit_movi(ref em, r);
+    return;
+  }
+  if r.kind == LIR_POW2 {
+    lir_emit_pow2(ref em, r.op, r.imm);
+    return;
+  }
+  if r.kind == LIR_CMP {
+    lir_emit_cmponly(ref em, r.op);
+    return;
+  }
+  if r.kind == LIR_ARITHI {
+    lir_emit_arithi(ref em, r.op, r.imm);
+    return;
+  }
+  lir_emit_binop(ref em, r.op);
+}

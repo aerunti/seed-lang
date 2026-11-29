@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# Project commands behind the installed `seed` dispatcher.
+set -u
+set -o pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SEEDC_BIN="${SEEDC_BIN:-$HERE/../compiler/seedc-native}"
+SEEDDEPS="${SEEDDEPS:-$HERE/seeddeps.sh}"
+UNITS_SH="${SEED_UNITS_SH:-$HERE/seed_units.sh}"
+BUILD_CACHE="${SEED_PROJECT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/seed/projects}"
+MAX_PROJECT_SOURCES=512
+MAX_PROJECT_BYTES=$((32 * 1024 * 1024))
+
+die() { printf 'seed: %s\n' "$*" >&2; exit 1; }
+usage() {
+  local status="${1:-2}"
+  cat >&2 <<'EOF'
+usage:
+  seed new NAME [DIR]
+  seed init [DIR]
+  seed check [PROJECT]
+  seed build [PROJECT]
+  seed run [PROJECT] [-- ARG...]
+  seed test [PROJECT]
+  seed pkg resolve|install|verify [PROJECT]
+
+Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock.
+EOF
+  exit "$status"
+}
+
+[ -x "$SEEDC_BIN" ] || die "compiler not found: $SEEDC_BIN"
+[ -f "$SEEDDEPS" ] || die "dependency tool not found: $SEEDDEPS"
+[ -f "$UNITS_SH" ] || die "module scanner not found: $UNITS_SH"
+. "$UNITS_SH"
+
+valid_name() { [[ "$1" =~ ^[a-z][a-z0-9_]*$ ]]; }
+project_name_from_dir() {
+  local name
+  name="$(basename -- "$(realpath -m -- "$1")")"
+  name="$(printf '%s' "$name" | tr '[:upper:]-' '[:lower:]_')"
+  valid_name "$name" || die "project directory must yield a package name [a-z][a-z0-9_]*; pass a valid name explicitly"
+  printf '%s\n' "$name"
+}
+
+write_project() {
+  local name="$1" dir="$2"
+  valid_name "$name" || die "invalid package name '$name' (use lowercase letters, digits and underscores)"
+  mkdir -p -- "$dir" || die "cannot create $dir"
+  [ ! -e "$dir/seed.toml" ] || die "$dir/seed.toml already exists"
+  [ ! -e "$dir/seed.lock" ] || die "$dir/seed.lock already exists"
+  [ ! -e "$dir/src/main.sd" ] || die "$dir/src/main.sd already exists"
+  [ ! -e "$dir/tests/smoke.sd" ] || die "$dir/tests/smoke.sd already exists"
+  mkdir -p -- "$dir/src" "$dir/tests"
+  cat > "$dir/seed.toml" <<EOF
+[package]
+name = "$name"
+version = "0.1.0"
+
+[dependencies]
+EOF
+  cat > "$dir/src/main.sd" <<'EOF'
+fn main() {
+  print("hello from Seed");
+}
+EOF
+  cat > "$dir/tests/smoke.sd" <<'EOF'
+fn main() {
+  print("smoke test passed");
+}
+EOF
+  (cd "$dir" && bash "$SEEDDEPS" resolve "$PWD") || die "could not create seed.lock"
+}
+
+find_project() {
+  local candidate="${1:-.}" current
+  [ -d "$candidate" ] || die "project directory not found: $candidate"
+  current="$(realpath -- "$candidate")"
+  while :; do
+    if [ -f "$current/seed.toml" ]; then
+      PROJECT="$current"
+      return 0
+    fi
+    [ "$current" != / ] || break
+    current="$(dirname -- "$current")"
+  done
+  die "no seed.toml found from $candidate; run 'seed init' or pass a project directory"
+}
+
+read_package_name() {
+  local name
+  name="$(sed -n '/^\[package\][[:space:]]*$/,/^\[/ { s/^[[:space:]]*name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p; }' "$PROJECT/seed.toml" | head -1)"
+  valid_name "$name" || die "seed.toml has no valid [package].name"
+  PACKAGE_NAME="$name"
+}
+
+prepare_project() {
+  [ -f "$PROJECT/seed.lock" ] || die "seed.lock is missing; run 'seed pkg resolve' first"
+  STORE="${SEED_STORE:-$(bash "$SEEDDEPS" --print-store --user)}"
+  bash "$SEEDDEPS" install "$PROJECT" --store "$STORE" >/dev/null \
+    || die "dependencies do not match seed.lock; run 'seed pkg resolve'"
+  bash "$SEEDDEPS" verify "$PROJECT" --store "$STORE" >/dev/null \
+    || die "dependency store verification failed"
+}
+
+copy_units() { # root, entry, destination; sets UNIT_LIST
+  local root="$1" entry="$2" dest="$3" rel count=0 total=0 size
+  [ ! -L "$root" ] || die "source directory cannot be a symlink: $root"
+  if find "$root" -type l -print -quit | grep -q .; then
+    die "source symlinks are not allowed under $root"
+  fi
+  UNIT_LIST="$(seed_units "$root" "$entry")" || die "source import escapes the project or is missing"
+  [ -n "$UNIT_LIST" ] || die "no source files for $entry"
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    [ ! -L "$root/$rel" ] || die "source symlinks are not allowed: $rel"
+    [ -f "$root/$rel" ] || die "source is not a regular file: $rel"
+    count=$((count + 1))
+    size="$(stat -c '%s' -- "$root/$rel")" || die "cannot stat $rel"
+    total=$((total + size))
+    [ "$count" -le "$MAX_PROJECT_SOURCES" ] || die "project exceeds $MAX_PROJECT_SOURCES source files"
+    [ "$total" -le "$MAX_PROJECT_BYTES" ] || die "project exceeds $MAX_PROJECT_BYTES source bytes"
+    mkdir -p -- "$dest/$(dirname -- "$rel")"
+    cp -- "$root/$rel" "$dest/$rel" || die "cannot snapshot $rel"
+  done <<< "$UNIT_LIST"
+}
+
+materialize_dependencies() {
+  local name rel files record digest source
+  while IFS=$'\t' read -r name rel; do
+    [ -n "$name" ] || continue
+    files="$(jq -cS --arg n "$name" '.dependencies[$n].files' "$PROJECT/seed.lock")"
+    record="$(jq -cS --arg n "$name" --arg p "$rel" --argjson f "$files" \
+      '{files:$f,path:$p,version:""}' <<< '{}')"
+    digest="$(printf '%s\n' "$record" | sha256sum | cut -c1-12)"
+    source="$STORE/$name-$digest"
+    [ -d "$source" ] && [ ! -L "$source" ] || die "locked dependency is missing from the store: $name"
+    mkdir -p -- "$SNAPSHOT/$rel"
+    cp -a -- "$source/." "$SNAPSHOT/$rel/" || die "cannot stage dependency $name"
+  done < <(jq -r '.dependencies | to_entries[] | [.key,.value.path] | @tsv' "$PROJECT/seed.lock")
+}
+
+make_snapshot() {
+  local entry="$1"
+  SNAPSHOT="$(mktemp -d "${TMPDIR:-/tmp}/seed-project.XXXXXXXX")" || die "cannot create build snapshot"
+  SOURCE_SUBDIR="$(dirname -- "$entry")"
+  [ "$SOURCE_SUBDIR" != . ] || SOURCE_SUBDIR=""
+  local source_root="$PROJECT"
+  [ -z "$SOURCE_SUBDIR" ] || source_root="$PROJECT/$SOURCE_SUBDIR"
+  copy_units "$source_root" "$(basename -- "$entry")" "$SNAPSHOT/$SOURCE_SUBDIR"
+  materialize_dependencies
+}
+
+snapshot_key() {
+  local entry="$1" rel
+  {
+    printf 'seed-project-build-v1\n'
+    sha256sum -- "$SEEDC_BIN"
+    sha256sum -- "$PROJECT/seed.lock"
+    printf '%s\n' "$entry"
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      printf '%s ' "$rel"
+      sha256sum < "$SNAPSHOT/$SOURCE_SUBDIR/$rel"
+    done <<< "$UNIT_LIST"
+  } | sha256sum | cut -d' ' -f1
+}
+
+build_entry() {
+  local entry="$1" output="$2" key cached meta artifact_hash
+  make_snapshot "$entry"
+  key="$(snapshot_key "$entry")"
+  mkdir -p -m 700 -- "$BUILD_CACHE" || die "cannot create project build cache"
+  [ "$(stat -c '%u' "$BUILD_CACHE")" = "$(id -u)" ] || die "project build cache must belong to this user"
+  [ $(( 8#$(stat -c '%a' "$BUILD_CACHE") & 022 )) -eq 0 ] || die "project build cache must not be group/world writable"
+  cached="$BUILD_CACHE/$key.elf"
+  meta="$BUILD_CACHE/$key.sha256"
+  if [ -f "$cached" ] && [ ! -L "$cached" ] && [ -f "$meta" ] && [ ! -L "$meta" ] \
+      && [ "$(cat "$meta")" = "$(sha256sum -- "$cached" | cut -d' ' -f1)" ]; then
+    artifact_hash="$(cat "$meta")"
+    mkdir -p -- "$(dirname -- "$output")"
+    cp -- "$cached" "$output.tmp.$$" && mv -f -- "$output.tmp.$$" "$output" \
+      || die "cannot publish cached build"
+    chmod 755 -- "$output"
+    printf 'seed: build cache hit (%s)\n' "${key:0:12}" >&2
+  else
+    artifact="$SNAPSHOT/.seed-artifact"
+    (cd "$SNAPSHOT" && "$SEEDC_BIN" "$entry" .seed-artifact) || die "build failed: $entry"
+    [ -s "$artifact" ] || die "compiler produced no executable"
+    artifact_hash="$(sha256sum -- "$artifact" | cut -d' ' -f1)"
+    cp -- "$artifact" "$cached.tmp.$$" && mv -f -- "$cached.tmp.$$" "$cached" \
+      || die "cannot write project build cache"
+    printf '%s\n' "$artifact_hash" > "$meta.tmp.$$" && mv -f -- "$meta.tmp.$$" "$meta" \
+      || die "cannot write project build cache metadata"
+    mkdir -p -- "$(dirname -- "$output")"
+    cp -- "$artifact" "$output.tmp.$$" && mv -f -- "$output.tmp.$$" "$output" \
+      || die "cannot publish build output"
+    chmod 755 -- "$output"
+    printf 'seed: build cache miss (%s)\n' "${key:0:12}" >&2
+  fi
+  rm -rf -- "$SNAPSHOT"
+  SNAPSHOT=""
+}
+
+run_check() {
+  local entry="$1"
+  make_snapshot "$entry"
+  (cd "$SNAPSHOT" && "$SEEDC_BIN" --check "$entry") || die "check failed: $entry"
+  rm -rf -- "$SNAPSHOT"; SNAPSHOT=""
+  printf 'seed: check ok (%s)\n' "$entry"
+}
+
+project_command() {
+  local command="$1" project_arg="" entry rel output test_count=0 rc
+  shift
+  case "$command" in
+    run)
+      if [ $# -gt 0 ] && [ "$1" != -- ] && [ -d "$1" ]; then project_arg="$1"; shift; fi
+      ;;
+    *)
+      if [ $# -gt 0 ]; then project_arg="$1"; shift; fi
+      ;;
+  esac
+  [ $# -eq 0 ] || { [ "$command" = run ] && [ "${1:-}" = "--" ]; } || usage
+  if [ "$command" = run ] && [ "${1:-}" = -- ]; then shift; fi
+  find_project "${project_arg:-.}"
+  read_package_name
+  prepare_project
+  case "$command" in
+    check)
+      [ $# -eq 0 ] || usage
+      run_check src/main.sd
+      ;;
+    build)
+      [ $# -eq 0 ] || usage
+      output="$PROJECT/build/$PACKAGE_NAME"
+      [ ! -L "$PROJECT/build" ] || die "build directory cannot be a symlink"
+      [ ! -L "$output" ] || die "build output cannot be a symlink"
+      build_entry src/main.sd "$output"
+      printf 'seed: built %s\n' "$output" >&2
+      ;;
+    run)
+      output="$PROJECT/build/$PACKAGE_NAME"
+      [ ! -L "$PROJECT/build" ] || die "build directory cannot be a symlink"
+      [ ! -L "$output" ] || die "build output cannot be a symlink"
+      build_entry src/main.sd "$output"
+      "$output" "$@"
+      ;;
+    test)
+      [ $# -eq 0 ] || usage
+      local testfile
+      for testfile in "$PROJECT"/tests/*.sd; do
+        [ -e "$testfile" ] || continue
+        [ ! -L "$testfile" ] || die "test symlinks are not allowed: $testfile"
+        rel="${testfile#"$PROJECT"/}"
+        SNAPSHOT=""
+        make_snapshot "$rel"
+        output="$SNAPSHOT/.seed-test"
+        (cd "$SNAPSHOT" && "$SEEDC_BIN" "$rel" .seed-test) || die "test compile failed: $rel"
+        chmod 755 "$output"
+        if timeout 120 "$output"; then
+          printf 'seed: test ok (%s)\n' "$rel"
+        else
+          rc=$?
+          rm -rf -- "$SNAPSHOT"; SNAPSHOT=""
+          die "test failed ($rc): $rel"
+        fi
+        rm -rf -- "$SNAPSHOT"; SNAPSHOT=""
+        test_count=$((test_count + 1))
+      done
+      printf 'seed: tests passed (%s)\n' "$test_count"
+      ;;
+    *) usage ;;
+  esac
+}
+
+command="${1:-}"
+[ "$command" != "--help" ] && [ "$command" != "-h" ] && [ "$command" != "help" ] || usage 0
+[ -n "$command" ] || usage
+shift
+case "$command" in
+  new)
+    [ $# -ge 1 ] && [ $# -le 2 ] || usage
+    name="$1"; dir="${2:-$1}"
+    [ ! -e "$dir" ] || die "destination already exists: $dir"
+    write_project "$name" "$dir"
+    printf 'seed: created project %s at %s\n' "$name" "$dir"
+    ;;
+  init)
+    [ $# -le 1 ] || usage
+    dir="${1:-.}"
+    write_project "$(project_name_from_dir "$dir")" "$dir"
+    printf 'seed: initialized project at %s\n' "$dir"
+    ;;
+  check|build|run|test) project_command "$command" "$@" ;;
+  pkg)
+    sub="${1:-}"; [ -n "$sub" ] || usage; shift
+    project_arg="${1:-.}"; [ $# -le 1 ] || usage
+    find_project "$project_arg"
+    case "$sub" in
+      resolve) bash "$SEEDDEPS" resolve "$PROJECT" ;;
+      install)
+        store="${SEED_STORE:-$(bash "$SEEDDEPS" --print-store --user)}"
+        bash "$SEEDDEPS" install "$PROJECT" --store "$store" ;;
+      verify)
+        store="${SEED_STORE:-$(bash "$SEEDDEPS" --print-store --user)}"
+        bash "$SEEDDEPS" verify "$PROJECT" --store "$store" ;;
+      *) usage ;;
+    esac
+    ;;
+  *) usage ;;
+esac
