@@ -1,0 +1,171 @@
+# Building seed-lang
+
+[REQUIREMENTS.md](REQUIREMENTS.md) lists the tools. This file gives the commands
+for each supported platform and records the timings measured on the reference
+checkout.
+
+## Linux x86-64
+
+The primary path builds the C11 stage-0 interpreter, then uses it to build the
+Seed compiler. All commands run from the repository root.
+
+```sh
+make -C bootstrap seed0
+bash tools/seedbuild.sh build compiler/seedc.sd --out /tmp/seedc --cache /tmp/seedcache
+chmod +x /tmp/seedc
+
+/tmp/seedc examples/01_hello.sd /tmp/hello
+chmod +x /tmp/hello
+/tmp/hello
+```
+
+`tools/seedbuild.sh` builds `bootstrap/seed0` when needed, so the explicit
+`make -C bootstrap seed0` is optional. To install the toolchain:
+
+```sh
+bash tools/seed_install.sh /tmp/seed-prefix
+export PATH=/tmp/seed-prefix/bin:$PATH
+seed --version
+```
+
+The compiler emits static x86-64 Linux ELF by default. A program that declares
+`extern fn` uses the system ELF loader and the named shared libraries.
+
+### Tests on Linux
+
+```sh
+make docs budget surface-audit   # documentation, language budget, target ABI
+make gates-fast                  # routine compiler, safety and tooling gates
+make gates                       # fast gates + r8, self-host and seedbuild
+make libs                        # optional: needs ../seed-libs
+```
+
+`make gates` is the full suite. The HTTPS/TLS gates also need OpenSSL 3. The
+library-dependent gates need the sibling `../seed-libs` checkout.
+
+## Windows x86-64
+
+The PowerShell path does not require Git Bash or GNU make. You need PowerShell 7
+and either a prebuilt `bootstrap\seed0.exe` or a C11 compiler to build it.
+
+### Build the stage-0 interpreter
+
+With MinGW-w64 GCC on `PATH`:
+
+```powershell
+gcc -std=c11 -O2 -Wall -Wextra -Ibootstrap -o bootstrap\seed0.exe `
+  bootstrap\main.c bootstrap\common.c bootstrap\lexer.c bootstrap\parser.c `
+  bootstrap\values.c bootstrap\interp.c
+```
+
+Alternatively, use a `seed0.exe` built from the same `bootstrap/` sources. The
+binary is an artifact and is not tracked by the repository.
+
+### Compile a PE with the stage-0 interpreter
+
+```powershell
+.\bootstrap\seed0.exe compiler\seedc.sd -- examples\01_hello.sd hello.exe windows
+.\hello.exe
+```
+
+The three arguments after `--` are the source, the output and the target mode.
+`windows` selects PE/COFF; the stage-0 path compiles `compiler/seedc.sd` first
+and then the requested program.
+
+### Self-host the compiler
+
+```powershell
+.\bootstrap\seed0.exe compiler\seedc.sd -- compiler\seedc.sd seedc.exe windows
+.\seedc.exe examples\01_hello.sd hello-self.exe windows
+.\hello-self.exe
+```
+
+The generated `seedc.exe` is a Windows PE. It defaults to Linux ELF output; pass
+`windows` to emit a PE. A hello program compiled this way is a valid Windows
+executable.
+
+### Tests on Windows
+
+```powershell
+pwsh -NoProfile -File .\bootstrap\tests\run_diff.ps1
+pwsh -NoProfile -File .\tests\windows_corpus.ps1 -Seed0 .\bootstrap\seed0.exe
+```
+
+PowerShell 7 is required; Windows PowerShell 5.1 fails on
+`ProcessStartInfo.ArgumentList`. Use `-CheckInstructions` when `objdump` is on
+`PATH`. The corpus uses `subst` for Unix-style absolute paths and needs `gcc` for
+three C fixtures (`rebase_loader`, `ffi`, `net_udp`). The HTTP/DNS cases need the
+sibling `../seed-libs` checkout; without it those cases report compile breaks.
+
+A restricted terminal may skip the absolute-path cases or break
+`beneath`/`task_directory_services`; run from a normal Windows Terminal session
+with junction/isolated-directory support.
+
+## macOS and ARM64
+
+Not supported. There is no Mach-O emitter and no aarch64 backend. The compiler
+emits x86-64 Linux ELF or Windows PE; the tests assume Linux or Windows hosts.
+Use a Linux/Windows VM, container or CI runner. Building the C bootstrap with
+Clang on macOS is not a supported way to produce native macOS programs.
+
+## Target selection
+
+| Mode word | Output |
+|---|---|
+| (omitted) | static x86-64 Linux ELF |
+| `windows` | PE/COFF x86-64 console executable |
+| `windows-gui` | PE/COFF x86-64 GUI subsystem executable |
+| `bare` | freestanding/bare x86-64 target; experimental |
+
+The target mode is an argument to the compiler program run by `seed0`, or to
+`seedc`:
+
+```sh
+seedc input.sd output.exe windows
+```
+
+## Reference measurements (2026-11-29)
+
+### Linux x86-64 (evolua)
+
+Measured in a temporary clone at `/tmp/seed-lang-test`, with `../seed-libs`
+symlinked to the current library checkout for the library-dependent cases:
+
+| Step | Result | Time |
+|---|---|---:|
+| `make -C bootstrap seed0` | 74,640-byte stage-0 | **1.08 s** |
+| `seedbuild.sh build compiler/seedc.sd` | 3,492,664-byte `seedc` (cold cache) | **57.25 s** |
+| `seedc --check examples/01_hello.sd` | exit 0 | **0.001 s** |
+| Compile/run `01_hello.sd` | ELF, `hello, world` | **0.001 s** |
+| `make docs budget surface-audit` | ok | **3.74 s** |
+| `make test-native` | **293/293 pass** | **55.30 s** |
+| `make gates-fast` | interrupted at `tasks_threads.sh`; no failure recorded | **>15 min** |
+
+### Windows x86-64
+
+Measured with PowerShell 7.7.0 and a prebuilt `bootstrap/seed0.exe`:
+
+| Step | Result | Time |
+|---|---|---:|
+| Self-host `seedc.exe` | PE, 4,461,056 bytes | **99.12 s** |
+| `seedc --check examples/01_hello.sd` | exit 0 | **0.04 s** |
+| Compile `01_hello.sd` to PE | 195,072 bytes | **0.02 s** |
+| Run the PE | `hello, world` | immediate |
+| `windows_corpus.ps1` without `../seed-libs` | 119 cases: 110 ok, 1 refused, 8 breaks | **36.95 s** |
+| `windows_corpus.ps1` with a temporary `seed-libs` junction | 119 cases: 113 ok, 1 refused, 5 breaks | **71.50 s** |
+
+The breaks in the first corpus run were: three missing `../seed-libs` compile
+paths, three missing `gcc` C-fixture cases, plus `beneath` and
+`task_directory_services` in this test session. With the library junction,
+only the three `gcc` cases and those two session-specific cases remained. The
+junction was removed after the run; it is a test fixture, not a tracked or
+permanent checkout.
+
+`make gates-fast` was also attempted on Linux. It passed `test-native`,
+`surface-exists`, `install-check`, `intersections`, `runtime-limits`,
+`truncation`, `mutation`, `limits`, `symbols`, `arena-reclaim`, `task-arena` and
+`task-allocator`, then was interrupted at `tasks_threads.sh` when the 15-minute
+SSH session limit closed. No failure was recorded before the interruption; it is
+not a completed gate. The full `make gates` run was not executed. `make gates`
+remains the authoritative Linux suite; the Windows corpus is the authoritative
+Windows PE suite.

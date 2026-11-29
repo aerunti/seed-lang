@@ -17,6 +17,8 @@ The compiler is written in Seed and emits static x86-64 Linux ELF programs by
 default. Programs that declare `extern fn` imports use the system ELF loader and
 the named shared libraries.
 The bootstrap compiler is C11; the build and test path uses C, Bash, awk and jq.
+Platform requirements and commands are in [REQUIREMENTS.md](REQUIREMENTS.md) and
+[BUILDING.md](BUILDING.md).
 
 ```sh
 bash tools/seedbuild.sh build compiler/seedc.sd --out /tmp/seedc
