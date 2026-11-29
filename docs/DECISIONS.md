@@ -70,6 +70,33 @@ of superseded proposals and dated experiments live in Git history.
   have disjoint writes; task failure ends the process rather than isolating a
   failed task.
 
+## Platforms and release
+
+These are accepted directions, not support claims. The target matrix and
+sequencing are in [PLATFORMS.md](PLATFORMS.md); `REQUIREMENTS.md` remains the
+list of what works today.
+
+- Linux x86-64 is the reference target; Windows x86-64 remains supported. The
+  next native target is macOS arm64, then macOS x86-64. Android and iOS are
+  vertical slices after desktop, not compiler-only ports.
+- The compiler is the owner of the ELF and PE/COFF writers and the planned
+  Mach-O writer. Seed-only programs do not invoke an external linker, require
+  the Apple SDK or require Xcode. An explicit external-linker mode is the escape
+  hatch for C/static libraries and frameworks; it is not the default.
+- macOS desktop builds must work without Xcode. macOS signing/notarization and
+  iOS builds use a macOS host; that is a release dependency, not a compiler
+  dependency for Seed-only macOS programs.
+- C dependencies are prebuilt per target into a versioned Seed SDK. `osxcross`
+  is not a supported path.
+- CI uses Linux as the build farm, one macOS arm64 gate for signing and iOS, one
+  macOS x86-64 gate for Intel validation, and a Windows gate for native tests
+  and signing.
+- `seed-libs` is the portability layer. The compiler exposes target ABI names;
+  `seed-libs` implements packages on top of them. A target is supported only
+  when compiler, runtime, libraries, installation and a real consumer pass.
+- Games use SDL3 + SDL3_GPU; desktop apps use native UI or a webview. Do not
+  build a general UI toolkit or game engine into the core.
+
 ## Compiler and evidence
 
 - Imports flatten source into one program in declaration order. `pub` controls

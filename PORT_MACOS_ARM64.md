@@ -31,6 +31,24 @@ yet, and the stage-0 interpreter only executes the bootstrap subset (it rejects
 ordinary programs such as `print` and `for`). A produced ELF cannot run on
 macOS, even under Rosetta.
 
+## Port decision (2026-11-29)
+
+The release path is a **dynamic Mach-O writer owned by the compiler**, not an
+external clang or `ld` dependency. The writer emits `LC_LOAD_DYLINKER`,
+`LC_LOAD_DYLIB` for libSystem, `LC_SYMTAB`/`LC_DYSYMTAB`, dyld bind metadata and
+an ad-hoc signature. This keeps the promise that a Seed-only macOS desktop
+program builds without Xcode, the same way Go's internal linker does.
+
+A clang assembly/C bridge is allowed only as temporary M1 scaffolding to
+validate the arm64 encoder and the first `hello, world`. It is not the product
+backend and it does not replace the writer milestone. `osxcross` is not a
+supported path: it reintroduces the Apple SDK and still needs a Mac for signing
+and notarization.
+
+macOS signing/notarization and iOS builds do use a macOS host. That is a release
+gate, not a compiler dependency for Seed-only macOS desktop programs. The full
+target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
+
 ## What is missing for native arm64
 
 1. **arm64 code generation.** The backend is x86-64 only (`target.sd` /
@@ -57,9 +75,10 @@ recognized and `codesign --verify` succeeds, but execution is killed with
 SIGKILL. `clang -nostdlib` confirms the platform constraint: a dynamic
 executable must link with `libSystem.dylib`. M1 therefore needs a dynamic
 Mach-O writer (`LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` libSystem,
-`LC_SYMTAB`/`LC_DYSYMTAB`, dyld bind metadata) or an arm64 assembly/C emitter
-that invokes clang to assemble and link. The probe is kept as the header/ABI
-reference and as the negative result, not as a compiler target.
+`LC_SYMTAB`/`LC_DYSYMTAB`, dyld bind metadata). The project chooses that
+dynamic writer for the release path; an arm64 assembly/C bridge may be used
+only for M1 scaffolding. The probe is kept as the header/ABI reference and as
+the negative result, not as a compiler target.
 
 ## Milestones
 
@@ -70,6 +89,7 @@ reference and as the negative result, not as a compiler target.
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | the core examples pass as Mach-O arm64 |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | the runtime and `seed-libs` gates have macOS equivalents |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 
 ## Commands on the Mac mini
 

@@ -9,13 +9,18 @@ tests. The commands for each platform are in [BUILDING.md](BUILDING.md).
 |---|---|---|---|
 | Linux x86-64 | yes | static x86-64 Linux ELF by default; PE with `windows` | Supported; primary target |
 | Windows x86-64 | yes | PE/COFF x86-64 with `windows` or `windows-gui`; ELF by default | Supported |
-| macOS (x86-64 or arm64) | no supported flow | no Mach-O backend | Not supported |
-| Linux or Windows ARM64 | no | no aarch64 backend | Not supported |
+| macOS arm64 | partial: `seed0` and x86-64 cross `seedc` | no Mach-O or arm64 backend | Host port only; native target is M1/M2 |
+| macOS x86-64 | not validated as a host | no Mach-O backend | Planned after arm64 |
+| Linux or Windows ARM64 | no | no aarch64 backend | Planned |
+| Android | no | no ELF/bionic + JNI target | Planned vertical slice |
+| iOS | no | no Mach-O/iOS target | Planned vertical slice |
 | Bare x86-64 | partial | freestanding/bare target | Experimental; no host build workflow |
 
 The compiler has one x86-64 backend with an ELF layout and a PE/COFF layout.
 `seedc` defaults to Linux ELF; pass the `windows` mode word to emit a PE. The
-`bare` target is a freestanding subset, not a desktop/macOS target.
+`bare` target is a freestanding subset, not a desktop/macOS target. A native
+arm64 backend and a Mach-O writer are the next target; the target matrix, CI
+roles and `seed-libs` port plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 ## Required tools
 
@@ -52,6 +57,13 @@ rewrite. The older workspace library checkout is not used by this tree. A tempor
 junction or symlink to an existing library tree is acceptable for local test
 runs; do not commit it.
 
+`seed-libs` is also the portability layer for a new platform. The compiler owns
+the target ABI and runtime primitives; the libraries own the portable packages
+and their OS adapters. A target is not supported until its relevant library
+packages and tests pass. The package-by-package plan is in
+[docs/PLATFORMS.md](docs/PLATFORMS.md#seed-libs-boundary); the library side
+records its current status in `../seed-libs/README.md`.
+
 ## Target-specific notes
 
 - **Linux:** the native gates produce and run static x86-64 ELF programs.
@@ -63,11 +75,19 @@ runs; do not commit it.
   those cases skipped. `beneath` and `task_directory_services` also need a
   session that permits the junction/isolated-directory setup. The C fixtures
   need `gcc` on `PATH`.
-- **macOS:** there is no Mach-O emitter and no supported macOS test path.
-  Building the C bootstrap with Clang is not a supported product target; use a
-  Linux or Windows VM/container to run the compiler and its outputs.
+- **macOS:** host port only. `make -C bootstrap seed0` builds a native Mach-O
+  arm64 stage-0 interpreter and `make toolchain` builds an x86-64 cross `seedc`;
+  the self-host step is skipped because arm64 macOS cannot execute the generated
+  ELF. There is no Mach-O or arm64 emitter yet, so a native macOS program cannot
+  be produced. See [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
+  [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
+  clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD
+  `stat`, `sha256sum` and `jq`.
 - **ARM64:** there is no aarch64 backend. x86-64 is the only code-generation
-  target in this checkout.
+  target in this checkout; the macOS arm64 work is host-only until M1/M2.
+- **Android and iOS:** no backend, runtime or packaging path exists. They are
+  planned vertical slices after desktop macOS; see
+  [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 ## Versions used for the reference measurements
 

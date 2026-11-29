@@ -110,10 +110,25 @@ with junction/isolated-directory support.
 
 ## macOS and ARM64
 
-Not supported. There is no Mach-O emitter and no aarch64 backend. The compiler
-emits x86-64 Linux ELF or Windows PE; the tests assume Linux or Windows hosts.
-Use a Linux/Windows VM, container or CI runner. Building the C bootstrap with
-Clang on macOS is not a supported way to produce native macOS programs.
+**Host port only; native macOS output is not supported yet.** There is no Mach-O
+emitter and no aarch64 backend. The compiler emits x86-64 Linux ELF or Windows
+PE; the tests assume Linux or Windows hosts.
+
+The arm64 host port is:
+
+```sh
+make -C bootstrap seed0
+make toolchain          # seed0 + x86-64 cross seedc; skips self-host on Darwin
+```
+
+`seed0` is a native Mach-O arm64 executable, and `.build/seedc-cross` is an
+x86-64 ELF. The self-host step is skipped because arm64 macOS cannot execute the
+generated ELF. Use a Linux or Windows host to run the compiler and its outputs.
+
+The release path is a compiler-owned dynamic Mach-O writer, not `osxcross` or a
+clang dependency. See [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) for the current
+status and [docs/PLATFORMS.md](docs/PLATFORMS.md) for the target matrix, CI
+topology and `seed-libs` port plan.
 
 ## Target selection
 

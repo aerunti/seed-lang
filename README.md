@@ -14,8 +14,9 @@ budget. See [`std/README.md`](std/README.md) for the boundary.
 ## Build and run
 
 The compiler is written in Seed and emits static x86-64 Linux ELF programs by
-default. Programs that declare `extern fn` imports use the system ELF loader and
-the named shared libraries.
+default; the `windows` mode emits PE/COFF. Programs that declare `extern fn`
+imports use the system loader and the named shared libraries. A native arm64
+backend and a Mach-O writer are the next target, not current support.
 The bootstrap compiler is C11; the build and test path uses C, Bash, awk and jq.
 Platform requirements and commands are in [REQUIREMENTS.md](REQUIREMENTS.md) and
 [BUILDING.md](BUILDING.md).
@@ -45,6 +46,10 @@ documented in [docs/TOOLS.md](docs/TOOLS.md).
 - [Development guide](docs/DEVELOPMENT.md): compiler layout, builds and gates.
 - [Roadmap](ROADMAP.md): current priorities and open work.
 - [Decisions](docs/DECISIONS.md): current design constraints and rationale.
+- [Platform and release strategy](docs/PLATFORMS.md): target matrix, CI roles,
+  signing, games/apps stack and the `seed-libs` boundary.
+- [macOS arm64 port](PORT_MACOS_ARM64.md): current host-port status and
+  milestones.
 - [Benchmarks](docs/BENCHMARKS.md): methods and latest accepted records.
 
 The formal grammar and counted surface are in `spec/grammar.ebnf`,

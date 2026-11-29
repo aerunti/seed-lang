@@ -74,11 +74,16 @@ and dispositions.
 
 ### 5. Expand platforms against demonstrated demand
 
-Keep Linux x86-64 as the reference target. Choose the next target from evidence
-about intended users and projects, then define its ABI, runtime, library
-support, installation and CI gates as one vertical slice. Windows, macOS and
-WebAssembly are candidates, not parallel commitments. Do not claim general
+Keep Linux x86-64 as the reference target; Windows x86-64 remains supported.
+The accepted order is macOS arm64, macOS x86-64, Linux arm64, Android and iOS;
+WebAssembly remains a candidate. Define each target's ABI, runtime, library
+support, installation and CI gates as one vertical slice. Do not claim general
 portability from a compiler-only smoke test.
+
+The target matrix, CI topology, signing policy and `seed-libs` port plan are in
+[docs/PLATFORMS.md](docs/PLATFORMS.md). macOS desktop must build without Xcode;
+iOS is a macOS-plus-Xcode slice. Linux is the build farm, the Mac mini is the
+Apple arm64 signing/iOS gate, and the Intel MacBook validates x86-64.
 
 **Acceptance:** a documented target matrix, clean builds, runtime and library
 tests, installation, and a real consumer all pass for the selected target.

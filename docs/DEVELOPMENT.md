@@ -30,6 +30,12 @@ function identifiers and generated LIR depend on it. Cross-part helpers are
 exported only where the Seed module checker requires it. Add or reorder a part
 only with the bootstrap and LIR gates green.
 
+The backend is currently x86-64 with an ELF writer and a PE/COFF writer. A new
+target is a sibling descriptor plus backend and image writer, not a branch in
+the front end. The accepted target order, CI gates and the split between
+compiler runtime primitives and `seed-libs` packages are in
+[PLATFORMS.md](PLATFORMS.md).
+
 ## Build and checks
 
 ```sh
