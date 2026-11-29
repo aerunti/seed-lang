@@ -29,6 +29,21 @@ and [BUILDING.md](../BUILDING.md) remain the authority for what works today.
 - Games use **SDL3 + SDL3_GPU**. Productivity apps use native UI or a webview.
   Do not build a general UI toolkit into the core.
 
+## Support levels
+
+These labels describe a whole target, not just a compiler backend.
+
+| Level | Meaning |
+|---|---|
+| **Reference** | The baseline target for language, compiler and library behavior. It must keep the routine gates and library suite green; release evidence is recorded in [BUILDING.md](../BUILDING.md). Linux x86-64 is the reference target. |
+| **Supported subset** | The compiler, runtime and the named areas pass their target tests, but documented gaps remain in platform services or library parity. This is a supported contract, not "complete". |
+| **Host port** | The compiler host works, but the target cannot be emitted or run natively yet. |
+| **Planned** | Accepted in the target order, with no implementation or support claim. |
+| **Experimental** | Useful for development, with no stability or completeness claim. |
+
+"Supported subset" must not be shortened to "complete" in release notes, the
+README or a support claim. The gaps are part of the contract.
+
 ## Target matrix
 
 The order is the implementation order, not a promise of dates. A target is
@@ -37,14 +52,29 @@ consumer pass. A compiler that emits an image is not enough.
 
 | Order | Target | Triple | ABI and image | Status |
 |---|---|---|---|---|
-| 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | Supported; reference target |
-| 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | Supported |
-| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | Host port only; native backend is M1/M2 |
-| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | Planned; validated on the Intel MacBook |
-| 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | Planned; prerequisite for Android |
-| 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | Planned; NDK, emulator and device |
-| 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | Planned; emulator |
-| 5 | iOS arm64 | `aarch64-ios` | AAPCS64, Mach-O + libSystem/UIKit | Planned; macOS + Xcode |
+| 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
+| 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
+| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Host port**; native backend is M1/M2 |
+| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Planned**; validated on the Intel MacBook |
+| 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
+| 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
+| 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | **Planned**; emulator |
+| 5 | iOS arm64 | `aarch64-ios` | AAPCS64, Mach-O + libSystem/UIKit | **Planned**; macOS + Xcode |
+
+Current validation (2026-11-29):
+
+- Linux x86-64: `gates-fast` 293/293 and `gates-broad` pass. `gates-full`
+  (cold chain, R8, self-host, seedbuild) was not run on this main; do not treat
+  it as validated here.
+- Windows x86-64: the corpus reports 124 successful cases, 1 expected refusal,
+  0 gaps, 0 breaks and 0 skips.
+- The `seed-libs` suite is validated on Linux x86-64. Windows has partial
+  adapters; macOS, iOS and Android are not validated.
+
+Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
+called **supported subset (beta)**. Neither is a complete platform family:
+Linux ARM64 and Windows ARM64 do not exist, and Windows does not have full
+`seed-libs` parity.
 
 These are the short target names used in this document; LLVM-style aliases are an
 implementation detail.

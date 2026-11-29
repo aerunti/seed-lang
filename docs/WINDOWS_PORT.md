@@ -1,5 +1,9 @@
 # Windows port — operating system backend plan
 
+**Support level:** supported subset (beta), not full parity. See
+[WINDOWS_SUPPORT.md](WINDOWS_SUPPORT.md) for the API matrix and
+[PLATFORMS.md](PLATFORMS.md#support-levels) for the definitions.
+
 ## Current status and next steps (2026-11-26)
 
 M3.5 is complete and committed as `e5ecb51` (`feat(windows): add Seed task

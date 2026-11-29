@@ -6,8 +6,8 @@ checkout.
 
 ## Linux x86-64
 
-The primary path builds the C11 stage-0 interpreter, then uses it to build the
-Seed compiler. All commands run from the repository root.
+**Reference target.** The primary path builds the C11 stage-0 interpreter, then
+uses it to build the Seed compiler. All commands run from the repository root.
 
 ```sh
 make -C bootstrap seed0
@@ -52,8 +52,11 @@ HTTPS/TLS gates also need OpenSSL 3, and library-dependent gates need the siblin
 
 ## Windows x86-64
 
-The PowerShell path does not require Git Bash or GNU make. You need PowerShell 7
-and either a prebuilt `bootstrap\seed0.exe` or a C11 compiler to build it.
+**Supported subset (beta), not full parity.** The PowerShell path does not
+require Git Bash or GNU make. You need PowerShell 7 and either a prebuilt
+`bootstrap\seed0.exe` or a C11 compiler to build it. The documented gaps are in
+[docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md); the support-level definitions
+are in [docs/PLATFORMS.md](docs/PLATFORMS.md#support-levels).
 
 ### Build the stage-0 interpreter
 

@@ -76,9 +76,12 @@ These are accepted directions, not support claims. The target matrix and
 sequencing are in [PLATFORMS.md](PLATFORMS.md); `REQUIREMENTS.md` remains the
 list of what works today.
 
-- Linux x86-64 is the reference target; Windows x86-64 remains supported. The
-  next native target is macOS arm64, then macOS x86-64. Android and iOS are
-  vertical slices after desktop, not compiler-only ports.
+- Linux x86-64 is the reference target; Windows x86-64 is a supported subset
+  (beta), not full parity. The next native target is macOS arm64, then macOS
+  x86-64. Android and iOS are vertical slices after desktop, not compiler-only
+  ports. Target support is classified as reference, supported subset, host port,
+  planned or experimental; "supported subset" must not be reported as complete.
+  See [PLATFORMS.md](PLATFORMS.md#support-levels).
 - The compiler is the owner of the ELF and PE/COFF writers and the planned
   Mach-O writer. Seed-only programs do not invoke an external linker, require
   the Apple SDK or require Xcode. An explicit external-linker mode is the escape

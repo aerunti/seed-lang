@@ -4,6 +4,27 @@ This matrix describes the Windows x86-64 target in `seed-lang`. A capability is
 listed as supported only when the Windows corpus has a corresponding runtime
 check. It does not claim that every API in the companion `seed-libs` is portable.
 
+## Support level
+
+**Windows x86-64: supported subset (beta).** It is not a complete platform
+parity claim. The compiler, PE runtime and the areas in the matrix below pass
+the Windows corpus (124 successful cases, 1 expected refusal, 0 gaps, 0 breaks,
+0 skips). The documented gaps are:
+
+- the general `seed-libs/io` event loop is Linux-only; the Windows adapter is
+  narrow and exists for the HTTP shutdown path;
+- `seed-libs/sync`, `channel` and `task` have no Windows backend;
+- generic Linux `syscall(...)` returns `-ENOSYS` and privileged MMIO is refused;
+- `seed-libs/tls` is still client-only, and TLS 1.2, the TLS server and Windows
+  remain open; HTTPS through OpenSSL is covered separately;
+- HTTP static-file root enforcement uses Linux `openat2`;
+- Windows ARM64 is planned, not implemented;
+- Windows validation is the corpus, not the full Linux `gates-fast` /
+  `gates-broad` / `gates-full` chain.
+
+The support-level definitions are in
+[`PLATFORMS.md`](PLATFORMS.md#support-levels).
+
 | Area | Windows status | Regression coverage and limits |
 |---|---|---|
 | Compiler and PE runtime | Supported | `tests/windows_corpus.ps1 -CheckInstructions`; stage-0 differential gate. |

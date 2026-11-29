@@ -7,8 +7,8 @@ tests. The commands for each platform are in [BUILDING.md](BUILDING.md).
 
 | Host | Compiler host | Emitted programs | Status |
 |---|---|---|---|
-| Linux x86-64 | yes | static x86-64 Linux ELF by default; PE with `windows` | Supported; primary target |
-| Windows x86-64 | yes | PE/COFF x86-64 with `windows` or `windows-gui`; ELF by default | Supported |
+| Linux x86-64 | yes | static x86-64 Linux ELF by default; PE with `windows` | Supported (reference); primary target |
+| Windows x86-64 | yes | PE/COFF x86-64 with `windows` or `windows-gui`; ELF by default | Supported subset (beta); not full parity |
 | macOS arm64 | partial: `seed0` and x86-64 cross `seedc` | no Mach-O or arm64 backend | Host port only; native target is M1/M2 |
 | macOS x86-64 | not validated as a host | no Mach-O backend | Planned after arm64 |
 | Linux or Windows ARM64 | no | no aarch64 backend | Planned |
@@ -21,6 +21,11 @@ The compiler has one x86-64 backend with an ELF layout and a PE/COFF layout.
 `bare` target is a freestanding subset, not a desktop/macOS target. A native
 arm64 backend and a Mach-O writer are the next target; the target matrix, CI
 roles and `seed-libs` port plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
+
+The support levels are defined in
+[docs/PLATFORMS.md](docs/PLATFORMS.md#support-levels). "Supported subset (beta)"
+is a supported contract for the listed areas, not a claim of full library or
+platform parity.
 
 ## Required tools
 
@@ -66,15 +71,22 @@ records its current status in `../seed-libs/README.md`.
 
 ## Target-specific notes
 
-- **Linux:** the native gates produce and run static x86-64 ELF programs.
-  OpenSSL 3 is required only for the HTTPS/TLS integration gates. `make gates`
-  is the full suite; `make gates-fast` is the routine subset.
-- **Windows:** PowerShell 7 is required; Windows PowerShell 5.1 cannot run the
-  corpus because the scripts use `ProcessStartInfo.ArgumentList`. The corpus
-  uses `subst` for Unix-style absolute paths; restricted terminals may mark
-  those cases skipped. `beneath` and `task_directory_services` also need a
-  session that permits the junction/isolated-directory setup. The C fixtures
-  need `gcc` on `PATH`.
+- **Linux:** the reference target. The native gates produce and run static
+  x86-64 ELF programs. `make gates-fast` and `make gates-broad` pass; `make
+  gates` is the full suite and was not rerun on the current main. OpenSSL 3 is
+  required for the HTTPS/TLS integration gates. Linux ARM64 is not implemented.
+  `sync`/`channel`/`task` need a low `vm.mmap_min_addr`; HTTP static files need
+  Linux `openat2`.
+- **Windows:** supported subset (beta), not full parity; see
+  [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). PowerShell 7 is required;
+  Windows PowerShell 5.1 cannot run the corpus because the scripts use
+  `ProcessStartInfo.ArgumentList`. The corpus uses `subst` for Unix-style
+  absolute paths; restricted terminals may mark those cases skipped. `beneath`
+  and `task_directory_services` also need a session that permits the
+  junction/isolated-directory setup. The C fixtures need `gcc` on `PATH`. The
+  general `seed-libs/io` event loop and the `sync`/`channel`/`task` library
+  backends are Linux-only; raw syscalls/MMIO are unsupported; Windows ARM64 is
+  planned.
 - **macOS:** host port only. `make -C bootstrap seed0` builds a native Mach-O
   arm64 stage-0 interpreter and `make toolchain` builds an x86-64 cross `seedc`;
   the self-host step is skipped because arm64 macOS cannot execute the generated
