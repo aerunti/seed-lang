@@ -26,9 +26,10 @@ locals with `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`;
 `02_fib`, `03_structs`, `08_arrays` and `09_strings` run natively. The M3 slice
 adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
 128 KiB `__DATA` arena, generic enum `match`, `try_open`/`write`/`try_close`,
-direct `file`/`resource` drop, and the `seed-libs/fs` read, write and ownership
-consumers. General concat, UTF-8 validation, enum-payload drop and most of the
-runtime are still pending. The target matrix, CI roles and `seed-libs` port
+direct `file`/`resource` drop, enum file-payload drop, and the `seed-libs/fs`
+read, write, ownership and enum-drop consumers. General concat, UTF-8
+validation, non-file resource payloads and most of the runtime are still
+pending. The target matrix, CI roles and `seed-libs` port
 plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 The support levels are defined in
@@ -109,10 +110,10 @@ records its current status in `../seed-libs/README.md`.
   `make macos-arm64-smoke` runs `01_hello`, `03_structs`, `08_arrays`,
   `09_strings`, `04_memory_scope`, string locals, general enum `match`, the
   bounds panic, `02_fib`, an arithmetic program, M3 file I/O,
-  `try_open`/`write`/`try_close`, direct `file`/`resource` drop and the
-  `seed-libs/fs` read/write/ownership consumers, plus the load-command checks
-  and the checker. General concat, UTF-8 validation, enum-payload drop and most
-  of the runtime are pending. See
+  `try_open`/`write`/`try_close`, `file`/`resource`/enum-payload drop and the
+  `seed-libs/fs` read/write/ownership/enum-drop consumers, plus the load-command
+  checks and the checker. General concat, UTF-8 validation, non-file resource
+  payloads and most of the runtime are pending. See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD

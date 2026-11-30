@@ -77,6 +77,9 @@ let m_code_off = 0;                  // image offset of m_words[0], known before
 let m_err_off = 0;
 let m_err_len = 0;
 let m_fn_drops = List[int]();        // file/resource slots owned by this function
+let m_cond_tags = List[int]();       // enum tag slots for conditional file drops
+let m_cond_vars = List[int]();       // variant index that owns the payload
+let m_cond_slots = List[int]();      // file payload slot
 let m_exit_label = 0;
 
 fn m_align8(v: int) -> int {
@@ -334,6 +337,32 @@ fn m_register_resource_drops(tag: int, base: int) {
   }
 }
 
+fn m_register_enum_drops(tag: int, base: int) {
+  if !enum_holds_resource(tag) || !enum_drop_files_only(tag) {
+    return;
+  }
+  let sb = get(ref g_epbase_s, tag - 1);
+  let tb = get(ref g_epbase_t, tag - 1);
+  let vi = 0;
+  while vi < enum_variants(tag) {
+    let start = get(ref g_epflat_s, sb + vi);
+    let stop = get(ref g_epflat_s, sb + vi + 1);
+    let off = 1;
+    let j = start;
+    while j < stop {
+      let pt = get(ref g_epflat_t, tb + j);
+      if pt == "file" {
+        push(ref m_cond_tags, base);
+        push(ref m_cond_vars, vi);
+        push(ref m_cond_slots, base + off);
+      }
+      off = off + enum_payload_words(pt);
+      j = j + 1;
+    }
+    vi = vi + 1;
+  }
+}
+
 fn m_drop_file(slot: int) {
   let skip = m_new_label();
   // Preserve return registers: a drop can run on the return path.
@@ -359,6 +388,27 @@ fn m_drop_from(mark: int) {
   let i = mark;
   while i < len(m_fn_drops) {
     m_drop_file(get(ref m_fn_drops, i));
+    i = i + 1;
+  }
+}
+
+fn m_cond_from(mark: int) {
+  let i = mark;
+  while i < len(m_cond_tags) {
+    let skip = m_new_label();
+    // A conditional drop can run on a return path: preserve the return regs.
+    m_emit(0xF81F0FE0);                 // str x0,[sp,#-16]!
+    m_emit(0xF81F0FE1);                 // str x1,[sp,#-16]!
+    m_emit(0xF81F0FE2);                 // str x2,[sp,#-16]!
+    m_load_slot(0, get(ref m_cond_tags, i));
+    m_emit_imm_reg(get(ref m_cond_vars, i), 1);
+    m_emit(0xEB01001F);                 // cmp x0,x1
+    m_bcond(1, skip);                   // b.ne skip
+    m_drop_file(get(ref m_cond_slots, i));
+    m_bind(skip);
+    m_emit(0xF84107E2);                 // ldr x2,[sp],#16
+    m_emit(0xF84107E1);                 // ldr x1,[sp],#16
+    m_emit(0xF84107E0);                 // ldr x0,[sp],#16
     i = i + 1;
   }
 }
@@ -564,6 +614,10 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     }
     if n.name == "close" && len(args) == 1 {
       m_close_builtin(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "file_fd" && len(args) == 1 {
+      m_expr_at(ref nodes, ref args, 0, ref locals, ref ltypes);
       return;
     }
     if n.name == "write" && len(args) == 2 {
@@ -1174,6 +1228,13 @@ fn m_match(ref nodes: List[Node], n: Node,
     i = i + 1;
   }
   m_bind(done);
+  let sn = get(ref nodes, scrut);
+  if sn.kind == N_VAR && enum_holds_resource(esidx) &&
+     enum_drop_files_only(esidx) {
+    // The arm moved the payload out; invalidate the source tag.
+    m_emit_imm_reg(0 - 1, 0);
+    m_store_slot(0, m_slot(ref locals, sn.name));
+  }
 }
 
 fn m_print_str(text: string) {
@@ -1197,6 +1258,7 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     let ks = n.kids;
     let bmark = len(m_buf_sizes);
     let dmark = len(m_fn_drops);
+    let cmark = len(m_cond_tags);
     let i = 0;
     while i < len(ks) {
       m_stmt_at(ref nodes, ref ks, i, ref locals, ref ltypes);
@@ -1211,6 +1273,7 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       pop(ref m_buf_sizes);
     }
     m_drop_from(dmark);
+    m_cond_from(cmark);
     return;
   }
   if n.kind == N_MATCH {
@@ -1283,6 +1346,7 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       if size > 2 {
         m_store_slot(2, base + 2);
       }
+      m_register_enum_drops(t, base);
       return;
     }
     if t == MACHO_FILE_TAG {
@@ -1532,7 +1596,19 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_emit(0xAA0103E0);                            // mov x0,x1 (ptr)
       m_emit(0xAA0203E1);                            // mov x1,x2 (len)
     } else if len(ks) == 1 && m_is_enum(m_cur_ret) {
+      let rv = m_node_at(ref nodes, ref ks, 0);
       m_eval_result(ref nodes, get(ref ks, 0), ref locals, ref ltypes);
+      if rv.kind == N_VAR && enum_holds_resource(m_cur_ret) &&
+         enum_drop_files_only(m_cur_ret) {
+        m_emit(0xF81F0FE0);                    // str x0,[sp,#-16]!
+        m_emit(0xF81F0FE1);                    // str x1,[sp,#-16]!
+        m_emit(0xF81F0FE2);                    // str x2,[sp,#-16]!
+        m_emit_imm_reg(0 - 1, 0);
+        m_store_slot(0, m_slot(ref locals, rv.name));
+        m_emit(0xF84107E2);                    // ldr x2,[sp],#16
+        m_emit(0xF84107E1);                    // ldr x1,[sp],#16
+        m_emit(0xF84107E0);                    // ldr x0,[sp],#16
+      }
     } else if len(ks) == 1 && m_cur_ret > 0 {
       let rv = m_node_at(ref nodes, ref ks, 0);
       if rv.kind == N_VAR {
@@ -1610,6 +1686,9 @@ fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
   m_next_slot = 0;
   m_cur_ret = 0;
   m_fn_drops = List[int]();
+  m_cond_tags = List[int]();
+  m_cond_vars = List[int]();
+  m_cond_slots = List[int]();
   if has(ref m_fn_ret, f.name) {
     m_cur_ret = get(ref m_fn_ret, f.name);
   }
@@ -1688,6 +1767,7 @@ fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
   m_stmt(ref nodes, f.body, ref locals, ref ltypes);
   m_bind(m_epi_label);
   m_drop_from(0);
+  m_cond_from(0);
   m_bind(m_exit_label);
   m_emit(0x910003BF);                 // mov sp,x29
   m_emit(0xA8C17BFD);                 // ldp x29,x30,[sp],#16

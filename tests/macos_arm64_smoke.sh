@@ -225,6 +225,25 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf 'drop ok\n' >"$TMP/fs_owner.drop.expected"
   cmp -s "$TMP/fs_owner.drop.expected" "$TMP/m3_fs_drop.txt" \
     || fail "seed-libs/fs ownership drop file differs"
+
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_enum_drop_smoke.sd" \
+    "$TMP/fs_enum_drop_consumer" macos-arm64 >"$TMP/fs_enum_drop-compile.log" 2>&1 \
+    || fail "seed-libs/fs enum-drop consumer did not compile"
+  chmod +x "$TMP/fs_enum_drop_consumer" || fail "chmod fs enum-drop consumer failed"
+  codesign --force --sign - "$TMP/fs_enum_drop_consumer" \
+    >"$TMP/fs_enum_drop-sign.log" 2>&1 \
+    || fail "codesign fs enum-drop consumer failed"
+  (cd "$TMP" && ./fs_enum_drop_consumer >fs_enum_drop.out 2>fs_enum_drop.err) \
+    || fail "seed-libs/fs enum-drop consumer did not run"
+  printf '1\n0\n2\n' >"$TMP/fs_enum_drop.expected"
+  cmp -s "$TMP/fs_enum_drop.expected" "$TMP/fs_enum_drop.out" \
+    || fail "seed-libs/fs enum-drop consumer output differs"
+  printf 'ok' >"$TMP/fs_enum_drop.file.expected"
+  cmp -s "$TMP/fs_enum_drop.file.expected" "$TMP/m3_enum_probe.txt" \
+    || fail "seed-libs/fs enum-drop probe file differs"
+  printf 'x' >"$TMP/fs_enum_drop.match.expected"
+  cmp -s "$TMP/fs_enum_drop.match.expected" "$TMP/m3_enum_match_close.txt" \
+    || fail "seed-libs/fs enum-drop match file differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -307,4 +326,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership/enum-drop consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
