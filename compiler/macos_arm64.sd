@@ -1402,6 +1402,7 @@ fn ma_syscall_known(n: int) {
     ma_mov_u64(16, 106, 8);
     ma_svc();
   } else if n == 262 {  // newfstatat -> fstatat64, then Linux stat layout
+    ma_mov_reg(0, 7);                 // dirfd (rdi)
     ma_mov_u64(20, 0 - 100, 8);
     ma_sub_reg(31, 0, 20, 1, 0);
     ma_mov_u64(21, 0 - 2, 8);

@@ -62,6 +62,12 @@ fn main() {
       if !contains(listing, "c.txt\t7\tf\n") { die("c.txt entry"); }
       if !contains(listing, "sub\t") { die("sub entry"); }
       if !contains(listing, "\td\n") { die("directory kind"); }
+      match read_dir("tree") {
+        Result.Ok(rel) => {
+          if !contains(rel, "a.txt\t5\tf\n") { die("relative read_dir"); }
+        }
+        Result.Err(e) => { die("relative read_dir: " + e); }
+      }
       print("ok");
     }
     Result.Err(e) => { die("read_dir: " + e); }
@@ -81,7 +87,7 @@ if ! codesign --force --sign - "$out" >/dev/null 2>&1; then
   exit 1
 fi
 
-perl -e 'alarm 10; exec @ARGV' "$out" >"$TMP/actual" 2>"$TMP/err"
+(cd "$TMP" && perl -e 'alarm 10; exec @ARGV' "$out") >"$TMP/actual" 2>"$TMP/err"
 rc=$?
 if [ "$rc" -ne 0 ]; then
   echo "macos-arm64-fs: run rc=$rc $(head -c 120 "$TMP/err")" >&2
