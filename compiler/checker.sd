@@ -2790,10 +2790,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
   }
   if node.kind == N_FOR {
     if node.ival == 2 || node.ival == 3 {
-      if g_macos_x64 == 1 {
-        die("seedc: check: 'parallel for' is not available on the macOS " +
-            "x86-64 target yet (use spawn) in '" + g_ck_fn + "'");
-      }
+
       if cap_threads() == 0 {
         if g_macos_x64 == 1 {
           die("seedc: check: 'parallel for' is not available on the macOS " +
@@ -4202,7 +4199,14 @@ pub fn compile(src: string, out_path: string) {
     // Darwin has no clock_gettime syscall; the monotonic clock stub reaches the
     // libSystem function through the trampoline's GOT slot.
     ensure_ffi_import("clock_gettime", "libc.so.6");
-    if len(g_spawn_list) > 0 {
+    let pfi = 0;
+    let pfound = 0;
+    while pfi < len(nodes) {
+      let pn = get(ref nodes, pfi);
+      if pn.kind == N_FOR && (pn.ival == 2 || pn.ival == 3) { pfound = 1; }
+      pfi = pfi + 1;
+    }
+    if len(g_spawn_list) > 0 || pfound == 1 {
       g_use_pthread_tasks = 1;
       ensure_ffi_import("pthread_create", "libpthread.so.0");
       ensure_ffi_import("pthread_detach", "libpthread.so.0");

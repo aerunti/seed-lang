@@ -29,9 +29,9 @@ if [ "$TARGET" = "macos-arm64" ] || [ "$TARGET" = "macos-x86-64" ]; then
   MACOS=1
 fi
 if [ "$TARGET" = "macos-x86-64" ]; then MACOS_X64=1; fi
-# Cases the x86-64 target refuses by design. They are named here so the full
-# shared corpus still runs and the gap is counted instead of hidden.
-X64_SKIP="24_parallel_for 28_par_matrix 79_parallel_reduce"
+# Cases the x86-64 target refuses by design. Empty today: parallel for and
+# bytes tasks both landed; the list stays so a future gap is named, not hidden.
+X64_SKIP=""
 x64_skip_has() {
   case " $X64_SKIP " in *" $1 "*) return 0 ;; esac
   return 1

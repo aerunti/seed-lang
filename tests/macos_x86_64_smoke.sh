@@ -86,6 +86,7 @@ run_example 08_arrays
 run_example 09_strings
 # pthread-backed tasks: explicit join, implicit scope join, several handles and
 # the task-lexical scope rule. Bytes results are refused below.
+run_example 24_parallel_for
 run_example 25_spawn
 run_example 26_spawn_buffer
 run_example 27_join_implicit
@@ -389,21 +390,7 @@ grep -q 'signalfd' "$TMP/refuse_signal.log" \
 
 
 
-cat >"$TMP/refuse_parfor.sd" <<'EOF'
-fn main() {
-  let a: [4]int = [0, 0, 0, 0];
-  parallel for i in 0..4 {
-    a[i] = i;
-  }
-  print(a[3]);
-}
-EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_parfor.sd" "$TMP/refuse_parfor" macos-x86-64 \
-   >"$TMP/refuse_parfor.log" 2>&1; then
-  fail "parallel for was accepted on macos-x86-64"
-fi
-grep -q 'parallel for' "$TMP/refuse_parfor.log" \
-  || fail "the parallel-for refusal message is missing"
+
 
 cat >"$TMP/args.sd" <<'EOF'
 fn main() {
@@ -420,4 +407,4 @@ printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
 cmp -s "$TMP/args.expected" "$TMP/args.out" \
   || fail "args() output differs"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks + bytes tasks (spawn/join/FFI), read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks + bytes tasks + parallel for, read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
