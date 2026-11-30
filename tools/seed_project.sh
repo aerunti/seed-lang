@@ -94,6 +94,24 @@ read_package_name() {
   PACKAGE_NAME="$name"
 }
 
+read_package_kind() {
+  local kind
+  kind="$(sed -n '/^\[package\][[:space:]]*$/,/^\[/ { s/^[[:space:]]*kind[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p; }' "$PROJECT/seed.toml" | head -1)"
+  [ -n "$kind" ] || kind="bin"
+  case "$kind" in
+    lib|bin) PACKAGE_KIND="$kind" ;;
+    *) die "seed.toml has an invalid [package].kind: $kind" ;;
+  esac
+}
+
+project_entry() {
+  if [ "$PACKAGE_KIND" = "lib" ]; then
+    printf 'src/%s.sd\n' "$PACKAGE_NAME"
+  else
+    printf 'src/main.sd\n'
+  fi
+}
+
 prepare_project() {
   [ -f "$PROJECT/seed.lock" ] || die "seed.lock is missing; run 'seed pkg resolve' first"
   STORE="${SEED_STORE:-$(bash "$SEEDDEPS" --print-store --user)}"
@@ -225,25 +243,32 @@ project_command() {
   if [ "$command" = run ] && [ "${1:-}" = -- ]; then shift; fi
   find_project "${project_arg:-.}"
   read_package_name
+  read_package_kind
   prepare_project
+  entry="$(project_entry)"
   case "$command" in
     check)
       [ $# -eq 0 ] || usage
-      run_check src/main.sd
+      run_check "$entry"
       ;;
     build)
       [ $# -eq 0 ] || usage
-      output="$PROJECT/build/$PACKAGE_NAME"
+      if [ "$PACKAGE_KIND" = "lib" ]; then
+        output="$PROJECT/build/lib$PACKAGE_NAME.so"
+      else
+        output="$PROJECT/build/$PACKAGE_NAME"
+      fi
       [ ! -L "$PROJECT/build" ] || die "build directory cannot be a symlink"
       [ ! -L "$output" ] || die "build output cannot be a symlink"
-      build_entry src/main.sd "$output"
+      build_entry "$entry" "$output"
       printf 'seed: built %s\n' "$output" >&2
       ;;
     run)
+      [ "$PACKAGE_KIND" != "lib" ] || die "a library project has no main; build it with 'seed build'"
       output="$PROJECT/build/$PACKAGE_NAME"
       [ ! -L "$PROJECT/build" ] || die "build directory cannot be a symlink"
       [ ! -L "$output" ] || die "build output cannot be a symlink"
-      build_entry src/main.sd "$output"
+      build_entry "$entry" "$output"
       "$output" "$@"
       ;;
     test)

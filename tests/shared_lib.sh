@@ -76,4 +76,29 @@ out="$(cd "$TMP" && LD_LIBRARY_PATH=. ./app)" \
 readelf -h "$TMP/libmath-explicit.so" 2>/dev/null | grep -q 'Type:.*DYN' \
   || fail "explicit shared output is not ET_DYN"
 
+# A `kind = "lib"` project builds the shared object through the installed
+# project workflow by default.
+PROJ="$TMP/proj"
+mkdir -p "$PROJ/src" "$PROJ/tests"
+cat >"$PROJ/seed.toml" <<'EOF'
+[package]
+name = "math"
+version = "0.1.0"
+kind = "lib"
+
+[dependencies]
+EOF
+cat >"$PROJ/seed.lock" <<'EOF'
+{"dependencies":{},"package":{"name":"math","version":"0.1.0"}}
+EOF
+cp "$TMP/libmath.sd" "$PROJ/src/math.sd"
+(cd "$PROJ" && SEEDC_BIN="$NAT" \
+   SEEDDEPS="$ROOT/tools/seeddeps.sh" \
+   SEED_UNITS_SH="$ROOT/tools/seed_units.sh" \
+   SEED_PROJECT_CACHE="$TMP/project-cache" \
+   bash "$ROOT/tools/seed_project.sh" build .) \
+  || fail "library project build failed"
+readelf -h "$PROJ/build/libmath.so" 2>/dev/null | grep -q 'Type:.*DYN' \
+  || fail "the library project did not produce an ET_DYN libmath.so"
+
 echo "shared-lib: ok"
