@@ -69,7 +69,12 @@ Current validation (2026-11-29):
   it as validated here.
 - Windows x86-64: the PowerShell gate (`tests/gates.ps1`) reports 124 successful
   cases, 1 expected refusal, 0 gaps, 0 breaks and 0 skips. The Windows path is
-  PowerShell 7 only; it does not use Git Bash, MSYS2 or GNU make.
+  PowerShell 7 only; it does not use Git Bash, MSYS2 or GNU make. Shared Seed
+  libraries are available as PE DLLs: a no-`main` source with a `pub fn`
+  builds an `IMAGE_FILE_DLL` with an export directory, and an executable
+  imports it by name (`tests/shared_lib.ps1`, part of `gates.ps1`). The
+  content-addressed store and `kind = "lib"` project packaging remain
+  Linux-only.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters and a PowerShell runner (`seed-libs/run-tests.ps1`). macOS arm64 has
   a native gate for 11 portable packages

@@ -63,8 +63,10 @@ A project with `kind = "lib"` in `[package]` uses `src/NAME.sd` as its library
 source and publishes `build/libNAME.so`; `seed run` is refused because a
 library has no entry point. The compiler also treats a standalone source with
 no `main` and at least one `pub fn` as a shared library by default: an ELF
-`.so` on Linux x86-64 and an `MH_DYLIB` on macOS arm64. The project build path
-and PE `.dll` packaging are still Linux-only; see
+`.so` on Linux x86-64, an `MH_DYLIB` on macOS arm64 and a PE DLL on Windows
+x86-64. The `kind = "lib"` project path (and the content-addressed store) is
+still Linux-only: the Windows project tool stages `src/main.sd` executables
+and has no store or `kind = "lib"` packaging yet. See
 [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 
 ## Local dependencies

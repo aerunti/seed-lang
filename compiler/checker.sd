@@ -4290,14 +4290,14 @@ pub fn compile(src: string, out_path: string) {
       g_shared = 1;
       // Linux ET_DYN links at 0; the macOS arm64 target keeps VADDR, which is
       // also what the explicit shared-macos-arm64 mode uses.
-      if g_macos_arm64 == 0 { g_vaddr = 0; }
+      if g_macos_arm64 == 0 && g_windows == 0 { g_vaddr = 0; }
       g_shared_soname = out_path;
     }
   }
-  // The PE writer only emits executables with an import table. Refuse the
-  // shared shape instead of writing a PE that looks like a program.
+  // The PE writer now emits a DLL: an export directory in .data, no entry
+  // point, and the existing relocation table so the loader can move it.
   if g_shared == 1 && g_windows == 1 {
-    die("seedc: shared libraries are not supported on the windows target yet");
+    g_pe_dll = 1;
   }
   let entry_main = 0;
   if has(ref flabels, "main") {
@@ -4757,7 +4757,7 @@ pub fn compile(src: string, out_path: string) {
   let interp_len = 0;
   let dynamic_off = 0;
   let dynamic_len = 0;
-  if g_shared == 1 {
+  if g_shared == 1 && g_windows == 0 {
     shared_append_dynamic_data(ref data, data_rva, code_rva,
                                ref flabels, ref labels, ref fns,
                                ref dynamic_off, ref dynamic_len);
@@ -4767,6 +4767,10 @@ pub fn compile(src: string, out_path: string) {
   }
   if g_windows == 1 {
     data_foff = w_data_foff(code_foff, code_len);
+  }
+  if g_windows == 1 && g_pe_dll == 1 {
+    w_append_exports(ref data, data_rva, code_rva,
+                     ref flabels, ref labels, ref fns);
   }
   let data_bytes = bytes(data);
   if g_windows == 1 {
@@ -4860,7 +4864,7 @@ pub fn compile(src: string, out_path: string) {
   if g_bare == 1 {
     heap = 4 * 1024 * 1024;   // the identity map covers 16 MiB and the stack sits at 15
   }
-  if g_shared == 1 {
+  if g_shared == 1 && g_windows == 0 {
     heap = 0;                 // the first shared slice has no private arena
   }
   let heap_end = heap_start + heap;

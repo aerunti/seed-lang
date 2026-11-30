@@ -631,7 +631,7 @@ fn main() {
     return;
   }
   if !(len(a) == 2 || len(a) == 3 || len(a) == 4) {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] | seedc --boot <image> | seedc --check <input.sd>");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] | seedc --boot <image> | seedc --check <input.sd>");
   }
   let wmode = 2;
   while wmode < len(a) {
@@ -683,6 +683,13 @@ fn main() {
       g_shared = 1;
       g_macos_arm64 = 1;
       g_vaddr = 4194304;
+    } else if w == "shared-windows" {
+      // A PE DLL: export directory in .data, no entry point, reusing the
+      // existing import and base-relocation machinery.
+      g_windows = 1;
+      g_shared = 1;
+      g_pe_dll = 1;
+      g_vaddr = PE_IMAGE_BASE;
     } else {
       die("seedc: unknown mode word");
     }

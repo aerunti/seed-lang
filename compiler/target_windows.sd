@@ -39,8 +39,17 @@ const PE_SUBSYSTEM_GUI = 2;         // WINDOWS_GUI: no automatically-created con
 const PE_OS_VERSION = 6;
 const PE_LINKER_VERSION = 14;
 const PE_NDIRS = 16;
+const PE_DIR_EXPORT = 0;            // data directory index of the export table
 const PE_DIR_IMPORT = 1;            // data directory index of the import table
 const PE_DIR_BASERELOC = 5;         // base-relocation directory index
+const PE_FILE_DLL = 8192;           // 0x2000 IMAGE_FILE_DLL
+
+// Shared-library state for the PE writer. g_pe_dll marks a DLL image; the
+// export directory sits at the tail of .data (the same place the import block
+// lives), so no extra section or header geometry is needed.
+let g_pe_dll = 0;
+let g_pe_export_rva = 0;
+let g_pe_export_len = 0;
 const PE_SCN_RX = 1610612768;       // 0x60000020 CODE | EXECUTE | READ
 const PE_SCN_RW = 3221225536;       // 0xc0000040 INITIALIZED_DATA | READ | WRITE
 const PE_SCN_BSS = 3221225600;      // 0xc0000080 UNINITIALIZED_DATA | READ | WRITE
@@ -816,6 +825,110 @@ fn w_sec(ref img: bytes, at: int, n0: int, n1: int, vsize: int, rva: int,
 // PE/COFF image: the same code and data bytes the ELF writer places, seen
 // through a second coordinate system. `entry` is an RVA here, where ELF's
 // e_entry is a VA.
+fn w_base_name(path: string) -> string {
+  let cut = 0;
+  let i = 0;
+  while i < len(path) {
+    let c = byte_at(path, i);
+    if c == 47 || c == 92 { cut = i + 1; }
+    i = i + 1;
+  }
+  let out = Buf();
+  i = cut;
+  while i < len(path) {
+    append_u8(ref out, byte_at(path, i));
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+// Append the export directory at the tail of .data. The loader records the
+// directory RVAs; no new section is needed, and the entries are RVAs, so a
+// relocated image stays correct. Names are sorted because the loader searches
+// the name pointer table with a binary search.
+pub fn w_append_exports(ref data: Buf, data_rva: int, code_rva: int,
+                        ref flabels: Map[string, int], ref labels: List[int],
+                        ref fns: List[Fn]) {
+  let names = List[string]();
+  let addrs = List[int]();
+  let i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    if !has(ref g_fextern, f.name) && has(ref g_fnpub, f.name) &&
+       get(ref g_fnpub, f.name) == 1 && has(ref flabels, f.name) &&
+       has(ref g_fnmod, f.name) && get(ref g_fnmod, f.name) == 0 {
+      push(ref names, f.name);
+      push(ref addrs, code_rva + get(ref labels, get(ref flabels, f.name)));
+    }
+    i = i + 1;
+  }
+  let n = len(names);
+  if n == 0 { return; }
+  let a = 1;
+  while a < n {
+    let keyn = get(ref names, a);
+    let keya = get(ref addrs, a);
+    let b = a;
+    while b > 0 && get(ref names, b - 1) > keyn {
+      set(ref names, b, get(ref names, b - 1));
+      set(ref addrs, b, get(ref addrs, b - 1));
+      b = b - 1;
+    }
+    set(ref names, b, keyn);
+    set(ref addrs, b, keya);
+    a = a + 1;
+  }
+  let ex = Buf();
+  let dir_off = 0;
+  let z = 0;
+  while z < 40 { append_u8(ref ex, 0); z = z + 1; }   // export directory
+  let funcs_off = len(ex);
+  z = 0; while z < 4 * n { append_u8(ref ex, 0); z = z + 1; }
+  let names_off = len(ex);
+  z = 0; while z < 4 * n { append_u8(ref ex, 0); z = z + 1; }
+  let ords_off = len(ex);
+  z = 0; while z < 2 * n { append_u8(ref ex, 0); z = z + 1; }
+  let dll_off = len(ex);
+  let dll = w_base_name(g_shared_soname);
+  append_bytes(ref ex, dll);
+  append_u8(ref ex, 0);
+  let name_at = List[int]();
+  i = 0;
+  while i < n {
+    push(ref name_at, len(ex));
+    append_bytes(ref ex, get(ref names, i));
+    append_u8(ref ex, 0);
+    i = i + 1;
+  }
+  while len(data) % 4 != 0 { append_u8(ref data, 0); }
+  let base = len(data);
+  let exb = bytes(ex);
+  w_img32(ref exb, dir_off, 0);                        // Characteristics
+  w_img32(ref exb, dir_off + 4, 0);                    // TimeDateStamp
+  w_img32(ref exb, dir_off + 8, 0);                    // Major/Minor version
+  w_img32(ref exb, dir_off + 12, data_rva + base + dll_off);  // Name
+  w_img32(ref exb, dir_off + 16, 1);                   // Base ordinal
+  w_img32(ref exb, dir_off + 20, n);                   // NumberOfFunctions
+  w_img32(ref exb, dir_off + 24, n);                   // NumberOfNames
+  w_img32(ref exb, dir_off + 28, data_rva + base + funcs_off);
+  w_img32(ref exb, dir_off + 32, data_rva + base + names_off);
+  w_img32(ref exb, dir_off + 36, data_rva + base + ords_off);
+  i = 0;
+  while i < n {
+    w_img32(ref exb, funcs_off + 4 * i, get(ref addrs, i));
+    w_img32(ref exb, names_off + 4 * i, data_rva + base + get(ref name_at, i));
+    w_img16(ref exb, ords_off + 2 * i, i);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(exb) {
+    append_u8(ref data, exb[i]);
+    i = i + 1;
+  }
+  g_pe_export_rva = data_rva + base + dir_off;
+  g_pe_export_len = len(exb) - dir_off;
+}
+
 pub fn emit_pe_header(ref img: bytes, code_len: int, data_len: int,
                       code_rva: int, data_rva: int, data_foff: int,
                       entry: int, reloc_rva: int, reloc_len: int) {
@@ -829,8 +942,11 @@ pub fn emit_pe_header(ref img: bytes, code_len: int, data_len: int,
   w_img8(ref img, 70, PE_SECT_NUM);
   w_img8(ref img, 84, PE_OPT_SIZE & 0xff);       // SizeOfOptionalHeader
   w_img8(ref img, 85, PE_OPT_SIZE >> 8);
-  w_img8(ref img, 86, PE_CHARS & 0xff);
-  w_img8(ref img, 87, PE_CHARS >> 8);
+  let chars = PE_CHARS;
+  let entry_rva = entry;
+  if g_pe_dll == 1 { chars = PE_CHARS | PE_FILE_DLL; entry_rva = 0; }
+  w_img8(ref img, 86, chars & 0xff);
+  w_img8(ref img, 87, chars >> 8);
   // Offsets below are measured from the start of the *optional* header, which
   // is PE_OPT_HDR bytes into the file. The trap in this table: a field list
   // indexed from the NT header start (signature + COFF header = 24 bytes) or
@@ -842,7 +958,7 @@ pub fn emit_pe_header(ref img: bytes, code_len: int, data_len: int,
   w_img32(ref img, PE_OPT_HDR + 8, w_align_file(data_len));
   // The allocator arena lives in a real zero-filled .bss section.
   w_img32(ref img, PE_OPT_HDR + 12, HEAP);
-  w_img32(ref img, PE_OPT_HDR + 16, entry);
+  w_img32(ref img, PE_OPT_HDR + 16, entry_rva);
   w_img32(ref img, PE_OPT_HDR + 20, code_rva);   // BaseOfCode
   w_img64(ref img, PE_OPT_HDR + 24, PE_IMAGE_BASE);
   w_img32(ref img, PE_OPT_HDR + 32, PE_SECTION_ALIGN);
@@ -866,6 +982,10 @@ pub fn emit_pe_header(ref img: bytes, code_len: int, data_len: int,
   w_img32(ref img, PE_OPT_HDR + 108, PE_NDIRS);  // LoaderFlags at +104 stays 0
   w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_IMPORT, data_rva + w_imp_off);
   w_img32(ref img, PE_OPT_HDR + 116 + 8 * PE_DIR_IMPORT, w_imp_len);
+  if g_pe_export_len > 0 {
+    w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_EXPORT, g_pe_export_rva);
+    w_img32(ref img, PE_OPT_HDR + 116 + 8 * PE_DIR_EXPORT, g_pe_export_len);
+  }
   if reloc_len > 0 {
     w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_BASERELOC, reloc_rva);
     w_img32(ref img, PE_OPT_HDR + 116 + 8 * PE_DIR_BASERELOC, reloc_len);

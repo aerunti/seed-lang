@@ -23,7 +23,7 @@ artifact reusable across projects and machines.
 
 ### Implementation status (2026-11-30)
 
-Two slices are landed:
+Three slices are landed:
 
 **Linux x86-64** — a source with no `main` and at least one `pub fn` builds
 an **ET_DYN** `.so` by default (`seedc ... shared` forces the mode). The writer
@@ -44,16 +44,23 @@ relative `.dylib` as a Seed library and keeps the Seed calling convention
 The macOS image is produced through `seed0`; the native `seedc` Mach-O route
 is not a supported build path (this predates the slice).
 
+**Windows x86-64** - the same no-`main`/`pub fn` policy builds an
+**IMAGE_FILE_DLL** PE (`shared-windows` forces it) with an export directory at
+the tail of `.data`, AddressOfEntryPoint zero, and the existing base-relocation
+table so the loader can move it. An executable imports it through
+`extern fn ... from "libNAME.dll"`; the existing PE import machinery resolves
+the symbol by name, and the loader finds the DLL beside the executable.
+`tests/shared_lib.ps1` (included in `tests/gates.ps1`) builds the DLL, reads
+the PE headers, links an executable and runs the pair.
+
 Still narrow: root-module exports, scalar signatures, no relocated global
-string/Buf/List data in a library, and no Windows PE `.dll` writer, stable ABI
-or binary store yet. The Windows target still writes only executables with an
-import table and now **refuses** the shared shape with
-`seedc: shared libraries are not supported on the windows target yet`, rather
-than emitting a misleading PE. The macOS call path classifies an import by
-library name: a relative `.dylib` is a Seed library and keeps the Seed
-convention, while an absolute path or a libSystem/mapped C name keeps the FFI
-convention. A C library referenced by a relative path must therefore be given
-as an absolute path until the import ABI is explicit in the declaration.
+string/Buf/List data in a library, no Windows `seed pkg` store/packaging path,
+no Authenticode, no stable ABI and no binary store yet. The macOS call path
+classifies an import by library name: a relative `.dylib` is a Seed library and
+keeps the Seed convention, while an absolute path or a libSystem/mapped C name
+keeps the FFI convention. A C library referenced by a relative path must
+therefore be given as an absolute path until the import ABI is explicit in the
+declaration.
 
 ## 2. Why this is a language decision, not only a package-manager decision
 
@@ -277,7 +284,7 @@ store remains the fallback.
 | Target | Shared format | Loader / deployment work | Status |
 |---|---|---|---|
 | Linux x86-64 | ELF `.so` | PIC, `.dynsym`, `SONAME`, version script, `RPATH`/`RUNPATH`, `RELRO` | **First slice landed** (ET_DYN, pub exports, GLOB_DAT imports, project kind=lib, gate) |
-| Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | **Not implemented**; the compiler refuses the shared shape on this target (executables only) |
+| Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | **Third slice landed** (export directory, zero entry, base relocations, import-by-name, gate); store/packaging, Authenticode and DLL search policy pending |
 | macOS arm64 | Mach-O `.dylib` | `LC_ID_DYLIB`, export trie, dyld bind, `install_name`, `@rpath`, codesign, notarization, hardened runtime | **Second slice landed** (MH_DYLIB, export trie, bind, Seed-call ABI, ad-hoc signing, gate); install_name/rpath/notarization pending |
 | macOS x86-64 | Mach-O `.dylib` | same, plus PIC/PIE work and Intel validation | With macOS arm64 |
 | Linux arm64 | ELF `.so` | aarch64 backend and PIC first | After arm64 backend |

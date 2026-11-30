@@ -97,18 +97,21 @@ compiler change as complete. `make docs` validates the language surface against
 ## Shared libraries (first slices)
 
 A source with no `main` and at least one `pub fn` builds a shared library by
-default: an x86-64 **ET_DYN** `.so` on Linux and an **MH_DYLIB** on macOS arm64
-(`shared-macos-arm64` forces the latter). The explicit `shared` mode word
-forces the ELF shape.
+default: an x86-64 **ET_DYN** `.so` on Linux, an **MH_DYLIB** on macOS arm64 and
+an **IMAGE_FILE_DLL** PE on Windows x86-64. `shared`, `shared-macos-arm64` and
+`shared-windows` force each shape.
 
 The ELF writer exports the root module's `pub fn` symbols through `.dynsym`, a
 SysV hash and a `DT_SONAME`; imported `extern fn` symbols use `DT_NEEDED` plus
 GLOB_DAT relocations. The Mach-O writer emits `LC_ID_DYLIB`, an export trie and
-dyld bind information, and the caller signs ad hoc. An executable calls either
-library through the existing FFI path:
+dyld bind information, and the caller signs ad hoc. The PE writer puts an
+export directory at the tail of `.data`, leaves AddressOfEntryPoint zero and
+keeps the base-relocation table; the executable's existing import table binds
+the DLL symbol by name. An executable calls any of them through the existing
+FFI path:
 
 ```sd
-extern fn seed_add(a: int, b: int) -> int from "libmath.so";   // or libmath.dylib
+extern fn seed_add(a: int, b: int) -> int from "libmath.so";   // .dylib, .dll
 fn main() { unsafe { print(seed_add(2, 3)); } }
 ```
 
@@ -118,11 +121,13 @@ absolute path or a libSystem/mapped C name keeps the FFI path.
 
 A `[package] kind = "lib"` project publishes `build/lib<name>.so`.
 `make shared-lib` is the Linux gate and `gates-fast` includes it;
-`make macos-arm64-shared` is the macOS arm64 gate (skipped elsewhere). The
-macOS image is built through `seed0`, which is also the existing arm64 smoke
-route. The slices are limited to root-module exports and scalar signatures:
-relocated global string/Buf/List data, the PE DLL writer, a stable ABI and the
-binary store are later phases. See [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
+`make macos-arm64-shared` is the macOS arm64 gate (skipped elsewhere);
+`tests/shared_lib.ps1` is the Windows gate and `tests/gates.ps1` includes it.
+The macOS image is built through `seed0`, which is also the existing arm64
+smoke route. The slices are limited to root-module exports and scalar
+signatures: relocated global string/Buf/List data, the Windows `seed pkg`
+store/packaging path, a stable ABI and the binary store are later phases. See
+[SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 
 ## Memory and safety contract
 
