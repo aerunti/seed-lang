@@ -5231,6 +5231,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_sendto = nlabel(ref labels);
     let l_send_flags = nlabel(ref labels);
     let l_futex = nlabel(ref labels);
+    let l_mmap = nlabel(ref labels);
+    let l_mmap_flags = nlabel(ref labels);
     let l_clock = nlabel(ref labels);
     let l_clock_id = nlabel(ref labels);
     let l_sysdone = nlabel(ref labels);
@@ -5304,6 +5306,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_fstatat);
     eb(ref em, 0x3d); e32(ref em, 217);           // cmp eax,217 (getdents64)
     pjcc(ref em, ref patches, 0x84, l_getdents);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x09);
+    pjcc(ref em, ref patches, 0x84, l_mmap);      // cmp eax,9 (mmap)
     eb(ref em, 0x3d); e32(ref em, 231);
     pjcc(ref em, ref patches, 0x84, l_exit);      // cmp eax,231; je exit
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);   // mov rax,-ENOSYS
@@ -5367,7 +5371,10 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_fstat);
-    eb(ref em, 0xb8); e32(ref em, 0x020000bd);              // fstat(2) -> 189
+    // fstat64(2) -> 339. The legacy fstat (189) fills the 32-bit struct stat,
+    // whose st_size is not at +96; fstat64 is the layout the arm64 translator
+    // uses too.
+    eb(ref em, 0xb8); e32(ref em, 0x02000153);              // fstat64(2) -> 339
     eb(ref em, 0x0f); eb(ref em, 0x05);
     eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);   // test rax,rax
     pjcc(ref em, ref patches, 0x88, l_restore);
@@ -5583,6 +5590,18 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
     pjmp(ref em, ref patches, l_restore);
 
+    bindl(ref em, ref labels, l_mmap);
+    // The runtime reserves anonymous read/write regions to grow the arena.
+    // Linux MAP_PRIVATE|MAP_ANONYMOUS is 34; Darwin spells MAP_ANON 0x1000,
+    // so 34 becomes 0x1002. Darwin's mmap is syscall 197.
+    eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x22);
+    pjcc(ref em, ref patches, 0x85, l_mmap_flags);          // jne keep
+    eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 0x1002);
+    bindl(ref em, ref labels, l_mmap_flags);
+    eb(ref em, 0xb8); e32(ref em, 0x020000c5);              // mmap(2) -> 197
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
     bindl(ref em, ref labels, l_clock);
     // Linux CLOCK_MONOTONIC (1) is Darwin's 6; Darwin has no syscall for this,
     // so the libSystem function is called through its GOT slot.
@@ -5664,11 +5683,12 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0);      // mov rax,rsp
   eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, STACK_FLOOR);  // sub rax, 7 MiB
   if g_macos_x64 == 1 {
-    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);    // lea rcx,[rip+desk]
+    // The floor lives in the dedicated static pair (desk pointer, stack floor);
+    // desk+8 is the arena end and must not be overwritten with a stack address.
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);    // lea rcx,[rip+floor]
     let dq = len(em); e32(ref em, 0);
-    add_patch(ref patches, dq, 2, g_desk_off);
-    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x41);    // mov [rcx+8],rax
-    eb(ref em, 0x08);
+    add_patch(ref patches, dq, 2, g_desk_ptr_off + 8);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x01);    // mov [rcx],rax
   } else {
   eb(ref em, 0x65); eb(ref em, 0x48); eb(ref em, 0x89);      // mov gs:[8],rax (floor)
   eb(ref em, 0x04); eb(ref em, 0x25); e32(ref em, 8);
@@ -5775,8 +5795,14 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,4
   eb(ref em, 0x04);
   pjcc(ref em, ref patches, 0x82, snone3);                   // jb snone3
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);    // mov rcx,[rip+argv]
+    let a3 = len(em); e32(ref em, 0); add_patch(ref patches, a3, 2, g_argv_off);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x41); eb(ref em, 0x18);
+  } else {
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+32]
   eb(ref em, 0x24); eb(ref em, 0x20);
+  }
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc3]
   let s7 = len(em); e32(ref em, 0); add_patch(ref patches, s7, 2, g_sdesc_off + 2 * STR_DESC_BYTES);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
@@ -5807,8 +5833,14 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,5
   eb(ref em, 0x05);
   pjcc(ref em, ref patches, 0x82, snone4);                   // jb snone4
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);    // mov rcx,[rip+argv]
+    let a4 = len(em); e32(ref em, 0); add_patch(ref patches, a4, 2, g_argv_off);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x41); eb(ref em, 0x20);
+  } else {
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+40]
   eb(ref em, 0x24); eb(ref em, 0x28);
+  }
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc4]
   let t2 = len(em); e32(ref em, 0); add_patch(ref patches, t2, 2, g_sdesc_off + 3 * STR_DESC_BYTES);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax

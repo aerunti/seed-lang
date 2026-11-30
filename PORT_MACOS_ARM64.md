@@ -186,7 +186,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
-| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), and runs the shared 293-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 293 cases, no skips); `try_read_file_beneath`, `net_accept_wait_signal` and `syscall()` are refused |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), runs the shared 293-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 293 cases, no skips), grows the arena past 64 MiB through Darwin `mmap`, and self-hosts to a byte-identical fixed point (`make macos-x86-64-selfhost`); `try_read_file_beneath`, `net_accept_wait_signal` and `syscall()` are refused |
 
 ## Commands on the Mac mini
 
@@ -211,7 +211,8 @@ codesign --force --sign - /tmp/arrays
 make macos-arm64-smoke  # hello, structs, arrays, 02_fib, arithmetic, checker
 make macos-x86-64-smoke # M5: core, file I/O, TCP, FFI, tasks (int/bytes), universal
 make macos-x86-64-corpus # shared 293-case corpus through the x86-64 Mach-O
-make macos-x86-64-gates  # smoke + corpus
+make macos-x86-64-selfhost # seed0 -> gen1 -> gen2 -> gen3 fixed point
+make macos-x86-64-gates  # smoke + corpus + self-host
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 
@@ -246,13 +247,24 @@ backend. Three target-specific pieces make it run:
   with the carry flag set, while the Linux-shaped runtime tests the sign. The
   trampoline folds every mapped syscall through one `jnc`/`neg rax` epilogue,
   so `try_open`, `try_read_file` and the Result paths see `-errno`.
+- **Arena growth**: a request past the 64 MiB static heap uses the shared
+  growth path. The trampoline maps Linux `mmap` (9) to Darwin 197 and rewrites
+  `MAP_PRIVATE|MAP_ANONYMOUS` 34 -> `0x1002`; `emit_desk_load` preserves `rax`
+  so the freshly mapped base is published as the new cursor exactly as the
+  Linux `gs` load does. `fstat` is Darwin `fstat64` (339), whose `st_size` is
+  the +96 field the trampoline moves to the Linux +48; the legacy 189 call
+  fills a different struct and reported size 0, which sent every file through
+  the grow-to-EOF path. The grow copy now uses the byte total (`r13`), not the
+  fd number.
 - **Clock**: Darwin has no `clock_gettime` syscall; the trampoline maps the
   Linux `clock_gettime` service to the libSystem function through its GOT slot
   and translates `CLOCK_MONOTONIC` 1 -> 6.
-- **Stack floor**: the guard compares against the static desk's floor, which
-  the entry initializes. Task stacks sit above that floor, so `spawn` bodies
-  keep the guard and the `stack_overflow` case still panics with the Seed
-  message.
+- **Stack floor**: the floor lives in the dedicated static word
+  (`g_desk_ptr_off + 8`), not at `desk+8` — that word is the arena end, and
+  writing a stack address there disabled the bounds check and let the bump
+  allocator walk into `__LINKEDIT`. Task stacks sit above the static floor, so
+  `spawn` bodies keep the guard and `stack_overflow` still panics with the
+  Seed message.
 - **Directories and argv**: `read_dir` runs on `getdirentries64` (344) and
   `fstatat64` (470). The trampoline relayouts each dirent in place (Darwin
   namlen at +18, type at +20, name at +21 -> Linux type at +18, name at +19,
@@ -286,15 +298,17 @@ backend. Three target-specific pieces make it run:
   returned value's owner still points at a live desk after the pthread stack
   is gone (`26_spawn_buffer`).
   `join` waits on the record's finished word; the Linux futex opcode is mapped to
-  a 1 ms Darwin `nanosleep` (wake is a no-op) and the word is re-checked, so the join polls instead of spinning. The
-  stack-floor guard compares against the static desk's floor, which task
-  stacks sit above, so `stack_overflow` still panics with the Seed message.
-  (The old per-desk floor read would need another `desk_get` per entry; that
-  experiment was removed when the guard came back.) — an overflow hits the OS guard page instead of a Seed panic.
+  a 1 ms Darwin `nanosleep` (wake is a no-op) and the word is re-checked, so the
+  join polls instead of spinning.
+- **Self-host**: `make macos-x86-64-selfhost` drives the fixed point in a clean
+  tree: the C bootstrap emits `gen1`, `gen1` checks the compiler source and
+  emits `gen2`, and `gen2` emits `gen3`. `gen2` and `gen3` are byte-identical,
+  and the self-hosted compiler emits and runs `01_hello`. No clang, SDK or
+  external linker is involved.
 
 Out of scope for this slice and refused by the checker: `try_read_file_beneath`,
-`syscall()`, `mmap`-backed growth and `net_accept_wait_signal` (its signal arm
-is Linux `signalfd`). `make macos-x86-64-smoke`
+`syscall()` and `net_accept_wait_signal` (its signal arm is Linux `signalfd`).
+`make macos-x86-64-smoke`
 runs natively on an Intel Mac and through Rosetta 2 on Apple Silicon; on Apple
 Silicon it also combines the arm64 translator slice and this x86-64 slice with
 `lipo` and runs universal hello, int- and bytes-task, file and socket programs.

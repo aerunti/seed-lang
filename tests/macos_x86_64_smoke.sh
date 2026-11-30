@@ -187,6 +187,22 @@ printf 'b.txt\t0\tf\na.txt\t3\tf\n\n' >"$TMP/readdir.expected"
 cmp -s "$TMP/readdir.expected" "$TMP/readdir.out" \
   || fail "read_dir output differs"
 
+# ---- arena growth: a buffer over the 64 MiB static heap must reach mmap.
+cat >"$TMP/grow.sd" <<'EOF'
+fn main() {
+  let b = buffer(100000000);
+  b[0] = 65;
+  b[99999999] = 66;
+  print(len(b));
+  print(b[0]);
+  print(b[99999999]);
+}
+EOF
+compile_signed "$TMP/grow.sd" "$TMP/m5_grow"
+"$TMP/m5_grow" >"$TMP/grow.out" 2>"$TMP/run.err" || fail "arena-growth program did not run"
+printf '100000000\n65\n66\n' >"$TMP/grow.expected"
+cmp -s "$TMP/grow.expected" "$TMP/grow.out" || fail "arena-growth output differs"
+
 # ---- TCP loopback: two processes, because tasks are still outside this target.
 # The server listens on 127.0.0.1 and blocks in accept; the client connects,
 # writes four bytes and reads the reply.
@@ -407,4 +423,4 @@ printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
 cmp -s "$TMP/args.expected" "$TMP/args.out" \
   || fail "args() output differs"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks + bytes tasks + parallel for, read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"

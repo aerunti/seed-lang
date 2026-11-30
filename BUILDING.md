@@ -133,6 +133,7 @@ Build the host and run the native gate:
 make -C bootstrap seed0
 make macos-arm64-smoke
 make macos-x86-64-smoke
+make macos-x86-64-gates       # smoke + shared corpus + self-host fixed point
 ```
 
 Compile and run programs:

@@ -118,7 +118,7 @@ records its current status in `../seed-libs/README.md`.
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD
   `stat`, `sha256sum` and `jq`.
-- **macOS x86-64 (M5 files/sockets subset):** `seed0 compiler/seedc.sd -- in.sd
+- **macOS x86-64 (M5, now self-hosting):** `seed0 compiler/seedc.sd -- in.sd
   out macos-x86-64` reuses the x86-64 walker and wraps its code/data in a
   dynamic Mach-O. The target adds a BSD syscall trampoline (Darwin numbers are
   the Linux service | `0x2000000`, with the argument registers saved around
@@ -140,10 +140,16 @@ records its current status in `../seed-libs/README.md`.
   `lipo` universal hello, spawn, file and socket programs. It checks the load
   commands and signature and asserts the out-of-scope refusals.
   `make macos-x86-64-corpus` runs the same 293-case shared corpus through the
-  x86-64 Mach-O (293 pass, no skips) and adds args(), read_dir(), UDP and net_accept_wait cases. The gate runs natively on Intel and through Rosetta 2 on
-  Apple Silicon. Failed Darwin syscalls are folded from the carry-flag errno to
-  `-errno`, `clock_monotonic_ms` uses the libSystem function, and the stack
-  guard still catches `stack_overflow`.
+  x86-64 Mach-O (293 pass, no skips) and adds args(), read_dir(), UDP and
+  net_accept_wait cases. A request past the 64 MiB static heap grows through
+  Darwin `mmap` (service 9 -> 197, `MAP_ANON` 0x1002); `fstat64` (339) supplies
+  the size so ordinary files no longer take the grow-to-EOF path. `make
+  macos-x86-64-selfhost` proves the fixed point: the C bootstrap emits gen1,
+  gen1 emits gen2, and gen2 emits gen3 with gen2 == gen3 byte for byte, then
+  compiles and runs `01_hello`. The gate runs natively on Intel and through
+  Rosetta 2 on Apple Silicon. Failed Darwin syscalls are folded from the
+  carry-flag errno to `-errno`, `clock_monotonic_ms` uses the libSystem
+  function, and the stack guard still catches `stack_overflow`.
   `try_read_file_beneath`, `net_accept_wait_signal` and `syscall()` are
   refused on x86-64 for now; `read_dir` (`getdirentries64`/`fstatat64`
   relayout), `args()` (`LC_MAIN` rdi/rsi), UDP and `accept4` are implemented.

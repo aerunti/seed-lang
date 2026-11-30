@@ -173,7 +173,7 @@ pub fn emit_rt_read_file_body(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xf8); e32(ref em, 1);                         //   [rax-8],1 (char rc)
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe6);     // mov rsi,r12
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);     // mov rdi,rax
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc9);     // mov rcx,r13
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);     // mov rcx,r13 (copy count)
   eb(ref em, 0xfc);                                         // cld
   eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);     // mov r12,rax
@@ -1554,7 +1554,8 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
     eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xf1);   // add rcx,rsi
   }
   // rdx is free here: this path pushed the caller's value before the syscall and
-  // restores it below.
+  // restores it below. emit_desk_load preserves rax (the mmap base), like the
+  // Linux gs load, so the cursor can be published from it directly.
   emit_desk_load(ref em, ref patches, 0x48, 0x15);                // mov rdx,[desk]
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4a);     // mov [rdx+8],rcx (end)
   eb(ref em, 0x08);
@@ -1931,17 +1932,21 @@ pub fn emit_desk_load(ref em: Buf, ref patches: List[int], rex: int, modrm: int)
   }
   if g_macos_x64 == 1 {
     // Darwin has no user gs base, so the desk is per-thread through a pthread
-    // key. desk_get preserves every register except rax and falls back to the
-    // static desk when the thread has none (the main thread).
-    eb(ref em, 0xe8);                                        // call desk_get
-    e32(ref em, g_macos_desk_get_off - (len(em) + 4));
+    // key. desk_get returns the desk in rax and falls back to the static desk
+    // when the thread has none (the main thread). A non-rax target must not
+    // clobber rax, because call sites (the arena grow and the task carve) keep
+    // the freshly mapped/carved base there, exactly as the Linux gs load does.
     let reg = (modrm >> 3) % 8;
     if (rex % 8) >= 4 { reg = reg + 8; }
+    if reg != 0 { eb(ref em, 0x50); }                        // push rax
+    eb(ref em, 0xe8);                                        // call desk_get
+    e32(ref em, g_macos_desk_get_off - (len(em) + 4));
     if reg != 0 {
       let r2 = 0x48;
       if reg >= 8 { r2 = 0x4c; }
       eb(ref em, r2); eb(ref em, 0x8b);
       eb(ref em, 0xc0 + (reg % 8) * 8);                      // mov target,rax
+      eb(ref em, 0x58);                                      // pop rax
     }
     return;
   }
@@ -1966,7 +1971,7 @@ pub fn emit_floor_guard(ref em: Buf, reg: int, ref patches: List[int]) {
     let modrm = 0x05 | ((reg % 8) * 8);
     eb(ref em, rex); eb(ref em, 0x3b); eb(ref em, modrm);   // cmp reg,[rip+floor]
     let d = len(em); e32(ref em, 0);
-    add_patch(ref patches, d, 2, g_desk_off + 8);
+    add_patch(ref patches, d, 2, g_desk_ptr_off + 8);
     return;
   }
   if reg == 15 {
