@@ -50,6 +50,11 @@ const PE_FILE_DLL = 8192;           // 0x2000 IMAGE_FILE_DLL
 let g_pe_dll = 0;
 let g_pe_export_rva = 0;
 let g_pe_export_len = 0;
+let g_pe_rsrc_rva = 0;
+let g_pe_rsrc_len = 0;
+
+const PE_DIR_RESOURCE = 2;          // data directory index of the resource table
+const RT_VERSION = 16;              // resource type: VERSIONINFO
 const PE_SCN_RX = 1610612768;       // 0x60000020 CODE | EXECUTE | READ
 const PE_SCN_RW = 3221225536;       // 0xc0000040 INITIALIZED_DATA | READ | WRITE
 const PE_SCN_BSS = 3221225600;      // 0xc0000080 UNINITIALIZED_DATA | READ | WRITE
@@ -846,6 +851,154 @@ fn w_base_name(path: string) -> string {
 // directory RVAs; no new section is needed, and the entries are RVAs, so a
 // relocated image stays correct. Names are sorted because the loader searches
 // the name pointer table with a binary search.
+fn w_put16b(ref b: Buf, v: int) {
+  append_u8(ref b, v & 255);
+  append_u8(ref b, (v >> 8) & 255);
+}
+
+fn w_align4b(ref b: Buf) {
+  while len(b) % 4 != 0 { append_u8(ref b, 0); }
+}
+
+// UTF-16LE, NUL-terminated.
+fn w_vwstr(ref b: Buf, s: string) {
+  let i = 0;
+  while i < len(s) {
+    append_u8(ref b, byte_at(s, i));
+    append_u8(ref b, 0);
+    i = i + 1;
+  }
+  append_u8(ref b, 0);
+  append_u8(ref b, 0);
+}
+
+// Open a VERSIONINFO block (header + key). The caller appends the children and
+// calls w_ver_close with the returned offset.
+fn w_ver_block(ref out: Buf, value_len: int, typ: int, key: string) -> int {
+  let at = len(out);
+  w_put16b(ref out, 0);               // wLength, patched on close
+  w_put16b(ref out, value_len);
+  w_put16b(ref out, typ);
+  w_vwstr(ref out, key);
+  w_align4b(ref out);
+  return at;
+}
+
+fn w_ver_end(ref out: Buf, ref pairs: List[int], at: int) {
+  w_align4b(ref out);
+  push(ref pairs, at);
+  push(ref pairs, len(out));
+}
+
+fn w_ver_append(ref dst: Buf, src: bytes) {
+  let i = 0;
+  while i < len(src) {
+    append_u8(ref dst, src[i]);
+    i = i + 1;
+  }
+}
+
+fn w_ver_entry(ref out: Buf, ref pairs: List[int], key: string,
+               value: string) {
+  let at = w_ver_block(ref out, len(value) + 1, 1, key);
+  w_vwstr(ref out, value);
+  w_ver_end(ref out, ref pairs, at);
+}
+
+fn w_ver_table(ref out: Buf, ref pairs: List[int], name: string,
+               version: string) {
+  let at = w_ver_block(ref out, 0, 1, "040904B0");
+  w_ver_entry(ref out, ref pairs, "CompanyName", "Seed");
+  w_ver_entry(ref out, ref pairs, "FileDescription", name);
+  w_ver_entry(ref out, ref pairs, "FileVersion", version);
+  w_ver_entry(ref out, ref pairs, "InternalName", name);
+  w_ver_entry(ref out, ref pairs, "OriginalFilename", name);
+  w_ver_entry(ref out, ref pairs, "ProductName", name);
+  w_ver_entry(ref out, ref pairs, "ProductVersion", version);
+  w_ver_end(ref out, ref pairs, at);
+}
+
+fn w_ver_sfi(ref out: Buf, ref pairs: List[int], name: string,
+             version: string) {
+  let at = w_ver_block(ref out, 0, 1, "StringFileInfo");
+  w_ver_table(ref out, ref pairs, name, version);
+  w_ver_end(ref out, ref pairs, at);
+}
+
+fn w_ver_var(ref out: Buf, ref pairs: List[int]) {
+  let fat = w_ver_block(ref out, 0, 1, "VarFileInfo");
+  let vat = w_ver_block(ref out, 4, 0, "Translation");
+  w_put32(ref out, 0x040904B0);       // lang 0x0409, codepage 0x04B0
+  w_ver_end(ref out, ref pairs, vat);
+  w_ver_end(ref out, ref pairs, fat);
+}
+
+fn w_ver_fixed(ref out: Buf, major: int, minor: int, patch: int,
+               is_dll: int) {
+  w_put32(ref out, 0xFEEF04BD);       // dwSignature
+  w_put32(ref out, 0x00010000);       // dwStrucVersion
+  w_put32(ref out, (major << 16) + minor);
+  w_put32(ref out, patch << 16);
+  w_put32(ref out, (major << 16) + minor);
+  w_put32(ref out, patch << 16);
+  w_put32(ref out, 0x3F);             // dwFileFlagsMask
+  w_put32(ref out, 0);                // dwFileFlags
+  w_put32(ref out, 0x00040004);       // VOS_NT_WINDOWS32
+  if is_dll == 1 { w_put32(ref out, 2); } else { w_put32(ref out, 1); }
+  w_put32(ref out, 0);                // subtype
+  w_put32(ref out, 0);                // date MS
+  w_put32(ref out, 0);                // date LS
+}
+
+// Append a RT_VERSION resource tree to .data. The loader accepts a resource
+// directory anywhere in the image; keeping it in .data avoids a fourth section
+// and the header geometry that comes with it.
+pub fn w_append_version_resource(ref data: Buf, data_rva: int, name: string,
+                                 major: int, minor: int, patch: int,
+                                 is_dll: int) {
+  let version = str(major) + "." + str(minor) + "." + str(patch);
+  let vs = Buf();
+  let pairs = List[int]();
+  let vs_at = w_ver_block(ref vs, 52, 0, "VS_VERSION_INFO");
+  w_ver_fixed(ref vs, major, minor, patch, is_dll);
+  w_align4b(ref vs);
+  w_ver_sfi(ref vs, ref pairs, name, version);
+  w_ver_var(ref vs, ref pairs);
+  w_ver_end(ref vs, ref pairs, vs_at);
+  // Patch every recorded wLength from the local view.
+  let view = bytes(vs);
+  let pi = 0;
+  while pi + 1 < len(pairs) {
+    w_img16(ref view, get(ref pairs, pi), get(ref pairs, pi + 1) - get(ref pairs, pi));
+    pi = pi + 2;
+  }
+  while len(data) % 4 != 0 { append_u8(ref data, 0); }
+  let base = len(data);
+  // Root directory: one ID entry (RT_VERSION) at 24.
+  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
+  w_put16b(ref data, 0); w_put16b(ref data, 1);
+  w_put32(ref data, RT_VERSION);
+  w_put32(ref data, 0x80000000 | 24);
+  // Name directory (ID 1) at 24 -> language directory at 48.
+  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
+  w_put16b(ref data, 0); w_put16b(ref data, 1);
+  w_put32(ref data, 1);
+  w_put32(ref data, 0x80000000 | 48);
+  // Language directory (0x0409) at 48 -> data entry at 72.
+  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
+  w_put16b(ref data, 0); w_put16b(ref data, 1);
+  w_put32(ref data, 0x409);
+  w_put32(ref data, 72);
+  // Data entry at 72 -> the VS_VERSIONINFO block at 88.
+  w_put32(ref data, data_rva + base + 88);
+  w_put32(ref data, len(view));
+  w_put32(ref data, 0);
+  w_put32(ref data, 0);
+  w_ver_append(ref data, view);
+  g_pe_rsrc_rva = data_rva + base;
+  g_pe_rsrc_len = len(data) - base;
+}
+
 pub fn w_append_exports(ref data: Buf, data_rva: int, code_rva: int,
                         ref flabels: Map[string, int], ref labels: List[int],
                         ref fns: List[Fn]) {
@@ -987,6 +1140,10 @@ pub fn emit_pe_header(ref img: bytes, code_len: int, data_len: int,
   if g_pe_export_len > 0 {
     w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_EXPORT, g_pe_export_rva);
     w_img32(ref img, PE_OPT_HDR + 116 + 8 * PE_DIR_EXPORT, g_pe_export_len);
+  }
+  if g_pe_rsrc_len > 0 {
+    w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_RESOURCE, g_pe_rsrc_rva);
+    w_img32(ref img, PE_OPT_HDR + 116 + 8 * PE_DIR_RESOURCE, g_pe_rsrc_len);
   }
   if reloc_len > 0 {
     w_img32(ref img, PE_OPT_HDR + 112 + 8 * PE_DIR_BASERELOC, reloc_rva);

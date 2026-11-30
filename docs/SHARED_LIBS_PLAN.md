@@ -65,8 +65,10 @@ uninstall.
 the artifact an ABI identity: the ELF `DT_SONAME` is `libNAME.so.MAJOR`, the
 Mach-O `LC_ID_DYLIB` is `libNAME.MAJOR.dylib` with `current version` from the
 package version and `compatibility version` from the major, and a Windows
-library project publishes `libNAME-MAJOR.dll` with the package version in the PE
-image fields. A `kind = "lib"` project publishes `libNAME.so.VERSION` plus the
+library project publishes `libNAME-MAJOR.dll` with a VERSIONINFO resource
+(`FileVersion`/`ProductVersion` `MAJOR.MINOR.PATCH`, `ProductName`). ELF
+executables and libraries embed `abi=seed-abi-N` in `.seed`, so `--lib-check`
+refuses a library from another ABI. A `kind = "lib"` project publishes `libNAME.so.VERSION` plus the
 major/unversioned symlinks, and `seed.lock` records each dependency's package
 version. Without `libver` the SONAME/install name is the output basename, never
 the path. `--lib-info` reads the identity back; `--lib-check` refuses a library
@@ -86,7 +88,7 @@ identity (SONAME, install name, PE image version, `.seed` ABI tag), the
 symbol versioning is deliberately not used: Seed exports whole functions and
 pins the ABI in the SONAME major plus the `.seed` tag, so a `.gnu.version`
 table would add a C-linking contract the language does not have. Windows
-side-by-side packaging (`.rsrc`/`VERSIONINFO`) remains pending. The macOS call
+side-by-side packaging (assembly manifest/icon) remains pending. The macOS call
 path
 classifies an import by library name: a relative `.dylib` is a Seed library and
 keeps the Seed convention, while an absolute path or a libSystem/mapped C name

@@ -106,6 +106,8 @@ fn main() {
     if ($doc.libraries.Count -ne 1) { Fail 'the manifest does not record the shipped library' }
     if ($doc.libraries[0].name -ne 'libmath-1.dll') { Fail "manifest library name: [$($doc.libraries[0].name)]" }
     if ($doc.libraries[0].version -ne '1.2') { Fail "manifest library version: [$($doc.libraries[0].version)]" }
+    $packVi = (Get-Item -LiteralPath (Join-Path $Work 'libmath-1.dll')).VersionInfo
+    if ($packVi.FileVersion -ne '1.2.3') { Fail "packaged DLL FileVersion: [$($packVi.FileVersion)]" }
 
     # Shipping a library the app does not import is an ABI error.
     Set-Content -LiteralPath (Join-Path $Work 'libother.sd') -Value @'
@@ -145,6 +147,9 @@ pub fn winlib_add(a: int, b: int) -> int { return a + b; }
     $infoText = Get-Content -LiteralPath $libInfo -Raw
     if ($infoText -notmatch 'name=libwinlib-2\.dll') { Fail "project DLL identity: [$infoText]" }
     if ($infoText -notmatch 'version=2\.3') { Fail "project DLL version: [$infoText]" }
+    $projVi = (Get-Item -LiteralPath $libOut).VersionInfo
+    if ($projVi.FileVersion -ne '2.3.4') { Fail "project DLL FileVersion: [$($projVi.FileVersion)]" }
+    if ($projVi.ProductName -ne 'libwinlib-2.dll') { Fail "project DLL ProductName: [$($projVi.ProductName)]" }
 
     $script = Get-Content -LiteralPath $iss -Raw
     foreach ($needle in @('DefaultDirName={autopf}\SeedPackDemo',

@@ -69,7 +69,9 @@ Windows x86-64. Pass `libver=MAJOR.MINOR.PATCH` (and `libname=NAME`) to pin the
 version on a standalone build; the project path reads it from `seed.toml`.
 A Windows `kind = "lib"` project builds `build/libNAME-MAJOR.dll` from
 `[package].version`; an app pins the major with
-`extern fn ... from "libNAME-MAJOR.dll"`. The content-addressed source store is
+`extern fn ... from "libNAME-MAJOR.dll"`. Every PE image embeds VERSIONINFO
+(`FileVersion`/`ProductVersion`, `ProductName`, `CompanyName`). The
+content-addressed source store is
 still Linux-only: the Windows project tool stages dependency trees directly.
 See [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 ## Packaging a Windows app

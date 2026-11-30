@@ -143,11 +143,18 @@ case "$lc" in
   *"lib-check: ok"*) ;;
   *) fail "lib-check did not report ok for @list: [$lc]" ;;
 esac
-# The executable can still be inspected; it has no .seed section, so the
-# check is on the library side only.
-if "$NAT" --lib-info "$TMP/app-versioned" >"$TMP/app.info" 2>&1; then
-  fail "lib-info accepted an executable without a .seed section"
+# The executable carries the ABI tag, and a library built for a different ABI
+# is refused before the loader sees the pair.
+"$NAT" --lib-info "$TMP/app-versioned" | grep -q 'abi=seed-abi-1' \
+  || fail "the executable does not carry the ABI tag"
+(cd "$TMP" && "$NAT" libmath.sd libmath-badabi.so lib=math@1.2.3 abi=seed-abi-2) \
+  || fail "the mismatched-ABI library did not build"
+if "$NAT" --lib-check "$TMP/app-versioned" "$TMP/libmath-badabi.so" \
+    >"$TMP/lc-abi.log" 2>&1; then
+  fail "lib-check accepted a library from another ABI"
 fi
+grep -q 'uses seed-abi-2' "$TMP/lc-abi.log" \
+  || fail "lib-check did not name the ABI mismatch"
 if "$NAT" --lib-check "$TMP/app-versioned" >"$TMP/lc-missing.log" 2>&1; then
   fail "lib-check accepted a missing provider"
 fi

@@ -108,6 +108,11 @@ pub fn seed_mul(a: int, b: int) -> int { return a * b; }
         if ($info -notmatch 'name=libmath-1\.dll') {
             Fail "lib-info did not report the DLL name: [$info]"
         }
+        $vi = (Get-Item -LiteralPath (Join-Path $Work 'libmath-1.dll')).VersionInfo
+        if ($vi.FileVersion -ne '1.2.3') { Fail "VERSIONINFO FileVersion: [$($vi.FileVersion)]" }
+        if ($vi.ProductVersion -ne '1.2.3') { Fail "VERSIONINFO ProductVersion: [$($vi.ProductVersion)]" }
+        if ($vi.ProductName -ne 'libmath-1.dll') { Fail "VERSIONINFO ProductName: [$($vi.ProductName)]" }
+        if ($vi.CompanyName -ne 'Seed') { Fail "VERSIONINFO CompanyName: [$($vi.CompanyName)]" }
 
         # The explicit mode word produces the same shape.
         & $Seedc 'libmath.sd' 'libmath-explicit.dll' shared-windows
@@ -132,6 +137,8 @@ fn main() {
 
         $app = [System.IO.File]::ReadAllBytes((Join-Path $Work 'app.exe'))
         if (-not (Test-Contains-Text $app 'libmath.dll')) { Fail 'the executable does not import libmath.dll' }
+        $appVi = (Get-Item -LiteralPath (Join-Path $Work 'app.exe')).VersionInfo
+        if ($appVi.ProductName -ne 'app.exe') { Fail "executable VERSIONINFO ProductName: [$($appVi.ProductName)]" }
 
         $lc = (& $Seedc '--lib-check' (Join-Path $Work 'app.exe') (Join-Path $Work 'libmath.dll')) -join "`n"
         if ($LASTEXITCODE -ne 0) { Fail "lib-check rejected the matching DLL: [$lc]" }

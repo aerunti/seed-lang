@@ -369,6 +369,7 @@ let g_lib_minor = 0;
 let g_lib_patch = 0;
 let g_lib_name = "";
 let g_lib_out = "";
+let g_abi = "seed-abi-1";     // ABI tag embedded in ELF .seed sections
 const MACOS_X64_CODE_OFF = 0x1000;   // file offset of the first instruction
 const MACOS_X64_DATA_RVA = 0x10000000; // 0x20000000 - 0x10000000
 let g_opt = 0;             // Pillar B: opt-in optimizer passes (mode word "opt")
@@ -660,7 +661,7 @@ fn lib_slice(s: string, a: int, b: int) -> string {
   return str(bytes(out));
 }
 
-fn lib_path_base(path: string) -> string {
+pub fn lib_path_base(path: string) -> string {
   let cut = 0;
   let i = 0;
   while i < len(path) {
@@ -824,7 +825,9 @@ pub fn lib_seed_meta() -> string {
   let base = lib_base_name();
   let b = Buf();
   append_bytes(ref b, "seed=1\n");
-  append_bytes(ref b, "abi=seed-abi-1\n");
+  append_bytes(ref b, "abi=");
+  append_bytes(ref b, g_abi);
+  append_bytes(ref b, "\n");
   append_bytes(ref b, "name=");
   append_bytes(ref b, base);
   append_bytes(ref b, "\n");
@@ -838,6 +841,16 @@ pub fn lib_seed_meta() -> string {
   append_bytes(ref b, g_shared_soname);
   append_bytes(ref b, "\n");
   append_bytes(ref b, "target=x86_64-linux\n");
+  return str(bytes(b));
+}
+
+// Executables carry the ABI tag so --lib-check can compare it with each
+// library before the loader sees the pair.
+pub fn seed_exec_meta() -> string {
+  let b = Buf();
+  append_bytes(ref b, "seed=1\nabi=");
+  append_bytes(ref b, g_abi);
+  append_bytes(ref b, "\ntarget=x86_64-linux\n");
   return str(bytes(b));
 }
 
@@ -1425,6 +1438,20 @@ fn main() {
         lib_parse_version(lib_slice(spec, at + 1, len(spec)));
       } else {
         g_lib_name = spec;
+      }
+    } else if lib_prefix(w, "abi=") == 1 {
+      g_abi = lib_drop(w, 4);
+      if len(g_abi) == 0 || len(g_abi) > 63 {
+        die("seedc: invalid abi tag");
+      }
+      let ai = 0;
+      while ai < len(g_abi) {
+        let c = byte_at(g_abi, ai);
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
+             (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45) {
+          die("seedc: invalid abi tag");
+        }
+        ai = ai + 1;
       }
     } else {
       die("seedc: unknown mode word");

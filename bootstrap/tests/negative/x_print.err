@@ -1,1 +1,1 @@
-FILE:2:21: syntax error: undefined function 'print'
+FILE:2:31: syntax error: undefined function 'no_such_builtin'

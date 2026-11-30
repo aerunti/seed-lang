@@ -4773,6 +4773,21 @@ pub fn compile(src: string, out_path: string) {
     w_append_exports(ref data, data_rva, code_rva,
                      ref flabels, ref labels, ref fns);
   }
+  if g_windows == 1 {
+    let vname = g_shared_soname;
+    if len(vname) == 0 { vname = lib_path_base(out_path); }
+    let vmaj = 0;
+    let vmin = 0;
+    let vpat = 0;
+    if g_lib_versioned == 1 {
+      vmaj = g_lib_major;
+      vmin = g_lib_minor;
+      vpat = g_lib_patch;
+    }
+    let vdll = 0;
+    if g_pe_dll == 1 { vdll = 1; }
+    w_append_version_resource(ref data, data_rva, vname, vmaj, vmin, vpat, vdll);
+  }
   let data_bytes = bytes(data);
   if g_windows == 1 {
     // The block was reserved with these addresses already known; only the RVAs
@@ -4986,8 +5001,12 @@ pub fn compile(src: string, out_path: string) {
     // section table). --lib-info reads it back.
     let meta_buf = Buf();
     let has_meta = 0;
-    if g_shared == 1 && g_macos_arm64 == 0 {
-      append_bytes(ref meta_buf, lib_seed_meta());
+    if g_macos_arm64 == 0 {
+      if g_shared == 1 {
+        append_bytes(ref meta_buf, lib_seed_meta());
+      } else {
+        append_bytes(ref meta_buf, seed_exec_meta());
+      }
       has_meta = 1;
     }
     let meta_bytes = bytes(meta_buf);
