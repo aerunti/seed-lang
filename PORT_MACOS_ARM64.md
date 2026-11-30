@@ -28,7 +28,7 @@ macos-arm64-corpus: 42 passed, 0 failed
 macos-arm64-fs: ok (write_file, read_file, read_dir sizes and kinds)
 macos-arm64-net: ok (listen, connect, accept, write, read, close)
 macos-arm64-ffi: ok (dyld bind; 0/1/2/6-arg libSystem calls, user dylib)
-macos-arm64-libs: 21 passed, 0 failed
+macos-arm64-libs: 24 passed, 0 failed
 macos-arm64-gates: ok
 ```
 
@@ -49,24 +49,27 @@ write/read/open/close, `fstat64` and `fstatat64` with the Darwin stat layout,
 `getdirentries64` converted to the Linux `dirent64` layout for `read_dir`,
 mmap/munmap, poll, select-based `nanosleep`, the TCP socket calls
 (`socket`/`connect`/`bind`/`listen`/`accept`/`setsockopt`/`getsockopt`/`fcntl`)
-with `sockaddr_in` translation, and `clone`/`futex` through a serial context
-switch. FFI is live: `extern` calls emit `LC_DYLD_INFO_ONLY` bind opcodes plus
+with `sockaddr_in` translation, and `clone`/`futex` through a cooperative
+serial scheduler (parked tasks suspend to a slot, `futex_wake` marks them
+runnable, and `join`/scope flush runs them; a timed wait with nothing runnable
+sleeps in `select`). `eventfd2` is emulated with a non-blocking pipe whose write
+end is selected for eventfd writes. FFI is live: `extern` calls emit `LC_DYLD_INFO_ONLY` bind opcodes plus
 `LC_SYMTAB`/`LC_DYSYMTAB`, bind each `__DATA` GOT slot to libSystem (or an extra
 `LC_LOAD_DYLIB`), and shuffle the x86 argument registers to AAPCS `x0..x5`.
 The raw clock syscall is routed through the bound `_clock_gettime`, and
 `__atomic_*_4` becomes inline LSE atomics on arm64. Tasks, `read_dir`, f64,
-containers, crypto's portable AES/GCM path, `json`, `i18n`, `log` and the
-21-package seed-libs set run natively. Remaining gaps: `sync`/`channel`/`task`
-need a scheduler-aware futex park/wake for the serial task model, and the
-OpenSSL adapter needs a macOS `libssl` binding.
+containers, crypto's portable AES/GCM path, `json`, `i18n`, `log`, `sync`, `channel`, `task` and the
+24-package seed-libs set run natively. Remaining gaps: the OpenSSL adapter
+needs a macOS `libssl` binding, and the full `gates-fast`/`gates-broad` suites
+are not yet evidenced natively (the `macos-arm64-*` gates are).
 
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,
 `tests/macos_arm64_net.sh`, `tests/macos_arm64_ffi.sh` and
 `tests/macos_arm64_libs.sh`; all are independent of the x86-64 gate scripts. The seed-libs gate runs the portable `text`, `cli`,
 `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`,
-`crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`, `markdown`, `template`
-and `mem` unit tests natively. The writer still expects an external `codesign --force --sign -` for
+`crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`, `sync`, `channel`,
+`task`, `markdown`, `template` and `mem` unit tests natively. The writer still expects an external `codesign --force --sign -` for
 the ad-hoc signature.
 
 The host side also works on arm64:

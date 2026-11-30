@@ -73,8 +73,8 @@ Current validation (2026-11-29):
   adapters. macOS arm64 has a native gate for 11 portable packages
   (`text`, `cli`, `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`,
   `ecdsa`, `x509`, `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`,
-  `markdown`, `template`, `mem`); the shared-MMIO and OpenSSL adapter still
-  need macOS backends. iOS and Android are not validated.
+  `sync`, `channel`, `task`, `markdown`, `template`, `mem`); the OpenSSL
+  adapter still needs a macOS backend. iOS and Android are not validated.
 - macOS arm64: native M1/M2 core plus the M3 vertical slice.
   `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
   (hello, fib, structs, arrays, strings, control, containers, enums,
@@ -86,9 +86,9 @@ Current validation (2026-11-29):
   calls with `sockaddr_in` conversion, clone/futex through a serial context
   switch, and FFI through `LC_DYLD_INFO_ONLY` binds plus `LC_SYMTAB`/
   `LC_DYSYMTAB`; the raw clock syscall is routed through the same bound
-  `_clock_gettime`, and the portable AES path passes. Remaining gaps: the
-  `sync`/`channel`/`task` futex park/wake needs a scheduler-aware serial task
-  wait, and the OpenSSL adapter needs a macOS `libssl` binding. The writer reserves the
+  `_clock_gettime`, the portable AES path passes, and `sync`/`channel`/`task`
+  run on a cooperative serial scheduler. The OpenSSL adapter still needs a
+  macOS `libssl` binding. The writer reserves the
   `LC_CODE_SIGNATURE` slot and the gates sign with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be

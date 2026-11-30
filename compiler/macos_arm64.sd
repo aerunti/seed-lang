@@ -1254,6 +1254,238 @@ fn ma_mov_imm_reg(rd: int, v: int, size: int) {
   else { ma_mov_u64(rd, v, 8); }
 }
 
+fn ma_futex() {
+  // x7 = uaddr, x6 = op, x2 = val, x10 = timeout.
+  ma_mov_u64(20, 0x7f, 8);
+  ma_and_reg(21, 6, 20);
+  ma_sub_reg(31, 21, 31, 1, 0);
+  let sw = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_mov_u64(20, 1, 8);
+  ma_sub_reg(31, 21, 20, 1, 0);
+  let sk = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_mov_u64(0, 0 - 38, 8);
+  let sbad = g_ma_em_len / 4; ma_b(0);
+
+  // ---------------- WAIT ----------------
+  let wait_at = g_ma_em_len / 4;
+  ma_ldr(20, 7, 0, 4);
+  ma_ubfx(20, 20, 0, 32);
+  ma_ubfx(22, 2, 0, 32);
+  ma_sub_reg(31, 20, 22, 1, 0);
+  let sval = g_ma_em_len / 4; ma_bcond(1, 0);
+  ma_adrp_add_abs(19, ma_task_base());
+  ma_mov_u64(21, 0, 8);
+  let lfind = g_ma_em_len / 4;
+  ma_mov_u64(24, MA_TASK_SLOTS, 8);
+  ma_sub_reg(31, 21, 24, 1, 0);
+  let snofree = g_ma_em_len / 4; ma_bcond(2, 0);
+  ma_mov_u64(24, MA_TASK_SLOT, 8);
+  ma_madd(20, 21, 24, 19);
+  ma_ldr(22, 20, 0, 8);
+  ma_sub_reg(31, 22, 31, 1, 0);
+  let sfree = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_add_imm(21, 21, 1, 0);
+  let lfind_b = g_ma_em_len / 4; ma_b(0);
+  let nofree_at = g_ma_em_len / 4;
+  ma_mov_u64(0, 0 - 11, 8);
+  let snofree_b = g_ma_em_len / 4; ma_b(0);
+  let found_at = g_ma_em_len / 4;
+  ma_add_imm(20, 20, 16, 0);
+  ma_save_ctx(20, 0);
+  ma_adrp_add_patch(26, g_ma_syscall_next);
+  ma_str(26, 20, 152, 8);
+  ma_sub_imm(22, 20, 16, 0);
+  ma_str(7, 22, 8, 8);
+  ma_mov_u64(23, 1, 8);
+  ma_str(23, 22, 0, 8);
+  // Another suspended task is runnable when this one would block.
+  ma_adrp_add_abs(19, ma_task_base());
+  ma_mov_u64(21, 0, 8);
+  let lscan = g_ma_em_len / 4;
+  ma_mov_u64(24, MA_TASK_SLOTS, 8);
+  ma_sub_reg(31, 21, 24, 1, 0);
+  let sscanend = g_ma_em_len / 4; ma_bcond(2, 0);
+  ma_mov_u64(24, MA_TASK_SLOT, 8);
+  ma_madd(20, 21, 24, 19);
+  ma_sub_reg(31, 20, 22, 1, 0);
+  let sself = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_ldr(23, 20, 0, 8);
+  ma_sub_reg(31, 23, 31, 1, 0);
+  let sfree2 = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_mov_u64(24, 2, 8);
+  ma_sub_reg(31, 23, 24, 1, 0);
+  let srun2 = g_ma_em_len / 4; ma_bcond(1, 0);
+  let runat = g_ma_em_len / 4;
+  ma_adrp_add_abs(23, ma_ctx_base());
+  ma_ldr(21, 23, 0 - 8, 8);
+  ma_mov_u64(24, MA_TASK_SLOT, 8);
+  ma_madd(24, 21, 24, 23);
+  ma_save_ctx(24, 0);
+  ma_adrp_add_patch(26, g_ma_syscall_next);
+  ma_str(26, 24, 152, 8);
+  ma_mov_u64(25, 0 - 11, 8);
+  ma_str(25, 24, 0, 8);
+  ma_add_imm(21, 21, 1, 0);
+  ma_str(21, 23, 0 - 8, 8);
+  ma_mov_u64(25, 0, 8);
+  ma_str(25, 22, 0, 8);
+  ma_str(25, 20, 0, 8);
+  ma_add_imm(20, 20, 16, 0);
+  ma_restore_ctx(20, 0);
+  ma_ldr(26, 20, 152, 8);
+  ma_mov_u64(0, 0, 8);
+  ma_add_imm(31, 23, 0, 0);
+  ma_br(26);
+  let sself_at = g_ma_em_len / 4;
+  ma_add_imm(21, 21, 1, 0);
+  let sself_b = g_ma_em_len / 4; ma_b(0);
+  let snotw_at = g_ma_em_len / 4;
+  ma_add_imm(21, 21, 1, 0);
+  let snotw_b = g_ma_em_len / 4; ma_b(0);
+  let scanend_at = g_ma_em_len / 4;
+  ma_adrp_add_abs(23, ma_ctx_base());
+  ma_ldr(21, 23, 0 - 8, 8);
+  ma_sub_reg(31, 21, 31, 1, 0);
+  let snop = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_sub_imm(21, 21, 1, 0);
+  ma_str(21, 23, 0 - 8, 8);
+  ma_mov_u64(24, MA_TASK_SLOT, 8);
+  ma_madd(20, 21, 24, 23);
+  ma_restore_ctx(20, 0);
+  ma_ldr(22, 20, 152, 8);
+  ma_mov_u64(0, 1, 8);
+  ma_add_imm(31, 23, 0, 0);
+  ma_br(22);
+  let nop_at = g_ma_em_len / 4;
+  ma_mov_u64(25, 0, 8);
+  ma_str(25, 22, 0, 8);               // nothing to run: release the slot
+  ma_sub_reg(31, 10, 31, 1, 0);
+  let snotime = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_adrp_add_abs(19, ma_sock_tmp());
+  ma_ldr(20, 10, 0, 8);
+  ma_str(20, 19, 96, 8);
+  ma_ldr(20, 10, 8, 8);
+  ma_mov_u64(21, 1000, 8);
+  ma_udiv(20, 20, 21);
+  ma_str(20, 19, 104, 8);
+  ma_mov_u64(0, 0, 8);
+  ma_mov_u64(1, 0, 8);
+  ma_mov_u64(2, 0, 8);
+  ma_mov_u64(3, 0, 8);
+  ma_add_imm(4, 19, 96, 0);
+  ma_mov_u64(16, 93, 8);
+  ma_svc();
+  ma_mov_u64(0, 0 - 110, 8);
+  let stimed_b = g_ma_em_len / 4; ma_b(0);
+  let notime_at = g_ma_em_len / 4;
+  ma_mov_u64(0, 0 - 11, 8);
+  let seagain2_b = g_ma_em_len / 4; ma_b(0);
+  let eagain_at = g_ma_em_len / 4;
+  ma_mov_u64(0, 0 - 11, 8);
+  let seagain_b = g_ma_em_len / 4; ma_b(0);
+
+  // ---------------- WAKE ----------------
+  let wake_at = g_ma_em_len / 4;
+  ma_sub_reg(31, 2, 31, 1, 0);
+  let snocount = g_ma_em_len / 4; ma_bcond(0, 0);
+  ma_mov_u64(27, 0, 8);               // number woken
+  ma_adrp_add_abs(19, ma_task_base());
+  ma_mov_u64(21, 0, 8);
+  let lmark = g_ma_em_len / 4;
+  ma_mov_u64(24, MA_TASK_SLOTS, 8);
+  ma_sub_reg(31, 21, 24, 1, 0);
+  let smarkend = g_ma_em_len / 4; ma_bcond(2, 0);
+  ma_mov_u64(24, MA_TASK_SLOT, 8);
+  ma_madd(20, 21, 24, 19);
+  ma_ldr(23, 20, 0, 8);
+  ma_mov_u64(24, 1, 8);
+  ma_sub_reg(31, 23, 24, 1, 0);
+  let smn1 = g_ma_em_len / 4; ma_bcond(1, 0);
+  ma_ldr(24, 20, 8, 8);
+  ma_sub_reg(31, 24, 7, 1, 0);
+  let smn2 = g_ma_em_len / 4; ma_bcond(1, 0);
+  ma_mov_u64(24, 2, 8);
+  ma_str(24, 20, 0, 8);               // runnable
+  ma_add_imm(27, 27, 1, 0);
+  let smnext_at = g_ma_em_len / 4;
+  ma_add_imm(21, 21, 1, 0);
+  let smnext_b = g_ma_em_len / 4; ma_b(0);
+  let markend_at = g_ma_em_len / 4;
+  ma_sub_reg(31, 27, 31, 1, 0);
+  let szero = g_ma_em_len / 4; ma_bcond(0, 0);
+  // Run one runnable slot now; the rest are picked up by the next switch.
+  ma_adrp_add_abs(19, ma_task_base());
+  ma_mov_u64(21, 0, 8);
+  let lrun = g_ma_em_len / 4;
+  ma_mov_u64(24, MA_TASK_SLOTS, 8);
+  ma_sub_reg(31, 21, 24, 1, 0);
+  let srunend = g_ma_em_len / 4; ma_bcond(2, 0);
+  ma_mov_u64(24, MA_TASK_SLOT, 8);
+  ma_madd(20, 21, 24, 19);
+  ma_ldr(23, 20, 0, 8);
+  ma_mov_u64(24, 2, 8);
+  ma_sub_reg(31, 23, 24, 1, 0);
+  let srn = g_ma_em_len / 4; ma_bcond(1, 0);
+  ma_mov_u64(24, 0, 8);
+  ma_str(24, 20, 0, 8);
+  ma_adrp_add_abs(23, ma_ctx_base());
+  ma_ldr(21, 23, 0 - 8, 8);
+  ma_mov_u64(24, MA_TASK_SLOT, 8);
+  ma_madd(24, 21, 24, 23);
+  ma_save_ctx(24, 0);
+  ma_adrp_add_patch(26, g_ma_syscall_next);
+  ma_str(26, 24, 152, 8);
+  ma_str(27, 24, 0, 8);               // wake returns the count
+  ma_add_imm(21, 21, 1, 0);
+  ma_str(21, 23, 0 - 8, 8);
+  ma_add_imm(20, 20, 16, 0);
+  ma_restore_ctx(20, 0);
+  ma_ldr(26, 20, 152, 8);
+  ma_mov_u64(0, 0, 8);
+  ma_add_imm(31, 23, 0, 0);
+  ma_br(26);
+  let srn_at = g_ma_em_len / 4;
+  ma_add_imm(21, 21, 1, 0);
+  let srn_b = g_ma_em_len / 4; ma_b(0);
+  let runend_at = g_ma_em_len / 4;
+  ma_mov_reg(0, 27);
+  let srunend_b = g_ma_em_len / 4; ma_b(0);
+  let nocount_at = g_ma_em_len / 4;
+  ma_mov_u64(0, 0, 8);
+  let snocount_b = g_ma_em_len / 4; ma_b(0);
+  let done_at = g_ma_em_len / 4;
+
+  ma_bcond_fix(sw, 0, wait_at);
+  ma_bcond_fix(sk, 0, wake_at);
+  ma_b_fix(sbad, done_at);
+  ma_bcond_fix(sval, 1, eagain_at);
+  ma_bcond_fix(snofree, 2, nofree_at);
+  ma_bcond_fix(sfree, 0, found_at);
+  ma_b_fix(lfind_b, lfind);
+  ma_b_fix(snofree_b, done_at);
+  ma_bcond_fix(sscanend, 2, scanend_at);
+  ma_bcond_fix(sself, 0, sself_at);
+  ma_bcond_fix(sfree2, 0, snotw_at);
+  ma_bcond_fix(srun2, 1, snotw_at);
+  ma_b_fix(sself_b, lscan);
+  ma_b_fix(snotw_b, lscan);
+  ma_bcond_fix(snop, 0, nop_at);
+  ma_b_fix(stimed_b, done_at);
+  ma_b_fix(seagain2_b, done_at);
+  ma_b_fix(seagain_b, done_at);
+  ma_bcond_fix(snocount, 0, nocount_at);
+  ma_bcond_fix(smarkend, 2, markend_at);
+  ma_bcond_fix(smn1, 1, smnext_at);
+  ma_bcond_fix(smn2, 1, smnext_at);
+  ma_b_fix(smnext_b, lmark);
+  ma_bcond_fix(szero, 0, nocount_at);
+  ma_bcond_fix(srunend, 2, runend_at);
+  ma_bcond_fix(srn, 1, srn_at);
+  ma_b_fix(srn_b, lrun);
+  ma_b_fix(srunend_b, done_at);
+  ma_b_fix(snocount_b, done_at);
+}
+
 fn ma_syscall_known(n: int) {
   // Save the x86 caller-saved registers the Darwin syscall ABI may clobber.
   ma_sub_imm(31, 31, 128, 0);
@@ -1271,11 +1503,30 @@ fn ma_syscall_known(n: int) {
   ma_str(14, 31, 88, 8);
   ma_str(15, 31, 96, 8);
   if n == 1 {           // write
+    ma_adrp_add_abs(22, ma_eventfd_base());
+    ma_mov_u64(21, 0, 8);
+    let ew = g_ma_em_len / 4;
+    ma_mov_u64(24, 8, 8);
+    ma_sub_reg(31, 21, 24, 1, 0);
+    let ew_end = g_ma_em_len / 4; ma_bcond(2, 0);
+    ma_ldr(23, 22, 0, 8);
+    ma_sub_reg(31, 23, 7, 1, 0);
+    let ew_hit = g_ma_em_len / 4; ma_bcond(0, 0);
+    ma_add_imm(22, 22, 8, 0);
+    ma_add_imm(21, 21, 1, 0);
+    let ew_back = g_ma_em_len / 4; ma_b(0);
+    let ew_found = g_ma_em_len / 4;
+    ma_ldr(23, 22, 32, 8);
+    ma_mov_reg(7, 23);
+    let ew_norm = g_ma_em_len / 4;
     ma_mov_reg(0, 7);
     ma_mov_reg(1, 6);
     ma_mov_reg(2, 2);
     ma_mov_u64(16, 4, 8);
     ma_svc();
+    ma_bcond_fix(ew_end, 2, ew_norm);
+    ma_bcond_fix(ew_hit, 0, ew_found);
+    ma_b_fix(ew_back, ew);
   } else if n == 60 || n == 231 {  // exit / exit_group, or serial child return
     let pstart = len(g_ma_patches);
     ma_adrp_add_abs(23, ma_ctx_base());
@@ -1303,11 +1554,9 @@ fn ma_syscall_known(n: int) {
     ma_ldr(15, 20, 120, 8);
     ma_ldr(28, 20, 128, 8);
     ma_ldr(29, 20, 136, 8);
-    ma_mov_u64(0, 1, 8);
     ma_str(21, 23, 0 - 8, 8);
     ma_ldr(22, 20, 152, 8);
-    ma_mov_u64(24, 4096, 8);
-    ma_add_reg(31, 23, 24, 0, 0);
+    ma_add_imm(31, 23, 0, 0);
     ma_br(22);
     let normal = g_ma_em_len / 4;
     let pi = pstart;
@@ -1607,6 +1856,8 @@ fn ma_syscall_known(n: int) {
     ma_str(28, 20, 128, 8);
     ma_str(29, 20, 136, 8);
     ma_str(4, 20, 144, 8);
+    ma_mov_u64(24, 1, 8);
+    ma_str(24, 20, 0, 8);              // parent resumes with x0 = 1
     ma_adrp_add_patch(22, g_ma_syscall_next);
     ma_str(22, 20, 152, 8);
     ma_add_imm(21, 21, 1, 0);
@@ -1618,45 +1869,39 @@ fn ma_syscall_known(n: int) {
     ma_add_imm(31, 31, 128, 0);
     ma_mov_u64(0, 0, 8);
     ma_br(22);
-  } else if n == 202 {  // futex -> __ulock_wait / __ulock_wake
-    let pstart = len(g_ma_patches);
-    ma_cbz(6, 0);
-    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
-    ma_mov_u64(20, 1, 8);
-    ma_sub_reg(31, 6, 20, 1, 0);
-    ma_bcond(0, 0);
-    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
-    ma_mov_u64(0, 0 - 38, 8);
-    ma_b(0);
-    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
-    let waitat = g_ma_em_len / 4;
-    ma_mov_u64(0, 1, 8);
-    ma_mov_reg(1, 7);
-    ma_mov_reg(2, 2);
-    ma_mov_u64(3, 0, 8);
-    ma_mov_u64(16, 515, 8);
+  } else if n == 290 {  // eventfd2 -> a non-blocking pipe
+    ma_mov_u64(16, 42, 8);            // Darwin pipe: x0=read, x1=write
     ma_svc();
-    let after_wait = g_ma_em_len / 4;
-    ma_b(0);
-    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
-    let wakeat = g_ma_em_len / 4;
-    ma_mov_u64(0, 1, 8);
-    ma_mov_reg(1, 7);
-    ma_mov_u64(2, 0, 8);
-    ma_mov_u64(16, 516, 8);
+    ma_mov_reg(20, 0);
+    ma_mov_reg(21, 1);
+    ma_adrp_add_abs(22, ma_eventfd_base());
+    ma_mov_u64(24, 0, 8);
+    let ef = g_ma_em_len / 4;
+    ma_mov_u64(25, 8, 8);
+    ma_sub_reg(31, 24, 25, 1, 0);
+    let ef_end = g_ma_em_len / 4; ma_bcond(2, 0);
+    ma_ldr(23, 22, 0, 8);
+    ma_sub_reg(31, 23, 31, 1, 0);
+    let ef_free = g_ma_em_len / 4; ma_bcond(0, 0);
+    ma_add_imm(22, 22, 8, 0);
+    ma_add_imm(24, 24, 1, 0);
+    let ef_back = g_ma_em_len / 4; ma_b(0);
+    let ef_store = g_ma_em_len / 4;
+    ma_str(20, 22, 0, 8);
+    ma_str(21, 22, 32, 8);
+    let ef_done = g_ma_em_len / 4;
+    // non-blocking read end
+    ma_mov_reg(0, 20);
+    ma_mov_u64(1, 4, 8);              // F_SETFL
+    ma_mov_u64(2, 4, 8);              // O_NONBLOCK
+    ma_mov_u64(16, 92, 8);
     ma_svc();
-    let alldone = g_ma_em_len / 4;
-    let pi = pstart;
-    let idx = 0;
-    while pi < len(g_ma_patches) {
-      if get(ref g_ma_patches, pi + 2) == 8 {
-        if idx == 0 { set(ref g_ma_patches, pi + 1, waitat); }
-        else if idx == 1 { set(ref g_ma_patches, pi + 1, wakeat); }
-        else { set(ref g_ma_patches, pi + 1, alldone); }
-        idx = idx + 1;
-      }
-      pi = pi + 4;
-    }
+    ma_mov_reg(0, 20);
+    ma_bcond_fix(ef_end, 2, ef_done);
+    ma_bcond_fix(ef_free, 0, ef_store);
+    ma_b_fix(ef_back, ef);
+  } else if n == 202 {  // futex: cooperative scheduler
+    ma_futex();
   } else {
     ma_mov_u64(0, 0 - 38, 8);
   }
@@ -2929,7 +3174,7 @@ fn ma_emit_stub() {
     i = i + 4;
   }
   // Scratch stack lives in the zero-filled tail of __DATA.
-  ma_adrp_add_abs(26, MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH);
+  ma_adrp_add_abs(26, ma_ctx_base());
   ma_add_imm(31, 26, 0, 0);
   ma_adrp_add_abs(27, ma_ctx_base());
   ma_mov_u64(26, 0, 8);
@@ -3013,8 +3258,59 @@ fn ma_inet_prepare() {
   ma_mov_u64(2, 16, 8);
 }
 
+const MA_TASK_SLOT = 192;
+const MA_TASK_SLOTS = 16;
+
+fn ma_eventfd_base() -> int {
+  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + 3328;
+}
+
+fn ma_task_base() -> int {
+  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + 256;
+}
+
+fn ma_save_ctx(reg: int, off: int) {
+  ma_str(0, reg, off + 0, 8); ma_str(1, reg, off + 8, 8);
+  ma_str(2, reg, off + 16, 8); ma_str(3, reg, off + 24, 8);
+  ma_str(4, reg, off + 32, 8); ma_str(5, reg, off + 40, 8);
+  ma_str(6, reg, off + 48, 8); ma_str(7, reg, off + 56, 8);
+  ma_str(8, reg, off + 64, 8); ma_str(9, reg, off + 72, 8);
+  ma_str(10, reg, off + 80, 8); ma_str(11, reg, off + 88, 8);
+  ma_str(12, reg, off + 96, 8); ma_str(13, reg, off + 104, 8);
+  ma_str(14, reg, off + 112, 8); ma_str(15, reg, off + 120, 8);
+  ma_str(28, reg, off + 128, 8);
+  ma_str(29, reg, off + 136, 8);
+  ma_str(4, reg, off + 144, 8);
+}
+
+fn ma_restore_ctx(reg: int, off: int) {
+  ma_ldr(0, reg, off + 0, 8); ma_ldr(1, reg, off + 8, 8);
+  ma_ldr(2, reg, off + 16, 8); ma_ldr(3, reg, off + 24, 8);
+  ma_ldr(4, reg, off + 32, 8); ma_ldr(5, reg, off + 40, 8);
+  ma_ldr(6, reg, off + 48, 8); ma_ldr(7, reg, off + 56, 8);
+  ma_ldr(8, reg, off + 64, 8); ma_ldr(9, reg, off + 72, 8);
+  ma_ldr(10, reg, off + 80, 8); ma_ldr(11, reg, off + 88, 8);
+  ma_ldr(12, reg, off + 96, 8); ma_ldr(13, reg, off + 104, 8);
+  ma_ldr(14, reg, off + 112, 8); ma_ldr(15, reg, off + 120, 8);
+  ma_ldr(28, reg, off + 128, 8);
+  ma_ldr(29, reg, off + 136, 8);
+  ma_ldr(4, reg, off + 144, 8);
+}
+
+fn ma_bcond_fix(site: int, cond: int, target: int) {
+  let off = target - site;
+  put32(ref g_ma_em, site * 4, 0x54000000 | ((off & 0x7ffff) << 5) | (cond & 15));
+}
+
+fn ma_b_fix(site: int, target: int) {
+  let off = target - site;
+  put32(ref g_ma_em, site * 4, 0x14000000 | (off & 0x3ffffff));
+}
+
 fn ma_ctx_base() -> int {
-  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH - 4096;
+  // Contexts live below the top scratch reserve; the stack starts here and
+  // grows down, so it cannot overwrite them.
+  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH - 8192;
 }
 
 fn ma_emit_clone_helper() {
