@@ -17,13 +17,13 @@ fixed arrays with bounds panics, string locals, string concatenation,
 `open`/`write`/`close`/`read_file`/`write_file` file slice.
 
 `make macos-arm64-gates` is the native gate. It runs the M1 smoke test and a
-33-case corpus through the compiler, ad-hoc signing and native execution:
+40-case corpus through the compiler, ad-hoc signing and native execution:
 
 ```text
 $ make macos-arm64-gates
 macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings,
                      bounds panic, 02_fib, arithmetic, load commands, checker)
-macos-arm64-corpus: 33 passed, 0 failed
+macos-arm64-corpus: 40 passed, 0 failed
 macos-arm64-gates: ok
 ```
 
@@ -39,7 +39,7 @@ The corpus includes `01_hello`, `02_fib`, `03_structs`, `08_arrays`,
 M3 is partial: the BSD syscall translation covers write/read/open/close,
 `fstat64` with the Darwin stat layout, mmap, poll and nanosleep. The portable
 file slice (`open`/`write`/`close`/`read_file`/`write_file`) runs natively.
-Tasks, clone/futex, sockets/sockaddr translation, `getdents`, one `Buf`-after-`Map` container path is still a gap; f64 formatting is now green. The task and network examples are therefore not part of the green gate.
+Tasks now run through a serial clone/futex context switch, and f64 formatting is green; sockets/sockaddr, `getdents` and one `Buf`-after-`Map` path remain gaps. The task and network examples are therefore not part of the green gate.
 
 M4 is the native corpus gate above plus `tests/macos_arm64_smoke.sh` and
 `tests/macos_arm64_corpus.sh`; both are independent of the x86-64 gate

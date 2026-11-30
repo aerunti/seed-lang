@@ -1261,10 +1261,13 @@ fn ma_syscall_known(n: int) {
     ma_svc();
   } else if n == 60 || n == 231 {  // exit / exit_group, or serial child return
     let pstart = len(g_ma_patches);
-    ma_adrp_add_abs(20, ma_ctx_addr());
-    ma_ldr(21, 20, 160, 8);
+    ma_adrp_add_abs(23, ma_ctx_base());
+    ma_ldr(21, 23, 0 - 8, 8);
     ma_cbz(21, 0);
     push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    ma_sub_imm(21, 21, 1, 0);
+    ma_mov_u64(24, 192, 8);
+    ma_madd(20, 21, 24, 23);
     ma_ldr(0, 20, 0, 8);
     ma_ldr(1, 20, 8, 8);
     ma_ldr(2, 20, 16, 8);
@@ -1284,10 +1287,10 @@ fn ma_syscall_known(n: int) {
     ma_ldr(28, 20, 128, 8);
     ma_ldr(29, 20, 136, 8);
     ma_mov_u64(0, 1, 8);
-    ma_mov_u64(21, 0, 8);
-    ma_str(21, 20, 160, 8);
+    ma_str(21, 23, 0 - 8, 8);
     ma_ldr(22, 20, 152, 8);
-    ma_add_imm(31, 20, 256, 0);
+    ma_mov_u64(24, 4096, 8);
+    ma_add_reg(31, 23, 24, 0, 0);
     ma_br(22);
     let normal = g_ma_em_len / 4;
     let pi = pstart;
@@ -1368,8 +1371,11 @@ fn ma_syscall_known(n: int) {
     ma_mov_reg(1, 6);
     ma_mov_u64(16, 35, 8);
     ma_svc();
-  } else if n == 56 {   // serial clone via a context switch
-    ma_adrp_add_abs(20, ma_ctx_addr());
+  } else if n == 56 {   // serial clone via a context stack
+    ma_adrp_add_abs(23, ma_ctx_base());
+    ma_ldr(21, 23, 0 - 8, 8);
+    ma_mov_u64(24, 192, 8);
+    ma_madd(20, 21, 24, 23);
     ma_str(0, 20, 0, 8);
     ma_str(1, 20, 8, 8);
     ma_str(2, 20, 16, 8);
@@ -1391,8 +1397,8 @@ fn ma_syscall_known(n: int) {
     ma_str(4, 20, 144, 8);
     ma_adrp_add_patch(22, g_ma_syscall_next);
     ma_str(22, 20, 152, 8);
-    ma_mov_u64(21, 1, 8);
-    ma_str(21, 20, 160, 8);
+    ma_add_imm(21, 21, 1, 0);
+    ma_str(21, 23, 0 - 8, 8);
     // Child: x4 = aligned child stack - scratch reserve, x0 = 0, sp = top.
     ma_mov_u64(21, 0 - 16384, 8);
     ma_and_reg(6, 6, 21);
@@ -2451,9 +2457,9 @@ fn ma_emit_stub() {
   // Scratch stack lives in the zero-filled tail of __DATA.
   ma_adrp_add_abs(26, MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH);
   ma_add_imm(31, 26, 0, 0);
-  ma_adrp_add_abs(27, ma_ctx_addr());
+  ma_adrp_add_abs(27, ma_ctx_base());
   ma_mov_u64(26, 0, 8);
-  ma_str(26, 27, 160, 8);
+  ma_str(26, 27, 0 - 8, 8);
   // Build the Linux argc/argv block on the macOS stack.
   ma_sub_imm(24, 21, 16, 0);
   ma_str(19, 24, 0, 8);
@@ -2518,8 +2524,8 @@ fn ma_section(ref img: bytes, want: string, ref out_off: bytes,
   put64(ref out_size, 0, 0);
 }
 
-fn ma_ctx_addr() -> int {
-  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH - 512;
+fn ma_ctx_base() -> int {
+  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH - 4096;
 }
 
 fn ma_emit_clone_helper() {

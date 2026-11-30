@@ -27,7 +27,7 @@ SEED0="$ROOT/bootstrap/seed0"
 
 # M2 core and the portable M3 file/error slice.  Tasks/network/f64 formatting
 # have their own gates while those slices land.
-CASES="01_hello 05_file_io 20_lines 49_try_read_file 02_fib 03_structs 08_arrays 09_strings 14_control 19_widths 76_f64_abi 77_f64_format 16_const 21_fizzbuzz 23_swap 36_assignment_order_array 36_storage_widths 44_container_params 47_enum_copy 54_average 68_for_list 69_for_list_field 71_match_ref 72_for_map 73_string_order 74_long_chain 78_view 80_stored_result 81_string_slice_copies 85_shared_file_handles rune_arith result_file_bind try_open_bind"
+CASES="01_hello 05_file_io 20_lines 49_try_read_file 02_fib 03_structs 08_arrays 09_strings 14_control 19_widths 76_f64_abi 77_f64_format 24_parallel_for 25_spawn 26_spawn_buffer 27_join_implicit 28_par_matrix 35_task_lexical_scope 79_parallel_reduce 16_const 21_fizzbuzz 23_swap 36_assignment_order_array 36_storage_widths 44_container_params 47_enum_copy 54_average 68_for_list 69_for_list_field 71_match_ref 72_for_map 73_string_order 74_long_chain 78_view 80_stored_result 81_string_slice_copies 85_shared_file_handles rune_arith result_file_bind try_open_bind"
 
 pass=0; fail=0
 for name in $CASES; do
