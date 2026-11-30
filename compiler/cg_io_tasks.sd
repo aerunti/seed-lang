@@ -674,6 +674,11 @@ pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
       lower_ld(ref em, REG_ARG1, REG_ACC, 0);   // mov rsi,[rax]
       lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
     } else {
+    if expr_tag(a0, ref nodes, ref slots) == TAG_BYTES {
+      emit_expr(ref em, a0, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      return;
+    }
     let arg = get(ref nodes, get(ref kids, 0));
     if arg.kind != N_VAR || !is_buf_expr(get(ref kids, 0), ref nodes, ref slots) {
       die("seedc: bytes() only from Buf variable");

@@ -4596,6 +4596,24 @@ pub fn compile(src: string, out_path: string) {
     }
     gq = gq + 1;
   }
+  let bq = 0;
+  while bq < len(g_gbuf_slot) {
+    let boff = get(ref g_gbuf_slot, bq);
+    let toff = get(ref g_gbuf_text, bq);
+    let blen = get(ref g_gbuf_len, bq);
+    let baddr = g_vaddr + data_rva + toff;
+    let kb = 0;
+    while kb < 8 {
+      put8(ref img, data_foff + boff + kb, blen >> (8 * kb));
+      kb = kb + 1;
+    }
+    kb = 0;
+    while kb < 8 {
+      put8(ref img, data_foff + boff - 8 + kb, baddr >> (8 * kb));
+      kb = kb + 1;
+    }
+    bq = bq + 1;
+  }
   let gi = 0;
   while gi < len(g_gstr_desc) {
     let doff = get(ref g_gstr_desc, gi);
@@ -4808,7 +4826,7 @@ pub fn compile(src: string, out_path: string) {
       push(ref slots, get(ref g_gstr_slot, gi));
       gi = gi + 1;
     }
-    emit_macho_elf(out_path, image_bytes, ref slots);
+    emit_macho_elf(out_path, ref image_bytes, ref slots);
     return;
   }
   // The symbol sections live past `total` (outside every LOAD segment), so the

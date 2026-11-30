@@ -984,8 +984,9 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
               ref patches, ref flabels, rt, ref next_slot);
     let bcek = bce_index_ok(node.name, enc, get(ref kids2, 0), ref nodes,
                             ref slots);
+    if is_gslot(enc) { bcek = 0; }
     if bcek == 0 {
-      lea_rcx_disp(ref em, slot_addr(enc));
+      lea_bytes_desc(ref em, ref patches, enc);
       eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);   // cmp rax,[rcx]
       panic_over(ref em, ref labels, ref patches, 0x72,      // jb over panic
                  g_msg_index_off, g_msg_index_len);
@@ -1145,6 +1146,25 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       }
       if gtag != TAG_STR && vtag == TAG_STR {
         die("seedc: non-string global does not accept string");
+      }
+      if gtag == TAG_BYTES {
+        if vtag != TAG_BYTES {
+          die("seedc: assignment to global bytes requires bytes");
+        }
+        emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+        lower_ld(ref em, REG_RDX, REG_ACC, 0);       // len
+        lower_ld8(ref em, REG_IDX, REG_ACC, 0 - 8);  // ptr
+        let tenc = slot_of(ref slots, target.name);
+        eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x15);  // mov [rip+d],rdx
+        let lsite = len(em);
+        e32(ref em, 0);
+        add_patch(ref patches, lsite, 2, g_off(tenc));
+        eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0d);  // mov [rip+d],rcx
+        let psite = len(em);
+        e32(ref em, 0);
+        add_patch(ref patches, psite, 2, g_off(tenc) - 8);
+        return;
       }
       emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
                 ref flabels, rt, ref next_slot);

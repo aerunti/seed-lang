@@ -1449,6 +1449,49 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         set(ref g_gvar, gname, off + 8);
         set(ref g_gtag, gname, TAG_BUF);
         set(ref g_gneg, gname, gs * TAG_SCALE + TAG_BUF);
+      } else if gkind == TK_IDENT && ttext(ref tokens, pos, src) == "buffer" {
+        pos = pos + 1;
+        expect_punct(ref tokens, ref pos, src, "(");
+        let szt = tok(ref tokens, pos);
+        if szt.kind != TK_INT {
+          fail_at(ref tokens, pos, "global buffer() needs a literal size");
+        }
+        let n = int(ttext(ref tokens, pos, src));
+        if n < 0 {
+          fail_at(ref tokens, pos, "global buffer() size must not be negative");
+        }
+        pos = pos + 1;
+        expect_punct(ref tokens, ref pos, src, ")");
+        expect_punct(ref tokens, ref pos, src, ";");
+        let toff = len(data);
+        let ti = 0;
+        while ti < n {
+          append_u8(ref data, u8(0));
+          ti = ti + 1;
+        }
+        // Bytes descriptor in the local layout: pointer one word below the
+        // length word. The index paths already read [desc] and [desc-8].
+        let poff = len(data);
+        let i2 = 0;
+        while i2 < 8 {
+          append_u8(ref data, u8(0));
+          i2 = i2 + 1;
+        }
+        let off = len(data);
+        i2 = 0;
+        while i2 < 8 {
+          append_u8(ref data, u8(0));
+          i2 = i2 + 1;
+        }
+        let gs = 4096 + len(g_gsym);
+        push(ref g_gsym, gname);
+        push(ref g_goff, off);
+        set(ref g_gvar, gname, off);
+        set(ref g_gtag, gname, TAG_BYTES);
+        set(ref g_gneg, gname, gs * TAG_SCALE + TAG_BYTES);
+        push(ref g_gbuf_slot, off);
+        push(ref g_gbuf_text, toff);
+        push(ref g_gbuf_len, n);
       } else if gkind == TK_IDENT && ttext(ref tokens, pos, src) == "Map" {
         pos = pos + 1;
         expect_punct(ref tokens, ref pos, src, "[");
@@ -1501,6 +1544,64 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         push(ref g_list_names, gname);
         push(ref g_list_types, "List[" + et + "]");
         set(ref g_gneg, gname, gs * TAG_SCALE + TAG_LIST);
+      } else if gkind == TK_IDENT && has(ref g_sindex, gtext) {
+        // A global struct literal: every field must be a literal int, and the
+        // struct occupies its words in data. Fields live below the base, the
+        // same descending layout a frame struct uses.
+        let vid = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+        expect_punct(ref tokens, ref pos, src, ";");
+        let vn = get(ref nodes, vid);
+        if vn.kind != N_STRUCTLIT || vn.name != gtext {
+          fail_at(ref tokens, pos, "unsupported global initializer");
+        }
+        let sidx = struct_sidx(gtext);
+        let size = struct_size(sidx);
+        let off = len(data);
+        let i2 = 0;
+        while i2 < 8 * size {
+          append_u8(ref data, u8(0));
+          i2 = i2 + 1;
+        }
+        let base = off + 8 * (size - 1);
+        let gs = 4096 + len(g_gsym);
+        push(ref g_gsym, gname);
+        push(ref g_goff, base);
+        set(ref g_gvar, gname, base);
+        set(ref g_gtag, gname, sidx + 1);
+        set(ref g_gneg, gname, gs * TAG_SCALE + (sidx + 1));
+        let sd = struct_def(sidx);
+        let foffs = sd.foffs;
+        let ftypes = sd.ftypes;
+        let fnames = vn.fields;
+        let fkids = vn.kids;
+        let fi = 0;
+        while fi < len(fnames) {
+          let fname = get(ref fnames, fi);
+          let fld = field_index(sidx, fname);
+          if fld < 0 {
+            fail_at(ref tokens, pos, "unknown field '" + fname + "'");
+          }
+          if get(ref ftypes, fld) != "int" {
+            fail_at(ref tokens, pos, "global struct fields must be int");
+          }
+          let vnode = get(ref nodes, get(ref fkids, fi));
+          let v = 0;
+          if vnode.kind == N_INT {
+            v = vnode.ival;
+          } else if vnode.kind == N_NEG {
+            let vk = vnode.kids;
+            let nk = get(ref nodes, get(ref vk, 0));
+            if nk.kind != N_INT {
+              fail_at(ref tokens, pos, "global struct fields must be int literals");
+            }
+            v = 0 - nk.ival;
+          } else {
+            fail_at(ref tokens, pos, "global struct fields must be int literals");
+          }
+          push(ref g_gint_off, base - 8 * get(ref foffs, fld));
+          push(ref g_gint_val, v);
+          fi = fi + 1;
+        }
       } else {
         fail_at(ref tokens, pos, "global only from int/string literal or List");
       }

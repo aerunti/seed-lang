@@ -19,6 +19,8 @@ const MA_CODE_OFF = 4096;
 const MA_HEAP = 67108864;        // 64 MiB arena reserve
 const MA_SCRATCH = 262144;       // arm64 scratch stack
 const MA_XMM = 4096;             // 16 x 16-byte saved xmm registers
+const MA_TASK_SLOT = 192;
+const MA_TASK_SLOTS = 16;
 const MA_PAGE = 16384;
 
 // ---- load commands -------------------------------------------------------
@@ -103,7 +105,12 @@ let g_ma_rex = 0;
 let g_ma_opsz = 0;
 let g_ma_rep = 0;
 let g_ma_seg = 0;
-let g_ma_cur = ma_new();
+let g_ma_cur = MIns {
+  addr: 0, len: 0, op: 0, op2: 0, rex: 0, opsz: 0, rep: 0, seg: 0,
+  size: 0, modv: 0, reg: 0, rm: 0, kind: 0, r: 0, base: 0, index: 0,
+  scale: 1, disp: 0, rip: -1, imm: 0, rel: 0, cc: 0, alu: 0, dir: 0,
+  hasimm: 0
+};
 let g_ma_ins = List[MIns]();
 let g_ma_em = buffer(1);
 let g_ma_em_len = 0;
@@ -3308,9 +3315,6 @@ fn ma_inet_prepare() {
   ma_mov_u64(2, 16, 8);
 }
 
-const MA_TASK_SLOT = 192;
-const MA_TASK_SLOTS = 16;
-
 fn ma_eventfd_base() -> int {
   return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + 3328;
 }
@@ -3401,14 +3405,14 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   let coff = code_file + cskip;
   let clen = code_filesz - cskip;
   let so = buffer(8); let sa = buffer(8); let ss = buffer(8);
-  ma_section(ref img, ".text", so, sa, ss);
+  ma_section(ref img, ".text", ref so, ref sa, ref ss);
   if ma_get64(ref so, 0) != 0 {
     coff = ma_get64(ref so, 0);
     code_vaddr = ma_get64(ref sa, 0);
     clen = ma_get64(ref ss, 0);
   }
   let do_ = buffer(8); let da = buffer(8); let ds = buffer(8);
-  ma_section(ref img, ".data", do_, da, ds);
+  ma_section(ref img, ".data", ref do_, ref da, ref ds);
   if ma_get64(ref do_, 0) != 0 {
     data_file = ma_get64(ref do_, 0);
     data_vaddr = ma_get64(ref da, 0);
@@ -3416,7 +3420,12 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   }
   g_ma_code_base = entry;
   g_ma_code_len = clen;
-  g_ma_code = img[coff..coff + clen];
+  g_ma_code = buffer(clen);
+  let ck = 0;
+  while ck < clen {
+    g_ma_code[ck] = img[coff + ck];
+    ck = ck + 1;
+  }
   g_ma_data_base = data_vaddr;
   g_ma_data_len = data_filesz;
   g_ma_data_vaddr = MA_DATA_BASE;
@@ -3481,7 +3490,7 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   let code_bytes = bytes(g_ma_em)[0..g_ma_em_len];
   let data_bytes = bytes(g_ma_data_out);
   let table_bytes = bytes(table)[0..8 * len(g_ma_reloc_offsets)];
-  ma_write_macho(out_path, code_bytes, g_ma_em_len, data_bytes, data_filesz,
-                 table_bytes, 8 * len(g_ma_reloc_offsets));
+  ma_write_macho(out_path, ref code_bytes, g_ma_em_len, ref data_bytes, data_filesz,
+                 ref table_bytes, 8 * len(g_ma_reloc_offsets));
 
 }

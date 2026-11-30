@@ -106,6 +106,19 @@ pub fn g_off(enc: int) -> int {
   return get(ref g_goff, ix);
 }
 
+// The address of a bytes descriptor's length word, local or global. The
+// pointer sits one word below it; the index paths rely on that layout.
+pub fn lea_bytes_desc(ref em: Buf, ref patches: List[int], enc: int) {
+  if is_gslot(enc) {
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+d32]
+    let site = len(em);
+    e32(ref em, 0);
+    add_patch(ref patches, site, 2, g_off(enc));
+    return;
+  }
+  lea_rcx_disp(ref em, slot_addr(enc));
+}
+
 // ---- O6: a guard that proves a bounds test away (docs/DEVELOPMENT.md §8) ------
 // `let flags = buffer(n); while i < n { flags[i] = 1; i = i + 1; }` compares i
 // against n and then against len(flags), which is the same number: the second

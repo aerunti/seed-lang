@@ -295,6 +295,15 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
   }
   let kids = node.kids;
   if node.kind == N_VAR && is_gref(node.name, ref slots) {
+    let gt = 0;
+    if has(ref g_gtag, node.name) { gt = get(ref g_gtag, node.name); }
+    if gt == TAG_BYTES || (gt >= 2 && gt < TAG_BUF) {
+      eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05); // lea rax,[rip+d32]
+      let gsite = len(em);
+      e32(ref em, 0);
+      add_patch(ref patches, gsite, 2, get(ref g_gvar, node.name));
+      return;
+    }
     eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05); // mov rax,[rip+d32]
     let gsite = len(em);
     e32(ref em, 0);
@@ -465,15 +474,17 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
       die("seedc: index only on bytes variable");
     }
     let enc = slot_of(ref slots, bnode.name);
-    if enc_tag(enc) != TAG_BYTES {
-      die("seedc: index only on bytes in this subset");
+    if enc_tag(enc) != TAG_BYTES && enc_tag(enc) != TAG_BUF {
+      die("seedc: index only on bytes or Buf in this subset: " + bnode.name +
+          " tag=" + str(enc_tag(enc)));
     }
     emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);
     let bcek = bce_index_ok(bnode.name, enc, get(ref kids, 1), ref nodes,
                             ref slots);
+    if is_gslot(enc) { bcek = 0; }
     if bcek == 0 {
-      lea_rcx_disp(ref em, slot_addr(enc));
+      lea_bytes_desc(ref em, ref patches, enc);
       eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);   // cmp rax,[rcx]
       panic_over(ref em, ref labels, ref patches, 0x72,      // jb over panic
                  g_msg_index_off, g_msg_index_len);
@@ -891,8 +902,15 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
       lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
     } else {
       let bnode = get(ref nodes, bsrc);
+      if expr_tag(bsrc, ref nodes, ref slots) == TAG_BYTES {
+        emit_expr(ref em, bsrc, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+        return;
+      }
       if bnode.kind != N_VAR || !is_buf_expr(bsrc, ref nodes, ref slots) {
-        die("seedc: bytes() only from Buf variable");
+        die("seedc: bytes() only from Buf variable: " + bnode.name +
+            " kind=" + str(bnode.kind) + " tag=" +
+            str(expr_tag(bsrc, ref nodes, ref slots)));
       }
       let bsource = slot_of(ref slots, bnode.name);
       if is_refslot(bsource) || is_gslot(bsource) {

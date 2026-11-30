@@ -96,8 +96,8 @@ const STR_DESC_BYTES = 40; // {ptr,len,owner_base,rc,category}
 const TAG_MAP = 515;       // Map[string,int] tag
 const MAP_CAP = 512;       // initial capacity of a global Map
 const MAP_MIN = 8;         // initial capacity of a local Map (doubling)
-const MAP_MAXC = 2048;     // cap of the local Map (fixed block of MAP_SLOTS+1)
-const MAP_SLOTS = 4097;    // 1 count slot + MAP_MAXC * (key, value)
+const MAP_MAXC = 8192;     // cap of the Map (fixed block of MAP_SLOTS+1)
+const MAP_SLOTS = 16385;   // 1 count slot + MAP_MAXC * (key, value)
 // B1: the two pending-task stacks are PER THREAD, reached as desk+TASK_POOL_OFF.
 // The main thread's desk is the static data image, a task's desk is its own stub
 // frame, so one constant offset names both and no pool word is ever shared. A
@@ -534,6 +534,9 @@ let g_list_local_start = 0;
 let g_gneg = Map[string, int]();   // name -> global enc
 let g_gint_off = List[int]();      // int global offsets
 let g_gint_val = List[int]();      // initial values
+let g_gbuf_slot = List[int]();     // Buf global descriptor offsets
+let g_gbuf_text = List[int]();     // Buf global initial data offsets
+let g_gbuf_len = List[int]();      // Buf global initial lengths
 let g_lel = Map[string, int]();
 let g_lcap = Map[string, int]();
 let g_structs = List[StructDef]();
