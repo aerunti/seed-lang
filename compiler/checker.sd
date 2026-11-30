@@ -3630,6 +3630,180 @@ fn ffi_align_data(ref data: Buf, alignment: int) {
   while len(data) % alignment != 0 { append_u8(ref data, 0); }
 }
 
+// Append the ELF dynamic tables for a shared object: exported `pub fn` symbols,
+// imported `extern fn` symbols, a SysV hash and GLOB_DAT relocations. The first
+// slice is intentionally narrow: x86-64, ET_DYN, no TLS, no PLT, no GNU hash.
+fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
+                              ref flabels: Map[string, int],
+                              ref labels: List[int], ref fns: List[Fn],
+                              ref dynamic_off: int, ref dynamic_len: int) {
+  let export_names = List[string]();
+  let export_values = List[int]();
+  let i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    if !has(ref g_fextern, f.name) && has(ref g_fnpub, f.name) &&
+       get(ref g_fnpub, f.name) == 1 && has(ref flabels, f.name) &&
+       has(ref g_fnmod, f.name) && get(ref g_fnmod, f.name) == 0 {
+      push(ref export_names, f.name);
+      push(ref export_values, g_vaddr + code_rva +
+           get(ref labels, get(ref flabels, f.name)));
+    }
+    i = i + 1;
+  }
+
+  let needed = List[string]();
+  let lib_names = Map[string, int]();
+  i = 0;
+  while i < len(g_ext_names) {
+    let library = get(ref g_ext_libs, i);
+    if !has(ref lib_names, library) {
+      set(ref lib_names, library, len(needed));
+      push(ref needed, library);
+    }
+    i = i + 1;
+  }
+
+  let dynstr = Buf();
+  append_u8(ref dynstr, 0);
+  let soname_off = 0;
+  if len(g_shared_soname) > 0 {
+    soname_off = len(dynstr);
+    append_bytes(ref dynstr, g_shared_soname);
+    append_u8(ref dynstr, 0);
+  }
+  let needed_name_offsets = List[int]();
+  i = 0;
+  while i < len(needed) {
+    push(ref needed_name_offsets, len(dynstr));
+    append_bytes(ref dynstr, get(ref needed, i));
+    append_u8(ref dynstr, 0);
+    i = i + 1;
+  }
+  let import_name_offsets = List[int]();
+  i = 0;
+  while i < len(g_ext_names) {
+    push(ref import_name_offsets, len(dynstr));
+    append_bytes(ref dynstr, get(ref g_ext_names, i));
+    append_u8(ref dynstr, 0);
+    i = i + 1;
+  }
+  let export_name_offsets = List[int]();
+  i = 0;
+  while i < len(export_names) {
+    push(ref export_name_offsets, len(dynstr));
+    append_bytes(ref dynstr, get(ref export_names, i));
+    append_u8(ref dynstr, 0);
+    i = i + 1;
+  }
+  ffi_align_data(ref data, 8);
+  let dynstr_off = image_data_off + len(data);
+  ffi_append_buffer(ref data, bytes(dynstr));
+
+  ffi_align_data(ref data, 8);
+  let dynsym_off = image_data_off + len(data);
+  let dynsym = Buf();
+  let z = 0;
+  while z < 24 { append_u8(ref dynsym, 0); z = z + 1; }
+  i = 0;
+  while i < len(export_names) {
+    ffi_append_u32(ref dynsym, get(ref export_name_offsets, i));
+    append_u8(ref dynsym, 0x12); // STB_GLOBAL | STT_FUNC
+    append_u8(ref dynsym, 0);    // st_other
+    append_u8(ref dynsym, 1);    // st_shndx: .text
+    append_u8(ref dynsym, 0);
+    ffi_append_u64(ref dynsym, get(ref export_values, i));
+    ffi_append_u64(ref dynsym, 0);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(g_ext_names) {
+    ffi_append_u32(ref dynsym, get(ref import_name_offsets, i));
+    append_u8(ref dynsym, 0x12);
+    append_u8(ref dynsym, 0);
+    append_u8(ref dynsym, 0); append_u8(ref dynsym, 0); // SHN_UNDEF
+    ffi_append_u64(ref dynsym, 0);
+    ffi_append_u64(ref dynsym, 0);
+    i = i + 1;
+  }
+  ffi_append_buffer(ref data, bytes(dynsym));
+
+  let nsyms = 1 + len(export_names) + len(g_ext_names);
+  ffi_align_data(ref data, 8);
+  let hash_off = image_data_off + len(data);
+  let hash = Buf();
+  ffi_append_u32(ref hash, 1);   // one bucket
+  ffi_append_u32(ref hash, nsyms);
+  if nsyms > 1 { ffi_append_u32(ref hash, 1); }
+  else { ffi_append_u32(ref hash, 0); }
+  ffi_append_u32(ref hash, 0);   // chain[0]
+  i = 1;
+  while i < nsyms {
+    if i < nsyms - 1 { ffi_append_u32(ref hash, i + 1); }
+    else { ffi_append_u32(ref hash, 0); }
+    i = i + 1;
+  }
+  ffi_append_buffer(ref data, bytes(hash));
+
+  let rela_off = 0;
+  let rela_len = 0;
+  if len(g_ext_names) > 0 {
+    ffi_align_data(ref data, 8);
+    rela_off = image_data_off + len(data);
+    let rela = Buf();
+    i = 0;
+    while i < len(g_ext_names) {
+      ffi_append_u64(ref rela, g_vaddr + image_data_off +
+                     get(ref g_ext_got, get(ref g_ext_names, i)));
+      let sym = 1 + len(export_names) + i;
+      ffi_append_u64(ref rela, sym * 4294967296 + 6); // R_X86_64_GLOB_DAT
+      ffi_append_u64(ref rela, 0);
+      i = i + 1;
+    }
+    ffi_append_buffer(ref data, bytes(rela));
+    rela_len = len(g_ext_names) * 24;
+  }
+
+  ffi_align_data(ref data, 8);
+  dynamic_off = image_data_off + len(data);
+  let entries = 0;
+  let dyn = Buf();
+  i = 0;
+  while i < len(needed) {
+    ffi_append_u64(ref dyn, 1); // DT_NEEDED
+    ffi_append_u64(ref dyn, get(ref needed_name_offsets, i));
+    entries = entries + 1;
+    i = i + 1;
+  }
+  if len(g_shared_soname) > 0 {
+    ffi_append_u64(ref dyn, 14); // DT_SONAME
+    ffi_append_u64(ref dyn, soname_off);
+    entries = entries + 1;
+  }
+  ffi_append_u64(ref dyn, 4); ffi_append_u64(ref dyn, g_vaddr + hash_off);
+  entries = entries + 1;
+  ffi_append_u64(ref dyn, 5); ffi_append_u64(ref dyn, g_vaddr + dynstr_off);
+  entries = entries + 1;
+  ffi_append_u64(ref dyn, 6); ffi_append_u64(ref dyn, g_vaddr + dynsym_off);
+  entries = entries + 1;
+  ffi_append_u64(ref dyn, 10); ffi_append_u64(ref dyn, len(dynstr));
+  entries = entries + 1;
+  ffi_append_u64(ref dyn, 11); ffi_append_u64(ref dyn, 24);
+  entries = entries + 1;
+  if len(g_ext_names) > 0 {
+    ffi_append_u64(ref dyn, 7); ffi_append_u64(ref dyn, g_vaddr + rela_off);
+    entries = entries + 1;
+    ffi_append_u64(ref dyn, 8); ffi_append_u64(ref dyn, rela_len);
+    entries = entries + 1;
+    ffi_append_u64(ref dyn, 9); ffi_append_u64(ref dyn, 24);
+    entries = entries + 1;
+  }
+  ffi_append_u64(ref dyn, 0); ffi_append_u64(ref dyn, 0);
+  entries = entries + 1;
+  ffi_append_buffer(ref data, bytes(dyn));
+  dynamic_len = entries * 16;
+}
+
 // Append the ELF dynamic-loader tables for the declared imports. The current
 // ABI is deliberately narrow: eager GLOB_DAT relocations, SysV hash, no PLT.
 fn ffi_append_dynamic_data(ref data: Buf, image_data_off: int,
@@ -4107,7 +4281,44 @@ pub fn compile(src: string, out_path: string) {
   if has(ref g_fextern, "main") {
     die("seedc: extern declaration cannot be the program entry point");
   }
-  if !has(ref flabels, "main") {
+  // Default policy: a source without `main` and with at least one exported
+  // `pub fn` is a library, so it builds as a shared object. A source with
+  // `main` remains an executable. The explicit `shared` mode still forces it.
+  if g_shared == 0 && !has(ref flabels, "main") {
+    let has_pub = 0;
+    let pi = 0;
+    while pi < len(fns) {
+      let pn = get(ref fns, pi).name;
+      if !has(ref g_fextern, pn) && has(ref g_fnpub, pn) &&
+         get(ref g_fnpub, pn) == 1 {
+        has_pub = 1;
+      }
+      pi = pi + 1;
+    }
+    if has_pub == 1 {
+      g_shared = 1;
+      g_vaddr = 0;
+      g_shared_soname = out_path;
+    }
+  }
+  let entry_main = 0;
+  if has(ref flabels, "main") {
+    entry_main = get(ref flabels, "main");
+  } else if g_shared == 1 {
+    // A shared library has no entry point. The runtime stub still needs a label
+    // to call after startup; it is never executed, so the first real function
+    // is enough.
+    let fi = 0;
+    while fi < len(fns) && entry_main == 0 {
+      if !has(ref g_fextern, get(ref fns, fi).name) {
+        entry_main = get(ref flabels, get(ref fns, fi).name);
+      }
+      fi = fi + 1;
+    }
+    if entry_main == 0 {
+      die("seedc: shared library has no function");
+    }
+  } else {
     die("seedc: program without 'fn main'");
   }
   check_all(ref nodes, ref fns);
@@ -4231,7 +4442,7 @@ pub fn compile(src: string, out_path: string) {
     stl = stl + 1;
   }
   let em = Buf();
-  emit_runtime_stub(ref em, ref patches, get(ref flabels, "main"),
+  emit_runtime_stub(ref em, ref patches, entry_main,
                     ref labels);
   let rt = nlabel(ref labels);
   g_rt_alloc = nlabel(ref labels);
@@ -4527,6 +4738,11 @@ pub fn compile(src: string, out_path: string) {
     code_foff = DYNAMIC_CODE_OFF;
     note_off = DYNAMIC_NOTE_OFF;
   }
+  if g_shared == 1 {
+    code_rva = DYNAMIC_CODE_OFF;
+    code_foff = DYNAMIC_CODE_OFF;
+    note_off = 0;
+  }
   if g_windows == 1 {
     code_rva = PE_CODE_RVA;
     code_foff = PE_SIZEOF_HEADERS;
@@ -4541,7 +4757,11 @@ pub fn compile(src: string, out_path: string) {
   let interp_len = 0;
   let dynamic_off = 0;
   let dynamic_len = 0;
-  if g_windows == 0 && len(g_ext_names) > 0 && g_macos_x64 == 0 {
+  if g_shared == 1 {
+    shared_append_dynamic_data(ref data, data_rva, code_rva,
+                               ref flabels, ref labels, ref fns,
+                               ref dynamic_off, ref dynamic_len);
+  } else if g_windows == 0 && len(g_ext_names) > 0 && g_macos_x64 == 0 {
     ffi_append_dynamic_data(ref data, data_rva, ref interp_off,
                             ref interp_len, ref dynamic_off, ref dynamic_len);
   }
@@ -4607,6 +4827,9 @@ pub fn compile(src: string, out_path: string) {
     // offset 0, so the two are the same number here.
     emit_pe_header(ref img, code_len, data_len, code_rva, data_rva,
                    data_foff, code_rva, reloc_rva, reloc_len);
+  } else if g_shared == 1 {
+    emit_shared_header(ref img, data_foff, data_foff, data_len,
+                       data_rva, dynamic_off, dynamic_len);
   } else if g_windows == 0 && len(g_ext_names) > 0 && g_macos_x64 == 0 {
     emit_dynamic_header(ref img, data_foff, data_foff, data_len,
                         g_vaddr + code_rva, interp_off, interp_len,
@@ -4636,6 +4859,9 @@ pub fn compile(src: string, out_path: string) {
   let heap = HEAP;
   if g_bare == 1 {
     heap = 4 * 1024 * 1024;   // the identity map covers 16 MiB and the stack sits at 15
+  }
+  if g_shared == 1 {
+    heap = 0;                 // the first shared slice has no private arena
   }
   let heap_end = heap_start + heap;
   i = 0;

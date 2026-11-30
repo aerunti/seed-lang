@@ -350,6 +350,8 @@ let g_macos_syscall_off = 0; // Mach-O x86-64: bytes offset of the BSD syscall t
 let g_macos_entry_off = 0;   // Mach-O x86-64: entry point offset inside the code block
 let g_macos_desk_get_off = 0; // Mach-O x86-64: bytes offset of the per-thread desk helper
 let g_macos_key_off = 0;      // Mach-O x86-64: data offset of the pthread_key_t word
+let g_shared = 0;             // 1 = emit an ET_DYN shared object (mode word "shared")
+let g_shared_soname = "";     // DT_SONAME for the shared object
 const MACOS_X64_CODE_OFF = 0x1000;   // file offset of the first instruction
 const MACOS_X64_DATA_RVA = 0x10000000; // 0x20000000 - 0x10000000
 let g_opt = 0;             // Pillar B: opt-in optimizer passes (mode word "opt")
@@ -623,7 +625,7 @@ fn main() {
     return;
   }
   if !(len(a) == 2 || len(a) == 3 || len(a) == 4) {
-    die("usage: seedc <input.sd> <output.elf> [lir] [no-idioms] [opt] | seedc --boot <image> | seedc --check <input.sd>");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] | seedc --boot <image> | seedc --check <input.sd>");
   }
   let wmode = 2;
   while wmode < len(a) {
@@ -662,10 +664,18 @@ fn main() {
       // container. Core subset only: no files, sockets, tasks or syscall().
       g_macos_x64 = 1;
       g_vaddr = 0x10000000;
+    } else if w == "shared" {
+      // First shared-library slice: an ET_DYN x86-64 ELF with exported `pub fn`
+      // symbols. The image is position-relative; the loader chooses the base.
+      g_shared = 1;
+      g_vaddr = 0;
     } else {
       die("seedc: unknown mode word");
     }
     wmode = wmode + 1;
+  }
+  if g_shared == 1 {
+    g_shared_soname = get(ref a, 1);
   }
   let src = read_file(get(ref a, 0));
   g_cur_dir = dir_of(get(ref a, 0));
