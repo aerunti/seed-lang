@@ -858,7 +858,21 @@ fn ma_decode_all() {
 
 // ---- translation helpers -------------------------------------------------
 fn ma_is_data(v: int) -> int {
+  if v >= g_ma_data_base && v < g_ma_data_base + g_ma_data_len { return 1; }
+  return 0;
+}
+
+fn ma_is_image_data(v: int) -> int {
   if v >= g_ma_data_base && v < g_ma_data_base + MA_HEAP + g_ma_data_len + 0x10000 { return 1; }
+  return 0;
+}
+
+fn ma_slot_has(off: int, ref slots: List[int]) -> int {
+  let k = 0;
+  while k < len(slots) {
+    if get(ref slots, k) == off { return 1; }
+    k = k + 1;
+  }
   return 0;
 }
 
@@ -1371,6 +1385,148 @@ fn ma_syscall_known(n: int) {
     ma_mov_reg(1, 6);
     ma_mov_u64(16, 35, 8);
     ma_svc();
+  } else if n == 41 {   // socket
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 97, 8);
+    ma_svc();
+  } else if n == 42 {   // connect
+    ma_inet_prepare();
+    ma_mov_reg(0, 7);
+    ma_mov_u64(16, 98, 8);
+    ma_svc();
+  } else if n == 49 {   // bind
+    ma_inet_prepare();
+    ma_mov_reg(0, 7);
+    ma_mov_u64(16, 104, 8);
+    ma_svc();
+  } else if n == 50 {   // listen
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(16, 106, 8);
+    ma_svc();
+  } else if n == 262 {  // newfstatat -> fstatat64, then Linux stat layout
+    ma_mov_u64(20, 0 - 100, 8);
+    ma_sub_reg(31, 0, 20, 1, 0);
+    ma_mov_u64(21, 0 - 2, 8);
+    ma_csel(0, 21, 0, 0);             // AT_FDCWD -100 -> Darwin -2
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_reg(3, 10);
+    ma_mov_u64(16, 470, 8);
+    ma_svc();
+    ma_bcond(3, 3);                   // b.cc: success skips the negate
+    ma_sub_reg(0, 31, 0, 0, 0);       // error: x0 = -errno
+    ma_b(6);                          // skip the struct translation
+    ma_ldr(20, 31, 0, 8);             // saved stat buffer (rdx)
+    ma_ldrh(21, 20, 4);               // Darwin st_mode
+    ma_str(21, 20, 24, 4);            // Linux st_mode
+    ma_ldr(21, 20, 0x60, 8);          // Darwin st_size
+    ma_str(21, 20, 48, 8);            // Linux st_size
+  } else if n == 217 {  // getdents64 -> getdirentries64, then relayout
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_adrp_add_abs(19, ma_sock_tmp());
+    ma_mov_u64(20, 0, 8);
+    ma_str(20, 19, 64, 8);
+    ma_add_imm(3, 19, 64, 0);
+    ma_mov_u64(16, 344, 8);
+    ma_svc();
+    ma_bcond(3, 2);                   // b.cc: success skips the negate
+    ma_sub_reg(0, 31, 0, 0, 0);       // error: x0 = -errno
+    ma_ldr(23, 31, 32, 8);            // saved buf pointer (rsi)
+    ma_add_reg(19, 23, 0, 0, 0);      // end = buf + n
+    ma_mov_reg(20, 23);               // p = buf
+    let dtop = g_ma_em_len / 4;
+    ma_sub_reg(31, 20, 19, 1, 0);     // cmp p,end
+    ma_bcond(2, 16);                  // b.hs dent_done
+    ma_ldrh(21, 20, 18);              // namlen
+    ma_ldrb(23, 20, 20);              // type
+    ma_strb(23, 20, 18);              // store type at Linux offset
+    ma_add_imm(24, 20, 21, 0);        // src = p + 21
+    ma_add_imm(25, 20, 19, 0);        // dst = p + 19
+    ma_add_imm(26, 21, 1, 0);         // count = namlen + 1
+    ma_ldrb(27, 24, 0);
+    ma_strb(27, 25, 0);
+    ma_add_imm(24, 24, 1, 0);
+    ma_add_imm(25, 25, 1, 0);
+    ma_sub_imm(26, 26, 1, 0);
+    ma_cbnz(26, 0 - 5);               // copy next name byte
+    ma_ldrh(23, 20, 16);              // reclen
+    ma_add_reg(20, 20, 23, 0, 0);
+    let dback = g_ma_em_len / 4;
+    ma_b(dtop - dback);
+  } else if n == 43 {   // accept: Darwin needs a non-null socklen
+    ma_adrp_add_abs(20, ma_sock_tmp());
+    ma_mov_u64(21, 16, 8);
+    ma_str(21, 20, 32, 4);
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 20);
+    ma_add_imm(2, 20, 32, 0);
+    ma_mov_u64(16, 30, 8);
+    ma_svc();
+    let apstart = len(g_ma_patches);
+    ma_cbz(6, 0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    ma_mov_u64(21, 2, 8);
+    ma_strh(21, 6, 0);
+    ma_ldrh(21, 20, 2); ma_strh(21, 6, 2);
+    ma_ldr(21, 20, 4, 4); ma_str(21, 6, 4, 4);
+    let askip = g_ma_em_len / 4;
+    let api = apstart;
+    while api < len(g_ma_patches) {
+      if get(ref g_ma_patches, api + 2) == 8 { set(ref g_ma_patches, api + 1, askip); }
+      api = api + 4;
+    }
+  } else if n == 54 || n == 55 {  // setsockopt / getsockopt: map Linux ids to Darwin
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(20, 1, 8);
+    ma_sub_reg(31, 1, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(1, 0xffff, 8);
+    ma_mov_u64(20, 2, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 4, 8);
+    ma_mov_u64(20, 4, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 0x1007, 8);
+    ma_mov_u64(20, 20, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 0x1006, 8);
+    ma_mov_u64(20, 21, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 0x1005, 8);
+    ma_mov_u64(20, 15, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 0x200, 8);
+    ma_mov_u64(20, 9, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 8, 8);
+    ma_mov_u64(20, 7, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 0x1001, 8);
+    ma_mov_u64(20, 8, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 1);
+    ma_mov_u64(2, 0x1002, 8);
+    ma_mov_reg(3, 10);
+    ma_mov_reg(4, 8);
+    if n == 54 {
+      ma_mov_u64(16, 105, 8);
+    } else {
+      ma_mov_u64(16, 118, 8);
+    }
+    ma_svc();
   } else if n == 56 {   // serial clone via a context stack
     ma_adrp_add_abs(23, ma_ctx_base());
     ma_ldr(21, 23, 0 - 8, 8);
@@ -1449,7 +1605,7 @@ fn ma_syscall_known(n: int) {
     ma_mov_u64(0, 0 - 38, 8);
   }
   // Return Linux's negative-errno convention.
-  if n == 1 || n == 9 || n == 0 || n == 3 || n == 2 || n == 5 || n == 7 || n == 35 {
+  if n != 60 && n != 231 && n != 158 && n != 56 && n != 202 && n != 217 && n != 262 {
     ma_bcond(3, 2);
     ma_sub_reg(0, 31, 0, 0, 0);
   }
@@ -1535,6 +1691,7 @@ fn ma_translate_one(x: MIns) {
   if op == 0x88 || op == 0x89 || op == 0x8a || op == 0x8b {
     let sz = 4;
     if op == 0x88 || op == 0x8a { sz = 1; }
+    else if x.opsz == 1 { sz = 2; }
     else if x.size == 8 { sz = 8; }
     if x.dir == 1 {
       ma_load(x, MA_SCR, 0);
@@ -1557,7 +1714,9 @@ fn ma_translate_one(x: MIns) {
   }
   if op == 0xc6 || op == 0xc7 {
     let sz = 4;
-    if op == 0xc6 { sz = 1; } else if x.size == 8 { sz = 8; }
+    if op == 0xc6 { sz = 1; }
+    else if x.opsz == 1 { sz = 2; }
+    else if x.size == 8 { sz = 8; }
     ma_mov_imm_reg(MA_SCR, x.imm, sz);
     ma_store(x, MA_SCR, sz);
     if x.kind == 0 && x.r == 0 { ma_set_rax(x.imm); }
@@ -1621,6 +1780,14 @@ fn ma_translate_one(x: MIns) {
     return;
   }
   if op == 0xc0 || op == 0xc1 {
+    if x.opsz == 1 && x.reg == 0 && x.imm == 8 {
+      let o = x;
+      o.size = 2;
+      ma_load(o, MA_T0, 0);
+      ma_e(0x5ac00400 | (MA_T0 << 5) | MA_T0);   // rev16 w
+      ma_store(o, MA_T0, 2);
+      return;
+    }
     ma_group_shift_imm(x);
     return;
   }
@@ -2524,6 +2691,21 @@ fn ma_section(ref img: bytes, want: string, ref out_off: bytes,
   put64(ref out_size, 0, 0);
 }
 
+fn ma_sock_tmp() -> int {
+  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH - 4352;
+}
+
+fn ma_inet_prepare() {
+  ma_adrp_add_abs(20, ma_sock_tmp());
+  ma_mov_u64(21, 16, 8); ma_strb(21, 20, 0);
+  ma_mov_u64(21, 2, 8); ma_strb(21, 20, 1);
+  ma_ldrh(21, 6, 2); ma_strh(21, 20, 2);
+  ma_ldr(21, 6, 4, 4); ma_str(21, 20, 4, 4);
+  ma_mov_u64(21, 0, 8); ma_str(21, 20, 8, 8);
+  ma_mov_reg(1, 20);
+  ma_mov_u64(2, 16, 8);
+}
+
 fn ma_ctx_base() -> int {
   return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH - 4096;
 }
@@ -2538,7 +2720,7 @@ fn ma_emit_clone_helper() {
   ma_br(9);
 }
 
-pub fn emit_macho_elf(out_path: string, ref img: bytes) {
+pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int]) {
   let phoff = ma_get64(ref img, 32);
   let phnum = ma_get16(ref img, 56);
   let entry = ma_get64(ref img, 24);
@@ -2603,7 +2785,7 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes) {
   i = 0;
   while i + 8 <= data_filesz {
     let w = ma_get64(ref img, data_file + i);
-    if ma_is_data(w) == 1 {
+    if ma_slot_has(i, ref data_slots) == 1 {
       ma_put64(ref g_ma_data_out, i, MA_DATA_BASE + (w - data_vaddr));
       push(ref g_ma_reloc_offsets, i);
     } else if ma_is_code(w) == 1 {

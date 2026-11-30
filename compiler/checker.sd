@@ -4798,7 +4798,17 @@ pub fn compile(src: string, out_path: string) {
   }
   if g_macos_arm64 == 1 {
     let image_bytes = bytes(img);
-    emit_macho_elf(out_path, image_bytes);
+    let slots = List[int]();
+    push(ref slots, g_cursor_off);
+    push(ref slots, g_heap_end_off);
+    push(ref slots, g_desk_ptr_off);
+    let gi = 0;
+    while gi < len(g_gstr_desc) {
+      push(ref slots, get(ref g_gstr_desc, gi));
+      push(ref slots, get(ref g_gstr_slot, gi));
+      gi = gi + 1;
+    }
+    emit_macho_elf(out_path, image_bytes, ref slots);
     return;
   }
   // The symbol sections live past `total` (outside every LOAD segment), so the

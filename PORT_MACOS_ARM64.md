@@ -1,12 +1,12 @@
 # macOS arm64 port
 
-**Branch:** `main` (M1 hello + M2 int/control/calls/aggregates/strings; core port in progress)
+**Branch:** `main` (M1 + M2 core + M3 file/task/network slice)
 
 **Target machine:** Mac mini, macOS 26.6.2, Apple silicon arm64, Xcode CLT 21
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
 
-## Current status (M1 + M2 core + native corpus gate)
+## Current status (M1 + M2 core + M3 slice)
 
 M1 is complete: the compiler-owned writer emits a dynamic arm64 Mach-O that
 prints a string literal and exits. The M2 core is now native: int literals,
@@ -16,34 +16,45 @@ fixed arrays with bounds panics, string locals, string concatenation,
 `bytes`/`str`, enums, `Result`/`Option`, lists, maps and the portable
 `open`/`write`/`close`/`read_file`/`write_file` file slice.
 
-`make macos-arm64-gates` is the native gate. It runs the M1 smoke test and a
-40-case corpus through the compiler, ad-hoc signing and native execution:
+`make macos-arm64-gates` is the native gate. It runs the M1 smoke test, a
+42-case corpus, a filesystem gate and a loopback socket gate through the
+compiler, ad-hoc signing and native execution:
 
 ```text
 $ make macos-arm64-gates
 macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings,
                      bounds panic, 02_fib, arithmetic, load commands, checker)
-macos-arm64-corpus: 40 passed, 0 failed
+macos-arm64-corpus: 42 passed, 0 failed
+macos-arm64-fs: ok (write_file, read_file, read_dir sizes and kinds)
+macos-arm64-net: ok (listen, connect, accept, write, read, close)
 macos-arm64-gates: ok
 ```
 
 The corpus includes `01_hello`, `02_fib`, `03_structs`, `08_arrays`,
-`05_file_io`, `09_strings`, `14_control`, `16_const`, `20_lines`, `21_fizzbuzz`, `23_swap`, `33_ptr`
-(output only; the exit path is a known gap), `36_assignment_order_array`,
+`05_file_io`, `09_strings`, `14_control`, `16_const`, `19_widths`,
+`20_lines`, `21_fizzbuzz`, `23_swap`, `24_parallel_for`, `25_spawn`,
+`26_spawn_buffer`, `27_join_implicit`, `28_par_matrix`, `30_containers`,
+`33_ptr`, `35_task_lexical_scope`, `36_assignment_order_array`,
 `36_storage_widths`, `44_container_params`, `47_enum_copy`, `54_average`,
 `68_for_list`, `69_for_list_field`, `71_match_ref`, `72_for_map`,
-`73_string_order`, `74_long_chain`, `78_view`, `80_stored_result`,
+`73_string_order`, `74_long_chain`, `76_f64_abi`, `77_f64_format`,
+`78_view`, `79_parallel_reduce`, `80_stored_result`,
 `81_string_slice_copies`, `85_shared_file_handles`, `rune_arith`,
 `result_file_bind` and `try_open_bind`.
 
-M3 is partial: the BSD syscall translation covers write/read/open/close,
-`fstat64` with the Darwin stat layout, mmap, poll and nanosleep. The portable
-file slice (`open`/`write`/`close`/`read_file`/`write_file`) runs natively.
-Tasks now run through a serial clone/futex context switch, and f64 formatting is green; sockets/sockaddr, `getdents` and one `Buf`-after-`Map` path remain gaps. The task and network examples are therefore not part of the green gate.
+M3 is now a working vertical slice: the BSD syscall translation covers
+write/read/open/close, `fstat64` and `fstatat64` with the Darwin stat layout,
+`getdirentries64` converted to the Linux `dirent64` layout for `read_dir`,
+mmap, poll, nanosleep, the TCP socket calls (`socket`/`connect`/`bind`/
+`listen`/`accept`/`setsockopt`/`getsockopt`/`fcntl`) with `sockaddr_in`
+translation, and `clone`/`futex` through a serial context switch. Tasks,
+`read_dir`, f64 formatting and the container corpus run natively. Remaining
+gaps are FFI/libSystem dynamic bindings and the `seed-libs` I/O, HTTP, TLS and
+sync packages, which still assume Linux primitives.
 
-M4 is the native corpus gate above plus `tests/macos_arm64_smoke.sh` and
-`tests/macos_arm64_corpus.sh`; both are independent of the x86-64 gate
-scripts. The writer still expects an external `codesign --force --sign -` for
+M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
+`tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh` and
+`tests/macos_arm64_net.sh`; all are independent of the x86-64 gate scripts. The writer still expects an external `codesign --force --sign -` for
 the ad-hoc signature.
 
 The host side also works on arm64:

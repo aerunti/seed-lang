@@ -903,18 +903,23 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
       lower_ld8(ref em, REG_ARG1, REG_IDX, -8);  // mov rsi,[rcx-8]
       eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc6); eb(ref em, 8); // add rsi,8
     }
-    lower_mov(ref em, REG_R11, REG_ARG1);      // mov r11,rsi
-    lower_mov(ref em, REG_R8, REG_RDX);      // mov r8,rdx
+    // The two allocations may take the arena-grow path and clobber the
+    // caller-saved r8/r10/r11, so keep len/src/dest on the stack instead.
+    eb(ref em, 0x56);                                          // push rsi (src)
+    eb(ref em, 0x52);                                          // push rdx (len)
     lower_mov(ref em, REG_ARG0, REG_RDX);      // mov rdi,rdx
     lower_call(ref em, ref patches, g_rt_alloc);
     lower_mov(ref em, REG_R10, REG_ACC);      // mov r10,rax
+    eb(ref em, 0x41); eb(ref em, 0x52);                        // push r10 (dest)
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16); // mov rdi,16
     lower_call(ref em, ref patches, g_rt_alloc);
-    lower_st(ref em, REG_R8, REG_ACC, 0);      // mov [rax],r8
-    lower_st8(ref em, REG_R10, REG_ACC, 8);  // mov [rax+8],r10
+    eb(ref em, 0x41); eb(ref em, 0x5a);                        // pop r10
+    eb(ref em, 0x59);                                          // pop rcx (len)
+    eb(ref em, 0x5e);                                          // pop rsi (src)
+    lower_mov(ref em, REG_IDX, REG_IDX);       // rcx already holds len
+    lower_st(ref em, REG_IDX, REG_ACC, 0);     // mov [rax],rcx
+    lower_st8(ref em, REG_R10, REG_ACC, 8);    // mov [rax+8],r10
     lower_mov(ref em, REG_ARG0, REG_R10);      // mov rdi,r10
-    lower_mov(ref em, REG_ARG1, REG_R11);      // mov rsi,r11
-    lower_mov(ref em, REG_IDX, REG_R8);      // mov rcx,r8
     eb(ref em, 0xf3); eb(ref em, 0xa4);                        // rep movsb
     // P4: the bytes() descriptor is a temporary like the buffer() one — the
     // {len, ptr} pair is copied to its destination and the descriptor alloc
@@ -2979,23 +2984,28 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       pjcc(ref em, ref patches, 0x85, utf8_valid);
       emit_panic(ref em, ref labels, ref patches, g_msg_invalid_utf8_off, g_msg_invalid_utf8_len);
       bindl(ref em, ref labels, utf8_valid);
-      lower_mov(ref em, REG_R11, REG_ARG1);   // mov r11,rsi
-      lower_mov(ref em, REG_R8, REG_RDX);   // mov r8,rdx (len)
+      // Keep src/len/dest on the stack across the two allocations: the
+      // arena-grow path can clobber the caller-saved r8/r10/r11.
+      eb(ref em, 0x56);                                          // push rsi (src)
+      eb(ref em, 0x52);                                          // push rdx (len)
       lower_mov(ref em, REG_ARG0, REG_RDX);   // mov rdi,rdx
       lower_call(ref em, ref patches, g_rt_alloc);
       lower_mov(ref em, REG_R10, REG_ACC);   // mov r10,rax
       eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x42);     // mov qword
       eb(ref em, 0xf8); e32(ref em, 1);                         //   [r10-8],1 (char rc)
+      eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10 (dest)
       eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
       e32(ref em, STR_DESC_BYTES);
       lower_call(ref em, ref patches, g_rt_alloc);
+      eb(ref em, 0x41); eb(ref em, 0x5a);                       // pop r10
+      eb(ref em, 0x59);                                         // pop rcx (len)
+      eb(ref em, 0x5e);                                         // pop rsi (src)
       lower_st(ref em, REG_R10, REG_ACC, 0);   // mov [rax],r10
-      lower_st8(ref em, REG_R8, REG_ACC, 8);  // mov [rax+8],r8
+      eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x48);    // mov [rax+8],rcx
+      eb(ref em, 0x08);
       emit_str_owner(ref em, REG_R10);
       emit_str_rc_init(ref em);
       lower_mov(ref em, REG_ARG0, REG_R10);   // mov rdi,r10
-      lower_mov(ref em, REG_ARG1, REG_R11);   // mov rsi,r11
-      lower_mov(ref em, REG_IDX, REG_R8);   // mov rcx,r8
       eb(ref em, 0xf3); eb(ref em, 0xa4);                     // rep movsb
       return;
     }

@@ -8,6 +8,9 @@ pub fn emit_rt_append_bytes(ref em: Buf, ref labels: List[int],
   // rdi = Buf descriptor, rsi = string descriptor
   let loop = nlabel(ref labels);
   let done = nlabel(ref labels);
+  eb(ref em, 0x41); eb(ref em, 0x54);                       // push r12 (callee-saved)
+  eb(ref em, 0x41); eb(ref em, 0x55);                       // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                       // push r14
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xfc);     // mov r12,rdi
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf5);     // mov r13,rsi
   eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xf6);     // xor r14,r14
@@ -28,6 +31,9 @@ pub fn emit_rt_append_bytes(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc6);     // inc r14
   pjmp(ref em, ref patches, loop);
   bindl(ref em, ref labels, done);
+  eb(ref em, 0x41); eb(ref em, 0x5e);                       // pop r14
+  eb(ref em, 0x41); eb(ref em, 0x5d);                       // pop r13
+  eb(ref em, 0x41); eb(ref em, 0x5c);                       // pop r12
   eb(ref em, 0xc3);                                         // ret
 }
 
@@ -1127,6 +1133,7 @@ pub fn emit_rt_utf8_at(ref em: Buf, ref labels: List[int],
 pub fn emit_rt_map_find(ref em: Buf, ref labels: List[int],
                     ref patches: List[int]) {
   // rdi = Map base, rsi = key descriptor -> rax = index or -1
+  eb(ref em, 0x41); eb(ref em, 0x54);                       // push r12 (callee-saved)
   let top = nlabel(ref labels);
   let bytes = nlabel(ref labels);
   let next = nlabel(ref labels);
@@ -1166,11 +1173,13 @@ pub fn emit_rt_map_find(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc3);     // inc r11
   pjmp(ref em, ref patches, top);
   bindl(ref em, ref labels, none);
+  eb(ref em, 0x41); eb(ref em, 0x5c);                       // pop r12
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);     // mov rax,-1
   eb(ref em, 0xff); eb(ref em, 0xff); eb(ref em, 0xff);
   eb(ref em, 0xff);
   eb(ref em, 0xc3);                                         // ret
   bindl(ref em, ref labels, found);
+  eb(ref em, 0x41); eb(ref em, 0x5c);                       // pop r12
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd8);     // mov rax,r11
   eb(ref em, 0xc3);                                         // ret
 }

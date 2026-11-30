@@ -55,7 +55,7 @@ consumer pass. A compiler that emits an image is not enough.
 |---|---|---|---|---|
 | 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
-| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native M1/M2 core; M3 file slice partial**; tasks/network pending |
+| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native M1/M2 core and M3 file/task/network slice**; FFI and `seed-libs` I/O pending |
 | 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Planned**; validated on the Intel MacBook |
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
@@ -71,14 +71,18 @@ Current validation (2026-11-29):
   0 gaps, 0 breaks and 0 skips.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters; macOS, iOS and Android are not validated.
-- macOS arm64: native M1/M2 core. `make macos-arm64-gates` builds and runs the
-  M1 smoke test plus a 40-case corpus (hello, fib, structs, arrays, strings,
-  control, containers, enums, Result/Option, lists/maps and the portable file
-  slice) through the compiler-owned Mach-O writer and native execution. M3 is
-  partial: BSD syscalls cover write/read/open/close/fstat64/mmap/poll/nanosleep
-  and file read/write; clone/futex, sockets/sockaddr, getdents, f64 formatting
-  and one Buf-after-Map path remain gaps. The writer reserves the
-  `LC_CODE_SIGNATURE` slot and the gate signs with `codesign`.
+- macOS arm64: native M1/M2 core plus the M3 vertical slice.
+  `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
+  (hello, fib, structs, arrays, strings, control, containers, enums,
+  Result/Option, lists/maps, f64, tasks and the portable file slice), a
+  filesystem gate (write/read/read_dir with getdents and fstatat) and a
+  loopback socket gate through the compiler-owned Mach-O writer and native
+  execution. The BSD syscall translation covers write/read/open/close,
+  fstat64/fstatat64, getdirentries64, mmap, poll, nanosleep, the TCP socket
+  calls with `sockaddr_in` conversion, and clone/futex through a serial
+  context switch. Remaining M3 gaps: FFI/libSystem dynamic bindings and the
+  `seed-libs` io/http/tls/sync packages. The writer reserves the
+  `LC_CODE_SIGNATURE` slot and the gates sign with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2
@@ -270,9 +274,9 @@ slice with their tests, not stubbed to make the target look green.
 1. **macOS arm64 core (M1/M2).** M1 is done: target descriptor, dynamic
    Mach-O writer, `main`/`print`/`exit`, reserved signature slot and the
    `macos-arm64-smoke` gate. M2 is in progress: int/control/calls/recursion,
-   structs, fixed arrays with bounds panic, and string locals
-   (`print`/`len`/`byte_at`) are green; string concat/`bytes`/`str`, ownership
-   and the runtime remain.
+   structs, fixed arrays with bounds panic, string locals, containers, f64
+   and the runtime file/task/network slice are green; FFI and `seed-libs`
+   package parity remain.
 2. **macOS runtime (M3).** Files, arena growth, tasks, FFI, network subset.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
