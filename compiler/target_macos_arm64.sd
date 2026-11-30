@@ -64,6 +64,10 @@ const MACHO_GOT_COND_INIT_OFF = 0x370;
 const MACHO_GOT_COND_WAIT_OFF = 0x378;
 const MACHO_GOT_COND_SIGNAL_OFF = 0x380;
 const MACHO_GOT_COND_BROADCAST_OFF = 0x388;
+const MACHO_GOT_GETADDRINFO_OFF = 0x390; // _getaddrinfo
+const MACHO_GOT_FREEADDRINFO_OFF = 0x398; // _freeaddrinfo
+const MACHO_GOT_CLOCK_GETTIME_OFF = 0x3a0; // _clock_gettime
+const MACHO_GOT_ARC4RANDOM_OFF = 0x3a8; // _arc4random
 const MACHO_LC_DYLD_INFO_ONLY = 0x80000022;
 const MACHO_LIST_CURSOR = 0x101000008; // runtime bump cursor
 const MACHO_LIST_END_ADDR = 0x101000010; // end of the current bump region
@@ -805,6 +809,12 @@ fn m_expr_type(ref nodes: List[Node], id: int,
     if n.name == "net_read" {
       return MACHO_STR_TAG;
     }
+    if n.name == "net_resolve" {
+      return MACHO_BYTES_TAG;
+    }
+    if n.name == "net_random_u16" {
+      return struct_sidx(std_result("int", "string"));
+    }
     if n.name == "net_listen" || n.name == "net_accept" ||
        n.name == "net_connect" || n.name == "net_listen6" ||
        n.name == "net_connect6" {
@@ -1065,6 +1075,18 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_emit(0xAA0003E1);                 // x1 = mutex
       m_emit(0xAA1303E0);                 // x0 = cond
       m_call_got(MACHO_GOT_COND_WAIT_OFF);
+      return;
+    }
+    if n.name == "net_resolve" && len(args) == 1 {
+      m_net_resolve(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "clock_monotonic_ms" && len(args) == 0 {
+      m_clock_monotonic_ms();
+      return;
+    }
+    if n.name == "net_random_u16" && len(args) == 0 {
+      m_net_random_u16();
       return;
     }
     if n.name == "chan_new" && len(args) == 1 {
@@ -2275,7 +2297,8 @@ fn m_eval_result(ref nodes: List[Node], id: int,
   if n.kind == N_CALL && (n.name == "net_listen" ||
       n.name == "net_connect" || n.name == "net_accept" ||
       n.name == "net_listen6" || n.name == "net_connect6" ||
-      n.name == "net_try_read" || n.name == "net_try_write") {
+      n.name == "net_try_read" || n.name == "net_try_write" ||
+      n.name == "net_random_u16") {
     m_expr(ref nodes, id, ref locals, ref ltypes);
     return;
   }
@@ -2583,6 +2606,15 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
         m_join_bytes_builtin(ref nodes, jid, base, ref locals, ref ltypes);
         return;
       }
+    }
+    if init.kind == N_CALL && m_expr_type(ref nodes, init_id, ref ltypes) ==
+       MACHO_BYTES_TAG {
+      let base = m_alloc_words(ref locals, ref ltypes, n.name,
+                               MACHO_BYTES_TAG, 2);
+      m_expr(ref nodes, init_id, ref locals, ref ltypes);
+      m_store_slot(1, base);          // ptr
+      m_store_slot(0, base + 1);      // len
+      return;
     }
     if init.kind == N_LISTNEW {
       if init.name != "int" {
@@ -3831,6 +3863,86 @@ fn m_net_try_write(ref nodes: List[Node], n: Node,
   m_bind(done);
 }
 
+fn m_net_resolve(ref nodes: List[Node], id: int,
+                 ref locals: Map[string, int],
+                 ref ltypes: Map[string, int]) {
+  // Stack frame: hints 0..47, res 48, sin_addr 56, host C string 64..319.
+  m_eval_string(ref nodes, id, ref locals, ref ltypes); // x1=ptr, x2=len
+  m_emit(0xD10503FF);                 // sub sp,sp,#320
+  m_emit(0xA9007FFF);                 // stp xzr,xzr,[sp]
+  m_emit(0xA9017FFF);                 // stp xzr,xzr,[sp,#16]
+  m_emit(0xA9027FFF);                 // stp xzr,xzr,[sp,#32]
+  m_emit(0xF9001BFF);                 // str xzr,[sp,#48]
+  let bad = m_new_label();
+  let err = m_new_label();
+  let done = m_new_label();
+  m_emit(0xF103FC5F);                 // cmp x2,#255
+  m_bcond(8, err);                    // b.hi err
+  m_emit(0xAA0103E0);                 // x0 = host ptr
+  m_emit(0xAA0203E1);                 // x1 = host len
+  m_emit(0x910103E2);                 // x2 = sp+64 (C string)
+  m_bl(m_cstr_label);
+  m_emit_imm_reg(2, 0);               // AF_INET
+  m_emit(0xB90007E0);                 // str w0,[sp,#4] (ai_family)
+  m_emit_imm_reg(1, 0);               // SOCK_STREAM
+  m_emit(0xB9000BE0);                 // str w0,[sp,#8] (ai_socktype)
+  m_emit(0x910103E0);                 // x0 = sp+64 (node)
+  m_emit_imm_reg(0, 1);               // x1 = NULL (service)
+  m_emit(0x910003E2);                 // x2 = sp (hints)
+  m_emit(0x9100C3E3);                 // x3 = sp+48 (res)
+  m_call_got(MACHO_GOT_GETADDRINFO_OFF);
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(1, err);                    // b.ne err
+  m_emit(0xF9401BE0);                 // ldr x0,[sp,#48] (res)
+  m_emit(0xF9401001);                 // ldr x1,[x0,#32] (ai_addr)
+  m_emit(0xB9401002);                 // ldr w2,[x0,#16] (ai_addrlen)
+  m_emit(0x7100205F);                 // cmp w2,#8
+  m_bcond(3, bad);                    // b.lo bad
+  m_emit(0xB9400423);                 // ldr w3,[x1,#4] (sin_addr)
+  m_emit(0xB9003BE3);                 // str w3,[sp,#56]
+  m_call_got(MACHO_GOT_FREEADDRINFO_OFF);
+  m_emit_imm_reg(4, 0);
+  m_bl(m_heap_alloc_label);
+  m_emit(0xB9403BE1);                 // ldr w1,[sp,#56]
+  m_emit(0xB9000141);                 // str w1,[x10]
+  m_emit(0xF81F0FEA);                 // str x10,[sp,#-16]!
+  m_mem_add(4);
+  m_emit(0xF84107E1);                 // ldr x1,[sp],#16 (ptr)
+  m_emit(0xD2800080);                 // movz x0,#4 (len)
+  m_emit(0x910503FF);                 // add sp,sp,#320
+  m_b(done);
+  m_bind(bad);
+  m_call_got(MACHO_GOT_FREEADDRINFO_OFF);
+  m_bind(err);
+  m_emit(0x910503FF);                 // add sp,sp,#320
+  m_emit(0xD2800000);                 // movz x0,#0 (len)
+  m_emit(0xD2800000);                 // movz x1,#0 (ptr)
+  m_bind(done);
+}
+
+fn m_clock_monotonic_ms() {
+  m_emit(0xD10043FF);                 // sub sp,sp,#16
+  m_emit(0xF90003FF);                 // str xzr,[sp]
+  m_emit(0xF90007FF);                 // str xzr,[sp,#8]
+  m_emit_imm_reg(6, 0);               // CLOCK_MONOTONIC
+  m_emit(0x910003E1);                 // x1 = sp
+  m_call_got(MACHO_GOT_CLOCK_GETTIME_OFF);
+  m_emit(0xF94003E1);                 // ldr x1,[sp] (sec)
+  m_emit(0xF94007E2);                 // ldr x2,[sp,#8] (nsec)
+  m_emit_imm_reg(1000, 3);
+  m_emit(0x9B037C21);                 // mul x1,x1,x3
+  m_emit(0x9AC30842);                 // udiv x2,x2,x3
+  m_emit(0x8B020020);                 // add x0,x1,x2
+  m_emit(0x910043FF);                 // add sp,sp,#16
+}
+
+fn m_net_random_u16() {
+  m_call_got(MACHO_GOT_ARC4RANDOM_OFF);
+  m_emit(0x53003C00);                 // uxth w0,w0
+  m_emit(0xAA0003E1);                 // mov x1,x0
+  m_emit(0xD2800000);                 // movz x0,#0 (Ok)
+}
+
 fn m_chan_save_callee() {
   m_emit(0xF81F0FF3);                 // str x19,[sp,#-16]!
   m_emit(0xF81F0FF4);                 // str x20,[sp,#-16]!
@@ -4370,6 +4482,10 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_append_bind(ref bind, "_pthread_cond_signal", MACHO_GOT_COND_SIGNAL_OFF);
   m_append_bind(ref bind, "_pthread_cond_broadcast",
                 MACHO_GOT_COND_BROADCAST_OFF);
+  m_append_bind(ref bind, "_getaddrinfo", MACHO_GOT_GETADDRINFO_OFF);
+  m_append_bind(ref bind, "_freeaddrinfo", MACHO_GOT_FREEADDRINFO_OFF);
+  m_append_bind(ref bind, "_clock_gettime", MACHO_GOT_CLOCK_GETTIME_OFF);
+  m_append_bind(ref bind, "_arc4random", MACHO_GOT_ARC4RANDOM_OFF);
   append_u8(ref bind, 0x00);               // DONE
   let bind_bytes = bytes(bind);
   let bind_size = len(bind_bytes);

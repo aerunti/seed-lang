@@ -68,5 +68,5 @@ shared process address space and explicit or implicit join. int/string/List/Buf/
 writer emits its own ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so binaries run
 without external `codesign`. The next slices add mmap-region reuse, string
 reclamation, a language-level channel, `List` beyond `int`, container/API
-parity, DNS/TLS/non-loopback networking, and replace direct syscalls with
+parity, TLS/UDP/IPv6-DNS/non-loopback networking, and replace direct syscalls with
 libSystem bindings.

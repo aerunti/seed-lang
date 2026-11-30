@@ -393,6 +393,40 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
       || fail "seed-libs/net IPv6 consumer output differs"
   fi
 
+  if [ -f "$SEED_LIBS/net/tests/macos_arm64_dns_loopback_smoke.sd" ]; then
+    "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/net/tests/macos_arm64_dns_loopback_smoke.sd" \
+      "$TMP/net_dns_consumer" macos-arm64 >"$TMP/net_dns-compile.log" 2>&1 \
+      || fail "seed-libs/net DNS consumer did not compile"
+    chmod +x "$TMP/net_dns_consumer" || fail "chmod net DNS consumer failed"
+    (cd "$TMP" && ./net_dns_consumer >net_dns.out 2>net_dns.err) \
+      || fail "seed-libs/net DNS consumer did not run"
+    printf '4\ndns\n4\n4\n' >"$TMP/net_dns.expected"
+    cmp -s "$TMP/net_dns.expected" "$TMP/net_dns.out" \
+      || fail "seed-libs/net DNS consumer output differs"
+  fi
+
+  cat >"$TMP/sysbinds.sd" <<'EOF'
+fn main() {
+  let t = clock_monotonic_ms();
+  if t > 0 { print(1); } else { print(0); }
+  match net_random_u16() {
+    Result.Ok(r) => {
+      if r >= 0 { print(1); } else { print(0); }
+      if r < 65536 { print(1); } else { print(0); }
+    }
+    Result.Err(e) => { print(0); }
+  }
+}
+EOF
+  "$SEED0" compiler/seedc.sd -- "$TMP/sysbinds.sd" "$TMP/sysbinds" macos-arm64 \
+    >"$TMP/sysbinds-compile.log" 2>&1 || fail "clock/random binds did not compile"
+  chmod +x "$TMP/sysbinds" || fail "chmod sysbinds failed"
+  "$TMP/sysbinds" >"$TMP/sysbinds.out" 2>"$TMP/sysbinds.err" \
+    || fail "clock/random binds did not run"
+  printf '1\n1\n1\n' >"$TMP/sysbinds.expected"
+  cmp -s "$TMP/sysbinds.expected" "$TMP/sysbinds.out" \
+    || fail "clock/random bind output differs"
+
   cat >"$TMP/net4_addr.sd" <<'EOF'
 const PORT = 34622;
 
@@ -506,4 +540,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int/non-int globals, atomic load/store/add, pthread tasks, pthread mutex/condvar, int channels, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic/globals consumers, libSystem IPv4/IPv6 loopback and address forms, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int/non-int globals, atomic load/store/add, pthread tasks, pthread mutex/condvar, int channels, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic/globals consumers, libSystem IPv4/IPv6 loopback and address forms, getaddrinfo DNS loopback, clock/random binds, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"

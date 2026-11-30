@@ -224,6 +224,7 @@ fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
     if n.name == "net_listen" || n.name == "net_listen6" ||
        n.name == "net_accept" || n.name == "net_connect" ||
        n.name == "net_connect6" || n.name == "net_dup" ||
+       n.name == "net_resolve" ||
        n.name == "net_accept_wait" || n.name == "net_accept_wait_signal" ||
        n.name == "net_read" ||
        n.name == "net_try_read" || n.name == "net_try_write" ||
@@ -456,6 +457,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "disk_byte" || n == "disk_set_byte" ||
     n == "read_dir" || n == "net_listen" || n == "net_listen6" ||
     n == "net_accept" || n == "net_connect" || n == "net_connect6" ||
+    n == "net_resolve" ||
     n == "net_dup" || n == "net_accept_wait" ||
     n == "net_accept_wait_signal" ||
     n == "net_read" || n == "net_try_read" ||
@@ -560,6 +562,7 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "atomic_load" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
+     name == "net_resolve" ||
      name == "net_dup" ||
      name == "clone" {
     want = 1;
@@ -593,8 +596,7 @@ fn ck_builtin_arity(name: string, k: int) {
             name == "mem_live" || name == "mem_peak" ||
      name == "clock_monotonic_ms" || name == "task_mark" ||
      name == "sync_mutex_new" || name == "sync_cond_new" {
-    want = 0;
-  } else if name == "task_pending" || name == "task_join_last" ||
+    want = 0;  } else if name == "task_pending" || name == "task_join_last" ||
             name == "task_join_any" || name == "task_any_ready" {
     want = 1;
   }
@@ -1521,6 +1523,12 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       if (node.name == "net_listen" || node.name == "net_connect") && k == 1 {
         if expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 {
           die("seedc: check: " + node.name + " expects a port in '" +
+              g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_resolve" && k == 1 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_STR {
+          die("seedc: check: net_resolve expects a host string in '" +
               g_ck_fn + "'");
         }
       }

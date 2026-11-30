@@ -137,7 +137,8 @@ task; `sync_mutex_*`/`sync_cond_*` add libSystem mutex and condition-variable
 handles, and the `chan_*` target names add a bounded int channel; a
 language-level channel type is still pending. The network slice is IPv4/IPv6
 loopback through libSystem, with the
-two-argument address form supported; DNS and TLS still pending. `List` beyond `int`,
+two-argument address form and IPv4 `getaddrinfo` supported; TLS, UDP and IPv6
+DNS still pending. `List` beyond `int`,
 container/API parity and most of the macOS runtime/`seed-libs` port are not
 done.
 

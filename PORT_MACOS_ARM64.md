@@ -72,11 +72,14 @@ M3 has its first vertical slice:
   pthreads with `atomic_add` and reading it with `atomic_load`, and
   `fs/tests/macos_arm64_globals_smoke.sd` initializing and mutating a global
   string, `List[int]`, `Buf` and `Map[string,int]` and reading them back;
-- two `seed-libs/net` consumers: `net/tests/macos_arm64_loopback_smoke.sd`,
+- three `seed-libs/net` consumers: `net/tests/macos_arm64_loopback_smoke.sd`,
   where a spawned client connects to a 127.0.0.1 listener and exchanges
-  `ping`/`pong`, and `net/tests/macos_arm64_ipv6_loopback_smoke.sd`, where
+  `ping`/`pong`, `net/tests/macos_arm64_ipv6_loopback_smoke.sd`, where
   `net_listen6("::1", port)`/`net_connect6("::1", port)` go through
-  `inet_pton` and `sockaddr_in6` and exchange `ping6`/`pong6`;
+  `inet_pton` and `sockaddr_in6` and exchange `ping6`/`pong6`, and
+  `net/tests/macos_arm64_dns_loopback_smoke.sd`, where both sides call
+  `net_resolve("localhost")` (libSystem `getaddrinfo`) and listen/connect with
+  the returned address bytes;
 - the first `seed-libs/sync` consumer:
   `sync/tests/macos_arm64_mutex_cond_smoke.sd`, where one pthread waits on a
   condition variable and main wakes it with `sync_cond_signal` while a second
@@ -294,7 +297,9 @@ IPv4/IPv6 loopback: `net_listen(port)`, `net_listen(address, port)`,
 `net_listen6(address, port)`, the matching `net_connect` forms, `net_accept`,
 `net_read` and `net_try_write` go through libSystem; string addresses are
 lowered with `inet_pton` and byte addresses are copied into `sockaddr_in`/
-`sockaddr_in6`. DNS, TLS and non-loopback routing are still pending. Most of the
+`sockaddr_in6`. `net_resolve(host)` adds libSystem `getaddrinfo` for IPv4 names,
+and `clock_monotonic_ms`/`net_random_u16` use `clock_gettime`/`arc4random`.
+TLS, UDP, IPv6 DNS and non-loopback routing are still pending. Most of the
 runtime/`seed-libs` surface is still outside this slice. `match` is generic over enum
 variants up to three words, and `file`, `List[int]`, `Buf` and
 `Map[string,int]` payloads in resource-bearing enums are released at
@@ -351,33 +356,37 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 2. **Mach-O writer/linker.** The writer emits `__PAGEZERO`, `__TEXT`/`__text`,
    a materialized `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`,
    `LC_UUID`, `LC_MAIN`, `LC_BUILD_VERSION`, a classic `LC_DYLD_INFO_ONLY`
-   bind table for `_pthread_create`/`_pthread_join` and the IPv4/IPv6 socket
-   calls (`_socket`, `_bind`, `_listen`, `_accept`, `_connect`, `_read`,
-   `_write`, `_setsockopt`, `_inet_pton`) through `__DATA` GOT slots, and a
-   SHA-256 ad-hoc `LC_CODE_SIGNATURE` SuperBlob. The full writer still needs
-   symbols and general dyld bindings for the rest of libSystem.
+   bind table for `_pthread_create`/`_pthread_join`, the pthread mutex/condvar
+   calls, the IPv4/IPv6 socket calls (`_socket`, `_bind`, `_listen`, `_accept`,
+   `_connect`, `_read`, `_write`, `_setsockopt`, `_inet_pton`),
+   `_getaddrinfo`/`_freeaddrinfo`, `_clock_gettime` and `_arc4random` through
+   `__DATA` GOT slots, and a SHA-256 ad-hoc `LC_CODE_SIGNATURE` SuperBlob. The
+   full writer still needs symbols and general dyld bindings for the rest of
+   libSystem.
 3. **macOS runtime and ABI.** `write_file`/`read_file`, `buffer`/`mem_live`,
    block-scope buffer release, `List[int]`, `Buf`, `Map[string,int]`,
    `try_open`/`write`/`try_close`, mmap heap growth, `mem_peak`, payload drop,
    pthread tasks, int/non-int globals, atomics, mutex/condvar, int channels,
-   IPv4/IPv6 loopback sockets, the twelve `seed-libs/fs` consumers, the two
-   `seed-libs/net` consumers, the first `seed-libs/sync` consumer and the first
-   `seed-libs/channel` consumer work, but
+   IPv4/IPv6 loopback sockets, `net_resolve` (IPv4 `getaddrinfo`),
+   `clock_monotonic_ms`, `net_random_u16`, the twelve `seed-libs/fs` consumers,
+   the three `seed-libs/net` consumers, the first `seed-libs/sync` consumer and
+   the first `seed-libs/channel` consumer work, but
    non-literal buffer sizes, mmap-region reuse, string reclamation, `List`
    beyond `int`, container copy/parity, a language-level channel,
-   DNS/TLS/non-loopback networking and FFI still need the macOS
+   TLS/UDP/IPv6-DNS/non-loopback networking and FFI still need the macOS
    libSystem/POSIX ABI instead of Linux syscalls or Win32.
 4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
    `03_structs`, `04_memory_scope`, `08_arrays`, `50_result_list`, `09_strings`,
    string locals, runtime concat, UTF-8 validation, heap growth, `mem_peak`,
-   int/non-int globals, atomics, tasks, IPv4/IPv6 net loopback and the address forms,
+   int/non-int globals, atomics, tasks, IPv4/IPv6 net loopback and the address
+   forms, `getaddrinfo` name resolution, the clock/random binds,
    general enum match, the bounds panic, `02_fib`, arithmetic, M3 file I/O and
    all twelve `seed-libs/fs` consumers. The full native corpus still needs arm64
    Mach-O goldens and portable gate scripts;
    macOS has BSD `stat`, `otool`/`nm`, and no `flock` by default.
-5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
-   TLS and DNS packages still need a macOS backend or a documented subset. The
-   raw IPv4/IPv6 loopback socket slice is present.
+5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP and
+   TLS packages still need a macOS backend or a documented subset. The raw
+   IPv4/IPv6 loopback socket slice and IPv4 `getaddrinfo` are present.
 
 ## M1 probe result
 
@@ -402,7 +411,7 @@ result; the dynamic probe is the layout reference.
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, containers, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, strings/`bytes` with runtime concat and UTF-8 validation, `List[int]`, `Buf`, `Map[string,int]`, generic enum `match`, and enum file/List/Buf/Map-payload drop done; string reclamation and container/API parity pending |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, List/Buf/Map/string bump allocation, mmap heap growth, `mem_peak`, block cleanup, 128 KiB `__DATA` base, `Result`/`match`, `try_open`/`write`/`try_close`, payload drop, int/non-int globals, atomic load/store/add, pthread mutex/condvar, int channels, pthread-backed int/bytes tasks with implicit join, IPv4/IPv6 loopback sockets (port and address forms), the twelve `fs`, two `net`, one `sync` and one `channel` consumers are green; region reuse/language-level channel/DNS/TLS/FFI/container parity remain |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, List/Buf/Map/string bump allocation, mmap heap growth, `mem_peak`, block cleanup, 128 KiB `__DATA` base, `Result`/`match`, `try_open`/`write`/`try_close`, payload drop, int/non-int globals, atomic load/store/add, pthread mutex/condvar, int channels, pthread-backed int/bytes tasks with implicit join, IPv4/IPv6 loopback sockets (port and address forms), IPv4 `getaddrinfo`, clock/random binds, the twelve `fs`, three `net`, one `sync` and one `channel` consumers are green; region reuse/language-level channel/TLS/UDP/IPv6-DNS/FFI/container parity remain |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 

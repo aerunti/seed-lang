@@ -80,7 +80,8 @@ Current validation (2026-11-29):
   `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
   `08_arrays`, `09_strings`, string locals, runtime concat, UTF-8 validation,
   heap growth, `mem_peak`, int/non-int globals, atomic load/store/add, pthread
-  int/bytes tasks, the IPv4/IPv6 loopback socket gate, the bounds panic,
+  int/bytes tasks, pthread mutex/condvar, int channels, IPv4/IPv6 loopback and
+  `getaddrinfo` name resolution, the clock/random binds, the bounds panic,
   `02_fib`, an
   arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
   block cleanup, generic enum `match`, `try_open`/`write`/`try_close`,
@@ -293,12 +294,12 @@ slice with their tests, not stubbed to make the target look green.
    atomic load/store/add, pthread int/bytes tasks, and the `fs_read_text`,
    `fs_write_text`, ownership, enum-drop, list-drop, bufmap-drop, string,
    growth, task, bytes-task, atomic and globals consumers, plus the
-   mutex/condvar sync consumer, the int-channel consumer and IPv4/IPv6 loopback
-   `net` consumers. Region
+   mutex/condvar sync consumer, the int-channel consumer and the IPv4/IPv6
+   loopback plus IPv4 `getaddrinfo` `net` consumers. Region
    reuse, non-literal
    buffer sizes, string reclamation, a language-level channel, `List`
-   beyond `int`, container/API parity, DNS/TLS/non-loopback networking and
-   FFI remain.
+   beyond `int`, container/API parity, TLS/UDP/IPv6-DNS/non-loopback networking
+   and FFI remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,

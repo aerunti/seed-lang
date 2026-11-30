@@ -978,14 +978,16 @@ subset.
 | `net_udp_exchange6(address, port, payload, max)` | `(bytes, int, bytes, int) -> Result[string, string]` | one IPv6 UDP datagram; address must contain 16 octets; same size and timeout limits |
 | `net_udp_exchange_timeout(address, port, payload, max, timeout_ms)` | `(bytes, int, bytes, int, int) -> Result[string, string]` | IPv4 variant with receive timeout from 1 to 600000 ms |
 | `net_udp_exchange6_timeout(address, port, payload, max, timeout_ms)` | `(bytes, int, bytes, int, int) -> Result[string, string]` | IPv6 variant with receive timeout from 1 to 600000 ms |
-| `net_random_u16()` | `() -> Result[int, string]` | two bytes from Linux `getrandom(2)`; used for unpredictable DNS transaction IDs |
-| `clock_monotonic_ms()` | `() -> int` | Linux `CLOCK_MONOTONIC` in milliseconds from an unspecified origin; `-1` if the syscall fails; safe in tasks |
+| `net_random_u16()` | `() -> Result[int, string]` | two bytes from `getrandom(2)` on Linux or `arc4random()` on macOS arm64; used for unpredictable DNS transaction IDs |
+| `clock_monotonic_ms()` | `() -> int` | monotonic milliseconds from an unspecified origin: Linux `CLOCK_MONOTONIC` or macOS arm64 `clock_gettime(CLOCK_MONOTONIC)`; safe in tasks |
+| `net_resolve(host)` | `(string) -> bytes` | macOS arm64 only: libSystem `getaddrinfo` with `AF_INET`/`SOCK_STREAM` hints; returns the four network-order IPv4 address bytes, or empty `bytes` on failure (then `net_connect(address, port)` accepts them) |
 
 On macOS arm64 the raw loopback subset is implemented for `net_listen(port)`,
 `net_listen(address, port)`, `net_listen6(address, port)` and the matching
 `net_connect` forms plus `net_accept`, `net_read` and `net_try_write` through
 libSystem. Addresses may be 4/16 network-order bytes or a string parsed with
-`inet_pton`; DNS, TLS, UDP and non-loopback routing remain Linux-only for now.
+`inet_pton`; `net_resolve(host)` adds `getaddrinfo` for IPv4 names. TLS, UDP and
+non-loopback routing remain Linux-only for now.
 
 ### 7.2 Unsafe
 
@@ -1122,7 +1124,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
 | Safe builtins | ≤ 25 | 25 |
-| Target ABI names | ≤ 50 | 50 (`spec/target-abi.txt`) |
+| Target ABI names | ≤ 51 | 51 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
 | Type forms | ≤ 7 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std) |

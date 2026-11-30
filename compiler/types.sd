@@ -654,6 +654,12 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
       return get(ref g_task_ret, jv2.name);
     }
   }
+  if node.kind == N_CALL && node.name == "net_resolve" {
+    return TAG_BYTES;
+  }
+  if node.kind == N_CALL && node.name == "net_random_u16" {
+    return struct_sidx(std_result("int", "string")) + 1;
+  }
   if node.kind == N_CALL && (node.name == "net_listen" ||
       node.name == "net_accept" || node.name == "net_connect" ||
       node.name == "net_listen6" || node.name == "net_connect6") {

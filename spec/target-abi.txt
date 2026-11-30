@@ -64,6 +64,7 @@ std.os net_udp_exchange_timeout
 std.os net_udp_exchange6_timeout
 std.os net_random_u16
 std.os clock_monotonic_ms
+std.os net_resolve
 std.os read_dir
 std.os try_read_file_beneath
 #
