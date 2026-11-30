@@ -66,6 +66,8 @@ documented in [docs/TOOLS.md](docs/TOOLS.md).
 - [Benchmarks](docs/BENCHMARKS.md): methods and latest accepted records.
 - [Contributing](CONTRIBUTING.md): scope, design rules, gates and pull requests.
 - [Code of conduct](CODE_OF_CONDUCT.md) and [security policy](SECURITY.md).
+- [Shared libraries plan](docs/SHARED_LIBS_PLAN.md): proposal for shared Seed
+  libraries, versioned stores and the static exception.
 
 The formal grammar and counted surface are in `spec/grammar.ebnf`,
 `spec/budget.json` and `spec/surface.txt`. `make docs` checks their agreement

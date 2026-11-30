@@ -88,6 +88,11 @@ Apple arm64 signing/iOS gate, and the Intel MacBook validates x86-64.
 **Acceptance:** a documented target matrix, clean builds, runtime and library
 tests, installation, and a real consumer all pass for the selected target.
 
+Shared Seed libraries, versioned source/binary stores and the static exception
+are planned separately in
+[docs/SHARED_LIBS_PLAN.md](docs/SHARED_LIBS_PLAN.md). The plan is not scheduled
+until its phase 0 contract is accepted.
+
 ### 6. Use applications and specialized tooling as validation
 
 Maintain one or two small reference projects that exercise the supported
