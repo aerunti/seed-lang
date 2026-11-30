@@ -93,6 +93,20 @@ cmp -s examples/03_structs.out "$TMP/structs.out" || {
   fail "03_structs output differs"
 }
 
+"$SEED0" compiler/seedc.sd -- examples/04_memory_scope.sd "$TMP/mem" macos-arm64 \
+  >"$TMP/mem-compile.log" 2>&1 || fail "04_memory_scope did not compile"
+chmod +x "$TMP/mem" || fail "chmod memory failed"
+codesign --force --sign - "$TMP/mem" >"$TMP/mem-sign.log" 2>&1 \
+  || fail "codesign memory failed"
+"$TMP/mem" >"$TMP/mem.out" 2>"$TMP/mem.err" || fail "04_memory_scope did not run"
+cmp -s examples/04_memory_scope.out "$TMP/mem.out" || {
+  echo "macos-arm64-smoke: expected:" >&2
+  sed 's/^/  /' examples/04_memory_scope.out >&2
+  echo "macos-arm64-smoke: got:" >&2
+  sed 's/^/  /' "$TMP/mem.out" >&2
+  fail "04_memory_scope output differs"
+}
+
 "$SEED0" compiler/seedc.sd -- examples/08_arrays.sd "$TMP/arrays" macos-arm64 \
   >"$TMP/arrays-compile.log" 2>&1 || fail "08_arrays did not compile"
 chmod +x "$TMP/arrays" || fail "chmod arrays failed"
@@ -235,4 +249,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings, 09_strings, M3 file I/O, fs consumer, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, M3 file I/O, fs consumer, bounds panic, 02_fib, arithmetic, load commands, checker)"

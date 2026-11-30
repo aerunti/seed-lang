@@ -78,10 +78,10 @@ Current validation (2026-11-29):
   `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`.
   `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
   `08_arrays`, `09_strings`, string locals, the bounds panic, `02_fib`, an
-  arithmetic program, M3 `write_file`/`read_file` and a `seed-libs/fs`
-  `fs_read_text` consumer. General concat, UTF-8 validation, ownership and most
-  of the runtime are pending. The writer reserves the `LC_CODE_SIGNATURE` slot
-  and the test signs with `codesign`.
+  arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
+  block cleanup, and a `seed-libs/fs` `fs_read_text` consumer. General concat,
+  UTF-8 validation, ownership and most of the runtime are pending. The writer
+  reserves the `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2 +
@@ -276,9 +276,10 @@ slice with their tests, not stubbed to make the target look green.
    structs, fixed arrays with bounds panic, and strings/`bytes`/`str`
    (literal-backed) are green; general concat, UTF-8 validation, ownership and
    the runtime remain.
-2. **macOS runtime (M3).** First slice: `write_file`/`read_file`, a 128 KiB
-   `__DATA` arena and the `fs_read_text` consumer. General `buffer`, arena
-   growth, tasks, FFI and the network subset remain.
+2. **macOS runtime (M3).** First slices: `write_file`/`read_file`,
+   `buffer`/`mem_live` with block cleanup, a 128 KiB `__DATA` arena and the
+   `fs_read_text` consumer. Arena growth, non-literal buffer sizes, tasks, FFI
+   and the network subset remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,

@@ -28,6 +28,7 @@ const MACHO_LC_BUILD_VERSION = 0x32;
 const MACHO_PLATFORM_MACOS = 1;
 const MACHO_TEXT_BASE = 0x100000000;
 const MACHO_DATA_BASE = 0x101000000; // writable zero-filled segment
+const MACHO_MEM_LIVE_ADDR = 0x101000000; // first word: live byte counter
 const MACHO_HEAP_BYTES = 0x20000;    // 128 KiB static arena, materialized in file
 const MACHO_TEXT_ALIGN = 16384;      // arm64 page size used by the image
 const MACHO_MINOS = 0x000d0000;      // macOS 13.0
@@ -63,6 +64,7 @@ let m_str_len = Map[string, int]();
 // M3 runtime state: compile-time arena offsets, string-returning functions,
 // reachable-function marking and the cstring helper label.
 let m_data_next = 0;
+let m_buf_sizes = List[int]();      // buffers declared in the current block
 let m_cstr_label = 0;
 let m_fn_ret = Map[string, int]();
 let m_fn_body = Map[string, int]();
@@ -392,15 +394,29 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     let ks = n.kids;
     let b = m_node_at(ref nodes, ref ks, 0);
     if b.kind != N_VAR || !has(ref ltypes, b.name) {
-      die("seedc: macos-arm64 M2: array index base must be an array local");
+      die("seedc: macos-arm64 M2: index base must be an array/bytes local");
     }
-    if get(ref ltypes, b.name) >= 0 {
-      die("seedc: macos-arm64 M2: index base is not an array");
+    let btag = get(ref ltypes, b.name);
+    if btag == MACHO_BYTES_TAG {
+      let base = m_slot(ref locals, b.name);
+      m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
+      m_push_x0();
+      m_load_slot(1, base);
+      m_load_slot(2, base + 1);
+      m_pop_to(0);
+      m_emit(0xEB02001F);                            // cmp x0,x2
+      m_bcond(2, m_panic_label);                     // b.hs
+      m_emit(0x8B000021);                            // add x1,x1,x0
+      m_emit(0x39400020);                            // ldrb w0,[x1]
+      return;
+    }
+    if btag >= 0 {
+      die("seedc: macos-arm64 M2: index base is not an array/bytes");
     }
     m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     m_push_x0();
     m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
-    let alen = 0 - get(ref ltypes, b.name);
+    let alen = 0 - btag;
     m_emit(0xF1000000 | (alen << 10) | (0 << 5) | 31); // cmp x0,#alen
     m_bcond(2, m_panic_label);                         // b.hs panic
     m_pop_x1();
@@ -439,6 +455,10 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
   }
   if n.kind == N_CALL {
     let args = n.kids;
+    if n.name == "mem_live" && len(args) == 0 {
+      m_read_mem_live();
+      return;
+    }
     if n.name == "len" && len(args) == 1 {
       let a = m_node_at(ref nodes, ref args, 0);
       if a.kind == N_VAR && has(ref ltypes, a.name) {
@@ -557,6 +577,25 @@ fn m_data_alloc(n: int) -> int {
     die("seedc: macos-arm64 M3: data arena exhausted");
   }
   return a;
+}
+
+fn m_mem_add(n: int) {
+  m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 0);
+  m_emit(0xF9400001);                 // ldr x1,[x0]
+  m_emit(0x91000021 | (n << 10));     // add x1,x1,#n
+  m_emit(0xF9000001);                 // str x1,[x0]
+}
+
+fn m_mem_sub(n: int) {
+  m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 0);
+  m_emit(0xF9400001);                 // ldr x1,[x0]
+  m_emit(0xD1000021 | (n << 10));     // sub x1,x1,#n
+  m_emit(0xF9000001);                 // str x1,[x0]
+}
+
+fn m_read_mem_live() {
+  m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 0);
+  m_emit(0xF9400000);                 // ldr x0,[x0]
 }
 
 fn m_eval_string(ref nodes: List[Node], id: int,
@@ -695,10 +734,19 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
   let n = get(ref nodes, id);
   if n.kind == N_BLOCK {
     let ks = n.kids;
+    let bmark = len(m_buf_sizes);
     let i = 0;
     while i < len(ks) {
       m_stmt_at(ref nodes, ref ks, i, ref locals, ref ltypes);
       i = i + 1;
+    }
+    i = bmark;
+    while i < len(m_buf_sizes) {
+      m_mem_sub(get(ref m_buf_sizes, i));
+      i = i + 1;
+    }
+    while len(m_buf_sizes) > bmark {
+      pop(ref m_buf_sizes);
     }
     return;
   }
@@ -738,6 +786,24 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       } else if has(ref g_sindex, ann) {
         t = struct_sidx(ann);
       }
+    }
+    if init.kind == N_BUFFERNEW {
+      let bks = init.kids;
+      let nnode = m_node_at(ref nodes, ref bks, 0);
+      if nnode.kind != N_INT || nnode.ival < 0 {
+        die("seedc: macos-arm64 M3: buffer() needs a non-negative literal size");
+      }
+      let bsize = nnode.ival;
+      let base = m_alloc_words(ref locals, ref ltypes, n.name,
+                               MACHO_BYTES_TAG, 2);
+      let data = m_data_alloc(bsize);
+      m_emit_data_addr(data, 0);
+      m_store_slot(0, base);
+      m_emit_imm(bsize);
+      m_store_slot(0, base + 1);
+      m_mem_add(bsize);
+      push(ref m_buf_sizes, bsize);
+      return;
     }
     if t == 0 && init.kind == N_BIN && init.op == OP_ADD {
       let cks = init.kids;

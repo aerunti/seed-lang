@@ -24,9 +24,10 @@ arm64 M2 slice now covers ints, `let`/assignment, arithmetic/comparisons,
 locals/fields/copy, fixed arrays with `a[i]`/`len(a)`/bounds panic, string
 locals with `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`;
 `02_fib`, `03_structs`, `08_arrays` and `09_strings` run natively. The M3 slice
-adds `write_file`/`read_file`, a 128 KiB `__DATA` arena and the first
-`seed-libs/fs` consumer (`fs_read_text`). General concat, UTF-8 validation,
-ownership and most of the runtime are still pending. The target matrix, CI
+adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
+128 KiB `__DATA` arena and the first `seed-libs/fs` consumer (`fs_read_text`).
+General concat, UTF-8 validation, ownership and most of the runtime are still
+pending. The target matrix, CI
 roles and `seed-libs` port plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 The support levels are defined in
@@ -105,10 +106,10 @@ records its current status in `../seed-libs/README.md`.
   `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`.
   `codesign --force --sign -` is required until the writer signs in-process.
   `make macos-arm64-smoke` runs `01_hello`, `03_structs`, `08_arrays`,
-  `09_strings`, string locals, the bounds panic, `02_fib`, an arithmetic
-  program, M3 file I/O and the `seed-libs/fs` consumer, plus the load-command
-  checks and the checker. General concat, UTF-8 validation, ownership and most
-  of the runtime are pending. See
+  `09_strings`, `04_memory_scope`, string locals, the bounds panic, `02_fib`,
+  an arithmetic program, M3 file I/O and the `seed-libs/fs` consumer, plus the
+  load-command checks and the checker. General concat, UTF-8 validation,
+  ownership and most of the runtime are pending. See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD

@@ -33,8 +33,8 @@ only with the bootstrap and LIR gates green.
 
 The backend is currently x86-64 with an ELF writer and a PE/COFF writer, plus
 the M2 `macos-arm64` sibling writer for ints, control flow, calls, recursion,
-structs, fixed arrays, strings/bytes, print and the first M3 file I/O/fs
-slice. A new target is a sibling descriptor plus backend and image writer, not
+structs, fixed arrays, strings/bytes, print and the M3 file I/O/buffer/fs
+slices. A new target is a sibling descriptor plus backend and image writer, not
 a branch in the front end. The accepted target order, CI gates and the split between
 compiler runtime primitives and `seed-libs` packages are in
 [PLATFORMS.md](PLATFORMS.md).

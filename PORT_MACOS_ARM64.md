@@ -22,6 +22,8 @@ M3 has its first vertical slice:
 - a materialized, writable `__DATA` segment (128 KiB static arena);
 - `write_file(path, text)` and `read_file(path)` via XNU
   `open/read/write/close` syscalls;
+- `buffer(n)` backed by the `__DATA` arena, `mem_live()` and block-scope
+  release of buffer locals;
 - string parameters and string returns;
 - reachability-based function emission, so a consumer importing `fs.sd` emits
   only the functions it uses;
@@ -55,6 +57,13 @@ $ codesign --force --sign - /tmp/strings && /tmp/strings
 104
 hello world
 Hello world
+
+$ ./bootstrap/seed0 compiler/seedc.sd -- examples/04_memory_scope.sd /tmp/mem macos-arm64
+$ codesign --force --sign - /tmp/mem && /tmp/mem
+0
+8
+65
+0
 ```
 
 An out-of-range array index writes `seedc: array index out of bounds` to
@@ -89,7 +98,9 @@ cleanup, `match`, tasks and most of the runtime/`seed-libs` surface. String
 concatenation is literal-backed, `bytes(s)` has a 63-byte frame-buffer limit,
 and `str(b)` does not yet perform UTF-8 validation. The M3 arena is a
 materialized 128 KiB `__DATA` segment; `read_file` has a 64 KiB cap and no
-recoverable error path yet. The stage-0 interpreter still executes only the
+recoverable error path yet. `buffer` sizes are compile-time literals and only
+buffer locals are released at block exit; there is no arena growth or
+`mem_peak` yet. The stage-0 interpreter still executes only the
 bootstrap subset. The writer currently reserves the `LC_CODE_SIGNATURE` slot and
 expects `codesign` to fill it; ad-hoc signing in the writer itself is the next
 hardening step.
@@ -126,14 +137,16 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
    `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`, `LC_UUID`, `LC_MAIN` and
    `LC_BUILD_VERSION`. The full writer needs `__DATA`, symbols, dyld bindings
    for libSystem calls, and in-writer ad-hoc signing.
-3. **macOS runtime and ABI.** `write_file`/`read_file` and the first
-   `seed-libs/fs` consumer work, but mmap/arena growth, general `buffer`,
-   process spawn/join, task threads, signals, DNS/network and FFI still need
-   the macOS libSystem/POSIX ABI instead of Linux syscalls or Win32.
+3. **macOS runtime and ABI.** `write_file`/`read_file`, `buffer`/`mem_live`,
+   block-scope buffer release and the first `seed-libs/fs` consumer work, but
+   mmap/arena growth, non-literal buffer sizes, `mem_peak`, process
+   spawn/join, task threads, signals, DNS/network and FFI still need the macOS
+   libSystem/POSIX ABI instead of Linux syscalls or Win32.
 4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
-   `03_structs`, `08_arrays`, `09_strings`, string locals, the bounds panic,
-   `02_fib`, arithmetic, M3 file I/O and the `seed-libs/fs` consumer. The full
-   native corpus still needs arm64 Mach-O goldens and portable gate scripts;
+   `03_structs`, `04_memory_scope`, `08_arrays`, `09_strings`, string locals,
+   the bounds panic, `02_fib`, arithmetic, M3 file I/O and the `seed-libs/fs`
+   consumer. The full native corpus still needs arm64 Mach-O goldens and
+   portable gate scripts;
    macOS has BSD `stat`, `otool`/`nm`, and no `flock` by default.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
    TLS, DNS and task packages need a macOS backend or a documented subset.
@@ -160,7 +173,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, and strings/`bytes`/`str` (literal-backed) done; general concat, UTF-8 validation and ownership pending |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, 128 KiB `__DATA` arena and `fs_read_text` consumer are green; general memory/tasks/network/FFI remain |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, block cleanup, 128 KiB `__DATA` arena and `fs_read_text` consumer are green; arena growth/tasks/network/FFI remain |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 
