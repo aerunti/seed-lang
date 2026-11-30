@@ -6,7 +6,7 @@
 # Same case list, goldens, refusals and runtime errors as the Linux gate; the
 # runner builds every case with the compiler-owned x86-64 writer and runs it
 # natively on Intel or through Rosetta 2 on Apple Silicon. Four cases that use
-# bytes-returning tasks or parallel for are reported as documented skips by the
+# parallel for is reported as a documented skip by the
 # runner (see PORT_MACOS_ARM64.md).
 set -u
 
@@ -197,4 +197,4 @@ printf '4\npong\n' >"$TMP/awc.expected"
 cmp -s "$TMP/aws.expected" "$TMP/aws.out" || fail "accept_wait server output differs"
 cmp -s "$TMP/awc.expected" "$TMP/awc.out" || fail "accept_wait client output differs"
 
-echo "macos-x86-64-corpus: ok (293-case shared corpus, 4 documented skips, args, read_dir, $UDP_EXTRA, accept_wait)"
+echo "macos-x86-64-corpus: ok (293-case shared corpus, 3 documented skips, args, read_dir, $UDP_EXTRA, accept_wait)"

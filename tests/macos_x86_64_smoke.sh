@@ -87,6 +87,7 @@ run_example 09_strings
 # pthread-backed tasks: explicit join, implicit scope join, several handles and
 # the task-lexical scope rule. Bytes results are refused below.
 run_example 25_spawn
+run_example 26_spawn_buffer
 run_example 27_join_implicit
 run_example 35_task_lexical_scope
 
@@ -282,6 +283,13 @@ if [ "$(uname -m)" = "arm64" ] && command -v lipo >/dev/null 2>&1; then
   cmp -s examples/25_spawn.out "$TMP/uspawn.out" \
     || fail "universal spawn output differs"
 
+  cp examples/26_spawn_buffer.sd "$TMP/spawnbuf.sd"
+  make_fat spawnbuf
+  "$TMP/spawnbuf_fat" >"$TMP/uspawnbuf.out" 2>"$TMP/run.err" \
+    || fail "universal bytes-task program did not run"
+  cmp -s examples/26_spawn_buffer.out "$TMP/uspawnbuf.out" \
+    || fail "universal bytes-task output differs"
+
   cat >"$TMP/ufile.sd" <<'EOF'
 fn main() {
   write_file("uni.txt", "universal file\n");
@@ -336,7 +344,7 @@ EOF
   printf 'ping\n' >"$TMP/uloop.expected"
   cmp -s "$TMP/uloop.expected" "$TMP/uloop.out" \
     || fail "universal loopback socket output differs"
-  UNIVERSAL="universal hello+spawn+file+socket"
+  UNIVERSAL="universal hello+spawn+bytes+file+socket"
 else
   UNIVERSAL="universal binaries skipped (needs arm64 + lipo)"
 fi
@@ -379,23 +387,7 @@ fi
 grep -q 'signalfd' "$TMP/refuse_signal.log" \
   || fail "the signalfd refusal message is missing"
 
-cat >"$TMP/refuse_spawn_bytes.sd" <<'EOF'
-fn work() -> bytes {
-  let b = buffer(4);
-  return b;
-}
-fn main() {
-  let t = spawn work();
-  let b = join(t);
-  print(b);
-}
-EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_spawn_bytes.sd" "$TMP/refuse_spawn_bytes" macos-x86-64 \
-   >"$TMP/refuse_spawn_bytes.log" 2>&1; then
-  fail "a bytes-returning task was accepted on macos-x86-64"
-fi
-grep -q 'cannot return bytes from a task' "$TMP/refuse_spawn_bytes.log" \
-  || fail "the bytes-task refusal message is missing"
+
 
 cat >"$TMP/refuse_parfor.sd" <<'EOF'
 fn main() {
@@ -428,4 +420,4 @@ printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
 cmp -s "$TMP/args.expected" "$TMP/args.out" \
   || fail "args() output differs"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks spawn+join+FFI, read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks + bytes tasks (spawn/join/FFI), read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"

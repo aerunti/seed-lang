@@ -107,6 +107,10 @@ const MAP_SLOTS = 16385;   // 1 count slot + MAP_MAXC * (key, value)
 const TASK_POOL = 256;         // pending tasks per thread
 const TASK_POOL_BYTES = 2064;  // 8*(TASK_POOL+1), rounded to a 16-byte multiple
 const TASK_POOL_OFF = 512;     // desk offset: sync pool, then the async pool
+// Darwin x86-64 keeps a task's desk in a heap block owned by the record, not on
+// the pthread stack: a bytes result's owner points at that desk after the join,
+// and the pthread stack dies with the thread. Same layout as the stub frame.
+const TASK_DESK_BYTES = TASK_POOL_OFF + 2 * TASK_POOL_BYTES + 128;
 // A module only sees the consts declared *above* its import, so a value used by
 // two sibling modules lives in this root block. target_windows.sd is imported
 // before runtime.sd and needs this one.

@@ -1053,6 +1053,22 @@ pub fn emit_task_flush_async(ref em: Buf, ref patches: List[int],
   bindl(ref em, ref labels, done);
 }
 
+// Darwin x86-64 keeps a task desk in the heap block the record points at, so a
+// `[desk+disp]` store is rbp-relative; the other targets keep the stub frame on
+// the thread stack and address it through rsp.
+fn desk_st_zero(ref em: Buf, disp: int) {
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x85);
+    e32(ref em, disp); e32(ref em, 0);
+  } else if disp < 128 {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);
+    eb(ref em, 0x24); eb(ref em, disp); e32(ref em, 0);
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84);
+    eb(ref em, 0x24); e32(ref em, disp); e32(ref em, 0);
+  }
+}
+
 pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
                   ref patches: List[int], ref labels: List[int]) {
   // rdi = task record: sets the arena up, runs the body once, stores the result.
@@ -1104,6 +1120,19 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   // convention needed before CALL: 8 mod 16 of stack used on SysV, and on Win64
   // 0 mod 16 once the callback's entry slot and eight saved registers are added.
   if g_windows == 1 { frame_bytes = pool_end; }
+  let desk_off = arg_base + 8 * n;
+  if g_macos_x64 == 1 {
+    // rbp = the heap desk the spawn site stored in the record; the record lives
+    // at desk+120 and the two pool counts at desk+TASK_POOL_OFF. The pthread
+    // stack only carries the saved registers and the call arguments.
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x6f); eb(ref em, desk_off);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7d); eb(ref em, 0x78);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x85);
+    e32(ref em, TASK_POOL_OFF); e32(ref em, 0);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x85);
+    e32(ref em, TASK_POOL_OFF + TASK_POOL_BYTES); e32(ref em, 0);
+  } else {
   lower_frame(ref em, frame_bytes, 1);
   // A thread's stack pages can be memory some earlier task used, so the two count
   // words are set here rather than trusted to be zero like the image's.
@@ -1113,6 +1142,7 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   e32(ref em, TASK_POOL_OFF + TASK_POOL_BYTES); e32(ref em, 0);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c);     // save record
   eb(ref em, 0x24); eb(ref em, 0x78);
+  }
   if g_windows == 1 {
     eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x64); // r12=[rsp+record_off]
     eb(ref em, 0x24); eb(ref em, record_off);
@@ -1121,32 +1151,29 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   } else {
     emit_desk_load(ref em, ref patches, 0x4c, 0x1d);      // mov r11,[desk] (the caller's)
   }
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5d); eb(ref em, 0x60);
+  } else {
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);     // mov [rsp+96],r11
   eb(ref em, 0x24); eb(ref em, 0x60);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x00); e32(ref em, 0);                         // cursor = 0 (no segment yet)
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x08); e32(ref em, 0);                         // end = 0
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x10); e32(ref em, 0);                         // growable = 0 (no mmap growth)
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x18); e32(ref em, 0);                         // live = 0
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x20); e32(ref em, 0);                         // peak = 0
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 40); e32(ref em, 0);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 48); e32(ref em, 0);
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);     // parent desk = the caller's
-  eb(ref em, 0x24); eb(ref em, 0x38);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // used = 0
-  eb(ref em, 0x24); eb(ref em, 0x40); e32(ref em, 0);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // segment = 0
-  eb(ref em, 0x24); eb(ref em, 0x48); e32(ref em, 0);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // first segment = 0
-  eb(ref em, 0x24); eb(ref em, 0x50); e32(ref em, 0);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);     // region = 0 (P4)
-  eb(ref em, 0x24); eb(ref em, 0x58); e32(ref em, 0);
+  }
+  desk_st_zero(ref em, 0);                                  // cursor (no segment yet)
+  desk_st_zero(ref em, 8);                                  // end
+  desk_st_zero(ref em, 16);                                 // growable (no mmap growth)
+  desk_st_zero(ref em, 24);                                 // live
+  desk_st_zero(ref em, 32);                                 // peak
+  desk_st_zero(ref em, 40);
+  desk_st_zero(ref em, 48);
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5d); eb(ref em, 0x38);
+  } else {
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);   // parent desk = the caller's
+    eb(ref em, 0x24); eb(ref em, 0x38);
+  }
+  desk_st_zero(ref em, 64);                                 // used
+  desk_st_zero(ref em, 72);                                 // segment
+  desk_st_zero(ref em, 80);                                 // first segment
+  desk_st_zero(ref em, 88);                                 // region (P4)
   // the stack floor is this thread's own: its stack is the block the clone gave it.
   // The frame this stub just took is part of that block, so the distance from rsp is
   // the stack size minus the frame, not the stack size: with a pool-bearing frame a
@@ -1155,13 +1182,22 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0);      // mov rax,rsp
   eb(ref em, 0x48); eb(ref em, 0x2d);
   e32(ref em, TASK_STACK - 4096 - frame_bytes);              // sub rax,stack-frame-4K
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x45); eb(ref em, 0x70);
+  } else {
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);     // mov [rsp+112],rax (floor)
   eb(ref em, 0x24); eb(ref em, 0x70);
+  }
   // and its own desk slot, so neither thread can see the other's arena
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xeb);   // mov r11,rbp
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5d); eb(ref em, 0x68);
+  } else {
   eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x1c);     // lea r11,[rsp]
   eb(ref em, 0x24);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5c);     // mov [rsp+104],r11
   eb(ref em, 0x24); eb(ref em, 0x68);
+  }
   if g_windows == 1 {
     eb(ref em, 0x65); eb(ref em, 0x4c); eb(ref em, 0x89); // gs:[0x28]=r11 (this desk)
     eb(ref em, 0x1c); eb(ref em, 0x25); e32(ref em, 40);
@@ -1185,8 +1221,12 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
     os_enter(ref em);
   }
   // The saved frame layout remains anchored at rsp throughout the callback.
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x65); eb(ref em, record_off);
+  } else {
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x64);     // reload record
   eb(ref em, 0x24); eb(ref em, record_off);
+  }
   eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax (done bit)
   lower_jcond(ref em, ref patches, CC_NE, done);            // jnz done
@@ -1229,17 +1269,26 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   lower_call(ref em, ref patches, find_fn(ref flabels, name));
   // Seed callees may use r12 as an internal scratch register; the task stub's
   // record pointer is authoritative in its frame across that call.
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x65); eb(ref em, record_off);
+  } else {
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x64);
   eb(ref em, 0x24); eb(ref em, record_off);                // reload record
+  }
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x44);
   eb(ref em, 0x24); eb(ref em, 0x18);                      // mov [r12+24],rax
   bindl(ref em, ref labels, done);
   // S2: what the task still owns moves to the caller with the result, so its live
   // bytes are added to the caller's counter; the peak is lifted with a CAS loop
   // because two threads may finish at the same time.
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5d); eb(ref em, 0x60);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe8);
+  } else {
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x5c);     // mov r11,[rsp+96] (caller desk)
   eb(ref em, 0x24); eb(ref em, 0x60);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0);     // mov rax,rsp (its own desk)
+  }
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x48);     // mov rcx,[rax+24] (task live)
   eb(ref em, 0x18);
   eb(ref em, 0xf0); eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0x4b); eb(ref em, 0x18);
@@ -1260,13 +1309,21 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   let no_push = nlabel(ref labels);
   let walk = nlabel(ref labels);
   let walk_done = nlabel(ref labels);
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4d); eb(ref em, 0x18);
+  } else {
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);
   eb(ref em, 0x24); eb(ref em, 0x18);
+  }
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
   pjcc(ref em, ref patches, 0x85, no_push);
   emit_arena_lock(ref em, ref labels, ref patches, REG_R11);
+  if g_macos_x64 == 1 {
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xad); e32(ref em, 72);
+  } else {
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xac); eb(ref em, 0x24);
   e32(ref em, 72);
+  }
   bindl(ref em, ref labels, walk);
   eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xed);
   pjcc(ref em, ref patches, 0x84, walk_done);
@@ -1305,8 +1362,12 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
     // pthread_create owns this stack and FS-based TLS. Returning from the
     // start routine lets glibc run TLS destructors and reclaim both safely.
     eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);   // xor eax,eax
+    if g_macos_x64 == 1 {
+      eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
+    } else {
     eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);   // add rsp,frame_bytes
     e32(ref em, frame_bytes);
+    }
     eb(ref em, 0x41); eb(ref em, 0x5f);                     // pop r15
     eb(ref em, 0x41); eb(ref em, 0x5e);                     // pop r14
     eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
@@ -1465,10 +1526,25 @@ pub fn emit_task_new(ref em: Buf, spnode: Node, name: string,
   if name != "" {
     set(ref slots, name, enc);
   }
+  let rec_bytes = record_base + 8 * n;
+  let desk_off = record_base + 8 * n;
+  if g_macos_x64 == 1 { rec_bytes = rec_bytes + 8; }
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,size
-  e32(ref em, record_base + 8 * n);
+  e32(ref em, rec_bytes);
   lower_call(ref em, ref patches, g_rt_alloc);
   store_slot(ref em, enc);
+  if g_macos_x64 == 1 {
+    // The desk lives on the heap so a bytes result's owner survives the pthread
+    // stack. The record keeps its pointer; the arena never frees it.
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+    e32(ref em, TASK_DESK_BYTES);
+    lower_call(ref em, ref patches, g_rt_alloc);
+    eb(ref em, 0x50);                                      // push rax (desk)
+    load_slot(ref em, enc);
+    eb(ref em, 0x59);                                      // pop rcx
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x88);
+    e32(ref em, desk_off);                                 // mov [rax+desk_off],rcx
+  }
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x00);    // mov qword [rax],0
   e32(ref em, 0);
   lower_mova(ref em, ref patches, REG_R11,
