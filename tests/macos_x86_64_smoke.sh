@@ -167,6 +167,34 @@ fi
 grep -q 'not supported' "$TMP/ffi_refuse.log" \
   || fail "the non-libSystem extern refusal is missing"
 
+# ---- raw syscall(): the Linux number and registers go through the BSD
+# trampoline, which translates the service set it knows. open+close of a real
+# file works; an unmapped service returns -ENOSYS.
+cat >"$TMP/syscall.sd" <<'EOF'
+fn main() {
+  let b = buffer(64);
+  let s = "examples/01_hello.sd";
+  let i = 0;
+  while i < len(s) {
+    b[i] = byte_at(s, i);
+    i = i + 1;
+  }
+  b[i] = 0;
+  unsafe {
+    let fd = syscall(2, bytes_ptr(b), 0, 0, 0, 0, 0);
+    print(fd >= 0);
+    print(syscall(3, fd, 0, 0, 0, 0, 0));
+    print(syscall(150, 0, 0, 0, 0, 0, 0));
+  }
+}
+EOF
+compile_signed "$TMP/syscall.sd" "$TMP/m5_syscall"
+"$TMP/m5_syscall" >"$TMP/syscall.out" 2>"$TMP/run.err" \
+  || fail "raw syscall program did not run"
+printf 'true\n0\n-38\n' >"$TMP/syscall.expected"
+cmp -s "$TMP/syscall.expected" "$TMP/syscall.out" \
+  || fail "raw syscall output differs"
+
 # ---- read_dir: getdirentries64/dirent relayout plus fstatat64/stat relayout.
 # Two regular files with known sizes keep the output identical to Linux.
 mkdir -p "$TMP/rd" || fail "mkdir read_dir failed"
@@ -459,4 +487,4 @@ printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
 cmp -s "$TMP/args.expected" "$TMP/args.out" \
   || fail "args() output differs"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), read_dir, args, beneath, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), raw syscall, read_dir, args, beneath, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"

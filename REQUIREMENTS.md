@@ -150,7 +150,9 @@ records its current status in `../seed-libs/README.md`.
   Rosetta 2 on Apple Silicon. Failed Darwin syscalls are folded from the
   carry-flag errno to `-errno`, `clock_monotonic_ms` uses the libSystem
   function, and the stack guard still catches `stack_overflow`.
-  `net_accept_wait_signal` and `syscall()` are refused on x86-64 for now.
+  `net_accept_wait_signal` is refused on x86-64 for now; raw `syscall()` is
+  available for the services the trampoline translates and returns `-ENOSYS`
+  for the rest.
   `read_dir` (`getdirentries64`/`fstatat64` relayout), `try_read_file_beneath`
   (per-component `openat` + `O_NOFOLLOW`, rejecting `..` and absolute paths),
   `args()` (`LC_MAIN` rdi/rsi), UDP and `accept4` are implemented.

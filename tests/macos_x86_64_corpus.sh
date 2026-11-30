@@ -63,6 +63,34 @@ printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
 cmp -s "$TMP/args.expected" "$TMP/args.out" \
   || fail "args() output differs"
 
+# ---- raw syscall() through the BSD trampoline (open/close + unknown service)
+cat >"$TMP/syscall.sd" <<'EOF'
+fn main() {
+  let b = buffer(64);
+  let s = "examples/01_hello.sd";
+  let i = 0;
+  while i < len(s) {
+    b[i] = byte_at(s, i);
+    i = i + 1;
+  }
+  b[i] = 0;
+  unsafe {
+    let fd = syscall(2, bytes_ptr(b), 0, 0, 0, 0, 0);
+    print(fd >= 0);
+    print(syscall(3, fd, 0, 0, 0, 0, 0));
+    print(syscall(150, 0, 0, 0, 0, 0, 0));
+  }
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/syscall.sd" "$TMP/syscall" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "raw syscall program did not compile"
+chmod +x "$TMP/syscall"
+"$TMP/syscall" >"$TMP/syscall.out" 2>"$TMP/syscall.err" \
+  || fail "raw syscall program did not run"
+printf 'true\n0\n-38\n' >"$TMP/syscall.expected"
+cmp -s "$TMP/syscall.expected" "$TMP/syscall.out" \
+  || fail "raw syscall output differs"
+
 mkdir -p "$TMP/rd" || fail "mkdir read_dir failed"
 printf 'abc' >"$TMP/rd/a.txt"
 : >"$TMP/rd/b.txt"
@@ -240,4 +268,4 @@ printf '4\npong\n' >"$TMP/awc.expected"
 cmp -s "$TMP/aws.expected" "$TMP/aws.out" || fail "accept_wait server output differs"
 cmp -s "$TMP/awc.expected" "$TMP/awc.out" || fail "accept_wait client output differs"
 
-echo "macos-x86-64-corpus: ok (293-case shared corpus, args, read_dir, beneath, $UDP_EXTRA, accept_wait)"
+echo "macos-x86-64-corpus: ok (293-case shared corpus, args, syscall, read_dir, beneath, $UDP_EXTRA, accept_wait)"
