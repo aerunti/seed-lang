@@ -44,8 +44,11 @@ const MACHO_LIST_TAG = -5000000;     // List[int] local: length + heap pointer
 const MACHO_BUF_TAG = -6000000;      // Buf local: length + heap pointer
 const MACHO_MAP_TAG = -7000000;      // Map[string,int] local: count + entry pointer
 const MACHO_LIST_CURSOR = 0x101000008; // runtime bump cursor
+const MACHO_LIST_END_ADDR = 0x101000010; // end of the current bump region
+const MACHO_MEM_PEAK_ADDR = 0x101000018; // peak live bytes
 const MACHO_LIST_HEAP_BASE = 0x101012000; // after static read/write scratch
 const MACHO_LIST_HEAP_END = 0x10101f000;
+const MACHO_HEAP_CHUNK = 65536;
 
 // The stage-0 binding allows const only for integer literals, so the two
 // Mach-O path strings are ordinary top-level values.
@@ -69,6 +72,10 @@ let m_panic_len = 0;
 let m_utf8_panic_label = 0;
 let m_utf8_panic_off = 0;
 let m_utf8_panic_len = 0;
+let m_heap_alloc_label = 0;
+let m_heap_panic_label = 0;
+let m_heap_panic_off = 0;
+let m_heap_panic_len = 0;
 // Literal-backed string locals: name -> text offset/length in m_text_bytes.
 let m_str_off = Map[string, int]();
 let m_str_len = Map[string, int]();
@@ -974,6 +981,10 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_read_mem_live();
       return;
     }
+    if n.name == "mem_peak" && len(args) == 0 {
+      m_read_mem_peak();
+      return;
+    }
     if n.name == "len" && len(args) == 1 {
       let a = m_node_at(ref nodes, ref args, 0);
       if a.kind == N_VAR && has(ref ltypes, a.name) {
@@ -1082,11 +1093,22 @@ fn m_data_alloc(n: int) -> int {
   return a;
 }
 
+fn m_update_peak() {
+  let skip = m_new_label();
+  m_emit_data_addr(MACHO_MEM_PEAK_ADDR, 2);
+  m_emit(0xF9400043);                 // ldr x3,[x2]
+  m_emit(0xEB03003F);                 // cmp x1,x3
+  m_bcond(9, skip);                   // b.ls skip
+  m_emit(0xF9000041);                 // str x1,[x2]
+  m_bind(skip);
+}
+
 fn m_mem_add(n: int) {
   m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 0);
   m_emit(0xF9400001);                 // ldr x1,[x0]
   m_emit(0x91000021 | (n << 10));     // add x1,x1,#n
   m_emit(0xF9000001);                 // str x1,[x0]
+  m_update_peak();
 }
 
 fn m_mem_add_reg(reg: int) {
@@ -1094,6 +1116,7 @@ fn m_mem_add_reg(reg: int) {
   m_emit(0xF9400001);                 // ldr x1,[x0]
   m_emit(0x8B000021 | (reg << 16));   // add x1,x1,xreg
   m_emit(0xF9000001);                 // str x1,[x0]
+  m_update_peak();
 }
 
 fn m_mem_sub(n: int) {
@@ -1105,6 +1128,11 @@ fn m_mem_sub(n: int) {
 
 fn m_read_mem_live() {
   m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 0);
+  m_emit(0xF9400000);                 // ldr x0,[x0]
+}
+
+fn m_read_mem_peak() {
+  m_emit_data_addr(MACHO_MEM_PEAK_ADDR, 0);
   m_emit(0xF9400000);                 // ldr x0,[x0]
 }
 
@@ -1135,10 +1163,7 @@ fn m_list_push(ref nodes: List[Node], list_id: int, value_id: int,
   m_emit(0xAA0C03E0);                 // mov x0,x12
   m_emit(0x91000400);                 // add x0,x0,#1
   m_emit(0xD37DF000);                 // lsl x0,x0,#3
-  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
-  m_emit(0xF940012A);                 // ldr x10,[x9] (new data)
-  m_emit(0x8B00014B);                 // add x11,x10,x0
-  m_emit(0xF900012B);                 // str x11,[x9]
+  m_bl(m_heap_alloc_label);
   m_emit(0xAA0A03E9);                 // mov x9,x10 (new base)
   m_emit(0xD280000E);                 // movz x14,#0
   let top = m_new_label();
@@ -1193,10 +1218,7 @@ fn m_buf_append_u8(ref nodes: List[Node], buf_id: int, value_id: int,
   m_load_slot(13, base + 1);          // old data
   m_emit(0xAA0C03E0);                 // mov x0,x12
   m_emit(0x91000400);                 // add x0,x0,#1
-  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
-  m_emit(0xF940012A);                 // ldr x10,[x9]
-  m_emit(0x8B00014B);                 // add x11,x10,x0
-  m_emit(0xF900012B);                 // str x11,[x9]
+  m_bl(m_heap_alloc_label);
   m_emit(0xAA0A03E9);                 // mov x9,x10
   m_emit(0xD280000E);                 // movz x14,#0
   let top = m_new_label();
@@ -1232,10 +1254,7 @@ fn m_buf_append_bytes(ref nodes: List[Node], buf_id: int, text_id: int,
   m_load_slot(13, base + 1);
   m_emit(0xAA0C03E0);                 // mov x0,x12
   m_emit(0x8B0F0000);                 // add x0,x0,x15
-  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
-  m_emit(0xF940012A);                 // ldr x10,[x9]
-  m_emit(0x8B00014B);                 // add x11,x10,x0
-  m_emit(0xF900012B);                 // str x11,[x9]
+  m_bl(m_heap_alloc_label);
   m_emit(0xAA0A03E9);                 // mov x9,x10
   m_emit(0xD2800011);                 // movz x17,#0
   let top = m_new_label();
@@ -1327,10 +1346,7 @@ fn m_map_set(ref nodes: List[Node], map_id: int, key_id: int, value_id: int,
   m_emit(0xAA0C03E0);                 // mov x0,x12
   m_emit(0x91000400);                 // add x0,x0,#1
   m_emit(0xD37BE800);                 // lsl x0,x0,#5
-  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
-  m_emit(0xF940012A);                 // ldr x10,[x9]
-  m_emit(0x8B00014B);                 // add x11,x10,x0
-  m_emit(0xF900012B);                 // str x11,[x9]
+  m_bl(m_heap_alloc_label);
   m_emit(0xAA0A03E9);                 // mov x9,x10
   m_emit(0xD2800011);                 // movz x17,#0
   m_bind(copytop);
@@ -1506,10 +1522,7 @@ fn m_eval_string(ref nodes: List[Node], id: int,
     m_emit(0xAA0503EF);                    // mov x15,x5
     m_emit(0x8B1101F4);                    // add x20,x15,x17 (total)
     m_emit(0xAA1403E0);                    // mov x0,x20
-    m_emit_data_addr(MACHO_LIST_CURSOR, 9);
-    m_emit(0xF940012A);                    // ldr x10,[x9]
-    m_emit(0x8B00014B);                    // add x11,x10,x0
-    m_emit(0xF900012B);                    // str x11,[x9]
+    m_bl(m_heap_alloc_label);
     m_emit(0xAA0A03E9);                    // mov x9,x10
     m_emit_imm_reg(0, 18);
     let ltop = m_new_label();
@@ -2567,11 +2580,69 @@ fn m_emit_panic() {
   m_emit(0xD4001001);                 // svc
 }
 
+fn m_emit_heap_alloc() {
+  m_bind(m_heap_alloc_label);
+  m_emit(0x91001C00);                 // add x0,x0,#7
+  m_emit(0x927DF000);                 // and x0,x0,#-8
+  m_emit(0xAA0003E7);                 // mov x7,x0 (aligned size)
+  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
+  m_emit(0xF940012A);                 // ldr x10,[x9] (cursor)
+  m_emit_data_addr(MACHO_LIST_END_ADDR, 1);
+  m_emit(0xF940002B);                 // ldr x11,[x1] (end)
+  m_emit(0x8B070148);                 // add x8,x10,x7
+  m_emit(0xEB0B011F);                 // cmp x8,x11
+  let fit = m_new_label();
+  let chunkok = m_new_label();
+  m_bcond(9, fit);                    // b.ls fit
+  m_emit(0xAA0703E1);                 // mov x1,x7
+  m_emit_imm_reg(MACHO_HEAP_CHUNK, 2);
+  m_emit(0xEB02003F);                 // cmp x1,x2
+  m_bcond(2, chunkok);                // b.hs chunkok
+  m_emit(0xAA0203E1);                 // mov x1,x2
+  m_bind(chunkok);
+  m_emit(0xF81F0FE7);                 // str x7,[sp,#-16]!
+  m_emit(0xF81F0FE1);                 // str x1,[sp,#-16]!
+  m_emit_imm_reg(0, 0);
+  m_emit_imm_reg(3, 2);
+  m_emit_imm_reg(0x1002, 3);          // MAP_PRIVATE|MAP_ANON
+  m_emit_imm_reg(0 - 1, 4);           // fd = -1
+  m_emit_imm_reg(0, 5);
+  m_emit_imm_reg(197, 16);            // XNU mmap
+  m_emit(0xD4001001);                 // svc
+  m_emit(0xF84107E1);                 // ldr x1,[sp],#16
+  m_emit(0xF84107E7);                 // ldr x7,[sp],#16
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(11, m_heap_panic_label);    // b.lt panic
+  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
+  m_emit(0xF9000120);                 // str x0,[x9]
+  m_emit(0x8B010008);                 // add x8,x0,x1
+  m_emit_data_addr(MACHO_LIST_END_ADDR, 9);
+  m_emit(0xF9000128);                 // str x8,[x9]
+  m_emit(0xAA0003EA);                 // mov x10,x0
+  m_emit(0x8B070148);                 // add x8,x10,x7
+  m_bind(fit);
+  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
+  m_emit(0xF9000128);                 // str x8,[x9]
+  m_emit(0xD65F03C0);                 // ret
+}
+
 fn m_emit_utf8_panic() {
   m_bind(m_utf8_panic_label);
   m_emit(0xD2800040);                 // movz x0,#2 (stderr)
   m_adr_string(m_utf8_panic_off);
   m_emit(0xD2800002 | (m_utf8_panic_len << 5));
+  m_emit(0xD2800090);                 // movz x16,#4
+  m_emit(0xD4001001);                 // svc
+  m_emit(0xD2800020);                 // movz x0,#1
+  m_emit(0xD2800030);                 // movz x16,#1
+  m_emit(0xD4001001);                 // svc
+}
+
+fn m_emit_heap_panic() {
+  m_bind(m_heap_panic_label);
+  m_emit(0xD2800040);                 // movz x0,#2 (stderr)
+  m_adr_string(m_heap_panic_off);
+  m_emit(0xD2800002 | (m_heap_panic_len << 5));
   m_emit(0xD2800090);                 // movz x16,#4
   m_emit(0xD4001001);                 // svc
   m_emit(0xD2800020);                 // movz x0,#1
@@ -2730,11 +2801,16 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_print_int_label = m_new_label();
   m_panic_label = m_new_label();
   m_utf8_panic_label = m_new_label();
+  m_heap_alloc_label = m_new_label();
+  m_heap_panic_label = m_new_label();
   m_cstr_label = m_new_label();
 
   // Entry stub: initialize the List bump cursor, call main, then exit 0.
   m_emit_data_addr(MACHO_LIST_CURSOR, 0);
   m_emit_data_addr(MACHO_LIST_HEAP_BASE, 1);
+  m_emit(0xF9000001);                 // str x1,[x0]
+  m_emit_data_addr(MACHO_LIST_END_ADDR, 0);
+  m_emit_data_addr(MACHO_LIST_HEAP_END, 1);
   m_emit(0xF9000001);                 // str x1,[x0]
   m_bl(get(ref m_fn_labels, "main"));
   m_emit(0xD2800000);                 // movz x0,#0
@@ -2756,8 +2832,12 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_panic_len = m_append_text("seedc: array index out of bounds\n");
   m_utf8_panic_off = len(m_text_bytes);
   m_utf8_panic_len = m_append_text("seedc: invalid UTF-8\n");
+  m_heap_panic_off = len(m_text_bytes);
+  m_heap_panic_len = m_append_text("seedc: out of memory\n");
   m_emit_panic();
   m_emit_utf8_panic();
+  m_emit_heap_panic();
+  m_emit_heap_alloc();
   m_emit_cstr();
   let code_bytes = len(m_words) * 4;
   m_patch_code();

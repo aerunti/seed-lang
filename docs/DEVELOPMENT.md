@@ -22,7 +22,7 @@ reference later declarations.
 | `compiler/cg_io_tasks.sd` | Printing, I/O and task setup |
 | `compiler/cg_control.sd` | Branches, loops and statements |
 | `compiler/cg_function.sd` | Function setup and emission |
-| `compiler/target_macos_arm64.sd` | M1/M2 core + M3 file I/O/Result/drop dynamic Mach-O arm64 writer (ints, control, calls, structs, arrays, runtime strings/bytes/UTF-8, List[int], Buf, Map[string,int], generic match, print) |
+| `compiler/target_macos_arm64.sd` | M1/M2 core + M3 file I/O/Result/drop dynamic Mach-O arm64 writer (ints, control, calls, structs, arrays, runtime strings/bytes/UTF-8, List[int], Buf, Map[string,int], mmap heap growth, mem_peak, generic match, print) |
 | `bootstrap/` | C stage-0 compiler and its fixtures |
 | `tests/` | Native, safety, bootstrap and optimization gates |
 

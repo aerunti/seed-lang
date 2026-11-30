@@ -305,6 +305,20 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf 'seedc: invalid UTF-8\n' >"$TMP/fs_string.err.expected"
   cmp -s "$TMP/fs_string.err.expected" "$TMP/fs_string.err" \
     || fail "seed-libs/fs string consumer stderr differs"
+
+  dd if=/dev/zero of="$TMP/m3_growth_input.bin" bs=1000 count=60 2>/dev/null \
+    || fail "could not create the growth input"
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_growth_smoke.sd" \
+    "$TMP/fs_growth_consumer" macos-arm64 >"$TMP/fs_growth-compile.log" 2>&1 \
+    || fail "seed-libs/fs growth consumer did not compile"
+  chmod +x "$TMP/fs_growth_consumer" || fail "chmod fs growth consumer failed"
+  codesign --force --sign - "$TMP/fs_growth_consumer" >"$TMP/fs_growth-sign.log" 2>&1 \
+    || fail "codesign fs growth consumer failed"
+  (cd "$TMP" && ./fs_growth_consumer >fs_growth.out 2>fs_growth.err) \
+    || fail "seed-libs/fs growth consumer did not run"
+  printf '60000\n60000\n60000\n60000\n0\n60000\n' >"$TMP/fs_growth.expected"
+  cmp -s "$TMP/fs_growth.expected" "$TMP/fs_growth.out" \
+    || fail "seed-libs/fs growth consumer output differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -387,4 +401,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"

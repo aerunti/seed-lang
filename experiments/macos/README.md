@@ -60,7 +60,8 @@ array bounds panic. M3 adds a writable `__DATA` arena, `write_file`/`read_file`,
 `buffer`/`mem_live` with block cleanup, generic enum `match`,
 `try_open`/`write`/`try_close`, `List[int]`, `Buf`, `Map[string,int]`,
 automatic container/string/`file` payload drop and the `seed-libs/fs` read,
-write, ownership, enum-drop, list-drop, bufmap-drop and string consumers. The
-next slices add string reclamation, `List` beyond `int`, container/API parity,
-tasks/network, replace direct syscalls with libSystem bindings, and emit the
-ad-hoc signature in the writer itself.
+write, ownership, enum-drop, list-drop, bufmap-drop, string and growth
+consumers. The heap grows with XNU `mmap` and tracks `mem_peak`; the next slices
+add mmap-region reuse, string reclamation, `List` beyond `int`, container/API
+parity, tasks/network, replace direct syscalls with libSystem bindings, and emit
+the ad-hoc signature in the writer itself.
