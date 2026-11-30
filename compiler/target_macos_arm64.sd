@@ -41,6 +41,8 @@ const MACHO_BYTES_WORDS = 8;         // 64 bytes of mutable frame storage
 const MACHO_RESULT_TAG = -3000000;   // legacy Result/Option marker (kept for diagnostics)
 const MACHO_FILE_TAG = -4000000;     // file local: one scalar descriptor
 const MACHO_LIST_TAG = -5000000;     // List[int] local: length + heap pointer
+const MACHO_BUF_TAG = -6000000;      // Buf local: length + heap pointer
+const MACHO_MAP_TAG = -7000000;      // Map[string,int] local: count + entry pointer
 const MACHO_LIST_CURSOR = 0x101000008; // runtime bump cursor
 const MACHO_LIST_HEAP_BASE = 0x101012000; // after static read/write scratch
 const MACHO_LIST_HEAP_END = 0x10101f000;
@@ -82,6 +84,8 @@ let m_err_off = 0;
 let m_err_len = 0;
 let m_fn_drops = List[int]();        // file/resource slots owned by this function
 let m_list_drops = List[int]();      // List[int] descriptor slots owned by this function
+let m_buf_drops = List[int]();       // Buf descriptor slots owned by this function
+let m_map_drops = List[int]();       // Map descriptor slots owned by this function
 let m_cond_tags = List[int]();       // enum tag slots for conditional payload drops
 let m_cond_vars = List[int]();       // variant index that owns the payload
 let m_cond_slots = List[int]();      // payload slot
@@ -316,6 +320,12 @@ fn m_local_tag(t: string) -> int {
   if t == "List[int]" {
     return MACHO_LIST_TAG;
   }
+  if t == "Buf" {
+    return MACHO_BUF_TAG;
+  }
+  if t == "Map[string,int]" {
+    return MACHO_MAP_TAG;
+  }
   if has(ref g_sindex, t) {
     return struct_sidx(t);
   }
@@ -380,12 +390,106 @@ fn m_drop_list_from(mark: int) {
   }
 }
 
+fn m_register_buf_drop(slot: int) {
+  push(ref m_buf_drops, slot);
+}
+
+fn m_drop_buf(slot: int) {
+  let skip = m_new_label();
+  m_emit(0xF81F0FE0);                 // str x0,[sp,#-16]!
+  m_emit(0xF81F0FE1);                 // str x1,[sp,#-16]!
+  m_emit(0xF81F0FE2);                 // str x2,[sp,#-16]!
+  m_load_slot(0, slot);
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(0, skip);
+  m_emit(0xAA0003E1);                 // mov x1,x0 (byte count)
+  m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 2);
+  m_emit(0xF9400040);                 // ldr x0,[x2]
+  m_emit(0xCB010000);                 // sub x0,x0,x1
+  m_emit(0xF9000040);                 // str x0,[x2]
+  m_emit_imm_reg(0, 0);
+  m_store_slot(0, slot);
+  m_store_slot(0, slot + 1);
+  m_bind(skip);
+  m_emit(0xF84107E2);                 // ldr x2,[sp],#16
+  m_emit(0xF84107E1);                 // ldr x1,[sp],#16
+  m_emit(0xF84107E0);                 // ldr x0,[sp],#16
+}
+
+fn m_drop_buf_from(mark: int) {
+  let i = mark;
+  while i < len(m_buf_drops) {
+    m_drop_buf(get(ref m_buf_drops, i));
+    i = i + 1;
+  }
+}
+
+fn m_register_map_drop(slot: int) {
+  push(ref m_map_drops, slot);
+}
+
+fn m_drop_map(slot: int) {
+  let skip = m_new_label();
+  m_emit(0xF81F0FE0);                 // str x0,[sp,#-16]!
+  m_emit(0xF81F0FE1);                 // str x1,[sp,#-16]!
+  m_emit(0xF81F0FE2);                 // str x2,[sp,#-16]!
+  m_load_slot(0, slot);
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(0, skip);
+  m_emit(0xD37BE801);                 // lsl x1,x0,#5 (32 bytes per entry)
+  m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 2);
+  m_emit(0xF9400040);                 // ldr x0,[x2]
+  m_emit(0xCB010000);                 // sub x0,x0,x1
+  m_emit(0xF9000040);                 // str x0,[x2]
+  m_emit_imm_reg(0, 0);
+  m_store_slot(0, slot);
+  m_store_slot(0, slot + 1);
+  m_bind(skip);
+  m_emit(0xF84107E2);                 // ldr x2,[sp],#16
+  m_emit(0xF84107E1);                 // ldr x1,[sp],#16
+  m_emit(0xF84107E0);                 // ldr x0,[sp],#16
+}
+
+fn m_drop_map_from(mark: int) {
+  let i = mark;
+  while i < len(m_map_drops) {
+    m_drop_map(get(ref m_map_drops, i));
+    i = i + 1;
+  }
+}
+
 fn m_mark_list_local(ref nodes: List[Node], id: int,
                      ref locals: Map[string, int],
                      ref ltypes: Map[string, int]) {
   let n = get(ref nodes, id);
   if n.kind == N_VAR && has(ref ltypes, n.name) &&
      get(ref ltypes, n.name) == MACHO_LIST_TAG {
+    let base = m_slot(ref locals, n.name);
+    m_emit_imm_reg(0, 0);
+    m_store_slot(0, base);
+    m_store_slot(0, base + 1);
+  }
+}
+
+fn m_mark_buf_local(ref nodes: List[Node], id: int,
+                    ref locals: Map[string, int],
+                    ref ltypes: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR && has(ref ltypes, n.name) &&
+     get(ref ltypes, n.name) == MACHO_BUF_TAG {
+    let base = m_slot(ref locals, n.name);
+    m_emit_imm_reg(0, 0);
+    m_store_slot(0, base);
+    m_store_slot(0, base + 1);
+  }
+}
+
+fn m_mark_map_local(ref nodes: List[Node], id: int,
+                    ref locals: Map[string, int],
+                    ref ltypes: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR && has(ref ltypes, n.name) &&
+     get(ref ltypes, n.name) == MACHO_MAP_TAG {
     let base = m_slot(ref locals, n.name);
     m_emit_imm_reg(0, 0);
     m_store_slot(0, base);
@@ -417,6 +521,16 @@ fn m_register_enum_drops(tag: int, base: int) {
         push(ref m_cond_vars, vi);
         push(ref m_cond_slots, base + off);
         push(ref m_cond_kinds, 1);
+      } else if pt == "Buf" {
+        push(ref m_cond_tags, base);
+        push(ref m_cond_vars, vi);
+        push(ref m_cond_slots, base + off);
+        push(ref m_cond_kinds, 2);
+      } else if pt == "Map[string,int]" {
+        push(ref m_cond_tags, base);
+        push(ref m_cond_vars, vi);
+        push(ref m_cond_slots, base + off);
+        push(ref m_cond_kinds, 3);
       }
       off = off + enum_payload_words(pt);
       j = j + 1;
@@ -466,8 +580,13 @@ fn m_cond_from(mark: int) {
     m_emit_imm_reg(get(ref m_cond_vars, i), 1);
     m_emit(0xEB01001F);                 // cmp x0,x1
     m_bcond(1, skip);                   // b.ne skip
-    if get(ref m_cond_kinds, i) == 1 {
+    let kind = get(ref m_cond_kinds, i);
+    if kind == 1 {
       m_drop_list(get(ref m_cond_slots, i));
+    } else if kind == 2 {
+      m_drop_buf(get(ref m_cond_slots, i));
+    } else if kind == 3 {
+      m_drop_map(get(ref m_cond_slots, i));
     } else {
       m_drop_file(get(ref m_cond_slots, i));
     }
@@ -497,6 +616,12 @@ fn m_expr_type(ref nodes: List[Node], id: int,
       die("seedc: macos-arm64: only List[int] is supported");
     }
     return MACHO_LIST_TAG;
+  }
+  if n.kind == N_BUFNEW {
+    return MACHO_BUF_TAG;
+  }
+  if n.kind == N_MAPNEW {
+    return MACHO_MAP_TAG;
   }
   if n.kind == N_VARIANT {
     return struct_sidx(n.name);
@@ -589,7 +714,8 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_load_slot(0, m_slot(ref locals, n.name));
       return;
     }
-    if tag == MACHO_LIST_TAG {
+    if tag == MACHO_LIST_TAG || tag == MACHO_BUF_TAG ||
+       tag == MACHO_MAP_TAG {
       m_address_var(m_slot(ref locals, n.name) + 1, 0);
       return;
     }
@@ -706,9 +832,36 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
                   ref locals, ref ltypes);
       return;
     }
+    if n.name == "append_u8" && len(args) == 2 {
+      m_buf_append_u8(ref nodes, get(ref args, 0), get(ref args, 1),
+                      ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "append_bytes" && len(args) == 2 {
+      m_buf_append_bytes(ref nodes, get(ref args, 0), get(ref args, 1),
+                         ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "set" && len(args) == 3 {
+      let a = m_node_at(ref nodes, ref args, 0);
+      if a.kind == N_VAR && has(ref ltypes, a.name) &&
+         get(ref ltypes, a.name) == MACHO_MAP_TAG {
+        m_map_set(ref nodes, get(ref args, 0), get(ref args, 1),
+                  get(ref args, 2), ref locals, ref ltypes);
+        return;
+      }
+      die("seedc: macos-arm64: set() currently supports Map[string,int]");
+    }
     if n.name == "get" && len(args) == 2 {
-      m_list_get(ref nodes, get(ref args, 0), get(ref args, 1),
-                 ref locals, ref ltypes);
+      let a = m_node_at(ref nodes, ref args, 0);
+      if a.kind == N_VAR && has(ref ltypes, a.name) &&
+         get(ref ltypes, a.name) == MACHO_MAP_TAG {
+        m_map_get(ref nodes, get(ref args, 0), get(ref args, 1),
+                  ref locals, ref ltypes);
+      } else {
+        m_list_get(ref nodes, get(ref args, 0), get(ref args, 1),
+                   ref locals, ref ltypes);
+      }
       return;
     }
     if n.name == "mem_live" && len(args) == 0 {
@@ -723,7 +876,8 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
           m_load_slot(0, m_slot(ref locals, a.name) + 1);
           return;
         }
-        if at == MACHO_LIST_TAG {
+        if at == MACHO_LIST_TAG || at == MACHO_BUF_TAG ||
+           at == MACHO_MAP_TAG {
           m_load_slot(0, m_slot(ref locals, a.name));
           return;
         }
@@ -829,6 +983,13 @@ fn m_mem_add(n: int) {
   m_emit(0xF9000001);                 // str x1,[x0]
 }
 
+fn m_mem_add_reg(reg: int) {
+  m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 0);
+  m_emit(0xF9400001);                 // ldr x1,[x0]
+  m_emit(0x8B000021 | (reg << 16));   // add x1,x1,xreg
+  m_emit(0xF9000001);                 // str x1,[x0]
+}
+
 fn m_mem_sub(n: int) {
   m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 0);
   m_emit(0xF9400001);                 // ldr x1,[x0]
@@ -909,6 +1070,227 @@ fn m_list_get(ref nodes: List[Node], list_id: int, index_id: int,
   m_load_slot(1, base + 1);
   m_emit(0x8B000C20);                 // add x0,x1,x0,lsl#3
   m_emit(0xF9400000);                 // ldr x0,[x0]
+}
+
+fn m_buf_append_u8(ref nodes: List[Node], buf_id: int, value_id: int,
+                   ref locals: Map[string, int],
+                   ref ltypes: Map[string, int]) {
+  let a = get(ref nodes, buf_id);
+  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
+     get(ref ltypes, a.name) != MACHO_BUF_TAG {
+    die("seedc: macos-arm64: append_u8 needs a Buf local");
+  }
+  let base = m_slot(ref locals, a.name);
+  m_expr(ref nodes, value_id, ref locals, ref ltypes);
+  m_emit(0xAA0003EF);                 // mov x15,x0 (byte)
+  m_load_slot(12, base);              // old length
+  m_load_slot(13, base + 1);          // old data
+  m_emit(0xAA0C03E0);                 // mov x0,x12
+  m_emit(0x91000400);                 // add x0,x0,#1
+  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
+  m_emit(0xF940012A);                 // ldr x10,[x9]
+  m_emit(0x8B00014B);                 // add x11,x10,x0
+  m_emit(0xF900012B);                 // str x11,[x9]
+  m_emit(0xAA0A03E9);                 // mov x9,x10
+  m_emit(0xD280000E);                 // movz x14,#0
+  let top = m_new_label();
+  let done = m_new_label();
+  m_bind(top);
+  m_emit(0xEB0C01DF);                 // cmp x14,x12
+  m_bcond(2, done);
+  m_emit(0x384015B0);                 // ldrb w16,[x13],#1
+  m_emit(0x38001550);                 // strb w16,[x10],#1
+  m_emit(0x910005CE);                 // add x14,x14,#1
+  m_b(top);
+  m_bind(done);
+  m_emit(0x3900014F);                 // strb w15,[x10]
+  m_emit(0x91000580);                 // add x0,x12,#1
+  m_store_slot(0, base);
+  m_store_slot(9, base + 1);
+  m_mem_add(1);
+}
+
+fn m_buf_append_bytes(ref nodes: List[Node], buf_id: int, text_id: int,
+                      ref locals: Map[string, int],
+                      ref ltypes: Map[string, int]) {
+  let a = get(ref nodes, buf_id);
+  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
+     get(ref ltypes, a.name) != MACHO_BUF_TAG {
+    die("seedc: macos-arm64: append_bytes needs a Buf local");
+  }
+  let base = m_slot(ref locals, a.name);
+  m_eval_string(ref nodes, text_id, ref locals, ref ltypes);
+  m_emit(0xAA0103EE);                 // mov x14,x1 (source)
+  m_emit(0xAA0203EF);                 // mov x15,x2 (source len)
+  m_load_slot(12, base);
+  m_load_slot(13, base + 1);
+  m_emit(0xAA0C03E0);                 // mov x0,x12
+  m_emit(0x8B0F0000);                 // add x0,x0,x15
+  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
+  m_emit(0xF940012A);                 // ldr x10,[x9]
+  m_emit(0x8B00014B);                 // add x11,x10,x0
+  m_emit(0xF900012B);                 // str x11,[x9]
+  m_emit(0xAA0A03E9);                 // mov x9,x10
+  m_emit(0xD2800011);                 // movz x17,#0
+  let top = m_new_label();
+  let done = m_new_label();
+  m_bind(top);
+  m_emit(0xEB0C023F);                 // cmp x17,x12
+  m_bcond(2, done);
+  m_emit(0x384015B0);                 // ldrb w16,[x13],#1
+  m_emit(0x38001550);                 // strb w16,[x10],#1
+  m_emit(0x91000631);                 // add x17,x17,#1
+  m_b(top);
+  m_bind(done);
+  m_emit(0xD2800011);                 // movz x17,#0
+  let top2 = m_new_label();
+  let done2 = m_new_label();
+  m_bind(top2);
+  m_emit(0xEB0F023F);                 // cmp x17,x15
+  m_bcond(2, done2);
+  m_emit(0x384015D0);                 // ldrb w16,[x14],#1
+  m_emit(0x38001550);                 // strb w16,[x10],#1
+  m_emit(0x91000631);                 // add x17,x17,#1
+  m_b(top2);
+  m_bind(done2);
+  m_emit(0x8B0F0180);                 // add x0,x12,x15
+  m_store_slot(0, base);
+  m_store_slot(9, base + 1);
+  m_mem_add_reg(15);
+}
+
+fn m_map_lookup_base(ref nodes: List[Node], map_id: int, key_id: int,
+                     ref locals: Map[string, int],
+                     ref ltypes: Map[string, int]) -> int {
+  let a = get(ref nodes, map_id);
+  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
+     get(ref ltypes, a.name) != MACHO_MAP_TAG {
+    die("seedc: macos-arm64: Map operation needs a Map[string,int] local");
+  }
+  let base = m_slot(ref locals, a.name);
+  m_eval_string(ref nodes, key_id, ref locals, ref ltypes);
+  m_emit(0xAA0103EE);                 // mov x14,x1 (key)
+  m_emit(0xAA0203EF);                 // mov x15,x2 (key len)
+  return base;
+}
+
+fn m_map_set(ref nodes: List[Node], map_id: int, key_id: int, value_id: int,
+             ref locals: Map[string, int],
+             ref ltypes: Map[string, int]) {
+  let base = m_map_lookup_base(ref nodes, map_id, key_id,
+                               ref locals, ref ltypes);
+  m_expr(ref nodes, value_id, ref locals, ref ltypes);
+  m_emit(0xAA0003F0);                 // mov x16,x0 (value)
+  m_load_slot(12, base);              // entry count
+  m_load_slot(13, base + 1);          // entries
+  m_emit(0xD2800011);                 // movz x17,#0
+  let lookup = m_new_label();
+  let next = m_new_label();
+  let keyloop = m_new_label();
+  let found = m_new_label();
+  let append = m_new_label();
+  let done = m_new_label();
+  let copytop = m_new_label();
+  let copydone = m_new_label();
+  m_bind(lookup);
+  m_emit(0xEB0C023F);                 // cmp x17,x12
+  m_bcond(2, append);
+  m_emit(0xD37BEA32);                 // lsl x18,x17,#5
+  m_emit(0x8B1201B2);                 // add x18,x13,x18
+  m_emit(0xF9400253);                 // ldr x19,[x18] (key ptr)
+  m_emit(0xF9400654);                 // ldr x20,[x18,#8] (key len)
+  m_emit(0xEB0F029F);                 // cmp x20,x15
+  m_bcond(1, next);
+  m_emit(0xD2800015);                 // movz x21,#0
+  m_bind(keyloop);
+  m_emit(0xEB0F02BF);                 // cmp x21,x15
+  m_bcond(2, found);
+  m_emit(0x387569D6);                 // ldrb w22,[x14,x21]
+  m_emit(0x38756A77);                 // ldrb w23,[x19,x21]
+  m_emit(0x6B1702DF);                 // cmp w22,w23
+  m_bcond(1, next);
+  m_emit(0x910006B5);                 // add x21,x21,#1
+  m_b(keyloop);
+  m_bind(found);
+  m_emit(0xF9000A50);                 // str x16,[x18,#16]
+  m_b(done);
+  m_bind(next);
+  m_emit(0x91000631);                 // add x17,x17,#1
+  m_b(lookup);
+  m_bind(append);
+  m_emit(0xAA0C03E0);                 // mov x0,x12
+  m_emit(0x91000400);                 // add x0,x0,#1
+  m_emit(0xD37BE800);                 // lsl x0,x0,#5
+  m_emit_data_addr(MACHO_LIST_CURSOR, 9);
+  m_emit(0xF940012A);                 // ldr x10,[x9]
+  m_emit(0x8B00014B);                 // add x11,x10,x0
+  m_emit(0xF900012B);                 // str x11,[x9]
+  m_emit(0xAA0A03E9);                 // mov x9,x10
+  m_emit(0xD2800011);                 // movz x17,#0
+  m_bind(copytop);
+  m_emit(0xEB0C023F);                 // cmp x17,x12
+  m_bcond(2, copydone);
+  m_emit(0xF84085B6);                 // ldr x22,[x13],#8
+  m_emit(0xF8008556);                 // str x22,[x10],#8
+  m_emit(0xF84085B6);                 // ldr x22,[x13],#8
+  m_emit(0xF8008556);                 // str x22,[x10],#8
+  m_emit(0xF84085B6);                 // ldr x22,[x13],#8
+  m_emit(0xF8008556);                 // str x22,[x10],#8
+  m_emit(0xF84085B6);                 // ldr x22,[x13],#8
+  m_emit(0xF8008556);                 // str x22,[x10],#8
+  m_emit(0x91000631);                 // add x17,x17,#1
+  m_b(copytop);
+  m_bind(copydone);
+  m_emit(0xF900014E);                 // str x14,[x10]
+  m_emit(0xF900054F);                 // str x15,[x10,#8]
+  m_emit(0xF9000950);                 // str x16,[x10,#16]
+  m_emit(0xF9000D56);                 // str x22,[x10,#24] (padding)
+  m_emit(0x91000580);                 // add x0,x12,#1
+  m_store_slot(0, base);
+  m_store_slot(9, base + 1);
+  m_mem_add(32);
+  m_bind(done);
+}
+
+fn m_map_get(ref nodes: List[Node], map_id: int, key_id: int,
+             ref locals: Map[string, int],
+             ref ltypes: Map[string, int]) {
+  let base = m_map_lookup_base(ref nodes, map_id, key_id,
+                               ref locals, ref ltypes);
+  m_load_slot(12, base);
+  m_load_slot(13, base + 1);
+  m_emit(0xD2800011);                 // movz x17,#0
+  let lookup = m_new_label();
+  let next = m_new_label();
+  let keyloop = m_new_label();
+  let found = m_new_label();
+  let done = m_new_label();
+  m_bind(lookup);
+  m_emit(0xEB0C023F);                 // cmp x17,x12
+  m_bcond(2, m_panic_label);
+  m_emit(0xD37BEA32);                 // lsl x18,x17,#5
+  m_emit(0x8B1201B2);                 // add x18,x13,x18
+  m_emit(0xF9400253);                 // ldr x19,[x18]
+  m_emit(0xF9400654);                 // ldr x20,[x18,#8]
+  m_emit(0xEB0F029F);                 // cmp x20,x15
+  m_bcond(1, next);
+  m_emit(0xD2800015);                 // movz x21,#0
+  m_bind(keyloop);
+  m_emit(0xEB0F02BF);                 // cmp x21,x15
+  m_bcond(2, found);
+  m_emit(0x387569D6);                 // ldrb w22,[x14,x21]
+  m_emit(0x38756A77);                 // ldrb w23,[x19,x21]
+  m_emit(0x6B1702DF);                 // cmp w22,w23
+  m_bcond(1, next);
+  m_emit(0x910006B5);                 // add x21,x21,#1
+  m_b(keyloop);
+  m_bind(found);
+  m_emit(0xF9400A40);                 // ldr x0,[x18,#16]
+  m_b(done);
+  m_bind(next);
+  m_emit(0x91000631);                 // add x17,x17,#1
+  m_b(lookup);
+  m_bind(done);
 }
 
 fn m_open_flags(mode_id: int, ref nodes: List[Node]) -> int {
@@ -1168,14 +1550,20 @@ fn m_store_value_at(ref nodes: List[Node], id: int, dst: int,
     m_store_slot(2, dst + 1);
     return;
   }
-  if t == MACHO_LIST_TAG {
+  if t == MACHO_LIST_TAG || t == MACHO_BUF_TAG || t == MACHO_MAP_TAG {
     let n = get(ref nodes, id);
     if n.kind != N_VAR || !has(ref ltypes, n.name) {
-      die("seedc: macos-arm64: List payload must be a local");
+      die("seedc: macos-arm64: container payload must be a local");
     }
     let base = m_slot(ref locals, n.name);
     m_copy_words(dst, base, 2);
-    m_mark_list_local(ref nodes, id, ref locals, ref ltypes);
+    if t == MACHO_LIST_TAG {
+      m_mark_list_local(ref nodes, id, ref locals, ref ltypes);
+    } else if t == MACHO_BUF_TAG {
+      m_mark_buf_local(ref nodes, id, ref locals, ref ltypes);
+    } else {
+      m_mark_map_local(ref nodes, id, ref locals, ref ltypes);
+    }
     return;
   }
   if m_is_enum(t) {
@@ -1348,6 +1736,8 @@ fn m_match(ref nodes: List[Node], n: Node,
     }
     let bind_dmark = len(m_fn_drops);
     let bind_lmark = len(m_list_drops);
+    let bind_fmark = len(m_buf_drops);
+    let bind_mmark = len(m_map_drops);
     let bind_cmark = len(m_cond_tags);
     if semi + 1 < len(enc) {
       let binds = enc[semi + 1..len(enc)];
@@ -1375,6 +1765,10 @@ fn m_match(ref nodes: List[Node], n: Node,
             m_register_drop(base + off);
           } else if ltag == MACHO_LIST_TAG {
             m_register_list_drop(base + off);
+          } else if ltag == MACHO_BUF_TAG {
+            m_register_buf_drop(base + off);
+          } else if ltag == MACHO_MAP_TAG {
+            m_register_map_drop(base + off);
           } else if ltag > 0 && !m_is_enum(ltag) &&
                     is_user_resource(bt) {
             m_register_resource_drops(ltag, base + off);
@@ -1389,6 +1783,8 @@ fn m_match(ref nodes: List[Node], n: Node,
     m_stmt_at(ref nodes, ref ks, i + 1, ref locals, ref ltypes);
     m_drop_from(bind_dmark);
     m_drop_list_from(bind_lmark);
+    m_drop_buf_from(bind_fmark);
+    m_drop_map_from(bind_mmark);
     m_cond_from(bind_cmark);
     m_b(done);
     m_bind(next);
@@ -1425,6 +1821,8 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     let bmark = len(m_buf_sizes);
     let dmark = len(m_fn_drops);
     let lmark = len(m_list_drops);
+    let fmark = len(m_buf_drops);
+    let mmark = len(m_map_drops);
     let cmark = len(m_cond_tags);
     let i = 0;
     while i < len(ks) {
@@ -1441,6 +1839,8 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     }
     m_drop_from(dmark);
     m_drop_list_from(lmark);
+    m_drop_buf_from(fmark);
+    m_drop_map_from(mmark);
     m_cond_from(cmark);
     return;
   }
@@ -1527,6 +1927,24 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_store_slot(0, base);
       m_store_slot(0, base + 1);
       m_register_list_drop(base);
+      return;
+    }
+    if init.kind == N_BUFNEW {
+      let base = m_alloc_words(ref locals, ref ltypes, n.name,
+                               MACHO_BUF_TAG, 2);
+      m_emit_imm(0);
+      m_store_slot(0, base);
+      m_store_slot(0, base + 1);
+      m_register_buf_drop(base);
+      return;
+    }
+    if init.kind == N_MAPNEW {
+      let base = m_alloc_words(ref locals, ref ltypes, n.name,
+                               MACHO_MAP_TAG, 2);
+      m_emit_imm(0);
+      m_store_slot(0, base);
+      m_store_slot(0, base + 1);
+      m_register_map_drop(base);
       return;
     }
     if t == MACHO_FILE_TAG {
@@ -1866,6 +2284,8 @@ fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
   m_cur_ret = 0;
   m_fn_drops = List[int]();
   m_list_drops = List[int]();
+  m_buf_drops = List[int]();
+  m_map_drops = List[int]();
   m_cond_tags = List[int]();
   m_cond_vars = List[int]();
   m_cond_slots = List[int]();
@@ -1949,6 +2369,8 @@ fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
   m_bind(m_epi_label);
   m_drop_from(0);
   m_drop_list_from(0);
+  m_drop_buf_from(0);
+  m_drop_map_from(0);
   m_cond_from(0);
   m_bind(m_exit_label);
   m_emit(0x910003BF);                 // mov sp,x29

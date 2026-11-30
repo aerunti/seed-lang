@@ -273,6 +273,21 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf '5\n1\n7\n0\n124750\n0\nseed\n\n' >"$TMP/fs_list_drop.expected"
   cmp -s "$TMP/fs_list_drop.expected" "$TMP/fs_list_drop.out" \
     || fail "seed-libs/fs list-drop consumer output differs"
+
+  printf 'seed\n' >"$TMP/m3_bufmap_input.txt"
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_bufmap_drop_smoke.sd" \
+    "$TMP/fs_bufmap_drop_consumer" macos-arm64 \
+    >"$TMP/fs_bufmap_drop-compile.log" 2>&1 \
+    || fail "seed-libs/fs bufmap-drop consumer did not compile"
+  chmod +x "$TMP/fs_bufmap_drop_consumer" || fail "chmod fs bufmap-drop consumer failed"
+  codesign --force --sign - "$TMP/fs_bufmap_drop_consumer" \
+    >"$TMP/fs_bufmap_drop-sign.log" 2>&1 \
+    || fail "codesign fs bufmap-drop consumer failed"
+  (cd "$TMP" && ./fs_bufmap_drop_consumer >fs_bufmap_drop.out 2>fs_bufmap_drop.err) \
+    || fail "seed-libs/fs bufmap-drop consumer did not run"
+  printf '5\n2\n0\n2\n2\n0\nseed\n\n' >"$TMP/fs_bufmap_drop.expected"
+  cmp -s "$TMP/fs_bufmap_drop.expected" "$TMP/fs_bufmap_drop.out" \
+    || fail "seed-libs/fs bufmap-drop consumer output differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -355,4 +370,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"

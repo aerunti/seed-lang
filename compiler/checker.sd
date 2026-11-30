@@ -1875,8 +1875,14 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       if t == "file" {
         want = TAG_FILE;
       }
+      if t == "Buf" {
+        want = TAG_BUF;
+      }
       if is_list_type(t) {
         want = TAG_LIST;
+      }
+      if is_map_type(t) {
+        want = TAG_MAP;
       }
       if has(ref g_isres, t) {
         // A user-resource payload owns handles: the value is a literal of that
@@ -2651,7 +2657,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           let bname = btxt[posb..k2];
           let t = get(ref g_epflat_t, tb + start + bj);
           if enum_payload_words(t) != 1 && !is_list_type(t) &&
-             !has(ref g_isres, t) {
+             t != "Buf" && !is_map_type(t) && !has(ref g_isres, t) {
             die("seedc: check: match binding of a multi-word payload in '" +
                 g_ck_fn + "'");
           }

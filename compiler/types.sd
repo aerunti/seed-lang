@@ -35,13 +35,13 @@ pub fn enum_payload_words(t: string) -> int {
   if t == "file" {
     return 1;
   }
-  if is_list_type(t) {
+  if is_list_type(t) || t == "Buf" || is_map_type(t) {
     return 2;
   }
   if width_of(t) > 0 {
     return 1;
   }
-  if t == "Buf" || t == "Map" || t == "bytes" || t == "f64" || t == "f32" {
+  if t == "Map" || t == "bytes" || t == "f64" || t == "f32" {
     die("seedc: enum payload type outside the subset: " + t);
   }
   if has(ref g_sindex, t) {
@@ -65,7 +65,8 @@ pub fn variant_holds_resource(sidx: int, vi: int) -> bool {
   let j = start;
   while j < stop {
     let pt = get(ref g_epflat_t, tb + j);
-    if pt == "file" || is_list_type(pt) || has(ref g_isres, pt) {
+    if pt == "file" || is_list_type(pt) || pt == "Buf" ||
+       is_map_type(pt) || has(ref g_isres, pt) {
       return true;
     }
     j = j + 1;
@@ -101,7 +102,7 @@ pub fn enum_drop_files_only(sidx: int) -> bool {
     while j < stop {
       let pt = get(ref g_epflat_t, tb + j);
       if is_list_type(pt) || has(ref g_isres, pt) || has(ref g_sindex, pt) ||
-         pt == "Buf" || pt == "Map" || pt == "bytes" {
+         pt == "Buf" || is_map_type(pt) || pt == "bytes" {
         return false;
       }
       j = j + 1;
@@ -255,7 +256,7 @@ pub fn type_tag(t: string) -> int {
 }
 
 pub fn type_words(t: string, sidx: int) -> int {
-  if is_list_type(t) {
+  if is_list_type(t) || t == "Buf" || is_map_type(t) {
     return 2;
   }
   if is_array_type(t) {

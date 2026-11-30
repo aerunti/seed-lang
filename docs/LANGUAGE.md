@@ -804,8 +804,11 @@ it, and the local's tag becomes -1 so nothing is closed twice); passing it by va
 moves it (`close` in the callee, inert in the caller); a by-value **parameter** of
 this type must still be consumed in a top-level `match`, because a `return` inside an
 arm leaves before the arm's release; and a payload that is a `List`, `Buf`, `Map` or a
-nested resource is still refused, because its drop needs a walk this slice does not
-emit (`examples/80_stored_result.sd`, `tests/negative/result_list_bind.sd`).
+nested resource is still refused for storage, because its drop needs a walk this slice
+does not emit (`examples/80_stored_result.sd`, `tests/negative/result_list_bind.sd`).
+On the macOS arm64 backend, `List[int]`, `Buf` and `Map[string,int]` payloads are
+moved and released through `match`/`return`; storing such a Result in a `let`
+remains refused.
 
 ### 7.1.1 Ownership of builtins
 
