@@ -61,6 +61,11 @@ is a release-time wrapper around the same payload; installed apps do not need
 the Seed toolchain. `tests/pack.ps1` covers install, registry entry, run and
 uninstall.
 
+A custom installer engine (own UI, elevation, rollback and ARP) is **deferred**.
+Inno Setup is a release-time dependency only: it is not shipped with the app and
+does not run on the user's machine after installation. The native path stays
+`seed pack` for the payload/ZIP and `seed install` for store-managed installs.
+
 Still narrow: root-module exports, scalar signatures, no relocated global
 string/Buf/List data in a library, no Windows `seed pkg` store/packaging path,
 no Authenticode, no stable ABI and no binary store yet. The macOS call path
