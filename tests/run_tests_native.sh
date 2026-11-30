@@ -29,6 +29,24 @@ STAGE0_CFLAGS="${STAGE0_CFLAGS:--std=c11 -O2 -Wall -Wextra}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"
 SELF_TIMEOUT="${SEED_TEST_SELF_TIMEOUT:-600}"
 CASE_TIMEOUT="${SEED_TEST_CASE_TIMEOUT:-30}"
+# macOS has no `timeout(1)`. Homebrew coreutils installs it as gtimeout, which
+# is not on a non-interactive PATH; probe the standard prefixes. If neither
+# exists, run the command unbounded instead of failing every case.
+TIMEOUT_BIN=""
+for cand in timeout gtimeout /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
+  found="$(command -v "$cand" 2>/dev/null || true)"
+  if [ -n "$found" ]; then TIMEOUT_BIN="$found"; break; fi
+  if [ -x "$cand" ]; then TIMEOUT_BIN="$cand"; break; fi
+done
+timeout() {
+  secs="$1"
+  shift
+  if [ -n "$TIMEOUT_BIN" ]; then
+    "$TIMEOUT_BIN" "$secs" "$@"
+  else
+    "$@"
+  fi
+}
 if ! TMP="$(mktemp -d)"; then
   echo "test-native: failed to create temporary directory" >&2
   exit 1
