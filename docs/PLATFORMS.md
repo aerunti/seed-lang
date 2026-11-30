@@ -293,7 +293,10 @@ slice with their tests, not stubbed to make the target look green.
    writer, `main`/`print`/`exit`, reserved signature slot, the
    `macos-arm64-smoke` gate and the 42-case native corpus (int/control/calls/
    recursion, structs, fixed arrays with bounds panic, strings, containers,
-   f64).
+   f64). Shared Seed dylibs are also in: a no-`main` source with a `pub fn`
+   builds an `MH_DYLIB` (`LC_ID_DYLIB`, export trie, dyld bind) and an
+   executable calls it through `extern fn ... from "libNAME.dylib"`; the
+   `macos-arm64-shared` gate builds, signs, links and runs the pair.
 2. **macOS runtime (M3).** Done: files, arena growth, cooperative tasks, FFI
    (libSystem, user dylibs, OpenSSL 3) and the network subset, exercised by
    `make macos-arm64-gates`.
