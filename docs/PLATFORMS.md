@@ -67,10 +67,12 @@ Current validation (2026-11-29):
 - Linux x86-64: `gates-fast` 293/293 and `gates-broad` pass. `gates-full`
   (cold chain, R8, self-host, seedbuild) was not run on this main; do not treat
   it as validated here.
-- Windows x86-64: the corpus reports 124 successful cases, 1 expected refusal,
-  0 gaps, 0 breaks and 0 skips.
+- Windows x86-64: the PowerShell gate (`tests/gates.ps1`) reports 124 successful
+  cases, 1 expected refusal, 0 gaps, 0 breaks and 0 skips. The Windows path is
+  PowerShell 7 only; it does not use Git Bash, MSYS2 or GNU make.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
-  adapters. macOS arm64 has a native gate for 11 portable packages
+  adapters and a PowerShell runner (`seed-libs/run-tests.ps1`). macOS arm64 has
+  a native gate for 11 portable packages
   (`text`, `cli`, `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`,
   `ecdsa`, `x509`, `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`,
   `sync`, `channel`, `task`, `markdown`, `template`, `mem`). The gates-fast
