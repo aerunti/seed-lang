@@ -72,9 +72,9 @@ Current validation (2026-11-29):
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters. macOS arm64 has a native gate for 11 portable packages
   (`text`, `cli`, `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`,
-  `ecdsa`, `x509`, `crypto`, `fs`, `guard`, `net`, `markdown`, `template`,
-  `mem`); the shared-MMIO and `io`/`http`/`tls` packages still need macOS
-  backends. iOS and Android are not validated.
+  `ecdsa`, `x509`, `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`,
+  `markdown`, `template`, `mem`); the shared-MMIO and OpenSSL adapter still
+  need macOS backends. iOS and Android are not validated.
 - macOS arm64: native M1/M2 core plus the M3 vertical slice.
   `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
   (hello, fib, structs, arrays, strings, control, containers, enums,

@@ -28,7 +28,7 @@ macos-arm64-corpus: 42 passed, 0 failed
 macos-arm64-fs: ok (write_file, read_file, read_dir sizes and kinds)
 macos-arm64-net: ok (listen, connect, accept, write, read, close)
 macos-arm64-ffi: ok (dyld bind; 0/1/2/6-arg libSystem calls, user dylib)
-macos-arm64-libs: 18 passed, 0 failed
+macos-arm64-libs: 21 passed, 0 failed
 macos-arm64-gates: ok
 ```
 
@@ -63,8 +63,8 @@ M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_net.sh`, `tests/macos_arm64_ffi.sh` and
 `tests/macos_arm64_libs.sh`; all are independent of the x86-64 gate scripts. The seed-libs gate runs the portable `text`, `cli`,
 `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`,
-`crypto`, `fs`, `guard`, `net`, `markdown`, `template` and `mem` unit tests
-natively. The writer still expects an external `codesign --force --sign -` for
+`crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`, `markdown`, `template`
+and `mem` unit tests natively. The writer still expects an external `codesign --force --sign -` for
 the ad-hoc signature.
 
 The host side also works on arm64:
