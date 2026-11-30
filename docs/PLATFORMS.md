@@ -85,10 +85,9 @@ Current validation (2026-11-29):
   `List[int]`, `Buf`, `Map[string,int]`, payload drop
   (`file`/`List`/`Buf`/`Map`), and the `seed-libs/fs` read, write, ownership,
   enum-drop, list-drop, bufmap-drop, string and growth consumers. Region reuse,
-  string reclamation, pthread-backed shared-memory tasks, implicit join, `List`
-  beyond `int`, container/API parity and most of the runtime are pending. The
-  writer reserves the `LC_CODE_SIGNATURE` slot and the test signs with
-  `codesign`.
+  string reclamation, pthread-backed shared-memory tasks, `List` beyond `int`,
+  container/API parity and most of the runtime are pending. The writer reserves
+  the `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2 +
@@ -291,8 +290,8 @@ slice with their tests, not stubbed to make the target look green.
    int tasks, and the `fs_read_text`, `fs_write_text`, ownership, enum-drop,
    list-drop, bufmap-drop, string, growth and task consumers. Region reuse,
    non-literal buffer sizes, string reclamation, pthread-backed shared-memory
-   tasks, implicit join, `List` beyond `int`, container/API parity, FFI and the
-   network subset remain.
+   tasks, `List` beyond `int`, container/API parity, FFI and the network subset
+   remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,

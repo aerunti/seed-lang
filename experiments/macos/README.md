@@ -63,7 +63,7 @@ automatic container/string/`file` payload drop and the `seed-libs/fs` read,
 write, ownership, enum-drop, list-drop, bufmap-drop, string, growth and task
 consumers. The heap grows with XNU `mmap` and tracks `mem_peak`. Tasks use
 `fork`/`pipe`/`wait4` with an `int` result and explicit join. The next slices add
-mmap-region reuse, string reclamation, pthread-backed shared-memory tasks and
-implicit join, `List` beyond `int`, container/API parity, network, replace direct
+mmap-region reuse, string reclamation, pthread-backed shared-memory tasks,
+`List` beyond `int`, container/API parity, network, replace direct
 syscalls with libSystem bindings, and emit the ad-hoc signature in the writer
 itself.

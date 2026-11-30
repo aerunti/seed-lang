@@ -32,8 +32,8 @@ direct `file`/`resource` drop, enum `file`/`List`/`Buf`/`Map` payload drop,
 `List[int]`, `Buf`, `Map[string,int]`, and the `seed-libs/fs` read, write,
 ownership, enum-drop, list-drop, bufmap-drop, string, growth and task consumers.
 mmap region reuse, string reclamation, pthread-backed shared-memory tasks,
-implicit join, `List` beyond `int`, container/API parity and most of the runtime
-are still pending. The target matrix, CI roles and `seed-libs` port
+`List` beyond `int`, container/API parity and most of the runtime are still
+pending. The target matrix, CI roles and `seed-libs` port
 plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 The support levels are defined in
@@ -118,8 +118,8 @@ records its current status in `../seed-libs/README.md`.
   file I/O, `try_open`/`write`/`try_close`, container payload drop, and the
   `seed-libs/fs` read/write/ownership/enum-drop/list-drop/bufmap-drop/string/
   growth/task consumers, plus the load-command checks and the checker. mmap
-  region reuse, string reclamation, pthread-backed tasks, implicit join, `List`
-  beyond `int`, container/API parity and most of the runtime are pending. See
+  region reuse, string reclamation, pthread-backed tasks, `List` beyond `int`,
+  container/API parity and most of the runtime are pending. See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD

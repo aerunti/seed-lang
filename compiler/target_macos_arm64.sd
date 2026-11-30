@@ -77,6 +77,9 @@ let m_heap_alloc_label = 0;
 let m_heap_panic_label = 0;
 let m_heap_panic_off = 0;
 let m_heap_panic_len = 0;
+let m_task_panic_label = 0;
+let m_task_panic_off = 0;
+let m_task_panic_len = 0;
 // Literal-backed string locals: name -> text offset/length in m_text_bytes.
 let m_str_off = Map[string, int]();
 let m_str_len = Map[string, int]();
@@ -98,6 +101,7 @@ let m_fn_drops = List[int]();        // file/resource slots owned by this functi
 let m_list_drops = List[int]();      // List[int] descriptor slots owned by this function
 let m_buf_drops = List[int]();       // Buf descriptor slots owned by this function
 let m_map_drops = List[int]();       // Map descriptor slots owned by this function
+let m_task_drops = List[int]();      // task record slots owned by this function
 let m_cond_tags = List[int]();       // enum tag slots for conditional payload drops
 let m_cond_vars = List[int]();       // variant index that owns the payload
 let m_cond_slots = List[int]();      // payload slot
@@ -1425,6 +1429,71 @@ fn m_map_get(ref nodes: List[Node], map_id: int, key_id: int,
   m_bind(done);
 }
 
+fn m_register_task_drop(slot: int) {
+  push(ref m_task_drops, slot);
+}
+
+fn m_emit_join_record() {
+  // x9 = task record. Returns the task result in x0.
+  let not_joined = m_new_label();
+  let done = m_new_label();
+  m_emit(0xF9400920);                 // ldr x0,[x9,#16]
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(0, not_joined);             // b.eq not_joined
+  m_emit(0xD2800000);                 // movz x0,#0 (already joined)
+  m_b(done);
+  m_bind(not_joined);
+  m_emit(0xD10043FF);                 // sub sp,sp,#16
+  m_emit(0xF9400120);                 // ldr x0,[x9] (read fd)
+  m_emit(0x910003E1);                 // mov x1,sp
+  m_emit_imm_reg(8, 2);
+  m_emit_imm_reg(3, 16);              // SYS_read
+  m_emit(0xD4001001);                 // svc
+  m_emit(0xF100201F);                 // cmp x0,#8
+  m_bcond(1, m_task_panic_label);     // b.ne task failed
+  m_emit(0xF9400120);                 // ldr x0,[x9]
+  m_emit_imm_reg(6, 16);              // SYS_close
+  m_emit(0xD4001001);                 // svc
+  m_emit(0xF90007FF);                 // str xzr,[sp,#8]
+  m_emit(0xF9400520);                 // ldr x0,[x9,#8] (pid)
+  m_emit(0x910023E1);                 // add x1,sp,#8
+  m_emit_imm_reg(0, 2);
+  m_emit_imm_reg(0, 3);
+  m_emit_imm_reg(7, 16);              // SYS_wait4
+  m_emit(0xD4001001);                 // svc
+  m_emit(0xF94007E0);                 // ldr x0,[sp,#8] (status)
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(1, m_task_panic_label);     // b.ne task failed
+  m_emit(0xF94003E0);                 // ldr x0,[sp] (result)
+  m_emit(0x910043FF);                 // add sp,sp,#16
+  m_emit_imm_reg(1, 11);
+  m_emit(0xF900092B);                 // str x11,[x9,#16] (joined)
+  m_bind(done);
+}
+
+fn m_join_task_slot(slot: int) {
+  let skip = m_new_label();
+  m_load_slot(9, slot);
+  m_emit(0xF100013F);                 // cmp x9,#0
+  m_bcond(0, skip);                   // b.eq skip
+  m_emit(0xF81F0FE0);                 // str x0,[sp,#-16]!
+  m_emit(0xF81F0FE1);                 // str x1,[sp,#-16]!
+  m_emit(0xF81F0FE2);                 // str x2,[sp,#-16]!
+  m_emit_join_record();
+  m_emit(0xF84107E2);                 // ldr x2,[sp],#16
+  m_emit(0xF84107E1);                 // ldr x1,[sp],#16
+  m_emit(0xF84107E0);                 // ldr x0,[sp],#16
+  m_bind(skip);
+}
+
+fn m_drop_tasks_from(mark: int) {
+  let i = mark;
+  while i < len(m_task_drops) {
+    m_join_task_slot(get(ref m_task_drops, i));
+    i = i + 1;
+  }
+}
+
 fn m_spawn_builtin(ref nodes: List[Node], n: Node,
                    ref locals: Map[string, int],
                    ref ltypes: Map[string, int]) {
@@ -1502,23 +1571,7 @@ fn m_join_builtin(ref nodes: List[Node], id: int,
                   ref ltypes: Map[string, int]) {
   m_expr(ref nodes, id, ref locals, ref ltypes);
   m_emit(0xAA0003E9);                 // mov x9,x0 (record)
-  m_emit(0xD10043FF);                 // sub sp,sp,#16
-  m_emit(0xF9400120);                 // ldr x0,[x9] (read fd)
-  m_emit(0x910003E1);                 // mov x1,sp
-  m_emit_imm_reg(8, 2);
-  m_emit_imm_reg(3, 16);              // SYS_read
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF9400120);                 // ldr x0,[x9]
-  m_emit_imm_reg(6, 16);              // SYS_close
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF9400520);                 // ldr x0,[x9,#8] (pid)
-  m_emit_imm_reg(0, 1);
-  m_emit_imm_reg(0, 2);
-  m_emit_imm_reg(0, 3);
-  m_emit_imm_reg(7, 16);              // SYS_wait4
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF94003E0);                 // ldr x0,[sp]
-  m_emit(0x910043FF);                 // add sp,sp,#16
+  m_emit_join_record();
 }
 
 fn m_open_flags(mode_id: int, ref nodes: List[Node]) -> int {
@@ -2126,6 +2179,7 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     let lmark = len(m_list_drops);
     let fmark = len(m_buf_drops);
     let mmark = len(m_map_drops);
+    let tmark = len(m_task_drops);
     let cmark = len(m_cond_tags);
     let i = 0;
     while i < len(ks) {
@@ -2144,6 +2198,7 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     m_drop_list_from(lmark);
     m_drop_buf_from(fmark);
     m_drop_map_from(mmark);
+    m_drop_tasks_from(tmark);
     m_cond_from(cmark);
     return;
   }
@@ -2225,6 +2280,7 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       let slot = m_alloc_words(ref locals, ref ltypes, n.name,
                                MACHO_TASK_TAG, 1);
       m_store_slot(0, slot);
+      m_register_task_drop(slot);
       return;
     }
     if init.kind == N_LISTNEW {
@@ -2539,6 +2595,7 @@ fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
   m_list_drops = List[int]();
   m_buf_drops = List[int]();
   m_map_drops = List[int]();
+  m_task_drops = List[int]();
   m_cond_tags = List[int]();
   m_cond_vars = List[int]();
   m_cond_slots = List[int]();
@@ -2624,6 +2681,7 @@ fn m_emit_fn(ref nodes: List[Node], f: Fn, flabel: int,
   m_drop_list_from(0);
   m_drop_buf_from(0);
   m_drop_map_from(0);
+  m_drop_tasks_from(0);
   m_cond_from(0);
   m_bind(m_exit_label);
   m_emit(0x910003BF);                 // mov sp,x29
@@ -2756,6 +2814,18 @@ fn m_emit_heap_panic() {
   m_emit(0xD2800040);                 // movz x0,#2 (stderr)
   m_adr_string(m_heap_panic_off);
   m_emit(0xD2800002 | (m_heap_panic_len << 5));
+  m_emit(0xD2800090);                 // movz x16,#4
+  m_emit(0xD4001001);                 // svc
+  m_emit(0xD2800020);                 // movz x0,#1
+  m_emit(0xD2800030);                 // movz x16,#1
+  m_emit(0xD4001001);                 // svc
+}
+
+fn m_emit_task_panic() {
+  m_bind(m_task_panic_label);
+  m_emit(0xD2800040);                 // movz x0,#2 (stderr)
+  m_adr_string(m_task_panic_off);
+  m_emit(0xD2800002 | (m_task_panic_len << 5));
   m_emit(0xD2800090);                 // movz x16,#4
   m_emit(0xD4001001);                 // svc
   m_emit(0xD2800020);                 // movz x0,#1
@@ -2921,6 +2991,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_utf8_panic_label = m_new_label();
   m_heap_alloc_label = m_new_label();
   m_heap_panic_label = m_new_label();
+  m_task_panic_label = m_new_label();
   m_cstr_label = m_new_label();
 
   // Entry stub: initialize the List bump cursor, call main, then exit 0.
@@ -2952,9 +3023,12 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_utf8_panic_len = m_append_text("seedc: invalid UTF-8\n");
   m_heap_panic_off = len(m_text_bytes);
   m_heap_panic_len = m_append_text("seedc: out of memory\n");
+  m_task_panic_off = len(m_text_bytes);
+  m_task_panic_len = m_append_text("seedc: task failed\n");
   m_emit_panic();
   m_emit_utf8_panic();
   m_emit_heap_panic();
+  m_emit_task_panic();
   m_emit_heap_alloc();
   m_emit_cstr();
   let code_bytes = len(m_words) * 4;

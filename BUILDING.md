@@ -126,8 +126,8 @@ tasks, `List[int]`, `Buf`, `Map[string,int]`,
 read, write, ownership, enum-drop, list-drop, bufmap-drop, string, growth and
 task consumers. The heap grows through `mmap` and `mem_peak` is available, but
 mmap regions are not reused and strings are not individually reclaimed. Tasks
-are fork-backed, int-returning and explicitly joined; pthread-backed
-shared-memory tasks and implicit join are still pending. `List` beyond `int`,
+are fork-backed, int-returning and joined explicitly or at scope exit;
+pthread-backed shared-memory tasks are still pending. `List` beyond `int`,
 container/API parity and most of the macOS runtime/`seed-libs` port are not
 done.
 
