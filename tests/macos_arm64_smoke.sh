@@ -332,6 +332,21 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf 'main\n45\n4950\n5\nfim\n' >"$TMP/fs_task.expected"
   cmp -s "$TMP/fs_task.expected" "$TMP/fs_task.out" \
     || fail "seed-libs/fs task consumer output differs"
+
+  printf 'seed\n' >"$TMP/m3_task_bytes_input.txt"
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_task_bytes_smoke.sd" \
+    "$TMP/fs_task_bytes_consumer" macos-arm64 \
+    >"$TMP/fs_task_bytes-compile.log" 2>&1 \
+    || fail "seed-libs/fs bytes-task consumer did not compile"
+  chmod +x "$TMP/fs_task_bytes_consumer" || fail "chmod fs bytes-task consumer failed"
+  codesign --force --sign - "$TMP/fs_task_bytes_consumer" \
+    >"$TMP/fs_task_bytes-sign.log" 2>&1 \
+    || fail "codesign fs bytes-task consumer failed"
+  (cd "$TMP" && ./fs_task_bytes_consumer >fs_task_bytes.out 2>fs_task_bytes.err) \
+    || fail "seed-libs/fs bytes-task consumer did not run"
+  printf 'ABCD\n4\n5\n' >"$TMP/fs_task_bytes.expected"
+  cmp -s "$TMP/fs_task_bytes.expected" "$TMP/fs_task_bytes.out" \
+    || fail "seed-libs/fs bytes-task consumer output differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -414,4 +429,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, tasks, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, tasks, bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"

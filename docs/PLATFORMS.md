@@ -79,7 +79,8 @@ Current validation (2026-11-29):
   `str`.
   `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
   `08_arrays`, `09_strings`, string locals, runtime concat, UTF-8 validation,
-  heap growth, `mem_peak`, fork-backed int tasks, the bounds panic, `02_fib`, an
+  heap growth, `mem_peak`, fork-backed int/bytes tasks, the bounds panic,
+  `02_fib`, an
   arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
   block cleanup, generic enum `match`, `try_open`/`write`/`try_close`,
   `List[int]`, `Buf`, `Map[string,int]`, payload drop
@@ -287,8 +288,8 @@ slice with their tests, not stubbed to make the target look green.
    `buffer`/`mem_live` with block cleanup, List/Buf/Map with a bump allocator,
    `mmap` heap growth, `mem_peak`, a 128 KiB `__DATA` base, `Result`/`match`,
    `try_open`/`write`/`try_close`, container/string payload drop, fork-backed
-   int tasks, and the `fs_read_text`, `fs_write_text`, ownership, enum-drop,
-   list-drop, bufmap-drop, string, growth and task consumers. Region reuse,
+   int/bytes tasks, and the `fs_read_text`, `fs_write_text`, ownership,
+   enum-drop, list-drop, bufmap-drop, string, growth, task and bytes-task consumers. Region reuse,
    non-literal buffer sizes, string reclamation, pthread-backed shared-memory
    tasks, `List` beyond `int`, container/API parity, FFI and the network subset
    remain.
