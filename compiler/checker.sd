@@ -5001,6 +5001,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_fcntl = nlabel(ref labels);
     let l_sendto = nlabel(ref labels);
     let l_send_flags = nlabel(ref labels);
+    let l_futex = nlabel(ref labels);
     let l_sock_ok = nlabel(ref labels);
     let l_fam_b = nlabel(ref labels);
     let l_fam_c = nlabel(ref labels);
@@ -5045,6 +5046,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_exit);
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x48);
     pjcc(ref em, ref patches, 0x84, l_fcntl);
+    eb(ref em, 0x3d); e32(ref em, 202);           // cmp eax,202 (futex)
+    pjcc(ref em, ref patches, 0x84, l_futex);
     eb(ref em, 0x3d); e32(ref em, 231);
     pjcc(ref em, ref patches, 0x84, l_exit);      // cmp eax,231; je exit
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);   // mov rax,-ENOSYS
@@ -5200,6 +5203,24 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_fc_ok);
     eb(ref em, 0xb8); e32(ref em, 0x0200005c);              // fcntl(2) -> 92
     eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_futex);
+    // Join sleeps on a finished-word: FUTEX_WAKE is a no-op, FUTEX_WAIT sleeps
+    // 1 ms through Darwin nanosleep so the caller re-checks instead of spinning.
+    eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 129);   // cmp esi,WAKE_PRIVATE
+    pjcc(ref em, ref patches, 0x84, l_restore);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24);
+    e32(ref em, 0);                                         // tv_sec = 0
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+    eb(ref em, 0x08); e32(ref em, 1000000);                 // tv_nsec = 1 ms
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,rsp (req)
+    eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (rem)
+    eb(ref em, 0xb8); e32(ref em, 0x020000f0);              // mov eax,nanosleep
+    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+    eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
     pjmp(ref em, ref patches, l_restore);
 
     bindl(ref em, ref labels, l_exit);

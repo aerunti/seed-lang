@@ -246,8 +246,8 @@ backend. Three target-specific pieces make it run:
   stub calls `pthread_setspecific` with its own desk frame, and `desk_get`
   (a register-preserving helper emitted before the entry) calls
   `pthread_getspecific`, falling back to the static desk for the main thread.
-  `join` waits on the record's finished word; the Linux futex opcode returns
-  `-ENOSYS` on Darwin, so the wait re-checks the word (a bounded spin). The
+  `join` waits on the record's finished word; the Linux futex opcode is mapped to
+  a 1 ms Darwin `nanosleep` (wake is a no-op) and the word is re-checked, so the join polls instead of spinning. The
   stack-floor guard is disabled on this target: its floor lives in the
   thread's desk, and reading it at every function entry would need another
   `desk_get` call — an overflow hits the OS guard page instead of a Seed panic.
