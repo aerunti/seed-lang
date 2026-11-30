@@ -131,7 +131,8 @@ pub fn cap_files() -> int {
 // FindFirstFileW/FindNextFileW records, including UTF-8 names and the stat
 // fields its formatter reads.
 pub fn cap_dirent() -> int {
-  if g_macos_x64 == 1 { return 0; }
+  // M5 maps newfstatat to Darwin fstatat64 and getdents64 to
+  // getdirentries64, relayouting both records in the trampoline.
   return 1;
 }
 

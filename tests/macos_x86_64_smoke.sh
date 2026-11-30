@@ -5,8 +5,9 @@
 # Intel Mac they run natively. The slice is hello, ints, control, calls,
 # structs, fixed arrays, buffers, mem_live, strings, file I/O, TCP loopback
 # sockets, libSystem FFI through the dyld bind table, pthread-backed tasks that
-# return int, and arm64+x86-64 universal binaries. Bytes-returning tasks,
-# parallel for, read_dir, UDP and args() are refused by the target.
+# return int, read_dir, args(), and arm64+x86-64 universal binaries.
+# Bytes-returning tasks, parallel for, UDP/accept4 and try_read_file_beneath
+# are refused by the target.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -163,6 +164,26 @@ if "$SEED0" compiler/seedc.sd -- "$TMP/ffi_refuse.sd" "$TMP/ffi_refuse" macos-x8
 fi
 grep -q 'not supported' "$TMP/ffi_refuse.log" \
   || fail "the non-libSystem extern refusal is missing"
+
+# ---- read_dir: getdirentries64/dirent relayout plus fstatat64/stat relayout.
+# Two regular files with known sizes keep the output identical to Linux.
+mkdir -p "$TMP/rd" || fail "mkdir read_dir failed"
+printf 'abc' >"$TMP/rd/a.txt"
+: >"$TMP/rd/b.txt"
+cat >"$TMP/readdir.sd" <<EOF
+fn main() {
+  match read_dir("$TMP/rd") {
+    Result.Ok(s) => { print(s); }
+    Result.Err(e) => { print("err"); }
+  }
+}
+EOF
+compile_signed "$TMP/readdir.sd" "$TMP/m5_readdir"
+"$TMP/m5_readdir" >"$TMP/readdir.out" 2>"$TMP/run.err" \
+  || fail "read_dir program did not run"
+printf 'b.txt\t0\tf\na.txt\t3\tf\n\n' >"$TMP/readdir.expected"
+cmp -s "$TMP/readdir.expected" "$TMP/readdir.out" \
+  || fail "read_dir output differs"
 
 # ---- TCP loopback: two processes, because tasks are still outside this target.
 # The server listens on 127.0.0.1 and blocks in accept; the client connects,
@@ -324,30 +345,39 @@ fi
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-cat >"$TMP/refuse_dir.sd" <<'EOF'
+cat >"$TMP/refuse_beneath.sd" <<'EOF'
 fn main() {
-  let r = read_dir("/");
+  let r = try_read_file_beneath("/tmp", "x");
 }
 EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_dir.sd" "$TMP/refuse_dir" macos-x86-64 \
-   >"$TMP/refuse_dir.log" 2>&1; then
-  fail "read_dir() was accepted on macos-x86-64"
+if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_beneath.sd" "$TMP/refuse_beneath" macos-x86-64 \
+   >"$TMP/refuse_beneath.log" 2>&1; then
+  fail "try_read_file_beneath() was accepted on macos-x86-64"
 fi
-grep -q 'not available' "$TMP/refuse_dir.log" \
-  || fail "the read_dir refusal message is missing"
+grep -q 'not available' "$TMP/refuse_beneath.log" \
+  || fail "the beneath refusal message is missing"
 
-cat >"$TMP/refuse_udp.sd" <<'EOF'
+cat >"$TMP/refuse_signal.sd" <<'EOF'
 fn main() {
-  let a = buffer(4);
-  let r = net_udp_exchange(a, 9, a, 16);
+  match net_listen(41990) {
+    Result.Ok(l) => {
+      match net_listen(41991) {
+        Result.Ok(c) => {
+          let r = net_accept_wait_signal(l, c, 0);
+        }
+        Result.Err(e) => { }
+      }
+    }
+    Result.Err(e) => { }
+  }
 }
 EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_udp.sd" "$TMP/refuse_udp" macos-x86-64 \
-   >"$TMP/refuse_udp.log" 2>&1; then
-  fail "net_udp_exchange() was accepted on macos-x86-64"
+if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_signal.sd" "$TMP/refuse_signal" macos-x86-64 \
+   >"$TMP/refuse_signal.log" 2>&1; then
+  fail "net_accept_wait_signal() was accepted on macos-x86-64"
 fi
-grep -q 'not available' "$TMP/refuse_udp.log" \
-  || fail "the UDP refusal message is missing"
+grep -q 'signalfd' "$TMP/refuse_signal.log" \
+  || fail "the signalfd refusal message is missing"
 
 cat >"$TMP/refuse_spawn_bytes.sd" <<'EOF'
 fn work() -> bytes {
@@ -383,16 +413,19 @@ fi
 grep -q 'parallel for' "$TMP/refuse_parfor.log" \
   || fail "the parallel-for refusal message is missing"
 
-cat >"$TMP/refuse_args.sd" <<'EOF'
+cat >"$TMP/args.sd" <<'EOF'
 fn main() {
   let a = args();
+  print(len(a));
+  print(get(ref a, 0));
+  print(get(ref a, 1));
 }
 EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_args.sd" "$TMP/refuse_args" macos-x86-64 \
-   >"$TMP/refuse_args.log" 2>&1; then
-  fail "args() was accepted on macos-x86-64"
-fi
-grep -q "args" "$TMP/refuse_args.log" \
-  || fail "the macOS x86-64 args refusal is missing"
+compile_signed "$TMP/args.sd" "$TMP/m5_args"
+"$TMP/m5_args" alpha beta >"$TMP/args.out" 2>"$TMP/run.err" \
+  || fail "args() program did not run"
+printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
+cmp -s "$TMP/args.expected" "$TMP/args.out" \
+  || fail "args() output differs"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks spawn+join+FFI, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks spawn+join+FFI, read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"

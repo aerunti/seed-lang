@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# macos_x86_64_corpus.sh - the shared 293-case corpus on the x86-64 Mach-O.
+# macos_x86_64_corpus.sh - the shared 293-case corpus on the x86-64 Mach-O,
+# plus the surfaces the shared corpus does not exercise: args(), read_dir(),
+# a UDP exchange and net_accept_wait (accept4).
 #
 # Same case list, goldens, refusals and runtime errors as the Linux gate; the
 # runner builds every case with the compiler-owned x86-64 writer and runs it
@@ -29,7 +31,170 @@ command -v file >/dev/null 2>&1 || {
 export SEED_TEST_TARGET=macos-x86-64
 bash "$ROOT/tests/run_tests_native.sh"
 rc=$?
-if [ "$rc" -eq 0 ]; then
-  echo "macos-x86-64-corpus: ok (293-case shared corpus, 4 documented skips)"
+[ "$rc" -eq 0 ] || exit "$rc"
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-x64-corpus.XXXXXX") || exit 1
+trap 'rm -rf "$TMP"' EXIT
+if ! make -C "$ROOT/bootstrap" seed0 >"$TMP/bootstrap.log" 2>&1; then
+  echo "macos-x86-64-corpus: bootstrap failed" >&2
+  sed 's/^/  /' "$TMP/bootstrap.log" >&2
+  exit 1
 fi
-exit "$rc"
+SEED0="$ROOT/bootstrap/seed0"
+fail() {
+  echo "macos-x86-64-corpus: FAIL - $1" >&2
+  [ -f "$TMP/compile.log" ] && sed 's/^/  /' "$TMP/compile.log" >&2
+  exit 1
+}
+
+cat >"$TMP/args.sd" <<'EOF'
+fn main() {
+  let a = args();
+  print(len(a));
+  print(get(ref a, 0));
+  print(get(ref a, 1));
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/args.sd" "$TMP/args" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "args() program did not compile"
+chmod +x "$TMP/args"
+"$TMP/args" alpha beta >"$TMP/args.out" 2>"$TMP/args.err" \
+  || fail "args() program did not run"
+printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
+cmp -s "$TMP/args.expected" "$TMP/args.out" \
+  || fail "args() output differs"
+
+mkdir -p "$TMP/rd" || fail "mkdir read_dir failed"
+printf 'abc' >"$TMP/rd/a.txt"
+: >"$TMP/rd/b.txt"
+cat >"$TMP/readdir.sd" <<EOF
+fn main() {
+  match read_dir("$TMP/rd") {
+    Result.Ok(s) => { print(s); }
+    Result.Err(e) => { print("err"); }
+  }
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/readdir.sd" "$TMP/readdir" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "read_dir program did not compile"
+chmod +x "$TMP/readdir"
+"$TMP/readdir" >"$TMP/readdir.out" 2>"$TMP/readdir.err" \
+  || fail "read_dir program did not run"
+printf 'b.txt\t0\tf\na.txt\t3\tf\n\n' >"$TMP/readdir.expected"
+cmp -s "$TMP/readdir.expected" "$TMP/readdir.out" \
+  || fail "read_dir output differs"
+
+PORT=$(( 43000 + ($$ % 500) ))
+cat >"$TMP/udp.sd" <<EOF
+fn main() {
+  let a = buffer(4);
+  a[0] = 127;
+  a[3] = 1;
+  let p = buffer(4);
+  p[0] = 112; p[1] = 105; p[2] = 110; p[3] = 103;
+  match net_udp_exchange(a, $PORT, p, 16) {
+    Result.Ok(r) => { print(len(r)); print(r); }
+    Result.Err(e) => { print("err"); }
+  }
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/udp.sd" "$TMP/udp" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "UDP program did not compile"
+chmod +x "$TMP/udp"
+if command -v python3 >/dev/null 2>&1; then
+  cat >"$TMP/udp_server.py" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+open(sys.argv[2], "w").close()
+s.settimeout(10)
+data, addr = s.recvfrom(64)
+s.sendto(b"pong", addr)
+s.close()
+PY
+  rm -f "$TMP/udp-ready"
+  python3 "$TMP/udp_server.py" "$PORT" "$TMP/udp-ready" &
+  upid=$!
+  i=0
+  while [ ! -f "$TMP/udp-ready" ] && [ "$i" -lt 100 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  "$TMP/udp" >"$TMP/udp.out" 2>"$TMP/udp.err" || {
+    kill "$upid" 2>/dev/null
+    fail "UDP program did not run"
+  }
+  kill "$upid" 2>/dev/null
+  wait "$upid" 2>/dev/null
+  printf '4\npong\n' >"$TMP/udp.expected"
+  cmp -s "$TMP/udp.expected" "$TMP/udp.out" || fail "UDP output differs"
+  UDP_EXTRA="udp"
+else
+  UDP_EXTRA="udp skipped (no python3)"
+fi
+
+# accept4 through net_accept_wait: a second idle listener is the shutdown fd
+# (poll watches both; only the first becomes readable).
+cat >"$TMP/awserver.sd" <<EOF
+fn main() {
+  match net_listen($PORT) {
+    Result.Ok(l) => {
+      match net_listen($((PORT + 1))) {
+        Result.Ok(sd) => {
+          match net_accept_wait(l, sd) {
+            Result.Ok(c) => {
+              print(net_read(c, 16));
+              match net_try_write(c, "pong") {
+                Result.Ok(w) => { print(w); }
+                Result.Err(e) => { print(0 - 1); }
+              }
+            }
+            Result.Err(e) => { print(0 - 2); }
+          }
+        }
+        Result.Err(e) => { print(0 - 3); }
+      }
+    }
+    Result.Err(e) => { print(0 - 4); }
+  }
+}
+EOF
+cat >"$TMP/awclient.sd" <<EOF
+fn main() {
+  match net_connect($PORT) {
+    Result.Ok(f) => {
+      match net_try_write(f, "ping") {
+        Result.Ok(w) => { print(w); }
+        Result.Err(e) => { print(0 - 1); }
+      }
+      print(net_read(f, 16));
+    }
+    Result.Err(e) => { print(0 - 2); }
+  }
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/awserver.sd" "$TMP/awserver" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "accept_wait server did not compile"
+"$SEED0" compiler/seedc.sd -- "$TMP/awclient.sd" "$TMP/awclient" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "accept_wait client did not compile"
+chmod +x "$TMP/awserver" "$TMP/awclient"
+"$TMP/awserver" >"$TMP/aws.out" 2>"$TMP/aws.err" &
+aspid=$!
+sleep 1
+"$TMP/awclient" >"$TMP/awc.out" 2>"$TMP/awc.err" || {
+  kill "$aspid" 2>/dev/null
+  fail "accept_wait client did not run"
+}
+i=0
+while kill -0 "$aspid" 2>/dev/null && [ "$i" -lt 100 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+kill "$aspid" 2>/dev/null
+wait "$aspid" 2>/dev/null
+printf 'ping\n4\n' >"$TMP/aws.expected"
+printf '4\npong\n' >"$TMP/awc.expected"
+cmp -s "$TMP/aws.expected" "$TMP/aws.out" || fail "accept_wait server output differs"
+cmp -s "$TMP/awc.expected" "$TMP/awc.out" || fail "accept_wait client output differs"
+
+echo "macos-x86-64-corpus: ok (293-case shared corpus, 4 documented skips, args, read_dir, $UDP_EXTRA, accept_wait)"
