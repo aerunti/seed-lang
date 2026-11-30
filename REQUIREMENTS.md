@@ -140,11 +140,10 @@ records its current status in `../seed-libs/README.md`.
   `lipo` universal hello, spawn, file and socket programs. It checks the load
   commands and signature and asserts the out-of-scope refusals.
   `make macos-x86-64-corpus` runs the same 293-case shared corpus through the
-  x86-64 Mach-O (290 pass, 3 documented skips for `parallel for`) and adds args(), read_dir(), UDP and net_accept_wait cases. The gate runs natively on Intel and through Rosetta 2 on
+  x86-64 Mach-O (293 pass, no skips) and adds args(), read_dir(), UDP and net_accept_wait cases. The gate runs natively on Intel and through Rosetta 2 on
   Apple Silicon. Failed Darwin syscalls are folded from the carry-flag errno to
   `-errno`, `clock_monotonic_ms` uses the libSystem function, and the stack
   guard still catches `stack_overflow`.
-  `parallel for`,
   `try_read_file_beneath`, `net_accept_wait_signal` and `syscall()` are
   refused on x86-64 for now; `read_dir` (`getdirentries64`/`fstatat64`
   relayout), `args()` (`LC_MAIN` rdi/rsi), UDP and `accept4` are implemented.

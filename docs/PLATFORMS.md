@@ -309,8 +309,7 @@ slice with their tests, not stubbed to make the target look green.
    natively on Intel or through Rosetta 2, with an in-writer signature; on
    Apple Silicon it also combines both slices into signed `lipo` universal
    hello, spawn, file and socket programs. The shared 293-case corpus runs
-   through `make macos-x86-64-corpus` (290 pass, 3 documented skips for
-   `parallel for`), plus args(), read_dir(), UDP
+   through `make macos-x86-64-corpus` (293 pass, no skips), plus args(), read_dir(), UDP
    and accept4 cases. `try_read_file_beneath`, `net_accept_wait_signal` and
    `syscall()` remain refused, and the ELF/`otool`/`nm` and x86-64 self-host
    targets remain.
