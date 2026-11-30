@@ -161,6 +161,22 @@ chmod +x "$TMP/enum" || fail "chmod enum failed"
 printf '3\n4\n' >"$TMP/enum.expected"
 cmp -s "$TMP/enum.expected" "$TMP/enum.out" || fail "general enum match output differs"
 
+cat >"$TMP/globals.sd" <<'EOF'
+let g = 3;
+
+fn main() {
+  print(g);
+  g = 9;
+  print(g);
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/globals.sd" "$TMP/globals" macos-arm64 \
+  >"$TMP/globals-compile.log" 2>&1 || fail "int globals did not compile"
+chmod +x "$TMP/globals" || fail "chmod globals failed"
+"$TMP/globals" >"$TMP/globals.out" 2>"$TMP/globals.err" || fail "int globals did not run"
+printf '3\n9\n' >"$TMP/globals.expected"
+cmp -s "$TMP/globals.expected" "$TMP/globals.out" || fail "int globals output differs"
+
 cat >"$TMP/m3_io.sd" <<'EOF'
 fn main() {
   write_file("m3_io.txt", "hello m3\n");
@@ -304,6 +320,18 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf 'ABCD\n4\nxy\n2\n5\n' >"$TMP/fs_task_bytes.expected"
   cmp -s "$TMP/fs_task_bytes.expected" "$TMP/fs_task_bytes.out" \
     || fail "seed-libs/fs bytes-task consumer output differs"
+
+  printf 'seed\n' >"$TMP/m3_atomic_input.txt"
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_atomic_smoke.sd" \
+    "$TMP/fs_atomic_consumer" macos-arm64 \
+    >"$TMP/fs_atomic-compile.log" 2>&1 \
+    || fail "seed-libs/fs atomic consumer did not compile"
+  chmod +x "$TMP/fs_atomic_consumer" || fail "chmod fs atomic consumer failed"
+  (cd "$TMP" && ./fs_atomic_consumer >fs_atomic.out 2>fs_atomic.err) \
+    || fail "seed-libs/fs atomic consumer did not run"
+  printf '0\n0\n1000\n1\n5\n' >"$TMP/fs_atomic.expected"
+  cmp -s "$TMP/fs_atomic.expected" "$TMP/fs_atomic.out" \
+    || fail "seed-libs/fs atomic consumer output differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -378,4 +406,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, pthread tasks, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task consumers, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int globals, atomic load/store/add, pthread tasks, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic consumers, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"

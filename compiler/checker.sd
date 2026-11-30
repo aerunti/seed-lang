@@ -188,6 +188,18 @@ fn eff_walk(id: int, ref nodes: List[Node]) -> int {
       (has(ref g_funsafe, n.name) && get(ref g_funsafe, n.name) == 1)) {
     acc = acc | 4;
   }
+  if n.kind == N_CALL && (n.name == "atomic_load" ||
+      n.name == "atomic_store" || n.name == "atomic_add") {
+    // Atomic access to a shared int global is the sanctioned way for a task
+    // to touch shared state; the global operand is not an ordinary read/write.
+    let aks = n.kids;
+    let ai = 1;
+    while ai < len(aks) {
+      acc = acc | eff_walk(get(ref aks, ai), ref nodes);
+      ai = ai + 1;
+    }
+    return acc;
+  }
   let i = 0;
   while i < len(ks) {
     acc = acc | eff_walk(get(ref ks, i), ref nodes);
@@ -456,6 +468,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "task_join_any" || n == "task_any_ready" ||
     n == "bytes_ptr" || n == "file_fd" ||
     n == "string_from_bytes" ||
+    n == "atomic_load" || n == "atomic_store" || n == "atomic_add" ||
     n == "clone";
 }
 
@@ -542,6 +555,7 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "bytes" || name == "buffer" || name == "close" ||
      name == "try_close" || name == "try_read_file" ||
      name == "is_open" || name == "pop" || name == "print" ||
+     name == "atomic_load" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
      name == "net_dup" ||
@@ -554,6 +568,7 @@ fn ck_builtin_arity(name: string, k: int) {
             name == "push" || name == "get" || name == "has" ||
             name == "key_at" || name == "value_at" ||
             name == "append_u8" || name == "append_bytes" ||
+            name == "atomic_store" || name == "atomic_add" ||
             name == "net_read" || name == "net_try_read" ||
             name == "net_try_write" || name == "net_set_timeout" {
     want = 2;
@@ -1062,6 +1077,32 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     return;
   }
   if node.kind == N_CALL {
+    if node.name == "atomic_load" || node.name == "atomic_store" ||
+       node.name == "atomic_add" {
+      if node.ival != 1 {
+        die("seedc: check: '" + node.name + "' expects 'ref global'");
+      }
+      if node.name == "atomic_load" {
+        if k != 1 {
+          die("seedc: check: atomic_load expects one global");
+        }
+      } else {
+        if k != 2 {
+          die("seedc: check: '" + node.name + "' expects (ref global, int)");
+        }
+        if expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: '" + node.name + "' value must be int");
+        }
+        ck_expr(get(ref kids, 1), ref nodes, ref slots);
+      }
+      let ga = get(ref nodes, get(ref kids, 0));
+      if ga.kind != N_VAR || !has(ref g_gvar, ga.name) ||
+         get(ref g_gtag, ga.name) != 0 {
+        die("seedc: check: '" + node.name +
+            "' expects a global int variable");
+      }
+      return;
+    }
     if node.name == "join" {
       if k != 1 || node.ival != 0 {
         die("seedc: check: join expects 1 argument without 'ref'");

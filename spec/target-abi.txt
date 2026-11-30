@@ -27,6 +27,9 @@ std.isa sar64
 std.isa load64le
 std.isa load64be
 std.isa store64be
+std.isa atomic_load
+std.isa atomic_store
+std.isa atomic_add
 #
 # std.os: operating-system services. These are candidates to move into a Seed
 # library over the unsafe `syscall` primitive (Linux) and extern FFI (Windows).

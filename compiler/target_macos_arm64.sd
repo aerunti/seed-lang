@@ -54,6 +54,7 @@ const MACHO_LIST_END_ADDR = 0x101000010; // end of the current bump region
 const MACHO_MEM_PEAK_ADDR = 0x101000018; // peak live bytes
 const MACHO_LIST_HEAP_BASE = 0x101012000; // after static read/write scratch
 const MACHO_LIST_HEAP_END = 0x10101f000;
+const MACHO_GLOBAL_OFF = 0x20000;    // __DATA offset after the runtime heap
 const MACHO_HEAP_CHUNK = 65536;
 
 // The stage-0 binding allows const only for integer literals, so the two
@@ -112,6 +113,7 @@ let m_map_drops = List[int]();       // Map descriptor slots owned by this funct
 let m_task_drops = List[int]();      // task record slots owned by this function
 let m_task_stub = Map[string, int](); // spawned function -> pthread start stub label
 let m_task_stub_names = List[string](); // deterministic stub emission order
+let m_global_slot = Map[string, int](); // int global -> aligned __DATA slot
 let m_cond_tags = List[int]();       // enum tag slots for conditional payload drops
 let m_cond_vars = List[int]();       // variant index that owns the payload
 let m_cond_slots = List[int]();      // payload slot
@@ -855,6 +857,11 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     return;
   }
   if n.kind == N_VAR {
+    if !has(ref ltypes, n.name) && has(ref g_gvar, n.name) {
+      m_global_addr(n.name, 0);
+      m_emit(0xF9400000);               // ldr x0,[x0]
+      return;
+    }
     let tag = 0;
     if has(ref ltypes, n.name) {
       tag = get(ref ltypes, n.name);
@@ -959,6 +966,27 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
   }
   if n.kind == N_CALL {
     let args = n.kids;
+    if n.name == "atomic_load" && len(args) == 1 {
+      let ga = m_node_at(ref nodes, ref args, 0);
+      m_global_addr(ga.name, 1);
+      m_emit(0xC8DFFC20);                           // ldar x0,[x1]
+      return;
+    }
+    if (n.name == "atomic_store" || n.name == "atomic_add") &&
+       len(args) == 2 {
+      let ga = m_node_at(ref nodes, ref args, 0);
+      m_expr_at(ref nodes, ref args, 1, ref locals, ref ltypes);
+      m_push_x0();                                  // value
+      m_global_addr(ga.name, 1);
+      m_pop_to(2);
+      if n.name == "atomic_store" {
+        m_emit(0xC89FFC22);                         // stlr x2,[x1]
+        m_emit(0xAA0203E0);                         // mov x0,x2
+      } else {
+        m_emit(0xF8E20020);                         // ldaddal x2,x0,[x1]
+      }
+      return;
+    }
     if n.name == "join" && len(args) == 1 {
       m_join_builtin(ref nodes, get(ref args, 0), ref locals, ref ltypes);
       return;
@@ -2531,6 +2559,12 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     if t.kind != N_VAR {
       die("seedc: macos-arm64 M2: assignment target must be a local or field");
     }
+    if !has(ref ltypes, t.name) && has(ref g_gvar, t.name) {
+      m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
+      m_global_addr(t.name, 1);
+      m_emit(0xF9000020);                              // str x0,[x1]
+      return;
+    }
     m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
     m_store_slot(0, m_slot(ref locals, t.name));
     return;
@@ -3254,6 +3288,57 @@ fn m_align_page_up(v: int) -> int {
   return (v + MACHO_TEXT_ALIGN - 1) & (0 - MACHO_TEXT_ALIGN);
 }
 
+fn m_global_init(name: string) -> int {
+  let off = get(ref g_gvar, name);
+  let i = 0;
+  while i < len(g_gint_off) {
+    if get(ref g_gint_off, i) == off {
+      return get(ref g_gint_val, i);
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn m_prepare_globals() {
+  m_global_slot = Map[string, int]();
+  let i = 0;
+  let slot = 0;
+  while i < len(g_gsym) {
+    let name = get(ref g_gsym, i);
+    let tag = 0;
+    if has(ref g_gtag, name) {
+      tag = get(ref g_gtag, name);
+    }
+    if tag != 0 {
+      die("seedc: macos-arm64: only int globals are supported ('" + name + "')");
+    }
+    set(ref m_global_slot, name, slot);
+    slot = slot + 8;
+    i = i + 1;
+  }
+}
+
+fn m_global_span() -> int {
+  return (len(g_gsym) * 8 + 15) & (0 - 16);
+}
+
+fn m_emit_globals(ref img: bytes, data_file_off: int) {
+  let i = 0;
+  while i < len(g_gsym) {
+    let name = get(ref g_gsym, i);
+    let slot = get(ref m_global_slot, name);
+    m_put64(ref img, data_file_off + MACHO_GLOBAL_OFF + slot,
+            m_global_init(name));
+    i = i + 1;
+  }
+}
+
+fn m_global_addr(name: string, reg: int) {
+  m_emit_data_addr(MACHO_DATA_BASE + MACHO_GLOBAL_OFF +
+                   get(ref m_global_slot, name), reg);
+}
+
 // Ad-hoc code signature: SuperBlob[CodeDirectory, Requirements, BlobWrapper].
 // SHA-256, 16 KiB pages, two special slots (Info.plist absent, Requirements).
 fn m_build_signature(ref img: bytes, code_limit: int, text_size: int,
@@ -3363,6 +3448,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_data_next = MACHO_DATA_BASE + 0x1000;
   m_task_stub = Map[string, int]();
   m_task_stub_names = List[string]();
+  m_prepare_globals();
   m_err_off = len(m_text_bytes);
   m_err_len = m_append_text("not found");
   push(ref m_text_bytes, 10);
@@ -3465,7 +3551,8 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   }
   let file_size = string_base + len(sb);
   let text_file_size = m_align_page(file_size);
-  let total_file_size = text_file_size + MACHO_HEAP_BYTES;
+  let data_bytes = m_align_page_up(MACHO_HEAP_BYTES + m_global_span());
+  let total_file_size = text_file_size + data_bytes;
   let sig_off = m_align16(total_file_size + bind_size);
   let sig_page = 1 << 14;
   let sig_ncode = (sig_off + sig_page - 1) / sig_page;
@@ -3530,9 +3617,9 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, off + 4, 72);
   m_put_name(ref img, off + 8, "__DATA");
   m_put64(ref img, off + 24, MACHO_DATA_BASE);
-  m_put64(ref img, off + 32, MACHO_HEAP_BYTES);
+  m_put64(ref img, off + 32, data_bytes);
   m_put64(ref img, off + 40, text_file_size);
-  m_put64(ref img, off + 48, MACHO_HEAP_BYTES);
+  m_put64(ref img, off + 48, data_bytes);
   put32(ref img, off + 56, 3);                 // R+W
   put32(ref img, off + 60, 3);
   put32(ref img, off + 64, 0);
@@ -3557,7 +3644,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, off, MACHO_LC_SEGMENT_64);
   put32(ref img, off + 4, 72);
   m_put_name(ref img, off + 8, "__LINKEDIT");
-  m_put64(ref img, off + 24, MACHO_DATA_BASE + MACHO_HEAP_BYTES);
+  m_put64(ref img, off + 24, MACHO_DATA_BASE + data_bytes);
   m_put64(ref img, off + 32, m_align_page_up(linkedit_filesize));
   m_put64(ref img, off + 40, total_file_size);
   m_put64(ref img, off + 48, linkedit_filesize);
@@ -3637,6 +3724,8 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
     img[total_file_size + bi2] = bind_bytes[bi2];
     bi2 = bi2 + 1;
   }
+
+  m_emit_globals(ref img, text_file_size);
 
   let sig = m_build_signature(ref img, sig_off, text_file_size, "seed");
   let gi = 0;

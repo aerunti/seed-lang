@@ -929,6 +929,9 @@ this table is the reviewed list that keeps the language budget honest.
 | `xor_bytes3(out, a, b, count)` | `(ref bytes, ref bytes, ref bytes, int) -> bool` | Computes `out[i] = a[i] ^ b[i]` for the first `count` bytes using SSE2 blocks plus a scalar tail; validates all ranges before mutation, allows exact in-place aliasing and rejects partial overlap |
 | `gcm_counter_blocks(states, nonce, initial)` | `(ref bytes, ref bytes, int) -> bool` | Fills 16-byte states with a 12-byte nonce and consecutive big-endian 32-bit counters; validates nonce, output size and counter range before mutation |
 | `umul128(ref lo, ref hi, a, b)` | `(ref int, ref int, int, int) -> bool` | Writes the low and high 64-bit words of the unsigned 128-bit product of the input bit patterns |
+| `atomic_load(ref g)` | `(ref int) -> int` | Acquire load (`ldar` on arm64) of a mutable `int` global; the checker permits it inside a spawned function where ordinary global reads are refused |
+| `atomic_store(ref g, v)` | `(ref int, int) -> int` | Release store (`stlr` on arm64) of `v`; returns `v` |
+| `atomic_add(ref g, v)` | `(ref int, int) -> int` | Atomic fetch-add (`ldaddal` on arm64) of `v`, returning the previous value; two pthread tasks can share one counter |
 | `xor_bytes16_at(dst, src, offset)` | `(ref bytes, ref bytes, int) -> bool` | Bounds-checked 16-byte XOR from `src[offset..offset+16]` into `dst[0..16]`; x86-64 lowering uses two unaligned 64-bit XORs, returns false without mutation when ranges do not fit |
 | `ghash_table_rows_xor_window(acc, scratch, table, table_off, window, window_off, blocks)` | `(ref bytes, ref bytes, ref bytes, int, ref bytes, int, int) -> bool` | Folds `blocks` 16-byte blocks of `window[window_off..]` into `acc`: each block is XORed in and then multiplied by H by the 32-row nibble fold, all inside one dispatch; `blocks = 0` multiplies the current `acc` alone and reads no window, so a single block still costs what the per-block shape cost. Validates before mutation that `acc` and `scratch` hold at least 16 bytes, that `table_off + 8192` fits `table`, that `window_off + blocks*16` fits `window`, and that no two of `acc`, `window` and `table` are the same buffer; otherwise returns false with `acc` and `scratch` byte-identical. `scratch` is neither read nor written: it stays in the signature so the per-block and the window shape share one call form. A *view* that partially overlaps another argument is not detected, as in the shape this replaced |
 | `try_read_file_beneath(root, relative)` | `(string, string) -> Result[string, string]` | Linux 5.6+ `openat2` read confined beneath `root`; regular files up to 1 MiB |
@@ -1092,7 +1095,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
 | Safe builtins | ≤ 25 | 25 |
-| Target ABI names | ≤ 35 | 35 (`spec/target-abi.txt`) |
+| Target ABI names | ≤ 38 | 38 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
 | Type forms | ≤ 7 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std) |

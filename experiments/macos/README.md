@@ -63,8 +63,9 @@ automatic container/string/`file` payload drop and the `seed-libs/fs` read,
 write, ownership, enum-drop, list-drop, bufmap-drop, string, growth and task
 consumers. The heap grows with XNU `mmap` and tracks `mem_peak`. Tasks use
 libSystem `pthread_create`/`pthread_join` with `int` or `bytes` results, a
-shared process address space and explicit or implicit join. The writer emits
-its own ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so binaries run without external
-`codesign`. The next slices add mmap-region reuse, string reclamation, task
-atomics/synchronization, `List` beyond `int`, container/API parity, network, and
-replace direct syscalls with libSystem bindings.
+shared process address space and explicit or implicit join. `int` globals and
+`atomic_load`/`atomic_store`/`atomic_add` let tasks share a counter safely. The
+writer emits its own ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so binaries run
+without external `codesign`. The next slices add mmap-region reuse, string
+reclamation, mutex/condvar synchronization, `List` beyond `int`, container/API
+parity, network, and replace direct syscalls with libSystem bindings.

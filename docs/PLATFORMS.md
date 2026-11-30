@@ -79,14 +79,15 @@ Current validation (2026-11-29):
   `str`.
   `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
   `08_arrays`, `09_strings`, string locals, runtime concat, UTF-8 validation,
-  heap growth, `mem_peak`, pthread int/bytes tasks, the bounds panic,
+  heap growth, `mem_peak`, int globals, atomic load/store/add, pthread
+  int/bytes tasks, the bounds panic,
   `02_fib`, an
   arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
   block cleanup, generic enum `match`, `try_open`/`write`/`try_close`,
   `List[int]`, `Buf`, `Map[string,int]`, payload drop
   (`file`/`List`/`Buf`/`Map`), and the `seed-libs/fs` read, write, ownership,
   enum-drop, list-drop, bufmap-drop, string and growth consumers. Region reuse,
-  string reclamation, atomics, `List` beyond `int`,
+  string reclamation, mutex/condvar synchronization, `List` beyond `int`,
   container/API parity and most of the runtime are pending. The writer emits an
   in-process ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so the gate runs the
   binaries without an external `codesign` step.
@@ -288,12 +289,12 @@ slice with their tests, not stubbed to make the target look green.
 2. **macOS runtime (M3).** First slices: `write_file`/`read_file`,
    `buffer`/`mem_live` with block cleanup, List/Buf/Map with a bump allocator,
    `mmap` heap growth, `mem_peak`, a 128 KiB `__DATA` base, `Result`/`match`,
-   `try_open`/`write`/`try_close`, container/string payload drop, pthread
-   int/bytes tasks, and the `fs_read_text`, `fs_write_text`, ownership,
-   enum-drop, list-drop, bufmap-drop, string, growth, task and bytes-task
-   consumers. Region reuse, non-literal buffer sizes, string reclamation,
-   atomics, `List` beyond `int`, container/API parity, FFI and the network
-   subset remain.
+   `try_open`/`write`/`try_close`, container/string payload drop, int globals,
+   atomic load/store/add, pthread int/bytes tasks, and the `fs_read_text`,
+   `fs_write_text`, ownership, enum-drop, list-drop, bufmap-drop, string,
+   growth, task, bytes-task and atomic consumers. Region reuse, non-literal
+   buffer sizes, string reclamation, mutex/condvar synchronization, `List`
+   beyond `int`, container/API parity, FFI and the network subset remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,
