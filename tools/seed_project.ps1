@@ -725,3 +725,4 @@ switch ($command) {
     }
     default { Write-Usage }
 }
+exit 0

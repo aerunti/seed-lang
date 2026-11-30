@@ -385,7 +385,7 @@ try {
         $compilerArguments = @($seedcSnapshot, '--', $seedcSnapshot, $native)
         $target = Get-SeedTarget
         if ($target) { $compilerArguments += $target }
-        $result = Invoke-Process -File $seed0 -Arguments $compilerArguments -WorkingDirectory $Root
+        $result = Invoke-Process -File $seed0 -Arguments $compilerArguments -WorkingDirectory $snapshot
         if ($result.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $native -PathType Leaf)) {
             Fail "seedc did not compile under seed0`n$($result.Stderr)"
         }
@@ -424,3 +424,4 @@ try {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+exit 0

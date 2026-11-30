@@ -55,8 +55,10 @@ $seedbuild = Join-Path $PSScriptRoot 'seedbuild.ps1'
 $seedc = Join-Path $libDir 'seedc.exe'
 $buildArguments = @('build', (Join-Path $Root 'compiler/seedc.sd'), '--out', $seedc)
 if ($Cache) { $buildArguments += @('--cache', $Cache) }
+$buildExit = 0
 & $seedbuild @buildArguments
-if ($LASTEXITCODE -ne 0) {
+if ($null -ne $LASTEXITCODE) { $buildExit = $LASTEXITCODE }
+if ($buildExit -ne 0) {
     [Console]::Error.WriteLine('seed_install: the compiler build failed')
     exit 1
 }

@@ -51,8 +51,10 @@ if ([string]::IsNullOrWhiteSpace($Seed0)) {
     $seedc = Join-Path $Root '.build/seedc.exe'
     $buildArguments = @('build', (Join-Path $Root 'compiler/seedc.sd'), '--out', $seedc)
     if ($Cache) { $buildArguments += @('--cache', $Cache) }
+    $buildExit = 0
     & $seedbuild @buildArguments
-    if ($LASTEXITCODE -ne 0) {
+    if ($null -ne $LASTEXITCODE) { $buildExit = $LASTEXITCODE }
+    if ($buildExit -ne 0 -or -not (Test-Path -LiteralPath $seedc -PathType Leaf)) {
         [Console]::Error.WriteLine('gates: the compiler build failed')
         exit 1
     }

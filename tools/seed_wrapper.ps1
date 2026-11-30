@@ -66,10 +66,12 @@ while ($index -lt $argv.Count) {
             }
             $output = $argv[$index + 1]
             $index += 2
+            break
         }
         '^-o(.+)$' {
             $output = $Matches[1]
             $index++
+            break
         }
         '^-(h|help)$' {
             [Console]::Error.WriteLine('usage: seed FILE.sd [-o OUT]')
