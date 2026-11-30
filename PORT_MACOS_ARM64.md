@@ -17,18 +17,18 @@ fixed arrays with bounds panics, string locals, string concatenation,
 `open`/`write`/`close`/`read_file`/`write_file` file slice.
 
 `make macos-arm64-gates` is the native gate. It runs the M1 smoke test and a
-27-case corpus through the compiler, ad-hoc signing and native execution:
+30-case corpus through the compiler, ad-hoc signing and native execution:
 
 ```text
 $ make macos-arm64-gates
 macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings,
                      bounds panic, 02_fib, arithmetic, load commands, checker)
-macos-arm64-corpus: 27 passed, 0 failed
+macos-arm64-corpus: 30 passed, 0 failed
 macos-arm64-gates: ok
 ```
 
 The corpus includes `01_hello`, `02_fib`, `03_structs`, `08_arrays`,
-`09_strings`, `14_control`, `16_const`, `21_fizzbuzz`, `23_swap`, `33_ptr`
+`05_file_io`, `09_strings`, `14_control`, `16_const`, `20_lines`, `21_fizzbuzz`, `23_swap`, `33_ptr`
 (output only; the exit path is a known gap), `36_assignment_order_array`,
 `36_storage_widths`, `44_container_params`, `47_enum_copy`, `54_average`,
 `68_for_list`, `69_for_list_field`, `71_match_ref`, `72_for_map`,
@@ -37,11 +37,10 @@ The corpus includes `01_hello`, `02_fib`, `03_structs`, `08_arrays`,
 `result_file_bind` and `try_open_bind`.
 
 M3 is partial: the BSD syscall translation covers write/read/open/close,
-`fstat64` with the Darwin stat layout, mmap, poll and nanosleep; `open`,
-`write`, `close` and `fstat` are wired, while `read_file` still hits an
-allocation/read gap. Tasks, clone/futex, sockets/sockaddr translation,
-`getdents`, f64 formatting and one `Buf`-after-`Map` container path are still
-gaps. The task and network examples are therefore not part of the green gate.
+`fstat64` with the Darwin stat layout, mmap, poll and nanosleep. The portable
+file slice (`open`/`write`/`close`/`read_file`/`write_file`) runs natively.
+Tasks, clone/futex, sockets/sockaddr translation, `getdents`, f64 formatting
+and one `Buf`-after-`Map` container path are still gaps. The task and network examples are therefore not part of the green gate.
 
 M4 is the native corpus gate above plus `tests/macos_arm64_smoke.sh` and
 `tests/macos_arm64_corpus.sh`; both are independent of the x86-64 gate

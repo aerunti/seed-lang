@@ -1312,6 +1312,13 @@ fn ma_syscall_known(n: int) {
     ma_mov_reg(2, 2);
     ma_mov_u64(16, 3, 8);
     ma_svc();
+    ma_str(0, 31, 104, 8);
+    ma_mov_u64(0, 2, 8);
+    ma_add_imm(1, 31, 104, 0);
+    ma_mov_u64(2, 8, 8);
+    ma_mov_u64(16, 4, 8);
+    ma_svc();
+    ma_ldr(0, 31, 104, 8);
   } else if n == 3 {    // close
     ma_mov_reg(0, 7);
     ma_mov_u64(16, 6, 8);
@@ -1470,7 +1477,9 @@ fn ma_translate_one(x: MIns) {
     return;
   }
   if op <= 0x3d {
+    let z = x.alu == 0x30 && x.kind == 0 && x.r == 0 && x.reg == 0;
     ma_alu_family(x);
+    if z { ma_set_rax(0); }
     return;
   }
   if op >= 0x50 && op <= 0x57 {
