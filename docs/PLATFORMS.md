@@ -55,7 +55,7 @@ consumer pass. A compiler that emits an image is not enough.
 |---|---|---|---|---|
 | 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
-| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native subset (M2: int/control/calls/structs/arrays/strings)**; runtime pending |
+| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native M1/M2 core; M3 file slice partial**; tasks/network pending |
 | 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Planned**; validated on the Intel MacBook |
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
@@ -71,15 +71,14 @@ Current validation (2026-11-29):
   0 gaps, 0 breaks and 0 skips.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters; macOS, iOS and Android are not validated.
-- macOS arm64: M1 emits and runs a dynamic Mach-O hello; M2 adds int literals,
-  `let`, assignment, arithmetic/comparisons, `if/else`, `while`, `for i in
-  a..b`, calls, recursion, `print(int)`, struct locals/fields/copy, fixed
-  arrays with `a[i]`/`len(a)`/bounds panic, and string locals with
-  `print`/`len`/`byte_at`. `make macos-arm64-smoke` covers hello, two prints,
-  `03_structs`, `08_arrays`, string locals, the bounds panic, `02_fib` and an
-  arithmetic program. String concat/`bytes`/`str`, ownership and the runtime
-  are refused or pending. The writer reserves the `LC_CODE_SIGNATURE` slot and
-  the test signs with `codesign`.
+- macOS arm64: native M1/M2 core. `make macos-arm64-gates` builds and runs the
+  M1 smoke test plus a 27-case corpus (hello, fib, structs, arrays, strings,
+  control, containers, enums, Result/Option, lists/maps and the portable file
+  slice) through the compiler-owned Mach-O writer and native execution. M3 is
+  partial: BSD syscalls cover write/read/open/close/fstat64/mmap/poll/nanosleep
+  and file read/write; clone/futex, sockets/sockaddr, getdents, f64 formatting
+  and one Buf-after-Map path remain gaps. The writer reserves the
+  `LC_CODE_SIGNATURE` slot and the gate signs with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2

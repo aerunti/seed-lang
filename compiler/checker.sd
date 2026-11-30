@@ -4052,12 +4052,6 @@ pub fn compile(src: string, out_path: string) {
   if g_check_mode == 1 {
     return;
   }
-  if g_macos_arm64 == 1 {
-    // M1: the arm64 target has its own writable image path. The x86-64
-    // runtime and ELF/PE writers below are not involved.
-    emit_macho_arm64(out_path, ref nodes, ref fns);
-    return;
-  }
   let mio = 0;
   while mio < len(nodes) {
     let min_ = get(ref nodes, mio);
@@ -4800,6 +4794,11 @@ pub fn compile(src: string, out_path: string) {
       k = k + 1;
     }
     write_file(out_path, out);
+    return;
+  }
+  if g_macos_arm64 == 1 {
+    let image_bytes = bytes(img);
+    emit_macho_elf(out_path, image_bytes);
     return;
   }
   // The symbol sections live past `total` (outside every LOAD segment), so the

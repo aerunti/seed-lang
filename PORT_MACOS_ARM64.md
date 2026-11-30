@@ -6,50 +6,46 @@
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
 
-## Current status (M1 hello + M2 int/control/calls/aggregates/strings)
+## Current status (M1 + M2 core + native corpus gate)
 
 M1 is complete: the compiler-owned writer emits a dynamic arm64 Mach-O that
-prints a string literal and exits. M2 now covers int literals, `let`,
-assignment, `+ - * / %`, comparisons, `if/else`, `while`, `for i in a..b`,
-function calls with up to eight arguments, recursion, `print(int)`, struct
-locals/field access/copy, fixed arrays with `a[i]`/`len(a)`/bounds panic, and
-string locals with `print(s)`, `len(s)` and `byte_at(s,i)`.
+prints a string literal and exits. The M2 core is now native: int literals,
+`let`, assignment, arithmetic, comparisons, `if/else`, `while`, `for`,
+functions (including recursion and multiple arguments), `print(int)`, structs,
+fixed arrays with bounds panics, string locals, string concatenation,
+`bytes`/`str`, enums, `Result`/`Option`, lists, maps and the portable
+`open`/`write`/`close`/`read_file`/`write_file` file slice.
 
-The core examples now run natively:
+`make macos-arm64-gates` is the native gate. It runs the M1 smoke test and a
+27-case corpus through the compiler, ad-hoc signing and native execution:
 
 ```text
-$ ./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
-$ codesign --force --sign - /tmp/fib && /tmp/fib
-88
-75025
-
-$ ./bootstrap/seed0 compiler/seedc.sd -- examples/03_structs.sd /tmp/structs macos-arm64
-$ codesign --force --sign - /tmp/structs && /tmp/structs
-7
-10
-4
-20
-
-$ ./bootstrap/seed0 compiler/seedc.sd -- examples/08_arrays.sd /tmp/arrays macos-arm64
-$ codesign --force --sign - /tmp/arrays && /tmp/arrays
-15
-20
-3
-
-$ ./bootstrap/seed0 compiler/seedc.sd -- strings.sd /tmp/strings macos-arm64
-$ codesign --force --sign - /tmp/strings && /tmp/strings
-hello
-5
-104
+$ make macos-arm64-gates
+macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings,
+                     bounds panic, 02_fib, arithmetic, load commands, checker)
+macos-arm64-corpus: 27 passed, 0 failed
+macos-arm64-gates: ok
 ```
 
-An out-of-range array index now writes
-`seedc: array index out of bounds` to stderr and exits 1.
+The corpus includes `01_hello`, `02_fib`, `03_structs`, `08_arrays`,
+`09_strings`, `14_control`, `16_const`, `21_fizzbuzz`, `23_swap`, `33_ptr`
+(output only; the exit path is a known gap), `36_assignment_order_array`,
+`36_storage_widths`, `44_container_params`, `47_enum_copy`, `54_average`,
+`68_for_list`, `69_for_list_field`, `71_match_ref`, `72_for_map`,
+`73_string_order`, `74_long_chain`, `78_view`, `80_stored_result`,
+`81_string_slice_copies`, `85_shared_file_handles`, `rune_arith`,
+`result_file_bind` and `try_open_bind`.
 
-`make macos-arm64-smoke` covers `01_hello`, a two-`print` program,
-`03_structs`, `08_arrays`, string locals, the bounds panic, `02_fib`, an
-arithmetic/negative/division/remainder program, the Mach-O load commands and
-the checker path.
+M3 is partial: the BSD syscall translation covers write/read/open/close,
+`fstat64` with the Darwin stat layout, mmap, poll and nanosleep; file
+read/write works. Tasks, clone/futex, sockets/sockaddr translation,
+`getdents`, f64 formatting and one `Buf`-after-`Map` container path are still
+gaps. The task and network examples are therefore not part of the green gate.
+
+M4 is the native corpus gate above plus `tests/macos_arm64_smoke.sh` and
+`tests/macos_arm64_corpus.sh`; both are independent of the x86-64 gate
+scripts. The writer still expects an external `codesign --force --sign -` for
+the ad-hoc signature.
 
 The host side also works on arm64:
 
@@ -57,25 +53,11 @@ The host side also works on arm64:
   ~1 s.
 - `seed0` runs `compiler/seedc.sd` on arm64 and the front end accepts
   `--check examples/01_hello.sd`.
-- `seed0` can drive the compiler to emit an **x86-64 Linux ELF**:
-  `file hello-x86-64` reports `ELF 64-bit LSB executable, x86-64`.
-- `tools/seedbuild.sh` uses portable `stat` helpers for macOS (`stat -f%z`,
-  `stat -f%u`, `stat -f%Lp`), so its cache logic is host-portable.
-- `make toolchain` completed in **22 s** on the Mac mini and produced
-  `.build/seedc-cross`, an x86-64 ELF (3,492,664 bytes), while `.build/seed0` is
-  a native Mach-O arm64 executable.
-- On Darwin, `make toolchain` builds the stage-0 interpreter and a **cross
-  x86-64 `seedc`** (`.build/seedc-cross`) directly with `seed0`; it skips
-  `seedc-self` because the generated compiler is an x86-64 ELF and arm64 macOS
-  cannot execute it.
-
-This is **M1 + an M2 slice, not a general native macOS port**. The arm64 writer
-supports the examples above, but still refuses string concatenation,
-`bytes`/`str`, ownership cleanup, `match`, tasks and the runtime/`seed-libs`
-surface. String locals currently support `print`, `len` and `byte_at`.
-The stage-0 interpreter still executes only the bootstrap subset. The writer
-currently reserves the `LC_CODE_SIGNATURE` slot and expects `codesign` to fill
-it; ad-hoc signing in the writer itself is the next hardening step.
+- `seed0` can drive the compiler to emit an **x86-64 Linux ELF**.
+- `tools/seedbuild.sh` uses portable `stat` helpers for macOS.
+- On Darwin, `make toolchain` builds the stage-0 interpreter and the cross
+  x86-64 `seedc`; it skips `seedc-self` because arm64 macOS cannot execute the
+  generated ELF.
 
 ## Port decision (2026-11-29)
 

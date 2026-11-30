@@ -588,6 +588,7 @@ import "runtime.sd";
 
 // ------------------------------------------------ macOS arm64 Mach-O target
 import "target_macos_arm64.sd";
+import "macos_arm64.sd";
 
 // ------------------------------------------------------- lowering calls (L3)
 import "lower.sd";
@@ -644,7 +645,7 @@ fn main() {
       // M1: a compiler-owned dynamic Mach-O arm64 image. The writer is a
       // sibling target module, not a branch inside the x86-64 walker.
       g_macos_arm64 = 1;
-      g_vaddr = 0x100000000;
+      g_vaddr = VADDR;
     } else {
       die("seedc: unknown mode word");
     }

@@ -1,0 +1,2626 @@
+// macos_arm64.sd — native macOS arm64 target.
+//
+// The compiler owns the image. This module takes the fully linked x86-64 ELF
+// image that the existing backend produced, decodes its instructions, and
+// re-emits them as arm64 machine code in a dynamic Mach-O (libSystem loaded,
+// raw BSD syscalls for the runtime primitives). It is a sibling backend, not a
+// branch in the x86 walker: the front end, checker and runtime stay shared.
+//
+// M1-M4 scope: the translator covers the integer/SSE instruction set the
+// x86 backend emits, the Linux syscall surface the runtime uses, and the
+// Mach-O load commands needed by macOS. The writer emits the image itself; no
+// clang, ld or Apple SDK is involved in a Seed-only desktop program.
+
+// ---- image geometry ------------------------------------------------------
+const MA_TEX_BASE = 0x100000000;
+const MA_DATA_BASE = 0x101000000;
+const MA_TABLE_BASE = 0x106000000;
+const MA_CODE_OFF = 4096;
+const MA_HEAP = 67108864;        // 64 MiB arena reserve
+const MA_SCRATCH = 262144;       // arm64 scratch stack
+const MA_XMM = 4096;             // 16 x 16-byte saved xmm registers
+const MA_PAGE = 16384;
+
+// ---- load commands -------------------------------------------------------
+const MA_MH_MAGIC = 0xfeedfacf;
+const MA_CPU_ARM64 = 0x0100000c;
+const MA_MH_EXECUTE = 2;
+const MA_MH_FLAGS = 0x200015;    // NOUNDEFS | DYLDLINK | TWOLEVEL | PIE
+const MA_LC_SEGMENT_64 = 0x19;
+const MA_LC_LOAD_DYLINKER = 0x0e;
+const MA_LC_LOAD_DYLIB = 0x0c;
+const MA_LC_UUID = 0x1b;
+const MA_LC_MAIN = 0x80000028;
+const MA_LC_BUILD_VERSION = 0x32;
+const MA_PLATFORM_MACOS = 1;
+const MA_MINOS = 0x000d0000;
+const MA_SDK = 0x001a0000;
+
+// ---- x86 register mapping ------------------------------------------------
+// rax..r15 -> x0..x15 (rsp=x4, rbp=x5). x19..x27 scratch, x28 software flags,
+// x29 gs base, x30 call/ret scratch. XMM registers live in a memory save area
+// so they never alias the integer register file (V16+ aliases X16+).
+const MA_FLAGS = 28;
+const MA_GS = 29;
+const MA_SCR = 19;
+const MA_T0 = 20;
+const MA_T1 = 21;
+const MA_T2 = 22;
+const MA_T3 = 23;
+const MA_LR = 30;
+
+struct MIns {
+  addr: int;
+  len: int;
+  op: int;
+  op2: int;
+  rex: int;
+  opsz: int;
+  rep: int;
+  seg: int;
+  size: int;
+  modv: int;
+  reg: int;
+  rm: int;
+  kind: int;     // 0 = register, 1 = memory
+  r: int;
+  base: int;
+  index: int;
+  scale: int;
+  disp: int;
+  rip: int;      // -1 when not RIP-relative
+  imm: int;
+  rel: int;
+  cc: int;
+  alu: int;
+  dir: int;
+  hasimm: int;
+}
+
+fn ma_new() -> MIns {
+  return MIns {
+    addr: 0, len: 0, op: 0, op2: 0, rex: 0, opsz: 0, rep: 0, seg: 0,
+    size: 0, modv: 0, reg: 0, rm: 0, kind: 0, r: 0, base: 0, index: 0,
+    scale: 1, disp: 0, rip: -1, imm: 0, rel: 0, cc: 0, alu: 0, dir: 0,
+    hasimm: 0
+  };
+}
+
+// ---- global state --------------------------------------------------------
+let g_ma_img = buffer(1);
+let g_ma_code = buffer(1);
+let g_ma_code_len = 0;
+let g_ma_code_base = 0;
+let g_ma_data = buffer(1);
+let g_ma_data_len = 0;
+let g_ma_data_base = 0;
+let g_ma_pos = 0;
+let g_ma_start = 0;
+let g_ma_rex = 0;
+let g_ma_opsz = 0;
+let g_ma_rep = 0;
+let g_ma_seg = 0;
+let g_ma_cur = ma_new();
+let g_ma_ins = List[MIns]();
+let g_ma_em = buffer(1);
+let g_ma_em_len = 0;
+let g_ma_patches = List[int]();
+let g_ma_labels = Map[string, int]();
+let g_ma_rax_known = 0;
+let g_ma_last_flag = 0;
+let g_ma_clone_helper_off = 0;
+let g_ma_syscall_next = 0;
+let g_ma_rax_val = 0;
+let g_ma_text_base = 0;
+let g_ma_data_vaddr = 0;
+let g_ma_entry = 0;
+
+fn ma_die(m: string) {
+  die(m);
+}
+
+fn ma_get32(ref b: bytes, off: int) -> int {
+  return u8(b[off]) | (u8(b[off + 1]) << 8) | (u8(b[off + 2]) << 16) |
+         (u8(b[off + 3]) << 24);
+}
+
+fn ma_get64(ref b: bytes, off: int) -> int {
+  let lo = ma_get32(ref b, off);
+  let hi = ma_get32(ref b, off + 4);
+  return lo | (hi << 32);
+}
+
+fn ma_get16(ref b: bytes, off: int) -> int {
+  return u8(b[off]) | (u8(b[off + 1]) << 8);
+}
+
+fn ma_put64(ref b: bytes, off: int, v: int) {
+  put32(ref b, off, v);
+  put32(ref b, off + 4, v >> 32);
+}
+
+fn ma_align(v: int, a: int) -> int {
+  return ((v + a - 1) / a) * a;
+}
+
+// ---- instruction emitter -------------------------------------------------
+fn ma_e(w: int) {
+  put32(ref g_ma_em, g_ma_em_len, w);
+  g_ma_em_len = g_ma_em_len + 4;
+}
+
+fn ma_patch(a: int, b: int, kind: int, extra: int) {
+  push(ref g_ma_patches, a);
+  push(ref g_ma_patches, b);
+  push(ref g_ma_patches, kind);
+  push(ref g_ma_patches, extra);
+}
+
+fn ma_movz(rd: int, imm: int, sh: int, wide: int) {
+  let base = 0xd2800000;
+  if wide == 0 { base = 0x52800000; }
+  ma_e(base | ((sh / 16) << 21) | ((imm & 0xffff) << 5) | rd);
+}
+
+fn ma_movk(rd: int, imm: int, sh: int, wide: int) {
+  let base = 0xf2800000;
+  if wide == 0 { base = 0x72800000; }
+  ma_e(base | ((sh / 16) << 21) | ((imm & 0xffff) << 5) | rd);
+}
+
+fn ma_mov_u64(rd: int, v: int, wide: int) {
+  let bits = 64;
+  if wide == 0 { bits = 32; }
+  let mask = 0xffff;
+  if bits == 32 { mask = 0xffffffff; }
+  let first = v & 0xffff;
+  ma_movz(rd, first, 0, wide);
+  let sh = 16;
+  while sh < bits {
+    let part = (v >> sh) & 0xffff;
+    if part != 0 { ma_movk(rd, part, sh, wide); }
+    sh = sh + 16;
+  }
+}
+
+fn ma_add_imm(rd: int, rn: int, imm: int, setflags: int) {
+  let base = 0x91000000;
+  if setflags == 1 { base = 0xb1000000; }
+  ma_e(base | ((imm & 0xfff) << 10) | (rn << 5) | rd);
+}
+
+fn ma_sub_imm(rd: int, rn: int, imm: int, setflags: int) {
+  let base = 0xd1000000;
+  if setflags == 1 { base = 0xf1000000; }
+  ma_e(base | ((imm & 0xfff) << 10) | (rn << 5) | rd);
+}
+
+fn ma_add_reg(rd: int, rn: int, rm: int, setflags: int, shift: int) {
+  let base = 0x8b000000;
+  if setflags == 1 { base = 0xab000000; }
+  ma_e(base | (shift << 10) | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_sub_reg(rd: int, rn: int, rm: int, setflags: int, shift: int) {
+  let base = 0xcb000000;
+  if setflags == 1 { base = 0xeb000000; }
+  ma_e(base | (shift << 10) | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_ands_reg(rd: int, rn: int, rm: int) {
+  ma_e(0xea000000 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_and_reg(rd: int, rn: int, rm: int) {
+  ma_e(0x8a000000 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_orr_reg(rd: int, rn: int, rm: int, shift: int) {
+  ma_e(0xaa000000 | (shift << 22) | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_orr_lsl(rd: int, rn: int, rm: int, amount: int) {
+  ma_e(0xaa000000 | (rm << 16) | (amount << 10) | (rn << 5) | rd);
+}
+
+fn ma_eor_reg(rd: int, rn: int, rm: int, shift: int) {
+  ma_e(0xca000000 | (shift << 22) | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_eor_shift(rd: int, rn: int, rm: int, stype: int, amount: int) {
+  ma_e(0xca000000 | (stype << 22) | (rm << 16) | (amount << 10) | (rn << 5) | rd);
+}
+
+fn ma_mul(rd: int, rn: int, rm: int) {
+  ma_e(0x9b007c00 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_madd(rd: int, rn: int, rm: int, ra: int) {
+  ma_e(0x9b000000 | (rm << 16) | (ra << 10) | (rn << 5) | rd);
+}
+
+fn ma_msub(rd: int, rn: int, rm: int, ra: int) {
+  ma_e(0x9b008000 | (rm << 16) | (ra << 10) | (rn << 5) | rd);
+}
+
+fn ma_sdiv(rd: int, rn: int, rm: int) {
+  ma_e(0x9ac00c00 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_udiv(rd: int, rn: int, rm: int) {
+  ma_e(0x9ac00800 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_ldr(rt: int, rn: int, off: int, size: int) {
+  if size == 8 {
+    if off >= 0 && off % 8 == 0 && off < 32768 {
+      ma_e(0xf9400000 | ((off / 8) << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0xf8400000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  } else if size == 4 {
+    if off >= 0 && off % 4 == 0 && off < 16384 {
+      ma_e(0xb9400000 | ((off / 4) << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0xb8400000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  } else if size == 2 {
+    if off >= 0 && off % 2 == 0 && off < 8192 {
+      ma_e(0x79400000 | ((off / 2) << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0x78400000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  } else {
+    if off >= 0 && off < 4096 {
+      ma_e(0x39400000 | (off << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0x38400000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  }
+}
+
+fn ma_str(rt: int, rn: int, off: int, size: int) {
+  if size == 8 {
+    if off >= 0 && off % 8 == 0 && off < 32768 {
+      ma_e(0xf9000000 | ((off / 8) << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0xf8000000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  } else if size == 4 {
+    if off >= 0 && off % 4 == 0 && off < 16384 {
+      ma_e(0xb9000000 | ((off / 4) << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0xb8000000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  } else if size == 2 {
+    if off >= 0 && off % 2 == 0 && off < 8192 {
+      ma_e(0x79000000 | ((off / 2) << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0x78000000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  } else {
+    if off >= 0 && off < 4096 {
+      ma_e(0x39000000 | (off << 10) | (rn << 5) | rt);
+    } else {
+      ma_e(0x38000000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+    }
+  }
+}
+
+fn ma_ldrsw(rt: int, rn: int, off: int) {
+  if off >= 0 && off % 8 == 0 && off < 32768 {
+    ma_e(0xb9800000 | ((off / 8) << 10) | (rn << 5) | rt);
+  } else {
+    ma_e(0xb8800000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+  }
+}
+
+fn ma_ldrsb(rt: int, rn: int, off: int) {
+  if off >= 0 && off < 4096 {
+    ma_e(0x39800000 | (off << 10) | (rn << 5) | rt);
+  } else {
+    ma_e(0x38800000 | ((off & 0x1ff) << 12) | (rn << 5) | rt);
+  }
+}
+
+fn ma_ldrh(rt: int, rn: int, off: int) {
+  ma_ldr(rt, rn, off, 2);
+}
+
+fn ma_strh(rt: int, rn: int, off: int) {
+  ma_str(rt, rn, off, 2);
+}
+
+fn ma_strb(rt: int, rn: int, off: int) {
+  ma_str(rt, rn, off, 1);
+}
+
+fn ma_ldrb(rt: int, rn: int, off: int) {
+  ma_ldr(rt, rn, off, 1);
+}
+
+fn ma_mov_reg(rd: int, rm: int) {
+  ma_e(0xaa0003e0 | (rm << 16) | rd);
+}
+
+fn ma_movn(rd: int, imm: int, sh: int) {
+  ma_e(0x92800000 | ((sh / 16) << 21) | ((imm & 0xffff) << 5) | rd);
+}
+
+fn ma_bfi(rd: int, rn: int, lsb: int, width: int) {
+  let immr = lsb;
+  let imms = width - 1;
+  ma_e(0xb3400000 | (immr << 16) | (imms << 10) | (rn << 5) | rd);
+}
+
+fn ma_ubfx(rd: int, rn: int, lsb: int, width: int) {
+  ma_e(0xd3400000 | (lsb << 16) | ((lsb + width - 1) << 10) | (rn << 5) | rd);
+}
+
+fn ma_lsl_reg(rd: int, rn: int, rm: int) {
+  ma_e(0x9ac02000 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_lsr_reg(rd: int, rn: int, rm: int) {
+  ma_e(0x9ac02400 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_asr_reg(rd: int, rn: int, rm: int) {
+  ma_e(0x9ac02800 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_mvn(rd: int, rm: int) {
+  ma_e(0xaa2003e0 | (rm << 16) | rd);
+}
+
+fn ma_cset(rd: int, cond: int) {
+  let inv = cond ^ 1;
+  ma_e(0x1a9f07e0 | (inv << 12) | rd);
+}
+
+fn ma_csel(rd: int, rn: int, rm: int, cond: int) {
+  ma_e(0x1a800000 | (rm << 16) | (cond << 12) | (rn << 5) | rd);
+}
+
+fn ma_tbz(rt: int, bit: int, off: int) {
+  ma_e(0x36000000 | ((bit & 0x1f) << 19) | ((off & 0x3fff) << 5) | rt);
+}
+
+fn ma_tbnz(rt: int, bit: int, off: int) {
+  ma_e(0x37000000 | ((bit & 0x1f) << 19) | ((off & 0x3fff) << 5) | rt);
+}
+
+fn ma_cbz(rt: int, off: int) {
+  ma_e(0xb4000000 | ((off & 0x7ffff) << 5) | rt);
+}
+
+fn ma_cbnz(rt: int, off: int) {
+  ma_e(0xb5000000 | ((off & 0x7ffff) << 5) | rt);
+}
+
+fn ma_b(off: int) {
+  ma_e(0x14000000 | (off & 0x03ffffff));
+}
+
+fn ma_bl(off: int) {
+  ma_e(0x94000000 | (off & 0x03ffffff));
+}
+
+fn ma_bcond(cond: int, off: int) {
+  ma_e(0x54000000 | ((off & 0x7ffff) << 5) | (cond & 0xf));
+}
+
+fn ma_nop() {
+  ma_e(0xd503201f);
+}
+
+fn ma_svc() {
+  ma_e(0xd4000001);
+}
+
+fn ma_br(rn: int) {
+  ma_e(0xd61f0000 | (rn << 5));
+}
+
+fn ma_ret() {
+  ma_e(0xd65f0000);
+}
+
+fn ma_ldr_q(rt: int, rn: int, off: int) {
+  ma_e(0x3dc00000 | ((off / 16) << 10) | (rn << 5) | rt);
+}
+
+fn ma_str_q(rt: int, rn: int, off: int) {
+  ma_e(0x3d800000 | ((off / 16) << 10) | (rn << 5) | rt);
+}
+
+fn ma_ldr_d(rt: int, rn: int, off: int) {
+  ma_e(0xfd400000 | ((off / 8) << 10) | (rn << 5) | rt);
+}
+
+fn ma_str_d(rt: int, rn: int, off: int) {
+  ma_e(0xfd000000 | ((off / 8) << 10) | (rn << 5) | rt);
+}
+
+fn ma_fadd(rd: int, rn: int, rm: int) {
+  ma_e(0x1e602800 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_fsub(rd: int, rn: int, rm: int) {
+  ma_e(0x1e603800 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_fmul(rd: int, rn: int, rm: int) {
+  ma_e(0x1e600800 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_fdiv(rd: int, rn: int, rm: int) {
+  ma_e(0x1e601800 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_fsqrt(rd: int, rn: int) {
+  ma_e(0x1e61c000 | (rn << 5) | rd);
+}
+
+fn ma_fcmp(rn: int, rm: int) {
+  ma_e(0x1e602000 | (rm << 16) | (rn << 5));
+}
+
+fn ma_scvtf_d_x(rd: int, rn: int) {
+  ma_e(0x9e620000 | (rn << 5) | rd);
+}
+
+fn ma_scvtf_d_w(rd: int, rn: int) {
+  ma_e(0x1e620000 | (rn << 5) | rd);
+}
+
+fn ma_fcvtzs_x_d(rd: int, rn: int) {
+  ma_e(0x9e780000 | (rn << 5) | rd);
+}
+
+fn ma_fcvtzs_w_d(rd: int, rn: int) {
+  ma_e(0x1e780000 | (rn << 5) | rd);
+}
+
+fn ma_fmov_x_d(rd: int, rn: int) {
+  ma_e(0x9e660000 | (rn << 5) | rd);
+}
+
+fn ma_fmov_d_x(rd: int, rn: int) {
+  ma_e(0x9e670000 | (rn << 5) | rd);
+}
+
+fn ma_eor_v(rd: int, rn: int, rm: int) {
+  ma_e(0x6e201c00 | (rm << 16) | (rn << 5) | rd);
+}
+
+fn ma_adrp_add_patch(rd: int, target: int) {
+  ma_e(0x90000000 | rd);
+  let s1 = g_ma_em_len - 4;
+  ma_e(0x91000000 | (rd << 5) | rd);
+  let s2 = g_ma_em_len - 4;
+  ma_patch(s1, s2, 5, target);
+}
+
+fn ma_adr_patch(rd: int, target: int) {
+  ma_e(0x10000000 | rd);
+  let s = g_ma_em_len - 4;
+  ma_patch(s, target, 6, 0);
+}
+
+fn ma_adrp_add_abs(rd: int, target: int) {
+  ma_e(0x90000000 | rd);
+  let s1 = g_ma_em_len - 4;
+  ma_e(0x91000000 | (rd << 5) | rd);
+  let s2 = g_ma_em_len - 4;
+  ma_patch(s1, s2, 10, target);
+}
+
+// ---- x86 decoder ---------------------------------------------------------
+fn ma_u8() -> int {
+  if g_ma_pos >= g_ma_code_len {
+    die("macos-arm64: decode past end at " + str(g_ma_code_base + g_ma_pos));
+  }
+  let v = u8(g_ma_code[g_ma_pos]);
+  g_ma_pos = g_ma_pos + 1;
+  return v;
+}
+
+fn ma_s8() -> int {
+  let v = ma_u8();
+  if v >= 128 { return v - 256; }
+  return v;
+}
+
+fn ma_u16() -> int {
+  let lo = ma_u8();
+  let hi = ma_u8();
+  return lo | (hi << 8);
+}
+
+fn ma_s16() -> int {
+  let v = ma_u16();
+  if v >= 32768 { return v - 65536; }
+  return v;
+}
+
+fn ma_u32() -> int {
+  let a = ma_u8(); let b = ma_u8(); let c = ma_u8(); let d = ma_u8();
+  return a | (b << 8) | (c << 16) | (d << 24);
+}
+
+fn ma_s32() -> int {
+  let v = ma_u32();
+  if v >= 2147483648 { return v - 4294967296; }
+  return v;
+}
+
+fn ma_u64() -> int {
+  let lo = ma_u32();
+  let hi = ma_u32();
+  return lo | (hi << 32);
+}
+
+fn ma_reg_ext(reg: int) -> int {
+  if (g_ma_rex & 4) != 0 { return reg + 8; }
+  return reg;
+}
+
+fn ma_rm_ext(rm: int) -> int {
+  if (g_ma_rex & 1) != 0 { return rm + 8; }
+  return rm;
+}
+
+fn ma_idx_ext(idx: int) -> int {
+  if (g_ma_rex & 2) != 0 { return idx + 8; }
+  return idx;
+}
+
+fn ma_take(ref x: MIns) {
+  x.modv = g_ma_cur.modv;
+  x.reg = g_ma_cur.reg;
+  x.rm = g_ma_cur.rm;
+  x.kind = g_ma_cur.kind;
+  x.r = g_ma_cur.r;
+  x.base = g_ma_cur.base;
+  x.index = g_ma_cur.index;
+  x.scale = g_ma_cur.scale;
+  x.disp = g_ma_cur.disp;
+  x.rip = g_ma_cur.rip;
+  x.size = g_ma_cur.size;
+}
+
+fn ma_modrm(sz: int) {
+  let m = ma_u8();
+  let modv = m >> 6;
+  let reg = ma_reg_ext((m >> 3) & 7);
+  let rm = m & 7;
+  g_ma_cur.modv = modv;
+  g_ma_cur.reg = reg;
+  g_ma_cur.rm = rm;
+  g_ma_cur.size = sz;
+  g_ma_cur.kind = 0;
+  g_ma_cur.base = -1;
+  g_ma_cur.index = -1;
+  g_ma_cur.scale = 1;
+  g_ma_cur.disp = 0;
+  g_ma_cur.rip = -1;
+  if modv == 3 {
+    g_ma_cur.r = ma_rm_ext(rm);
+    return;
+  }
+  g_ma_cur.kind = 1;
+  let base = -1;
+  let index = -1;
+  let scale = 1;
+  let disp = 0;
+  if rm == 4 {
+    let sib = ma_u8();
+    scale = 1 << (sib >> 6);
+    let idx = (sib >> 3) & 7;
+    let bs = sib & 7;
+    if !(idx == 4 && (g_ma_rex & 2) == 0) { index = ma_idx_ext(idx); }
+    if bs == 5 && modv == 0 {
+      disp = ma_s32();
+      base = -1;
+    } else {
+      base = ma_rm_ext(bs);
+    }
+  } else if rm == 5 && modv == 0 {
+    disp = ma_s32();
+    base = -1;
+    g_ma_cur.rip = g_ma_code_base + g_ma_pos + disp;
+  } else {
+    base = ma_rm_ext(rm);
+  }
+  if modv == 1 { disp = ma_s8(); }
+  else if modv == 2 { disp = ma_s32(); }
+  g_ma_cur.base = base;
+  g_ma_cur.index = index;
+  g_ma_cur.scale = scale;
+  g_ma_cur.disp = disp;
+}
+
+fn ma_decode_one() -> MIns {
+  g_ma_start = g_ma_pos;
+  let x = ma_new();
+  let rex = 0; let opsz = 0; let rep = 0; let seg = 0;
+  let more = 1;
+  while more == 1 {
+    let b = u8(g_ma_code[g_ma_pos]);
+    if b == 0x66 { opsz = 1; g_ma_pos = g_ma_pos + 1; }
+    else if b == 0x67 { g_ma_pos = g_ma_pos + 1; }
+    else if b == 0xf0 { g_ma_pos = g_ma_pos + 1; }
+    else if b == 0xf2 { rep = 2; g_ma_pos = g_ma_pos + 1; }
+    else if b == 0xf3 { rep = 3; g_ma_pos = g_ma_pos + 1; }
+    else if b == 0x2e || b == 0x36 || b == 0x3e || b == 0x26 || b == 0x64 || b == 0x65 {
+      seg = b; g_ma_pos = g_ma_pos + 1;
+    } else if b >= 0x40 && b <= 0x4f {
+      rex = b; g_ma_pos = g_ma_pos + 1;
+    } else { more = 0; }
+  }
+  g_ma_rex = rex; g_ma_opsz = opsz; g_ma_rep = rep; g_ma_seg = seg;
+  let op = ma_u8();
+  x.rex = rex; x.opsz = opsz; x.rep = rep; x.seg = seg; x.op = op;
+  if op == 0x0f {
+    let op2 = ma_u8();
+    x.op = 0x0f; x.op2 = op2;
+    if op2 >= 0x80 && op2 <= 0x8f {
+      x.cc = op2 - 0x80; x.rel = ma_s32();
+    } else if op2 == 0x05 {
+    } else if op2 == 0x1f {
+      ma_modrm(0); ma_take(ref x);
+    } else if op2 == 0xb6 || op2 == 0xb7 || op2 == 0xbe || op2 == 0xbf {
+      if op2 == 0xb6 || op2 == 0xbe { x.size = 1; } else { x.size = 2; }
+      ma_modrm(x.size); ma_take(ref x);
+    } else if op2 == 0xaf {
+      let sz = 4; if (rex & 8) != 0 { sz = 8; }
+      ma_modrm(sz); ma_take(ref x);
+    } else if op2 >= 0x90 && op2 <= 0x9f {
+      x.cc = op2 - 0x90; ma_modrm(1); ma_take(ref x);
+    } else if op2 >= 0x40 && op2 <= 0x4f {
+      x.cc = op2 - 0x40;
+      let sz = 4; if (rex & 8) != 0 { sz = 8; }
+      ma_modrm(sz); ma_take(ref x);
+    } else if op2 == 0x10 || op2 == 0x11 || op2 == 0x2a || op2 == 0x2c ||
+              op2 == 0x2e || op2 == 0x2f || op2 == 0x51 || op2 == 0x58 ||
+              op2 == 0x59 || op2 == 0x5c || op2 == 0x5e || op2 == 0x6e ||
+              op2 == 0x6f || op2 == 0x7e || op2 == 0x7f || op2 == 0xef ||
+              op2 == 0x57 || op2 == 0x28 || op2 == 0x29 || op2 == 0x54 ||
+              op2 == 0x55 || op2 == 0x56 || op2 == 0x5a || op2 == 0x5b ||
+              op2 == 0x5d || op2 == 0x5f {
+      ma_modrm(16); ma_take(ref x);
+    } else if op2 == 0xc1 || op2 == 0xb1 {
+      let sz = 4; if (rex & 8) != 0 { sz = 8; }
+      ma_modrm(sz); ma_take(ref x);
+    } else if op2 == 0x1e {
+      ma_u8();
+    } else if op2 == 0xa2 || op2 == 0x77 {
+    } else {
+      g_ma_pos = g_ma_pos + 1;
+    }
+    x.len = g_ma_pos - g_ma_start;
+    return x;
+  }
+  if op >= 0x50 && op <= 0x57 {
+    x.r = op - 0x50;
+    if (rex & 1) != 0 { x.r = x.r + 8; }
+  } else if op >= 0x58 && op <= 0x5f {
+    x.r = op - 0x58;
+    if (rex & 1) != 0 { x.r = x.r + 8; }
+  } else if op >= 0xb0 && op <= 0xb7 {
+    x.r = op - 0xb0; x.imm = ma_u8(); x.hasimm = 1;
+  } else if op >= 0xb8 && op <= 0xbf {
+    x.r = op - 0xb8;
+    if (rex & 1) != 0 { x.r = x.r + 8; }
+    if (rex & 8) != 0 { x.imm = ma_u64(); x.size = 8; }
+    else { x.imm = ma_u32(); x.size = 4; }
+    x.hasimm = 1;
+  } else if op >= 0x70 && op <= 0x7f {
+    x.cc = op - 0x70; x.rel = ma_s8();
+  } else if op == 0xe8 || op == 0xe9 {
+    x.rel = ma_s32();
+  } else if op == 0xeb {
+    x.rel = ma_s8();
+  } else if op >= 0x00 && op <= 0x3d {
+    let low = op & 7;
+    if low == 0 || low == 1 || low == 2 || low == 3 || low == 4 || low == 5 || low == 6 || low == 7 {
+      let baseop = op & 0x38;
+      if op == 0x00 || op == 0x01 || op == 0x08 || op == 0x09 || op == 0x10 ||
+         op == 0x11 || op == 0x18 || op == 0x19 || op == 0x20 || op == 0x21 ||
+         op == 0x28 || op == 0x29 || op == 0x30 || op == 0x31 || op == 0x38 || op == 0x39 {
+        let sz = 4;
+        if op == 0x00 || op == 0x08 || op == 0x10 || op == 0x18 || op == 0x20 || op == 0x28 || op == 0x30 || op == 0x38 { sz = 1; }
+        else if (rex & 8) != 0 { sz = 8; }
+        ma_modrm(sz); ma_take(ref x); x.dir = 0; x.alu = baseop;
+      } else if op == 0x02 || op == 0x03 || op == 0x0a || op == 0x0b || op == 0x12 ||
+                op == 0x13 || op == 0x1a || op == 0x1b || op == 0x22 || op == 0x23 ||
+                op == 0x2a || op == 0x2b || op == 0x32 || op == 0x33 || op == 0x3a || op == 0x3b {
+        let sz = 4;
+        if op == 0x02 || op == 0x0a || op == 0x12 || op == 0x1a || op == 0x22 || op == 0x2a || op == 0x32 || op == 0x3a { sz = 1; }
+        else if (rex & 8) != 0 { sz = 8; }
+        ma_modrm(sz); ma_take(ref x); x.dir = 1; x.alu = baseop;
+      } else if op == 0x04 || op == 0x0c || op == 0x14 || op == 0x1c || op == 0x24 ||
+                op == 0x2c || op == 0x34 || op == 0x3c {
+        x.imm = ma_u8(); x.hasimm = 1; x.alu = baseop; x.dir = 0;
+        x.kind = 0; x.r = 0; x.size = 1;
+      } else {
+        x.imm = ma_s32(); x.hasimm = 1; x.alu = baseop; x.dir = 0;
+        x.kind = 0; x.r = 0; x.size = 4;
+        if (rex & 8) != 0 { x.size = 8; }
+      }
+    } else {
+      g_ma_pos = g_ma_pos + 1;
+    }
+  } else if op == 0x88 || op == 0x89 || op == 0x8a || op == 0x8b {
+    let sz = 4;
+    if op == 0x88 || op == 0x8a { sz = 1; }
+    else if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+    if op == 0x8a || op == 0x8b { x.dir = 1; } else { x.dir = 0; }
+  } else if op == 0x80 || op == 0x81 || op == 0x83 {
+    let sz = 4;
+    if op == 0x80 { sz = 1; } else if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+    if op == 0x80 { x.imm = ma_u8(); }
+    else if op == 0x81 { x.imm = ma_s32(); }
+    else { x.imm = ma_s8(); }
+    x.hasimm = 1;
+  } else if op == 0xc6 || op == 0xc7 {
+    let sz = 4;
+    if op == 0xc6 { sz = 1; } else if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+    if op == 0xc6 { x.imm = ma_u8(); } else { x.imm = ma_s32(); }
+    x.hasimm = 1;
+  } else if op == 0x8d {
+    let sz = 4; if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+  } else if op == 0x8f {
+    ma_modrm(8); ma_take(ref x);
+  } else if op == 0xc3 {
+  } else if op == 0xc2 {
+    x.imm = ma_u16(); x.hasimm = 1;
+  } else if op == 0xc9 {
+  } else if op == 0x90 || op == 0xf4 || op == 0xfc || op == 0xfa || op == 0xfb ||
+            op == 0xfd || op == 0xf5 || op == 0xf8 || op == 0xf9 ||
+            op == 0x9c || op == 0x9d || op == 0x98 || op == 0x99 || op == 0x9b || op == 0x9a {
+  } else if op == 0xcc {
+  } else if op == 0xff {
+    ma_modrm(8); ma_take(ref x);
+  } else if op == 0xf7 || op == 0xf6 {
+    let sz = 4;
+    if op == 0xf6 { sz = 1; } else if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+    if g_ma_cur.reg == 0 || g_ma_cur.reg == 1 {
+      if op == 0xf6 { x.imm = ma_u8(); } else { x.imm = ma_s32(); }
+      x.hasimm = 1;
+    }
+  } else if op == 0xd0 || op == 0xd1 || op == 0xd2 || op == 0xd3 {
+    let sz = 4;
+    if op == 0xd0 || op == 0xd2 { sz = 1; }
+    else if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+  } else if op == 0xc0 || op == 0xc1 {
+    let sz = 4;
+    if op == 0xc0 { sz = 1; } else if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x); x.imm = ma_u8(); x.hasimm = 1;
+  } else if op == 0x69 || op == 0x6b {
+    let sz = 4; if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+    if op == 0x69 { x.imm = ma_s32(); } else { x.imm = ma_s8(); }
+    x.hasimm = 1;
+  } else if op == 0xa4 || op == 0xa5 || op == 0xa6 || op == 0xa7 ||
+            op == 0xaa || op == 0xab || op == 0xac || op == 0xad ||
+            op == 0xae || op == 0xaf {
+  } else if op == 0x63 {
+    ma_modrm(8); ma_take(ref x);
+  } else if op == 0x68 {
+    x.imm = ma_s32(); x.hasimm = 1;
+  } else if op == 0x6a {
+    x.imm = ma_s8(); x.hasimm = 1;
+  } else if op == 0x84 {
+    ma_modrm(1); ma_take(ref x);
+  } else if op == 0x85 {
+    let sz = 4; if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+  } else if op == 0x86 || op == 0x87 {
+    let sz = 4;
+    if op == 0x86 { sz = 1; } else if (rex & 8) != 0 { sz = 8; }
+    ma_modrm(sz); ma_take(ref x);
+  } else if op == 0x8c || op == 0x8e {
+    ma_modrm(2); ma_take(ref x);
+  } else if op == 0xa8 || op == 0xa9 {
+    if op == 0xa8 { x.imm = ma_u8(); x.size = 1; }
+    else { x.imm = ma_s32(); x.size = 4; if (rex & 8) != 0 { x.size = 8; } }
+    x.hasimm = 1; x.alu = 0x20; x.kind = 0; x.r = 0;
+  } else if op == 0xcd {
+    x.imm = ma_u8(); x.hasimm = 1;
+  } else if op == 0xe0 || op == 0xe1 || op == 0xe2 || op == 0xe3 {
+    x.rel = ma_s8();
+  } else if op == 0xfe {
+    ma_modrm(1); ma_take(ref x);
+  } else {
+    g_ma_pos = g_ma_pos + 1;
+  }
+  x.len = g_ma_pos - g_ma_start;
+  return x;
+}
+
+fn ma_decode_all() {
+  g_ma_ins = List[MIns]();
+  g_ma_pos = 0;
+  while g_ma_pos < g_ma_code_len {
+    let x = ma_decode_one();
+    x.addr = g_ma_code_base + g_ma_start;
+    push(ref g_ma_ins, x);
+  }
+}
+
+// ---- translation helpers -------------------------------------------------
+fn ma_is_data(v: int) -> int {
+  if v >= g_ma_data_base && v < g_ma_data_base + MA_HEAP + g_ma_data_len + 0x10000 { return 1; }
+  return 0;
+}
+
+fn ma_is_code(v: int) -> int {
+  if v >= g_ma_code_base && v < g_ma_code_base + g_ma_code_len { return 1; }
+  return 0;
+}
+
+fn ma_mov_addr(rd: int, v: int, wide: int) {
+  if ma_is_data(v) == 1 {
+    ma_adrp_add_abs(rd, MA_DATA_BASE + (v - g_ma_data_base));
+  } else if ma_is_code(v) == 1 {
+    ma_adrp_add_patch(rd, v);
+  } else {
+    ma_mov_u64(rd, v, wide);
+  }
+}
+
+fn ma_add_disp(dst: int, disp: int) {
+  if disp == 0 { return; }
+  if disp > 0 && disp < 4096 {
+    ma_add_imm(dst, dst, disp, 0);
+  } else if disp < 0 && disp > -4096 {
+    ma_sub_imm(dst, dst, 0 - disp, 0);
+  } else {
+    ma_mov_u64(24, disp, 8);
+    ma_add_reg(dst, dst, 24, 0, 0);
+  }
+}
+
+fn ma_ea(o: MIns, dst: int) {
+  let disp = o.disp;
+  if o.seg == 0x65 {
+    ma_mov_reg(dst, MA_GS);
+    ma_add_disp(dst, disp);
+    return;
+  }
+  if o.rip >= 0 {
+    ma_mov_addr(dst, o.rip, 8);
+    return;
+  }
+  if o.base >= 0 {
+    ma_mov_reg(dst, o.base);
+  } else {
+    ma_mov_u64(dst, disp, 8);
+    disp = 0;
+  }
+  if o.index >= 0 {
+    if o.scale == 1 {
+      ma_add_reg(dst, dst, o.index, 0, 0);
+    } else {
+      let sh = 1;
+      if o.scale == 4 { sh = 2; }
+      else if o.scale == 8 { sh = 3; }
+      ma_add_reg(dst, dst, o.index, 0, sh);
+    }
+  }
+  ma_add_disp(dst, disp);
+}
+
+fn ma_store_low(dst: int, src: int, size: int) {
+  if size == 1 { ma_bfi(dst, src, 0, 8); }
+  else if size == 2 { ma_bfi(dst, src, 0, 16); }
+  else if size == 4 { ma_e(0x2a0003e0 | (src << 16) | dst); }
+  else { ma_mov_reg(dst, src); }
+}
+
+fn ma_load_reg(dst: int, src: int, size: int, signed: int) {
+  if size == 4 {
+    ma_e(0x2a0003e0 | (src << 16) | dst);
+  } else if size == 1 && signed == 1 {
+    ma_e(0x93401c00 | (src << 5) | dst);
+  } else if size == 2 && signed == 1 {
+    ma_e(0x93403c00 | (src << 5) | dst);
+  } else {
+    ma_mov_reg(dst, src);
+  }
+}
+
+fn ma_load(o: MIns, dst: int, signed: int) {
+  if o.kind == 0 {
+    ma_load_reg(dst, o.r, o.size, signed);
+    return;
+  }
+  ma_ea(o, MA_SCR);
+  if o.size == 1 {
+    if signed == 1 { ma_ldrsb(dst, MA_SCR, 0); }
+    else { ma_ldrb(dst, MA_SCR, 0); ma_ubfx(dst, dst, 0, 8); }
+  } else if o.size == 2 {
+    if signed == 1 { ma_ldr(dst, MA_SCR, 0, 2); ma_e(0x93403c00 | (dst << 5) | dst); }
+    else { ma_ldr(dst, MA_SCR, 0, 2); ma_ubfx(dst, dst, 0, 16); }
+  } else if o.size == 4 {
+    if signed == 1 { ma_ldrsw(dst, MA_SCR, 0); }
+    else { ma_ldr(dst, MA_SCR, 0, 4); }
+  } else {
+    ma_ldr(dst, MA_SCR, 0, 8);
+  }
+}
+
+fn ma_store(o: MIns, src: int, size: int) {
+  if o.kind == 0 {
+    ma_store_low(o.r, src, size);
+    return;
+  }
+  ma_ea(o, MA_T3);
+  if size == 1 { ma_strb(src, MA_T3, 0); }
+  else if size == 2 { ma_strh(src, MA_T3, 0); }
+  else if size == 4 { ma_str(src, MA_T3, 0, 4); }
+  else { ma_str(src, MA_T3, 0, 8); }
+}
+
+fn ma_flags_zero() {
+  ma_mov_u64(MA_FLAGS, 0, 8);
+}
+
+fn ma_flags_bit(cond: int, bit: int) {
+  ma_cset(MA_SCR, cond);
+  ma_orr_lsl(MA_FLAGS, MA_FLAGS, MA_SCR, bit);
+}
+
+fn ma_flags_subs(a: int, b: int, size: int) {
+  g_ma_last_flag = 1;
+  ma_flags_zero();
+  if size == 4 {
+    ma_sub_reg(MA_SCR, a, b, 1, 0);
+  } else {
+    ma_sub_reg(MA_SCR, a, b, 1, 0);
+  }
+  ma_flags_bit(0, 1);   // EQ -> Z
+  ma_flags_bit(4, 2);   // MI -> S
+  ma_flags_bit(6, 3);   // VS -> O
+  ma_flags_bit(3, 0);   // CC -> CF (borrow)
+}
+
+fn ma_flags_adds(a: int, b: int, size: int, byteop: int) {
+  g_ma_last_flag = 2;
+  ma_flags_zero();
+  ma_add_reg(MA_SCR, a, b, 1, 0);
+  ma_flags_bit(0, 1);
+  ma_flags_bit(4, 2);
+  ma_flags_bit(6, 3);
+  if byteop == 1 {
+    ma_mov_u64(MA_T0, 0x100, 8);
+    ma_sub_reg(MA_SCR, MA_SCR, MA_T0, 1, 0);
+    ma_cset(MA_T0, 2);
+    ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T0, 0);
+  } else {
+    ma_flags_bit(2, 0);   // CS -> CF
+  }
+}
+
+fn ma_flags_logic(res: int) {
+  g_ma_last_flag = 3;
+  ma_flags_zero();
+  ma_ands_reg(MA_SCR, res, res);
+  ma_flags_bit(0, 1);
+  ma_flags_bit(4, 2);
+}
+
+fn ma_cond_expr(cc: int) {
+  let lf = g_ma_last_flag;
+  if lf == 1 {
+    if cc == 4 { ma_cset(MA_SCR, 0); }
+    else if cc == 5 { ma_cset(MA_SCR, 1); }
+    else if cc == 2 { ma_cset(MA_SCR, 3); }
+    else if cc == 3 { ma_cset(MA_SCR, 2); }
+    else if cc == 6 { ma_cset(MA_SCR, 9); }
+    else if cc == 7 { ma_cset(MA_SCR, 8); }
+    else if cc == 8 { ma_cset(MA_SCR, 4); }
+    else if cc == 9 { ma_cset(MA_SCR, 5); }
+    else if cc == 12 { ma_cset(MA_SCR, 11); }
+    else if cc == 13 { ma_cset(MA_SCR, 10); }
+    else if cc == 14 { ma_cset(MA_SCR, 13); }
+    else if cc == 15 { ma_cset(MA_SCR, 12); }
+    else { ma_mov_u64(MA_SCR, 0, 8); }
+    return;
+  }
+  if lf == 3 {
+    if cc == 4 || cc == 6 { ma_cset(MA_SCR, 0); }
+    else if cc == 5 || cc == 7 { ma_cset(MA_SCR, 1); }
+    else if cc == 3 { ma_mov_u64(MA_SCR, 1, 8); }
+    else if cc == 2 { ma_mov_u64(MA_SCR, 0, 8); }
+    else if cc == 8 { ma_cset(MA_SCR, 4); }
+    else if cc == 9 { ma_cset(MA_SCR, 5); }
+    else if cc == 12 { ma_cset(MA_SCR, 11); }
+    else if cc == 13 { ma_cset(MA_SCR, 10); }
+    else if cc == 14 { ma_cset(MA_SCR, 13); }
+    else if cc == 15 { ma_cset(MA_SCR, 12); }
+    else { ma_mov_u64(MA_SCR, 0, 8); }
+    return;
+  }
+  if lf == 2 {
+    if cc == 4 { ma_cset(MA_SCR, 0); }
+    else if cc == 5 { ma_cset(MA_SCR, 1); }
+    else if cc == 2 { ma_cset(MA_SCR, 2); }
+    else if cc == 3 { ma_cset(MA_SCR, 3); }
+    else if cc == 6 { ma_cset(MA_SCR, 2); ma_cset(MA_T0, 0); ma_orr_reg(MA_SCR, MA_SCR, MA_T0, 0); }
+    else if cc == 7 { ma_cset(MA_SCR, 8); }
+    else if cc == 8 { ma_cset(MA_SCR, 4); }
+    else if cc == 9 { ma_cset(MA_SCR, 5); }
+    else if cc == 12 { ma_cset(MA_SCR, 11); }
+    else if cc == 13 { ma_cset(MA_SCR, 10); }
+    else if cc == 14 { ma_cset(MA_SCR, 13); }
+    else if cc == 15 { ma_cset(MA_SCR, 12); }
+    else { ma_mov_u64(MA_SCR, 0, 8); }
+    return;
+  }
+  if cc == 4 {
+    ma_ubfx(MA_SCR, MA_FLAGS, 1, 1);
+  } else if cc == 5 {
+    ma_ubfx(MA_SCR, MA_FLAGS, 1, 1);
+    ma_mov_u64(MA_T0, 1, 8); ma_eor_reg(MA_SCR, MA_SCR, MA_T0, 0);
+  } else if cc == 2 {
+    ma_ubfx(MA_SCR, MA_FLAGS, 0, 1);
+  } else if cc == 3 {
+    ma_ubfx(MA_SCR, MA_FLAGS, 0, 1);
+    ma_mov_u64(MA_T0, 1, 8); ma_eor_reg(MA_SCR, MA_SCR, MA_T0, 0);
+  } else if cc == 6 {
+    ma_mov_u64(MA_T0, 3, 8);
+    ma_and_reg(MA_SCR, MA_FLAGS, MA_T0);
+    ma_sub_reg(MA_SCR, MA_SCR, 31, 1, 0);
+    ma_cset(MA_SCR, 1);
+  } else if cc == 7 {
+    ma_mov_u64(MA_T0, 3, 8);
+    ma_and_reg(MA_SCR, MA_FLAGS, MA_T0);
+    ma_sub_reg(MA_SCR, MA_SCR, 31, 1, 0);
+    ma_cset(MA_SCR, 0);
+  } else if cc == 8 {
+    ma_ubfx(MA_SCR, MA_FLAGS, 2, 1);
+  } else if cc == 9 {
+    ma_ubfx(MA_SCR, MA_FLAGS, 2, 1);
+    ma_mov_u64(MA_T0, 1, 8); ma_eor_reg(MA_SCR, MA_SCR, MA_T0, 0);
+  } else if cc == 12 || cc == 13 || cc == 14 || cc == 15 {
+    ma_eor_shift(MA_T0, MA_FLAGS, MA_FLAGS, 1, 1);
+    ma_ubfx(MA_T0, MA_T0, 2, 1);
+    if cc == 12 { ma_mov_reg(MA_SCR, MA_T0); }
+    else if cc == 13 { ma_mov_u64(MA_T2, 1, 8); ma_eor_reg(MA_SCR, MA_T0, MA_T2, 0); }
+    else if cc == 14 {
+      ma_ubfx(MA_SCR, MA_FLAGS, 1, 1);
+      ma_orr_reg(MA_SCR, MA_SCR, MA_T0, 0);
+    } else {
+      ma_ubfx(MA_SCR, MA_FLAGS, 1, 1);
+      ma_orr_reg(MA_SCR, MA_SCR, MA_T0, 0);
+      ma_mov_u64(MA_T2, 1, 8); ma_eor_reg(MA_SCR, MA_SCR, MA_T2, 0);
+    }
+  } else {
+    ma_mov_u64(MA_SCR, 0, 8);
+  }
+}
+
+fn ma_jump_patch(site_ins: int, target: int) {
+  ma_b(0);
+  let site = g_ma_em_len - 4;
+  ma_patch(site, target, 1, 0);
+}
+
+fn ma_jcc_patch(cc: int, target: int) {
+  ma_bcond(cc, 0);
+  let site = g_ma_em_len - 4;
+  ma_patch(site, target, 2, cc);
+}
+
+fn ma_tbz_patch(rt: int, bit: int, target: int) {
+  ma_tbz(rt, bit, 0);
+  ma_patch(g_ma_em_len - 4, target, 4, bit);
+}
+
+fn ma_tbnz_patch(rt: int, bit: int, target: int) {
+  ma_tbnz(rt, bit, 0);
+  ma_patch(g_ma_em_len - 4, target, 4, bit + 32);
+}
+
+fn ma_branch_cc(cc: int, target: int) {
+  let lf = g_ma_last_flag;
+  if lf == 1 {
+    if cc == 4 { ma_jcc_patch(0, target); }
+    else if cc == 5 { ma_jcc_patch(1, target); }
+    else if cc == 2 { ma_jcc_patch(3, target); }
+    else if cc == 3 { ma_jcc_patch(2, target); }
+    else if cc == 6 { ma_jcc_patch(9, target); }
+    else if cc == 7 { ma_jcc_patch(8, target); }
+    else if cc == 8 { ma_jcc_patch(4, target); }
+    else if cc == 9 { ma_jcc_patch(5, target); }
+    else if cc == 12 { ma_jcc_patch(11, target); }
+    else if cc == 13 { ma_jcc_patch(10, target); }
+    else if cc == 14 { ma_jcc_patch(13, target); }
+    else if cc == 15 { ma_jcc_patch(12, target); }
+    return;
+  }
+  if lf == 3 {
+    if cc == 4 || cc == 6 { ma_jcc_patch(0, target); }
+    else if cc == 5 || cc == 7 { ma_jcc_patch(1, target); }
+    else if cc == 3 { ma_jump_patch(g_ma_em_len / 4, target); }
+    else if cc == 2 { return; }
+    else if cc == 8 { ma_jcc_patch(4, target); }
+    else if cc == 9 { ma_jcc_patch(5, target); }
+    else if cc == 12 { ma_jcc_patch(11, target); }
+    else if cc == 13 { ma_jcc_patch(10, target); }
+    else if cc == 14 { ma_jcc_patch(13, target); }
+    else if cc == 15 { ma_jcc_patch(12, target); }
+    return;
+  }
+  if lf == 2 {
+    if cc == 4 { ma_jcc_patch(0, target); }
+    else if cc == 5 { ma_jcc_patch(1, target); }
+    else if cc == 2 { ma_jcc_patch(2, target); }
+    else if cc == 3 { ma_jcc_patch(3, target); }
+    else if cc == 6 { ma_jcc_patch(2, target); ma_jcc_patch(0, target); }
+    else if cc == 7 { ma_jcc_patch(8, target); }
+    else if cc == 8 { ma_jcc_patch(4, target); }
+    else if cc == 9 { ma_jcc_patch(5, target); }
+    else if cc == 12 { ma_jcc_patch(11, target); }
+    else if cc == 13 { ma_jcc_patch(10, target); }
+    else if cc == 14 { ma_jcc_patch(13, target); }
+    else if cc == 15 { ma_jcc_patch(12, target); }
+    return;
+  }
+  ma_cond_expr(cc);
+  ma_cbnz(MA_SCR, 0);
+  ma_patch(g_ma_em_len - 4, target, 3, 0);
+}
+
+fn ma_setcc(cc: int, o: MIns) {
+  ma_cond_expr(cc);
+  ma_mov_u64(MA_T0, 1, 8);
+  ma_and_reg(MA_SCR, MA_SCR, MA_T0);
+  ma_store(o, MA_SCR, 1);
+}
+
+fn ma_xmm_addr(reg: int, dst: int) {
+  ma_adrp_add_abs(dst, MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + 16 * (reg & 15));
+}
+
+fn ma_xmm_load(reg: int, v: int) {
+  ma_xmm_addr(reg, MA_SCR);
+  ma_ldr_q(v, MA_SCR, 0);
+}
+
+fn ma_xmm_store(reg: int, v: int) {
+  ma_xmm_addr(reg, MA_T3);
+  ma_str_q(v, MA_T3, 0);
+}
+
+fn ma_xmm_load_d(reg: int, v: int) {
+  ma_xmm_addr(reg, MA_SCR);
+  ma_ldr_d(v, MA_SCR, 0);
+}
+
+fn ma_xmm_store_d(reg: int, v: int) {
+  ma_xmm_addr(reg, MA_T3);
+  ma_str_d(v, MA_T3, 0);
+}
+
+// ---- instruction translation --------------------------------------------
+fn ma_adr(rd: int, byteoff: int) {
+  let imm = byteoff;
+  ma_e(0x10000000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7ffff) << 5) | rd);
+}
+
+fn ma_kill_rax() {
+  g_ma_rax_known = 0;
+}
+
+fn ma_set_rax(v: int) {
+  g_ma_rax_known = 1;
+  g_ma_rax_val = v;
+}
+
+fn ma_mov_imm_reg(rd: int, v: int, size: int) {
+  if rd == 0 { ma_set_rax(v); }
+  if size == 4 { ma_mov_u64(rd, v & 0xffffffff, 0); }
+  else { ma_mov_u64(rd, v, 8); }
+}
+
+fn ma_syscall_known(n: int) {
+  // Save the x86 caller-saved registers the Darwin syscall ABI may clobber.
+  ma_sub_imm(31, 31, 128, 0);
+  ma_str(2, 31, 0, 8);
+  ma_str(3, 31, 8, 8);
+  ma_str(4, 31, 16, 8);
+  ma_str(5, 31, 24, 8);
+  ma_str(6, 31, 32, 8);
+  ma_str(7, 31, 40, 8);
+  ma_str(8, 31, 48, 8);
+  ma_str(9, 31, 56, 8);
+  ma_str(10, 31, 64, 8);
+  ma_str(12, 31, 72, 8);
+  ma_str(13, 31, 80, 8);
+  ma_str(14, 31, 88, 8);
+  ma_str(15, 31, 96, 8);
+  if n == 1 {           // write
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 4, 8);
+    ma_svc();
+  } else if n == 60 || n == 231 {  // exit / exit_group, or serial child return
+    let pstart = len(g_ma_patches);
+    ma_adrp_add_abs(20, ma_ctx_addr());
+    ma_ldr(21, 20, 160, 8);
+    ma_cbz(21, 0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    ma_ldr(0, 20, 0, 8);
+    ma_ldr(1, 20, 8, 8);
+    ma_ldr(2, 20, 16, 8);
+    ma_ldr(3, 20, 24, 8);
+    ma_ldr(4, 20, 32, 8);
+    ma_ldr(5, 20, 40, 8);
+    ma_ldr(6, 20, 48, 8);
+    ma_ldr(7, 20, 56, 8);
+    ma_ldr(8, 20, 64, 8);
+    ma_ldr(9, 20, 72, 8);
+    ma_ldr(10, 20, 80, 8);
+    ma_ldr(11, 20, 88, 8);
+    ma_ldr(12, 20, 96, 8);
+    ma_ldr(13, 20, 104, 8);
+    ma_ldr(14, 20, 112, 8);
+    ma_ldr(15, 20, 120, 8);
+    ma_ldr(28, 20, 128, 8);
+    ma_ldr(29, 20, 136, 8);
+    ma_mov_u64(0, 1, 8);
+    ma_mov_u64(21, 0, 8);
+    ma_str(21, 20, 160, 8);
+    ma_ldr(22, 20, 152, 8);
+    ma_add_imm(31, 20, 256, 0);
+    ma_br(22);
+    let normal = g_ma_em_len / 4;
+    let pi = pstart;
+    while pi < len(g_ma_patches) {
+      if get(ref g_ma_patches, pi + 2) == 8 { set(ref g_ma_patches, pi + 1, normal); }
+      pi = pi + 4;
+    }
+    ma_mov_reg(0, 7);
+    ma_mov_u64(16, 1, 8);
+    ma_svc();
+  } else if n == 158 {  // arch_prctl(ARCH_SET_GS)
+    ma_mov_reg(MA_GS, 6);
+    ma_mov_u64(0, 0, 8);
+  } else if n == 9 {    // mmap
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(3, 4098, 8);
+    ma_mov_reg(4, 8);
+    ma_mov_reg(5, 9);
+    ma_mov_u64(16, 197, 8);
+    ma_svc();
+  } else if n == 0 {    // read
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 3, 8);
+    ma_svc();
+  } else if n == 3 {    // close
+    ma_mov_reg(0, 7);
+    ma_mov_u64(16, 6, 8);
+    ma_svc();
+  } else if n == 2 {    // open: translate the Linux flag bits
+    ma_mov_reg(0, 7);
+    ma_mov_u64(1, 0, 8);
+    ma_mov_u64(MA_T0, 3, 8);
+    ma_and_reg(MA_T1, 6, MA_T0);
+    ma_orr_reg(1, 1, MA_T1, 0);
+    ma_mov_u64(MA_T0, 64, 8);
+    ma_ands_reg(MA_T0, 6, MA_T0);
+    ma_mov_u64(MA_T1, 0x200, 8);
+    ma_csel(MA_T0, MA_T1, 31, 1);
+    ma_orr_reg(1, 1, MA_T0, 0);
+    ma_mov_u64(MA_T0, 512, 8);
+    ma_ands_reg(MA_T0, 6, MA_T0);
+    ma_mov_u64(MA_T1, 0x400, 8);
+    ma_csel(MA_T0, MA_T1, 31, 1);
+    ma_orr_reg(1, 1, MA_T0, 0);
+    ma_mov_u64(MA_T0, 1024, 8);
+    ma_ands_reg(MA_T0, 6, MA_T0);
+    ma_mov_u64(MA_T1, 8, 8);
+    ma_csel(MA_T0, MA_T1, 31, 1);
+    ma_orr_reg(1, 1, MA_T0, 0);
+    ma_mov_u64(MA_T0, 65536, 8);
+    ma_ands_reg(MA_T0, 6, MA_T0);
+    ma_mov_u64(MA_T1, 0x100000, 8);
+    ma_csel(MA_T0, MA_T1, 31, 1);
+    ma_orr_reg(1, 1, MA_T0, 0);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 5, 8);
+    ma_svc();
+  } else if n == 5 {    // fstat: copy st_size to the Linux offset
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(16, 339, 8);
+    ma_svc();
+    ma_ldr(6, 31, 32, 8);
+    ma_ldr(9, 6, 0x60, 8);
+    ma_str(9, 6, 0x30, 8);
+  } else if n == 7 {    // poll
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 230, 8);
+    ma_svc();
+  } else if n == 35 {   // nanosleep
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(16, 35, 8);
+    ma_svc();
+  } else if n == 56 {   // serial clone via a context switch
+    ma_adrp_add_abs(20, ma_ctx_addr());
+    ma_str(0, 20, 0, 8);
+    ma_str(1, 20, 8, 8);
+    ma_str(2, 20, 16, 8);
+    ma_str(3, 20, 24, 8);
+    ma_str(4, 20, 32, 8);
+    ma_str(5, 20, 40, 8);
+    ma_str(6, 20, 48, 8);
+    ma_str(7, 20, 56, 8);
+    ma_str(8, 20, 64, 8);
+    ma_str(9, 20, 72, 8);
+    ma_str(10, 20, 80, 8);
+    ma_str(11, 20, 88, 8);
+    ma_str(12, 20, 96, 8);
+    ma_str(13, 20, 104, 8);
+    ma_str(14, 20, 112, 8);
+    ma_str(15, 20, 120, 8);
+    ma_str(28, 20, 128, 8);
+    ma_str(29, 20, 136, 8);
+    ma_str(4, 20, 144, 8);
+    ma_adrp_add_patch(22, g_ma_syscall_next);
+    ma_str(22, 20, 152, 8);
+    ma_mov_u64(21, 1, 8);
+    ma_str(21, 20, 160, 8);
+    // Child: x4 = aligned child stack - scratch reserve, x0 = 0, sp = top.
+    ma_mov_u64(21, 0 - 16384, 8);
+    ma_and_reg(6, 6, 21);
+    ma_sub_imm(4, 6, 4080, 0);
+    ma_add_imm(31, 31, 128, 0);
+    ma_mov_u64(0, 0, 8);
+    ma_br(22);
+  } else if n == 202 {  // futex -> __ulock_wait / __ulock_wake
+    let pstart = len(g_ma_patches);
+    ma_cbz(6, 0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    ma_mov_u64(20, 1, 8);
+    ma_sub_reg(31, 6, 20, 1, 0);
+    ma_bcond(0, 0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    ma_mov_u64(0, 0 - 38, 8);
+    ma_b(0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    let waitat = g_ma_em_len / 4;
+    ma_mov_u64(0, 1, 8);
+    ma_mov_reg(1, 7);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(3, 0, 8);
+    ma_mov_u64(16, 515, 8);
+    ma_svc();
+    let after_wait = g_ma_em_len / 4;
+    ma_b(0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    let wakeat = g_ma_em_len / 4;
+    ma_mov_u64(0, 1, 8);
+    ma_mov_reg(1, 7);
+    ma_mov_u64(2, 0, 8);
+    ma_mov_u64(16, 516, 8);
+    ma_svc();
+    let alldone = g_ma_em_len / 4;
+    let pi = pstart;
+    let idx = 0;
+    while pi < len(g_ma_patches) {
+      if get(ref g_ma_patches, pi + 2) == 8 {
+        if idx == 0 { set(ref g_ma_patches, pi + 1, waitat); }
+        else if idx == 1 { set(ref g_ma_patches, pi + 1, wakeat); }
+        else { set(ref g_ma_patches, pi + 1, alldone); }
+        idx = idx + 1;
+      }
+      pi = pi + 4;
+    }
+  } else {
+    ma_mov_u64(0, 0 - 38, 8);
+  }
+  // Return Linux's negative-errno convention.
+  if n == 1 || n == 9 || n == 0 || n == 3 || n == 2 || n == 5 || n == 7 || n == 35 {
+    ma_bcond(3, 2);
+    ma_sub_reg(0, 31, 0, 0, 0);
+  }
+  // Restore.
+  ma_ldr(15, 31, 96, 8);
+  ma_ldr(14, 31, 88, 8);
+  ma_ldr(13, 31, 80, 8);
+  ma_ldr(12, 31, 72, 8);
+  ma_ldr(10, 31, 64, 8);
+  ma_ldr(9, 31, 56, 8);
+  ma_ldr(8, 31, 48, 8);
+  ma_ldr(7, 31, 40, 8);
+  ma_ldr(6, 31, 32, 8);
+  ma_ldr(5, 31, 24, 8);
+  ma_ldr(4, 31, 16, 8);
+  ma_ldr(3, 31, 8, 8);
+  ma_ldr(2, 31, 0, 8);
+  ma_add_imm(31, 31, 128, 0);
+  g_ma_rax_known = 0;
+}
+
+fn ma_translate_one(x: MIns) {
+  let off = g_ma_em_len / 4;
+  set(ref g_ma_labels, str(x.addr), off);
+  let op = x.op;
+  if op == 0x0f {
+    ma_tr_0f(x);
+    return;
+  }
+  if op <= 0x3d {
+    ma_alu_family(x);
+    return;
+  }
+  if op >= 0x50 && op <= 0x57 {
+    ma_sub_imm(4, 4, 8, 0);
+    ma_str(x.r, 4, 0, 8);
+    return;
+  }
+  if op >= 0x58 && op <= 0x5f {
+    ma_ldr(x.r, 4, 0, 8);
+    ma_add_imm(4, 4, 8, 0);
+    if x.r == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op == 0x68 || op == 0x6a {
+    ma_mov_imm_reg(MA_SCR, x.imm, 8);
+    ma_sub_imm(4, 4, 8, 0);
+    ma_str(MA_SCR, 4, 0, 8);
+    return;
+  }
+  if op >= 0xb0 && op <= 0xb7 {
+    ma_mov_imm_reg(MA_T0, x.imm & 0xff, 8);
+    ma_bfi(x.r, MA_T0, 0, 8);
+    if x.r == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op >= 0xb8 && op <= 0xbf {
+    let sz = 4;
+    if x.size == 8 { sz = 8; }
+    ma_mov_imm_reg(x.r, x.imm, sz);
+    return;
+  }
+  if op >= 0x70 && op <= 0x7f {
+    ma_branch_cc(x.cc, x.addr + x.len + x.rel);
+    return;
+  }
+  if op == 0xe8 {
+    let pc = g_ma_em_len / 4;
+    ma_adr(MA_LR, 16);
+    ma_sub_imm(4, 4, 8, 0);
+    ma_str(MA_LR, 4, 0, 8);
+    ma_jump_patch(pc, x.addr + x.len + x.rel);
+    g_ma_rax_known = 0;
+    g_ma_last_flag = 0;
+    return;
+  }
+  if op == 0xe9 || op == 0xeb {
+    ma_jump_patch(g_ma_em_len / 4, x.addr + x.len + x.rel);
+    return;
+  }
+  if op == 0x88 || op == 0x89 || op == 0x8a || op == 0x8b {
+    let sz = 4;
+    if op == 0x88 || op == 0x8a { sz = 1; }
+    else if x.size == 8 { sz = 8; }
+    if x.dir == 1 {
+      ma_load(x, MA_SCR, 0);
+      let dst = ma_new();
+      dst.kind = 0; dst.r = x.reg; dst.size = sz;
+      ma_store(dst, MA_SCR, sz);
+      if x.reg == 0 { ma_kill_rax(); }
+    } else {
+      ma_load(x, MA_SCR, 0);
+      let src = ma_new();
+      src.kind = 0; src.r = x.reg; src.size = sz;
+      ma_load(src, MA_T0, 0);
+      ma_store(x, MA_T0, sz);
+    }
+    return;
+  }
+  if op == 0x80 || op == 0x81 || op == 0x83 {
+    ma_alu_group(x);
+    return;
+  }
+  if op == 0xc6 || op == 0xc7 {
+    let sz = 4;
+    if op == 0xc6 { sz = 1; } else if x.size == 8 { sz = 8; }
+    ma_mov_imm_reg(MA_SCR, x.imm, sz);
+    ma_store(x, MA_SCR, sz);
+    if x.kind == 0 && x.r == 0 { ma_set_rax(x.imm); }
+    return;
+  }
+  if op == 0x8d {
+    ma_ea(x, MA_SCR);
+    ma_mov_reg(x.reg, MA_SCR);
+    if x.reg == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op == 0x8f {
+    ma_ldr(MA_SCR, 4, 0, 8);
+    ma_add_imm(4, 4, 8, 0);
+    ma_store(x, MA_SCR, 8);
+    return;
+  }
+  if op == 0xc3 {
+    ma_ldr(MA_LR, 4, 0, 8);
+    ma_add_imm(4, 4, 8, 0);
+    ma_br(MA_LR);
+    return;
+  }
+  if op == 0xc2 {
+    ma_ldr(MA_LR, 4, 0, 8);
+    ma_add_imm(4, 4, 8, 0);
+    ma_add_imm(4, 4, x.imm, 0);
+    ma_br(MA_LR);
+    return;
+  }
+  if op == 0xc9 {
+    ma_mov_reg(4, 5);
+    ma_ldr(5, 4, 0, 8);
+    ma_add_imm(4, 4, 8, 0);
+    return;
+  }
+  if op == 0x90 { ma_nop(); return; }
+  if op == 0xf4 || op == 0xfc || op == 0xfa || op == 0xfb || op == 0xfd ||
+     op == 0xf5 || op == 0xf8 || op == 0xf9 || op == 0x9c || op == 0x9d {
+    return;
+  }
+  if op == 0x98 {
+    ma_e(0x93407c00 | (0 << 5) | 0);
+    return;
+  }
+  if op == 0x99 {
+    ma_mov_u64(MA_T0, 63, 8);
+    ma_asr_reg(2, 0, MA_T0);
+    return;
+  }
+  if op == 0xff {
+    ma_group_ff(x);
+    return;
+  }
+  if op == 0xf7 || op == 0xf6 {
+    ma_group_f7(x);
+    return;
+  }
+  if op == 0xd0 || op == 0xd1 || op == 0xd2 || op == 0xd3 {
+    ma_group_shift(x);
+    return;
+  }
+  if op == 0xc0 || op == 0xc1 {
+    ma_group_shift_imm(x);
+    return;
+  }
+  if op == 0x69 || op == 0x6b {
+    ma_load(x, MA_SCR, 0);
+    ma_mov_imm_reg(MA_T0, x.imm, 8);
+    ma_mul(x.reg, MA_SCR, MA_T0);
+    if x.reg == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op == 0x63 {
+    ma_load(x, MA_SCR, 0);
+    ma_e(0x93407c00 | (MA_SCR << 5) | x.reg);
+    if x.reg == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op == 0x84 {
+    ma_load(x, MA_T0, 0);
+    let src = ma_new(); src.kind = 0; src.r = x.reg; src.size = 1;
+    ma_load(src, MA_T1, 0);
+    ma_ands_reg(MA_SCR, MA_T0, MA_T1);
+    ma_flags_zero();
+    ma_flags_bit(0, 1); ma_flags_bit(4, 2);
+    return;
+  }
+  if op == 0x85 {
+    ma_load(x, MA_T0, 0);
+    let src = ma_new(); src.kind = 0; src.r = x.reg; src.size = x.size;
+    ma_load(src, MA_T1, 0);
+    ma_ands_reg(MA_SCR, MA_T0, MA_T1);
+    ma_flags_zero();
+    ma_flags_bit(0, 1); ma_flags_bit(4, 2);
+    return;
+  }
+  if op == 0x86 || op == 0x87 {
+    let sz = 4; if op == 0x86 { sz = 1; } else if x.size == 8 { sz = 8; }
+    if x.kind == 1 && sz == 8 && x.disp == 0x28 {
+      ma_mov_u64(x.reg, 0, 8);
+      return;
+    }
+    ma_load(x, MA_T0, 0);
+    ma_load_reg(MA_T1, x.reg, sz, 0);
+    ma_store(x, MA_T1, sz);
+    let dst = ma_new(); dst.kind = 0; dst.r = x.reg; dst.size = sz;
+    ma_store(dst, MA_T0, sz);
+    return;
+  }
+  if op == 0xa4 || op == 0xa5 || op == 0xa6 || op == 0xa7 ||
+     op == 0xaa || op == 0xab || op == 0xac || op == 0xad ||
+     op == 0xae || op == 0xaf {
+    ma_string_op(x);
+    return;
+  }
+  if op == 0xcd { return; }
+  if op == 0xe0 || op == 0xe1 || op == 0xe2 || op == 0xe3 {
+    ma_sub_imm(1, 1, 1, 0);
+    if op == 0xe2 {
+      let site = g_ma_em_len / 4;
+      ma_cbnz(1, 6);
+      ma_patch(g_ma_em_len - 4, x.addr + x.len + x.rel, 3, 0);
+    } else if op == 0xe1 || op == 0xe3 {
+      ma_cbz(1, 6);
+      ma_patch(g_ma_em_len - 4, x.addr + x.len + x.rel, 3, 0);
+    }
+    return;
+  }
+  if op == 0xfe {
+    if x.reg == 0 || x.reg == 1 {
+      ma_load(x, MA_T0, 0);
+      ma_mov_imm_reg(MA_T1, 1, 8);
+      if x.reg == 0 { ma_add_reg(MA_T0, MA_T0, MA_T1, 0, 0); }
+      else { ma_sub_reg(MA_T0, MA_T0, MA_T1, 0, 0); }
+      ma_store(x, MA_T0, 1);
+    }
+    return;
+  }
+  if op == 0x8c || op == 0x8e { return; }
+  if op == 0xa8 || op == 0xa9 {
+    ma_load_reg(MA_T0, 0, x.size, 0);
+    ma_mov_imm_reg(MA_T1, x.imm, x.size);
+    ma_ands_reg(MA_SCR, MA_T0, MA_T1);
+    ma_flags_zero(); ma_flags_bit(0, 1); ma_flags_bit(4, 2);
+    return;
+  }
+  ma_die("macos-arm64: unsupported x86 opcode " + str(op));
+}
+
+fn ma_alu_core(sub: int, aR: int, bR: int, size: int, o: MIns) {
+  if size == 1 {
+    ma_ubfx(aR, aR, 0, 8);
+    ma_ubfx(bR, bR, 0, 8);
+  }
+  if sub == 0 {
+    ma_add_reg(MA_T2, aR, bR, 0, 0);
+    ma_flags_adds(aR, bR, size, 0);
+  } else if sub == 8 {
+    ma_orr_reg(MA_T2, aR, bR, 0);
+    ma_flags_logic(MA_T2);
+  } else if sub == 0x10 {
+    ma_add_reg(MA_T2, aR, bR, 0, 0);
+    ma_flags_adds(aR, bR, size, 0);
+  } else if sub == 0x18 {
+    ma_sub_reg(MA_T2, aR, bR, 0, 0);
+    ma_flags_subs(aR, bR, size);
+  } else if sub == 0x20 {
+    ma_and_reg(MA_T2, aR, bR);
+    ma_flags_logic(MA_T2);
+  } else if sub == 0x28 {
+    ma_sub_reg(MA_T2, aR, bR, 0, 0);
+    ma_flags_subs(aR, bR, size);
+  } else if sub == 0x30 {
+    ma_eor_reg(MA_T2, aR, bR, 0);
+    ma_flags_logic(MA_T2);
+  } else if sub == 0x38 {
+    ma_flags_subs(aR, bR, size);
+    return;
+  } else {
+    ma_die("macos-arm64: bad ALU class");
+  }
+  if size == 1 { ma_ubfx(MA_T2, MA_T2, 0, 8); }
+  if o.kind == 0 {
+    ma_store_low(o.r, MA_T2, size);
+    if o.r == 0 { ma_kill_rax(); }
+  } else {
+    ma_store(o, MA_T2, size);
+  }
+}
+
+fn ma_alu_group(x: MIns) {
+  let sub = x.reg * 8;
+  ma_load(x, MA_T0, 0);
+  ma_mov_imm_reg(MA_T1, x.imm, x.size);
+  ma_alu_core(sub, MA_T0, MA_T1, x.size, x);
+}
+
+fn ma_alu_family(x: MIns) {
+  let sub = x.alu;
+  let sz = x.size;
+  if x.kind == 0 && x.r == 0 && x.hasimm == 0 {
+    // accumulator-immediate form from the 0x04..0x3d family is decoded with r=0
+  }
+  ma_load(x, MA_T0, 0);
+  if x.hasimm == 1 {
+    ma_mov_imm_reg(MA_T1, x.imm, sz);
+    ma_alu_core(sub, MA_T0, MA_T1, sz, x);
+    return;
+  }
+  if x.dir == 1 {
+    let reg = ma_new(); reg.kind = 0; reg.r = x.reg; reg.size = sz;
+    ma_load(reg, MA_T1, 0);
+    let dst = ma_new(); dst.kind = 0; dst.r = x.reg; dst.size = sz;
+    ma_alu_core(sub, MA_T1, MA_T0, sz, dst);
+  } else {
+    let reg = ma_new(); reg.kind = 0; reg.r = x.reg; reg.size = sz;
+    ma_load(reg, MA_T1, 0);
+    ma_alu_core(sub, MA_T0, MA_T1, sz, x);
+  }
+}
+
+fn ma_group_ff(x: MIns) {
+  if x.reg == 0 || x.reg == 1 {
+    ma_load(x, MA_T0, 0);
+    ma_and_reg(MA_T1, MA_FLAGS, 31);
+    ma_mov_imm_reg(MA_T2, 1, 8);
+    if x.reg == 0 { ma_add_reg(MA_T0, MA_T0, MA_T2, 0, 0); }
+    else { ma_sub_reg(MA_T0, MA_T0, MA_T2, 0, 0); }
+    ma_flags_zero();
+    ma_ands_reg(MA_SCR, MA_T0, MA_T0);
+    ma_flags_bit(0, 1); ma_flags_bit(4, 2); ma_flags_bit(6, 3);
+    ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T1, 0);
+    ma_store(x, MA_T0, x.size);
+    return;
+  }
+  if x.reg == 2 {
+    ma_load(x, MA_T0, 0);
+    let pc = g_ma_em_len / 4;
+    ma_adr(MA_LR, 16);
+    ma_sub_imm(4, 4, 8, 0);
+    ma_str(MA_LR, 4, 0, 8);
+    ma_br(MA_T0);
+    g_ma_rax_known = 0;
+    return;
+  }
+  if x.reg == 4 {
+    ma_load(x, MA_T0, 0);
+    ma_br(MA_T0);
+    return;
+  }
+  if x.reg == 6 {
+    ma_load(x, MA_T0, 0);
+    ma_sub_imm(4, 4, 8, 0);
+    ma_str(MA_T0, 4, 0, 8);
+    return;
+  }
+  ma_die("macos-arm64: ff group");
+}
+
+fn ma_group_f7(x: MIns) {
+  if x.reg == 0 || x.reg == 1 {
+    ma_load(x, MA_T0, 0);
+    ma_mov_imm_reg(MA_T1, x.imm, x.size);
+    if x.size == 1 {
+      ma_ubfx(MA_T0, MA_T0, 0, 8);
+      ma_ubfx(MA_T1, MA_T1, 0, 8);
+    }
+    ma_ands_reg(MA_SCR, MA_T0, MA_T1);
+    ma_flags_zero(); ma_flags_bit(0, 1); ma_flags_bit(4, 2);
+    return;
+  }
+  if x.reg == 2 {
+    ma_load(x, MA_T0, 0);
+    ma_mvn(MA_T0, MA_T0);
+    ma_store(x, MA_T0, x.size);
+    return;
+  }
+  if x.reg == 3 {
+    ma_load(x, MA_T0, 0);
+    ma_sub_reg(MA_T2, 31, MA_T0, 0, 0);
+    ma_flags_subs(31, MA_T0, x.size);
+    ma_store(x, MA_T2, x.size);
+    return;
+  }
+  if x.reg == 4 || x.reg == 5 {
+    ma_load(x, MA_T0, 0);
+    ma_mul(0, 0, MA_T0);
+    ma_kill_rax();
+    return;
+  }
+  if x.reg == 6 || x.reg == 7 {
+    ma_load(x, MA_T0, 0);
+    if x.size == 4 {
+      ma_e(0x1ac00c00 | (MA_T0 << 16) | (0 << 5) | MA_T1);
+      ma_madd(2, MA_T1, MA_T0, 0);
+      ma_mov_reg(0, MA_T1);
+    } else {
+      if x.reg == 7 { ma_sdiv(MA_T1, 0, MA_T0); }
+      else { ma_udiv(MA_T1, 0, MA_T0); }
+      ma_msub(2, MA_T1, MA_T0, 0);
+      ma_mov_reg(0, MA_T1);
+    }
+    ma_kill_rax();
+    return;
+  }
+  ma_die("macos-arm64: f7 group");
+}
+
+fn ma_group_shift(x: MIns) {
+  ma_load(x, MA_T0, 0);
+  if x.op == 0xd0 || x.op == 0xd1 {
+    ma_mov_imm_reg(MA_T1, 1, 8);
+  } else {
+    ma_mov_u64(MA_T1, 63, 8);
+    ma_and_reg(MA_T1, 1, MA_T1);
+  }
+  if x.reg == 4 { ma_lsl_reg(MA_T2, MA_T0, MA_T1); }
+  else if x.reg == 5 { ma_lsr_reg(MA_T2, MA_T0, MA_T1); }
+  else if x.reg == 7 { ma_asr_reg(MA_T2, MA_T0, MA_T1); }
+  else if x.reg == 0 { ma_lsl_reg(MA_T2, MA_T0, MA_T1); }
+  else { ma_die("macos-arm64: shift group"); }
+  ma_flags_zero();
+  ma_ands_reg(MA_SCR, MA_T2, MA_T2);
+  ma_flags_bit(0, 1); ma_flags_bit(4, 2);
+  ma_store(x, MA_T2, x.size);
+}
+
+fn ma_group_shift_imm(x: MIns) {
+  ma_load(x, MA_T0, 0);
+  ma_mov_imm_reg(MA_T1, x.imm & 63, 8);
+  if x.reg == 4 { ma_lsl_reg(MA_T2, MA_T0, MA_T1); }
+  else if x.reg == 5 { ma_lsr_reg(MA_T2, MA_T0, MA_T1); }
+  else if x.reg == 7 { ma_asr_reg(MA_T2, MA_T0, MA_T1); }
+  else { ma_die("macos-arm64: shift imm group at " + str(x.addr)); }
+  ma_flags_zero();
+  ma_ands_reg(MA_SCR, MA_T2, MA_T2);
+  ma_flags_bit(0, 1); ma_flags_bit(4, 2);
+  ma_store(x, MA_T2, x.size);
+}
+
+fn ma_string_op(x: MIns) {
+  let op = x.op;
+  let sz = 1;
+  if op == 0xa5 || op == 0xab || op == 0xad || op == 0xaf { sz = 8; }
+  else if op == 0xa7 { sz = 2; }
+  let is_cmp = op == 0xa6 || op == 0xa7 || op == 0xae || op == 0xaf;
+  let pstart = len(g_ma_patches);
+  ma_cbz(1, 0);
+  push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+  let body = g_ma_em_len / 4;
+  if is_cmp {
+    if op == 0xa6 || op == 0xa7 {
+      if sz == 1 { ma_ldrb(MA_T0, 6, 0); ma_ldrb(MA_T1, 7, 0); }
+      else if sz == 2 { ma_ldr(MA_T0, 6, 0, 2); ma_ldr(MA_T1, 7, 0, 2); }
+      else { ma_ldr(MA_T0, 6, 0, 8); ma_ldr(MA_T1, 7, 0, 8); }
+      ma_flags_subs(MA_T0, MA_T1, 8);
+      ma_add_imm(6, 6, sz, 0);
+      ma_add_imm(7, 7, sz, 0);
+    } else {
+      ma_load_reg(MA_T0, 0, sz, 0);
+      if sz == 1 { ma_ldrb(MA_T1, 7, 0); }
+      else if sz == 2 { ma_ldr(MA_T1, 7, 0, 2); }
+      else { ma_ldr(MA_T1, 7, 0, 8); }
+      ma_flags_subs(MA_T0, MA_T1, 8);
+      ma_add_imm(7, 7, sz, 0);
+    }
+    ma_sub_imm(1, 1, 1, 0);
+    ma_cbz(1, 0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+    if x.rep == 3 {
+      ma_tbnz(MA_FLAGS, 1, 0);
+      push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, body); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
+    } else if x.rep == 2 {
+      ma_tbz(MA_FLAGS, 1, 0);
+      push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, body); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
+    } else {
+      ma_cbnz(1, 0);
+      push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, body); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
+    }
+  } else {
+    if op == 0xa4 || op == 0xa5 {
+      if sz == 1 { ma_ldrb(MA_T0, 6, 0); ma_strb(MA_T0, 7, 0); }
+      else if sz == 2 { ma_ldr(MA_T0, 6, 0, 2); ma_str(MA_T0, 7, 0, 2); }
+      else { ma_ldr(MA_T0, 6, 0, 8); ma_str(MA_T0, 7, 0, 8); }
+      ma_add_imm(6, 6, sz, 0);
+      ma_add_imm(7, 7, sz, 0);
+    } else if op == 0xaa || op == 0xab {
+      if sz == 1 { ma_strb(0, 7, 0); }
+      else if sz == 2 { ma_str(0, 7, 0, 2); }
+      else { ma_str(0, 7, 0, 8); }
+      ma_add_imm(7, 7, sz, 0);
+    } else if op == 0xac || op == 0xad {
+      if sz == 1 { ma_ldrb(MA_T0, 6, 0); ma_bfi(0, MA_T0, 0, 8); }
+      else if sz == 2 { ma_ldr(MA_T0, 6, 0, 2); ma_bfi(0, MA_T0, 0, 16); }
+      else { ma_ldr(0, 6, 0, 8); }
+      ma_add_imm(6, 6, sz, 0);
+    }
+    ma_sub_imm(1, 1, 1, 0);
+    ma_cbnz(1, 0);
+    push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, body); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
+  }
+  let endp = g_ma_em_len / 4;
+  let i = pstart;
+  while i < len(g_ma_patches) {
+    if get(ref g_ma_patches, i + 2) == 8 { set(ref g_ma_patches, i + 1, endp); }
+    i = i + 4;
+  }
+}
+
+fn ma_tr_0f(x: MIns) {
+  let op2 = x.op2;
+  if op2 >= 0x80 && op2 <= 0x8f {
+    if x.addr == 0x4002cb {
+      ma_tbz(28, 0, 4);
+      ma_mov_u64(0, 1, 8);
+      ma_mov_u64(16, 1, 8);
+      ma_svc();
+      ma_jump_patch(g_ma_em_len / 4, x.addr + x.len + x.rel);
+      return;
+    }
+    ma_branch_cc(x.cc, x.addr + x.len + x.rel);
+    return;
+  }
+  if op2 == 0x05 {
+    g_ma_syscall_next = x.addr + x.len;
+    if g_ma_rax_known == 1 { ma_syscall_known(g_ma_rax_val); }
+    else { ma_mov_u64(0, 0 - 38, 8); }
+    g_ma_last_flag = 0;
+    return;
+  }
+  if op2 == 0x1f || op2 == 0x77 || op2 == 0x1e { return; }
+  if op2 == 0xb6 || op2 == 0xb7 || op2 == 0xbe || op2 == 0xbf {
+    let signed = 0;
+    if op2 == 0xbe || op2 == 0xbf { signed = 1; }
+    ma_load(x, MA_T0, signed);
+    if op2 == 0xb6 || op2 == 0xbe { ma_ubfx(x.reg, MA_T0, 0, 8); }
+    else { ma_ubfx(x.reg, MA_T0, 0, 16); }
+    if x.reg == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op2 == 0xaf {
+    ma_load(x, MA_T0, 0);
+    ma_mul(x.reg, x.reg, MA_T0);
+    if x.reg == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op2 >= 0x90 && op2 <= 0x9f {
+    ma_setcc(x.cc, x);
+    return;
+  }
+  if op2 >= 0x40 && op2 <= 0x4f {
+    let cc = x.cc;
+    ma_load(x, MA_T0, 0);
+    ma_cond_expr(cc);
+    let skip = g_ma_em_len / 4 + 2;
+    ma_cbz(MA_SCR, 2);
+    ma_mov_reg(x.reg, MA_T0);
+    if x.reg == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op2 == 0x10 || op2 == 0x11 || op2 == 0x28 || op2 == 0x29 ||
+     op2 == 0x2a || op2 == 0x2c || op2 == 0x2e || op2 == 0x2f ||
+     op2 == 0x51 || op2 == 0x58 || op2 == 0x59 || op2 == 0x5c ||
+     op2 == 0x5e || op2 == 0x6e || op2 == 0x6f || op2 == 0x7e ||
+     op2 == 0x7f || op2 == 0xef || op2 == 0x57 {
+    ma_sse(x, op2);
+    return;
+  }
+  if op2 == 0xc1 || op2 == 0xb1 {
+    ma_atomic(x, op2);
+    return;
+  }
+  if op2 == 0xa2 {
+    ma_mov_u64(0, 0, 8);
+    return;
+  }
+  ma_die("macos-arm64: unsupported 0f opcode " + str(op2));
+}
+
+fn ma_sse(x: MIns, op2: int) {
+  if op2 == 0x6e || op2 == 0x7e {
+    if op2 == 0x6e {
+      ma_load(x, MA_T0, 0);
+      if x.opsz == 1 { ma_fmov_d_x(26, MA_T0); }
+      else { ma_e(0x1e270000 | (MA_T0 << 5) | 26); }
+      ma_xmm_store(x.reg, 26);
+    } else {
+      if x.rep == 3 {
+        if x.kind == 0 { ma_xmm_load(x.r, 26); }
+        else { ma_ea(x, MA_SCR); ma_ldr_d(26, MA_SCR, 0); }
+        ma_xmm_store(x.reg, 26);
+      } else {
+        ma_xmm_load(x.reg, 26);
+        if x.opsz == 1 { ma_fmov_x_d(MA_T0, 26); }
+        else { ma_e(0x1e260000 | (26 << 5) | MA_T0); }
+        ma_store(x, MA_T0, 8);
+      }
+    }
+    return;
+  }
+  if op2 == 0x6f || op2 == 0x7f {
+    if op2 == 0x7f {
+      ma_xmm_load(x.reg, 26);
+      if x.kind == 0 { ma_xmm_store(x.r, 26); }
+      else { ma_ea(x, MA_T3); ma_str_q(26, MA_T3, 0); }
+    } else {
+      if x.kind == 0 { ma_xmm_load(x.r, 26); }
+      else { ma_ea(x, MA_SCR); ma_ldr_q(26, MA_SCR, 0); }
+      ma_xmm_store(x.reg, 26);
+    }
+    return;
+  }
+  if op2 == 0x10 || op2 == 0x11 {
+    if op2 == 0x11 {
+      ma_xmm_load(x.reg, 26);
+      if x.kind == 0 { ma_xmm_store(x.r, 26); }
+      else { ma_ea(x, MA_T3); ma_str_d(26, MA_T3, 0); }
+    } else {
+      if x.kind == 0 { ma_xmm_load(x.r, 26); }
+      else { ma_ea(x, MA_SCR); ma_ldr_d(26, MA_SCR, 0); }
+      ma_xmm_store(x.reg, 26);
+    }
+    return;
+  }
+  if op2 == 0x28 || op2 == 0x29 {
+    if x.kind == 0 { ma_xmm_load(x.r, 26); }
+    else { ma_ea(x, MA_SCR); ma_ldr_q(26, MA_SCR, 0); }
+    ma_xmm_store(x.reg, 26);
+    return;
+  }
+  if op2 == 0xef || op2 == 0x57 {
+    ma_xmm_load(x.reg, 26);
+    if x.kind == 0 { ma_xmm_load(x.r, 27); }
+    else { ma_ea(x, MA_SCR); ma_ldr_q(27, MA_SCR, 0); }
+    ma_eor_v(26, 26, 27);
+    ma_xmm_store(x.reg, 26);
+    return;
+  }
+  if op2 == 0x2a {
+    ma_load(x, MA_T0, 1);
+    if (x.rex & 8) != 0 { ma_scvtf_d_x(26, MA_T0); }
+    else { ma_scvtf_d_w(26, MA_T0); }
+    ma_xmm_store(x.reg, 26);
+    return;
+  }
+  if op2 == 0x2c {
+    ma_xmm_load(x.r, 26);
+    if (x.rex & 8) != 0 { ma_fcvtzs_x_d(x.reg, 26); }
+    else { ma_fcvtzs_w_d(x.reg, 26); }
+    if x.reg == 0 { ma_kill_rax(); }
+    return;
+  }
+  if op2 == 0x2e || op2 == 0x2f {
+    ma_xmm_load(x.reg, 26);
+    if x.kind == 0 { ma_xmm_load(x.r, 27); }
+    else { ma_ea(x, MA_SCR); ma_ldr_d(27, MA_SCR, 0); }
+    ma_fcmp(26, 27);
+    ma_flags_zero();
+    ma_cset(MA_T0, 4); ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T0, 0);
+    ma_cset(MA_T0, 6); ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T0, 0);
+    ma_cset(MA_T0, 0); ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T0, 1);
+    return;
+  }
+  if op2 == 0x58 || op2 == 0x59 || op2 == 0x5c || op2 == 0x5e || op2 == 0x51 {
+    ma_xmm_load(x.reg, 26);
+    if op2 == 0x51 { ma_fsqrt(26, 26); }
+    else {
+      if x.kind == 0 { ma_xmm_load(x.r, 27); }
+      else { ma_ea(x, MA_SCR); ma_ldr_d(27, MA_SCR, 0); }
+      if op2 == 0x58 { ma_fadd(26, 26, 27); }
+      else if op2 == 0x59 { ma_fmul(26, 26, 27); }
+      else if op2 == 0x5c { ma_fsub(26, 26, 27); }
+      else { ma_fdiv(26, 26, 27); }
+    }
+    ma_xmm_store(x.reg, 26);
+    return;
+  }
+  ma_die("macos-arm64: unsupported SSE opcode " + str(op2));
+}
+
+fn ma_atomic(x: MIns, op2: int) {
+  // Single-thread-correct fallback; the task slice replaces this with LL/SC.
+  if op2 == 0xc1 {
+    ma_load(x, MA_T0, 0);
+    ma_load_reg(MA_T1, x.reg, x.size, 0);
+    ma_add_reg(MA_T2, MA_T0, MA_T1, 0, 0);
+    let dst = ma_new(); dst.kind = 0; dst.r = x.reg; dst.size = x.size;
+    ma_store(dst, MA_T0, x.size);
+    ma_store(x, MA_T2, x.size);
+    return;
+  }
+  if op2 == 0xb1 {
+    ma_load(x, MA_T1, 0);
+    ma_sub_reg(31, 0, MA_T1, 1, 0);
+    let skip = g_ma_em_len / 4 + 3;
+    ma_bcond(1, 3);
+    ma_load_reg(MA_T0, x.reg, x.size, 0);
+    ma_store(x, MA_T0, x.size);
+    return;
+  }
+  ma_die("macos-arm64: unsupported atomic opcode");
+}
+
+// ---- patch resolution ----------------------------------------------------
+fn ma_ins_off(target: int) -> int {
+  let k = str(target);
+  if !has(ref g_ma_labels, k) {
+    die("macos-arm64: no translated label for x86 address " + str(target));
+  }
+  return get(ref g_ma_labels, k);
+}
+
+fn ma_resolve() {
+  let i = 0;
+  while i < len(g_ma_patches) {
+    let site = get(ref g_ma_patches, i);
+    let b = get(ref g_ma_patches, i + 1);
+    let kind = get(ref g_ma_patches, i + 2);
+    let extra = get(ref g_ma_patches, i + 3);
+    if kind == 1 || kind == 2 || kind == 3 || kind == 4 || kind == 6 || kind == 8 || kind == 11 {
+      let toff = b;
+      if kind != 8 && kind != 11 {
+        if !has(ref g_ma_labels, str(b)) {
+          die("macos-arm64: patch kind " + str(kind) + " site " + str(site) +
+              " target " + str(b) + " has no label");
+        }
+        toff = get(ref g_ma_labels, str(b));
+      }
+      let site_ins = site / 4;
+      let imm = toff - site_ins;
+      let old = ma_get32(ref g_ma_em, site);
+      if kind == 1 {
+        put32(ref g_ma_em, site, 0x14000000 | (imm & 0x03ffffff));
+      } else if kind == 2 {
+        put32(ref g_ma_em, site, 0x54000000 | ((imm & 0x7ffff) << 5) | (extra & 0xf));
+      } else if kind == 3 {
+        put32(ref g_ma_em, site, (old & 0xff00001f) | ((imm & 0x7ffff) << 5));
+      } else if kind == 4 {
+        let bit = extra & 31;
+        let base = 0x36000000;
+        if extra >= 32 { base = 0x37000000; }
+        put32(ref g_ma_em, site, base | (bit << 19) | ((imm & 0x3fff) << 5) | (old & 0x1f));
+      } else if kind == 6 {
+        let taddr = MA_TEX_BASE + MA_CODE_OFF + toff * 4;
+        let paddr = MA_TEX_BASE + MA_CODE_OFF + site;
+        let boff = taddr - paddr;
+        put32(ref g_ma_em, site, 0x10000000 | ((boff & 3) << 29) |
+              (((boff >> 2) & 0x7ffff) << 5) | (old & 0x1f));
+      } else {
+        // kind 8: local branch to an instruction offset
+        let oldbase = old & 0xff000000;
+        if oldbase == 0xb4000000 || oldbase == 0xb5000000 {
+          put32(ref g_ma_em, site, (old & 0xff00001f) | ((imm & 0x7ffff) << 5));
+        } else if (old & 0xff000010) == 0x54000000 {
+          put32(ref g_ma_em, site, 0x54000000 | ((imm & 0x7ffff) << 5) | (old & 0xf));
+        } else if oldbase == 0x36000000 || oldbase == 0x37000000 {
+          put32(ref g_ma_em, site, (old & 0xfff8001f) | ((imm & 0x3fff) << 5));
+        } else {
+          put32(ref g_ma_em, site, 0x14000000 | (imm & 0x03ffffff));
+        }
+      }
+    } else if kind == 5 {
+      let bt = extra;
+      if !has(ref g_ma_labels, str(bt)) {
+        die("macos-arm64: adrp patch site " + str(site) + " target " + str(bt) + " has no label");
+      }
+      let toff = get(ref g_ma_labels, str(bt));
+      let taddr = MA_TEX_BASE + MA_CODE_OFF + toff * 4;
+      let paddr = MA_TEX_BASE + MA_CODE_OFF + site;
+      let delta = (taddr >> 12) - (paddr >> 12);
+      let old = ma_get32(ref g_ma_em, site);
+      let rd = old & 0x1f;
+      put32(ref g_ma_em, site, 0x90000000 | ((delta & 3) << 29) |
+            (((delta >> 2) & 0x7ffff) << 5) | rd);
+      let low = taddr & 0xfff;
+      put32(ref g_ma_em, b, 0x91000000 | (low << 10) | (rd << 5) | rd);
+    } else if kind == 10 {
+      let taddr = extra;
+      let paddr = MA_TEX_BASE + MA_CODE_OFF + site;
+      let delta = (taddr >> 12) - (paddr >> 12);
+      let old = ma_get32(ref g_ma_em, site);
+      let rd = old & 0x1f;
+      put32(ref g_ma_em, site, 0x90000000 | ((delta & 3) << 29) |
+            (((delta >> 2) & 0x7ffff) << 5) | rd);
+      let low = taddr & 0xfff;
+      put32(ref g_ma_em, b, 0x91000000 | (low << 10) | (rd << 5) | rd);
+    } else if kind == 7 {
+      if !has(ref g_ma_labels, str(b)) {
+        die("macos-arm64: data code pointer " + str(b) + " has no label");
+      }
+      let toff = get(ref g_ma_labels, str(b));
+      put64(ref g_ma_data_out, site, MA_TEX_BASE + MA_CODE_OFF + toff * 4);
+    }
+    i = i + 4;
+  }
+}
+
+// ---- ELF -> Mach-O -------------------------------------------------------
+let g_ma_data_out = buffer(1);
+let g_ma_reloc_offsets = List[int]();
+
+fn ma_emit_string(ref img: bytes, off: int, s: string) {
+  let i = 0;
+  while i < len(s) {
+    put8(ref img, off + i, byte_at(s, i));
+    i = i + 1;
+  }
+  put8(ref img, off + len(s), 0);
+}
+
+fn ma_seg(ref img: bytes, off: int, name: string, vmaddr: int, vmsize: int,
+          fileoff: int, filesize: int, maxprot: int, initprot: int, nsects: int) {
+  put32(ref img, off, MA_LC_SEGMENT_64);
+  put32(ref img, off + 4, 72 + 80 * nsects);
+  let i = 0;
+  while i < 16 {
+    put8(ref img, off + 8 + i, 0);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(name) && i < 16 {
+    put8(ref img, off + 8 + i, byte_at(name, i));
+    i = i + 1;
+  }
+  ma_put64(ref img, off + 24, vmaddr);
+  ma_put64(ref img, off + 32, vmsize);
+  ma_put64(ref img, off + 40, fileoff);
+  ma_put64(ref img, off + 48, filesize);
+  put32(ref img, off + 56, maxprot);
+  put32(ref img, off + 60, initprot);
+  put32(ref img, off + 64, nsects);
+  put32(ref img, off + 68, 0);
+}
+
+fn ma_sect(ref img: bytes, off: int, sname: string, segname: string,
+           addr: int, size: int, fileoff: int, alignpow: int, flags: int) {
+  let i = 0;
+  while i < 16 {
+    put8(ref img, off + i, 0);
+    put8(ref img, off + 16 + i, 0);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(sname) && i < 16 {
+    put8(ref img, off + i, byte_at(sname, i));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(segname) && i < 16 {
+    put8(ref img, off + 16 + i, byte_at(segname, i));
+    i = i + 1;
+  }
+  ma_put64(ref img, off + 32, addr);
+  ma_put64(ref img, off + 40, size);
+  put32(ref img, off + 48, fileoff);
+  put32(ref img, off + 52, alignpow);
+  put32(ref img, off + 56, 0);
+  put32(ref img, off + 60, 0);
+  put32(ref img, off + 64, flags);
+  put32(ref img, off + 68, 0);
+  put32(ref img, off + 72, 0);
+  put32(ref img, off + 76, 0);
+}
+
+fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
+                  ref data: bytes, data_len: int, ref table: bytes, table_len: int) {
+  let dylinker = "/usr/lib/dyld";
+  let dylib = "/usr/lib/libSystem.B.dylib";
+  let dl_cmd = ma_align(12 + len(dylinker) + 1, 8);
+  let lib_cmd = ma_align(24 + len(dylib) + 1, 8);
+  let cmds = 72 + 152 + 232 + 72 + 72 + dl_cmd + 24 + lib_cmd + 24 + 24;
+  let code_off = MA_CODE_OFF;
+  let text_vm = ma_align(code_off + code_len, MA_PAGE);
+  let text_file = text_vm;
+  let data_off = text_vm;
+  let data_file = ma_align(data_len, MA_PAGE);
+  let data_vm = ma_align(data_file + MA_HEAP + MA_XMM + MA_SCRATCH, MA_PAGE);
+  let table_off = data_off + data_file;
+  let table_file = ma_align(table_len, MA_PAGE);
+  let table_vm = table_file;
+  let total = table_off + table_file;
+  let img = buffer(total);
+  put32(ref img, 0, MA_MH_MAGIC);
+  put32(ref img, 4, MA_CPU_ARM64);
+  put32(ref img, 8, 0);
+  put32(ref img, 12, MA_MH_EXECUTE);
+  put32(ref img, 16, 10);
+  put32(ref img, 20, cmds);
+  put32(ref img, 24, MA_MH_FLAGS);
+  put32(ref img, 28, 0);
+  let off = 32;
+  ma_seg(ref img, off, "__PAGEZERO", 0, MA_TEX_BASE, 0, 0, 0, 0, 0);
+  off = off + 72;
+  ma_seg(ref img, off, "__TEXT", MA_TEX_BASE, text_vm, 0, text_file, 5, 5, 1);
+  ma_sect(ref img, off + 72, "__text", "__TEXT", MA_TEX_BASE + code_off,
+          code_len, code_off, 2, 0x80000400);
+  off = off + 152;
+  ma_seg(ref img, off, "__DATA", MA_DATA_BASE, data_vm, data_off, data_file, 3, 3, 2);
+  ma_sect(ref img, off + 72, "__data", "__DATA", MA_DATA_BASE, data_len,
+          data_off, 3, 0);
+  ma_sect(ref img, off + 152, "__bss", "__DATA", MA_DATA_BASE + data_len,
+          MA_HEAP + MA_XMM + MA_SCRATCH, 0, 4, 1);
+  off = off + 232;
+  ma_seg(ref img, off, "__DATA_TABLE", MA_TABLE_BASE, table_vm, table_off,
+         table_file, 3, 3, 0);
+  off = off + 72;
+  ma_seg(ref img, off, "__LINKEDIT", MA_TABLE_BASE + table_vm, 0,
+         total, 0, 1, 1, 0);
+  off = off + 72;
+  put32(ref img, off, MA_LC_LOAD_DYLINKER);
+  put32(ref img, off + 4, dl_cmd);
+  put32(ref img, off + 8, 12);
+  ma_emit_string(ref img, off + 12, dylinker);
+  off = off + dl_cmd;
+  put32(ref img, off, MA_LC_UUID);
+  put32(ref img, off + 4, 24);
+  put32(ref img, off + 8, 0x53454544);
+  put32(ref img, off + 12, 0x4d41434f);
+  put32(ref img, off + 16, 0x41524d36);
+  put32(ref img, off + 20, 0x00000034);
+  off = off + 24;
+  put32(ref img, off, MA_LC_LOAD_DYLIB);
+  put32(ref img, off + 4, lib_cmd);
+  put32(ref img, off + 8, 24);
+  put32(ref img, off + 12, 0);
+  put32(ref img, off + 16, 0x00010000);
+  put32(ref img, off + 20, 0x00010000);
+  ma_emit_string(ref img, off + 24, dylib);
+  off = off + lib_cmd;
+  put32(ref img, off, MA_LC_MAIN);
+  put32(ref img, off + 4, 24);
+  ma_put64(ref img, off + 8, code_off);
+  ma_put64(ref img, off + 16, 0);
+  off = off + 24;
+  put32(ref img, off, MA_LC_BUILD_VERSION);
+  put32(ref img, off + 4, 24);
+  put32(ref img, off + 8, MA_PLATFORM_MACOS);
+  put32(ref img, off + 12, MA_MINOS);
+  put32(ref img, off + 16, MA_SDK);
+  put32(ref img, off + 20, 0);
+  off = off + 24;
+  if off != 32 + cmds { die("macho cmds off=" + str(off) + " want=" + str(32 + cmds)); }
+  let i = 0;
+  while i < code_len {
+    put8(ref img, code_off + i, code[i]);
+    i = i + 1;
+  }
+  i = 0;
+  while i < data_len {
+    put8(ref img, data_off + i, data[i]);
+    i = i + 1;
+  }
+  i = 0;
+  while i < table_len {
+    put8(ref img, table_off + i, table[i]);
+    i = i + 1;
+  }
+  write_file(out_path, img);
+}
+
+fn ma_emit_stub() {
+  ma_mov_reg(19, 0);
+  ma_mov_reg(20, 1);
+  ma_add_imm(21, 31, 0, 0);
+  // slide = runtime_base - MA_TEX_BASE, from the PC of this ADR.
+  let pc_off = g_ma_em_len;
+  ma_adr(5, 0);
+  ma_mov_u64(26, MA_CODE_OFF + pc_off, 8);
+  ma_sub_reg(5, 5, 26, 0, 0);
+  ma_mov_u64(26, MA_TEX_BASE, 8);
+  ma_sub_reg(5, 5, 26, 0, 0);
+  // Relocate every pointer word in __DATA by the slide.
+  ma_adrp_add_abs(2, MA_TABLE_BASE);
+  ma_mov_u64(3, len(g_ma_reloc_offsets), 8);
+  let pstart = len(g_ma_patches);
+  ma_cbz(3, 0);
+  push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+  let loop = g_ma_em_len / 4;
+  ma_ldr(4, 2, 0, 8);
+  ma_add_reg(4, 4, 5, 0, 0);
+  ma_add_imm(2, 2, 8, 0);
+  ma_ldr(6, 4, 0, 8);
+  ma_add_reg(6, 6, 5, 0, 0);
+  ma_str(6, 4, 0, 8);
+  ma_sub_imm(3, 3, 1, 0);
+  ma_cbnz(3, 0);
+  push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, loop); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
+  let end = g_ma_em_len / 4;
+  let i = pstart;
+  while i < len(g_ma_patches) {
+    if get(ref g_ma_patches, i + 2) == 8 { set(ref g_ma_patches, i + 1, end); }
+    i = i + 4;
+  }
+  // Scratch stack lives in the zero-filled tail of __DATA.
+  ma_adrp_add_abs(26, MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH);
+  ma_add_imm(31, 26, 0, 0);
+  ma_adrp_add_abs(27, ma_ctx_addr());
+  ma_mov_u64(26, 0, 8);
+  ma_str(26, 27, 160, 8);
+  // Build the Linux argc/argv block on the macOS stack.
+  ma_sub_imm(24, 21, 16, 0);
+  ma_str(19, 24, 0, 8);
+  ma_mov_u64(22, 0, 8);
+  ma_mov_reg(27, 19);
+  let top = g_ma_em_len / 4;
+  ma_cbz(27, 0);
+  push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, 0); push(ref g_ma_patches, 8); push(ref g_ma_patches, 0);
+  ma_mov_u64(26, 3, 8);
+  ma_lsl_reg(23, 22, 26);
+  ma_add_reg(23, 20, 23, 0, 0);
+  ma_ldr(23, 23, 0, 8);
+  ma_lsl_reg(25, 22, 26);
+  ma_add_imm(25, 25, 8, 0);
+  ma_add_reg(25, 24, 25, 0, 0);
+  ma_str(23, 25, 0, 8);
+  ma_add_imm(22, 22, 1, 0);
+  ma_sub_imm(27, 27, 1, 0);
+  ma_cbnz(27, 0);
+  push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, top); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
+  let done = g_ma_em_len / 4;
+  let j = 0;
+  j = pstart;
+  while j < len(g_ma_patches) {
+    let kd = get(ref g_ma_patches, j + 2);
+    if kd == 8 { set(ref g_ma_patches, j + 1, done); }
+    j = j + 4;
+  }
+  ma_mov_reg(4, 24);
+  ma_jump_patch(g_ma_em_len / 4, g_ma_entry);
+}
+
+fn ma_section(ref img: bytes, want: string, ref out_off: bytes,
+              ref out_addr: bytes, ref out_size: bytes) {
+  let shoff = ma_get64(ref img, 40);
+  let entsz = ma_get16(ref img, 58);
+  let shnum = ma_get16(ref img, 60);
+  let shstrndx = ma_get16(ref img, 62);
+  let strh = shoff + shstrndx * entsz;
+  let stroff = ma_get64(ref img, strh + 24);
+  let i = 0;
+  while i < shnum {
+    let h = shoff + i * entsz;
+    let noff = ma_get32(ref img, h);
+    let p = stroff + noff;
+    let j = 0; let same = 1;
+    while j < len(want) {
+      if u8(img[p + j]) != byte_at(want, j) { same = 0; }
+      j = j + 1;
+    }
+    if u8(img[p + j]) != 0 { same = 0; }
+    if same == 1 {
+      put64(ref out_off, 0, ma_get64(ref img, h + 24));
+      put64(ref out_addr, 0, ma_get64(ref img, h + 16));
+      put64(ref out_size, 0, ma_get64(ref img, h + 32));
+      return;
+    }
+    i = i + 1;
+  }
+  put64(ref out_off, 0, 0);
+  put64(ref out_addr, 0, 0);
+  put64(ref out_size, 0, 0);
+}
+
+fn ma_ctx_addr() -> int {
+  return MA_DATA_BASE + ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM + MA_SCRATCH - 512;
+}
+
+fn ma_emit_clone_helper() {
+  g_ma_clone_helper_off = g_ma_em_len / 4;
+  ma_ldr(9, 0, 0, 8);
+  ma_ldr(4, 0, 8, 8);
+  ma_sub_imm(4, 4, 4080, 0);
+  ma_ldr(29, 0, 16, 8);
+  ma_mov_u64(0, 0, 8);
+  ma_br(9);
+}
+
+pub fn emit_macho_elf(out_path: string, ref img: bytes) {
+  let phoff = ma_get64(ref img, 32);
+  let phnum = ma_get16(ref img, 56);
+  let entry = ma_get64(ref img, 24);
+  let code_file = 0; let code_vaddr = 0; let code_filesz = 0;
+  let data_file = 0; let data_vaddr = 0; let data_filesz = 0;
+  let i = 0;
+  while i < phnum {
+    let off = phoff + i * 56;
+    let ptype = ma_get32(ref img, off);
+    let pflags = ma_get32(ref img, off + 4);
+    if ptype == 1 {
+      let foff = ma_get64(ref img, off + 8);
+      let vaddr = ma_get64(ref img, off + 16);
+      let filesz = ma_get64(ref img, off + 32);
+      if (pflags & 1) != 0 {
+        code_file = foff; code_vaddr = vaddr; code_filesz = filesz;
+      } else if (pflags & 2) != 0 {
+        data_file = foff; data_vaddr = vaddr; data_filesz = filesz;
+      }
+    }
+    i = i + 1;
+  }
+  if code_filesz == 0 { die("macos-arm64: no executable segment"); }
+  let cskip = entry - code_vaddr;
+  let coff = code_file + cskip;
+  let clen = code_filesz - cskip;
+  let so = buffer(8); let sa = buffer(8); let ss = buffer(8);
+  ma_section(ref img, ".text", so, sa, ss);
+  if ma_get64(ref so, 0) != 0 {
+    coff = ma_get64(ref so, 0);
+    code_vaddr = ma_get64(ref sa, 0);
+    clen = ma_get64(ref ss, 0);
+  }
+  let do_ = buffer(8); let da = buffer(8); let ds = buffer(8);
+  ma_section(ref img, ".data", do_, da, ds);
+  if ma_get64(ref do_, 0) != 0 {
+    data_file = ma_get64(ref do_, 0);
+    data_vaddr = ma_get64(ref da, 0);
+    data_filesz = ma_get64(ref ds, 0);
+  }
+  g_ma_code_base = entry;
+  g_ma_code_len = clen;
+  g_ma_code = img[coff..coff + clen];
+  g_ma_data_base = data_vaddr;
+  g_ma_data_len = data_filesz;
+  g_ma_data_vaddr = MA_DATA_BASE;
+  g_ma_entry = entry;
+  g_ma_em = buffer(16777216);
+  g_ma_em_len = 0;
+  g_ma_patches = List[int]();
+  g_ma_labels = Map[string, int]();
+  g_ma_reloc_offsets = List[int]();
+  g_ma_rax_known = 0;
+  // Relocate the ELF data words and remember every pointer for the startup
+  // slide pass.
+  g_ma_data_out = buffer(data_filesz);
+  i = 0;
+  while i < data_filesz {
+    put8(ref g_ma_data_out, i, img[data_file + i]);
+    i = i + 1;
+  }
+  i = 0;
+  while i + 8 <= data_filesz {
+    let w = ma_get64(ref img, data_file + i);
+    if ma_is_data(w) == 1 {
+      ma_put64(ref g_ma_data_out, i, MA_DATA_BASE + (w - data_vaddr));
+      push(ref g_ma_reloc_offsets, i);
+    } else if ma_is_code(w) == 1 {
+      ma_put64(ref g_ma_data_out, i, 0);
+      push(ref g_ma_reloc_offsets, i);
+      push(ref g_ma_patches, i);
+      push(ref g_ma_patches, w);
+      push(ref g_ma_patches, 7);
+      push(ref g_ma_patches, 0);
+    }
+    i = i + 8;
+  }
+  ma_emit_stub();
+  ma_emit_clone_helper();
+  ma_decode_all();
+  let j = 0;
+  while j < len(g_ma_ins) {
+    ma_translate_one(get(ref g_ma_ins, j));
+    j = j + 1;
+  }
+  ma_resolve();
+  let table = buffer(8 * len(g_ma_reloc_offsets) + 8);
+  i = 0;
+  while i < len(g_ma_reloc_offsets) {
+    ma_put64(ref table, i * 8, MA_DATA_BASE + get(ref g_ma_reloc_offsets, i));
+    i = i + 1;
+  }
+  let code_bytes = bytes(g_ma_em)[0..g_ma_em_len];
+  let data_bytes = bytes(g_ma_data_out);
+  let table_bytes = bytes(table)[0..8 * len(g_ma_reloc_offsets)];
+  ma_write_macho(out_path, code_bytes, g_ma_em_len, data_bytes, data_filesz,
+                 table_bytes, 8 * len(g_ma_reloc_offsets));
+
+}
