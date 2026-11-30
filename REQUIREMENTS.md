@@ -118,18 +118,23 @@ records its current status in `../seed-libs/README.md`.
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD
   `stat`, `sha256sum` and `jq`.
-- **macOS x86-64 (M5 core subset):** `seed0 compiler/seedc.sd -- in.sd out
-  macos-x86-64` reuses the x86-64 walker and wraps its code/data in a dynamic
-  Mach-O. The target adds a BSD syscall trampoline (Darwin numbers are the
-  Linux service | `0x2000000`, with the argument registers saved around the
-  trap), a static desk because Darwin owns `gs`, a non-PIE image at
+- **macOS x86-64 (M5 files/sockets subset):** `seed0 compiler/seedc.sd -- in.sd
+  out macos-x86-64` reuses the x86-64 walker and wraps its code/data in a
+  dynamic Mach-O. The target adds a BSD syscall trampoline (Darwin numbers are
+  the Linux service | `0x2000000`, with the argument registers saved around
+  the trap), a static desk because Darwin owns `gs`, a non-PIE image at
   `0x10000000`/`0x20000000` because the walker emits 32-bit absolute data
-  moves, and a self-contained 4 KiB SHA-256 ad-hoc signature.
-  `make macos-x86-64-smoke` runs `01_hello`, `02_fib`, `03_structs`,
-  `04_memory_scope`, `08_arrays` and `09_strings`, checks the load commands and
-  signature, and asserts the out-of-scope refusals. Files, sockets, tasks, FFI,
-  `syscall()` and `args()` are refused on x86-64 for now. The gate runs natively
-  on Intel and through Rosetta 2 on Apple Silicon.
+  moves, and a self-contained 4 KiB SHA-256 ad-hoc signature. The trampoline
+  translates `open` flags, the `struct stat` size field, `sockaddr_in`/
+  `sockaddr_in6` and the socket option numbers, so `write_file`/`read_file`
+  and TCP loopback work without clang or the SDK. `make macos-x86-64-smoke`
+  runs `01_hello`, `02_fib`, `03_structs`, `04_memory_scope`, `08_arrays`,
+  `09_strings`, a file round-trip and a server/client TCP pair; on Apple
+  Silicon it also builds and runs an arm64+x86-64 `lipo` universal hello. It
+  checks the load commands and signature and asserts the out-of-scope
+  refusals. Tasks, FFI, `read_dir`, `try_read_file_beneath`, UDP, `syscall()`
+  and `args()` are refused on x86-64 for now. The gate runs natively on Intel
+  and through Rosetta 2 on Apple Silicon.
 - **ARM64:** the `macos-arm64` emitter covers the M2 integer/control/calls plus
   struct/array slice; there is no general aarch64 backend or other ARM64 target
   yet.
