@@ -120,14 +120,15 @@ arithmetic/comparisons, `if/else`, `while`, `for i in a..b`, calls, recursion,
 `a[i]`/`len(a)`/bounds panic, string locals with `print`/`len`/`byte_at`, and
 runtime concat, `bytes`, UTF-8-validating `str`, plus generic enum `match`. The
 M3 slice adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup,
-a 128 KiB `__DATA` base plus `mmap` heap growth, `mem_peak` and fork-backed
+a 128 KiB `__DATA` base plus `mmap` heap growth, `mem_peak` and pthread
 int/bytes tasks, `List[int]`, `Buf`, `Map[string,int]`,
 `try_open`/`write`/`try_close`, container payload drop and the `seed-libs/fs`
 read, write, ownership, enum-drop, list-drop, bufmap-drop, string, growth and
 task/bytes-task consumers. The heap grows through `mmap` and `mem_peak` is available, but
 mmap regions are not reused and strings are not individually reclaimed. Tasks
-are fork-backed, return `int` or `bytes`, and are joined explicitly or at
-scope exit; pthread-backed shared-memory tasks are still pending. `List` beyond `int`,
+use libSystem `pthread_create`/`pthread_join`, return `int` or `bytes`, share
+the process address space, and are joined explicitly or at scope exit.
+Atomics/synchronization are still pending. `List` beyond `int`,
 container/API parity and most of the macOS runtime/`seed-libs` port are not
 done.
 

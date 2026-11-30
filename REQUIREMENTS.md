@@ -26,12 +26,12 @@ locals with `print`/`len`/`byte_at`, runtime concat, `bytes` and
 UTF-8-validating `str`; `02_fib`, `03_structs`, `08_arrays` and `09_strings`
 run natively. The M3 slice
 adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
-128 KiB `__DATA` base plus `mmap` heap growth, `mem_peak` and fork-backed
+128 KiB `__DATA` base plus `mmap` heap growth, `mem_peak` and pthread
 int/bytes tasks, generic enum `match`, `try_open`/`write`/`try_close`,
 direct `file`/`resource` drop, enum `file`/`List`/`Buf`/`Map` payload drop,
 `List[int]`, `Buf`, `Map[string,int]`, and the `seed-libs/fs` read, write,
 ownership, enum-drop, list-drop, bufmap-drop, string, growth, task and bytes-task consumers.
-mmap region reuse, string reclamation, pthread-backed shared-memory tasks,
+mmap region reuse, string reclamation, atomics,
 `List` beyond `int`, container/API parity and most of the runtime are still
 pending. The target matrix, CI roles and `seed-libs` port
 plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
@@ -119,7 +119,7 @@ records its current status in `../seed-libs/README.md`.
   `seed-libs/fs` read/write/ownership/enum-drop/list-drop/bufmap-drop/string/
   growth/task/bytes-task consumers, plus the load-command checks and the
   checker. mmap
-  region reuse, string reclamation, pthread-backed tasks, `List` beyond `int`,
+  region reuse, string reclamation, pthread task synchronization (atomics), `List` beyond `int`,
   container/API parity and most of the runtime are pending. See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple

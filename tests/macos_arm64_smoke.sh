@@ -344,7 +344,7 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
     || fail "codesign fs bytes-task consumer failed"
   (cd "$TMP" && ./fs_task_bytes_consumer >fs_task_bytes.out 2>fs_task_bytes.err) \
     || fail "seed-libs/fs bytes-task consumer did not run"
-  printf 'ABCD\n4\n5\n' >"$TMP/fs_task_bytes.expected"
+  printf 'ABCD\n4\nxy\n2\n5\n' >"$TMP/fs_task_bytes.expected"
   cmp -s "$TMP/fs_task_bytes.expected" "$TMP/fs_task_bytes.out" \
     || fail "seed-libs/fs bytes-task consumer output differs"
 else
@@ -429,4 +429,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, tasks, bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, pthread tasks, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"

@@ -62,9 +62,9 @@ array bounds panic. M3 adds a writable `__DATA` arena, `write_file`/`read_file`,
 automatic container/string/`file` payload drop and the `seed-libs/fs` read,
 write, ownership, enum-drop, list-drop, bufmap-drop, string, growth and task
 consumers. The heap grows with XNU `mmap` and tracks `mem_peak`. Tasks use
-`fork`/`pipe`/`wait4` with `int` or `bytes` results and explicit or implicit
-join. The next slices add
-mmap-region reuse, string reclamation, pthread-backed shared-memory tasks,
+libSystem `pthread_create`/`pthread_join` with `int` or `bytes` results, a
+shared process address space and explicit or implicit join. The next slices add
+mmap-region reuse, string reclamation, task atomics/synchronization,
 `List` beyond `int`, container/API parity, network, replace direct
 syscalls with libSystem bindings, and emit the ad-hoc signature in the writer
 itself.

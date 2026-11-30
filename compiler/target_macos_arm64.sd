@@ -8,12 +8,13 @@
 // refused with a diagnostic.
 //
 // Layout: a compiler-owned dynamic Mach-O with __PAGEZERO, __TEXT/__text,
-// __LINKEDIT, LC_LOAD_DYLINKER (/usr/lib/dyld), LC_UUID,
-// LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib), LC_MAIN and
-// LC_BUILD_VERSION. libSystem is loaded for platform validity; this slice
-// still uses XNU write/exit syscalls. codesign inserts LC_CODE_SIGNATURE after
-// the existing load commands, so the writer reserves 16 bytes before the first
-// instruction. The caller signs ad hoc until in-writer signing lands.
+// __DATA, __LINKEDIT, LC_LOAD_DYLINKER (/usr/lib/dyld), LC_UUID,
+// LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib), LC_MAIN, LC_BUILD_VERSION and a
+// classic LC_DYLD_INFO_ONLY bind table. libSystem pthread entry points are
+// bound through __DATA GOT slots; I/O and heap growth still use XNU syscalls.
+// codesign inserts LC_CODE_SIGNATURE after the existing load commands, so the
+// writer reserves 16 bytes before the first instruction. The caller signs ad
+// hoc until in-writer signing lands.
 
 const MACHO_MH_MAGIC_64 = 0xfeedfacf;
 const MACHO_CPU_TYPE_ARM64 = 0x0100000c;
@@ -44,6 +45,9 @@ const MACHO_LIST_TAG = -5000000;     // List[int] local: length + heap pointer
 const MACHO_BUF_TAG = -6000000;      // Buf local: length + heap pointer
 const MACHO_MAP_TAG = -7000000;      // Map[string,int] local: count + entry pointer
 const MACHO_TASK_TAG = -8000000;     // task local: heap record pointer
+const MACHO_GOT_CREATE_OFF = 0x300;  // __DATA offset: _pthread_create
+const MACHO_GOT_JOIN_OFF = 0x308;    // __DATA offset: _pthread_join
+const MACHO_LC_DYLD_INFO_ONLY = 0x80000022;
 const MACHO_LIST_CURSOR = 0x101000008; // runtime bump cursor
 const MACHO_LIST_END_ADDR = 0x101000010; // end of the current bump region
 const MACHO_MEM_PEAK_ADDR = 0x101000018; // peak live bytes
@@ -90,6 +94,7 @@ let m_buf_sizes = List[int]();      // buffers declared in the current block
 let m_cstr_label = 0;
 let m_fn_ret = Map[string, int]();
 let m_fn_body = Map[string, int]();
+let m_fn_nparams = Map[string, int]();
 let m_fn_intret = Map[string, int]();
 let m_fn_bytesret = Map[string, int]();
 let m_task_bytes = Map[string, int](); // task variable -> 1 when join yields bytes
@@ -104,6 +109,8 @@ let m_list_drops = List[int]();      // List[int] descriptor slots owned by this
 let m_buf_drops = List[int]();       // Buf descriptor slots owned by this function
 let m_map_drops = List[int]();       // Map descriptor slots owned by this function
 let m_task_drops = List[int]();      // task record slots owned by this function
+let m_task_stub = Map[string, int](); // spawned function -> pthread start stub label
+let m_task_stub_names = List[string](); // deterministic stub emission order
 let m_cond_tags = List[int]();       // enum tag slots for conditional payload drops
 let m_cond_vars = List[int]();       // variant index that owns the payload
 let m_cond_slots = List[int]();      // payload slot
@@ -183,6 +190,13 @@ fn m_bcond(cond: int, label: int) {
   let site = len(m_words);
   m_emit(0x54000000);
   m_patch_add(site, 3, label, cond);
+}
+
+fn m_adrp_add_label(reg: int, label: int) {
+  let site = len(m_words);
+  m_emit(0x90000000 | reg);            // adrp xreg,<patched>
+  m_emit(0x91000000 | (reg << 5) | reg); // add xreg,xreg,#<patched>
+  m_patch_add(site, 4, label, reg);
 }
 
 fn m_adr_string(off: int) {
@@ -1449,42 +1463,43 @@ fn m_register_task_drop(slot: int) {
   push(ref m_task_drops, slot);
 }
 
-fn m_emit_join_record() {
-  // x9 = task record. Returns the task result in x0.
-  let not_joined = m_new_label();
-  let done = m_new_label();
-  m_emit(0xF9400920);                 // ldr x0,[x9,#16]
+fn m_task_stub_for(name: string) -> int {
+  if has(ref m_task_stub, name) {
+    return get(ref m_task_stub, name);
+  }
+  let l = m_new_label();
+  set(ref m_task_stub, name, l);
+  push(ref m_task_stub_names, name);
+  return l;
+}
+
+fn m_emit_task_join_record() {
+  // x9 = task record. Returns the result in x0 (int) or x0/x1 (bytes).
+  let dojoin = m_new_label();
+  let finish = m_new_label();
+  m_emit(0xF81F0FE0 | 19);            // str x19,[sp,#-16]!
+  m_emit(0xF9400D20);                 // ldr x0,[x9,#24] (joined)
   m_emit(0xF100001F);                 // cmp x0,#0
-  m_bcond(0, not_joined);             // b.eq not_joined
-  m_emit(0xD2800000);                 // movz x0,#0 (already joined)
-  m_b(done);
-  m_bind(not_joined);
-  m_emit(0xD10043FF);                 // sub sp,sp,#16
-  m_emit(0xF9400120);                 // ldr x0,[x9] (read fd)
-  m_emit(0x910003E1);                 // mov x1,sp
-  m_emit_imm_reg(8, 2);
-  m_emit_imm_reg(3, 16);              // SYS_read
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF100201F);                 // cmp x0,#8
-  m_bcond(1, m_task_panic_label);     // b.ne task failed
-  m_emit(0xF9400120);                 // ldr x0,[x9]
-  m_emit_imm_reg(6, 16);              // SYS_close
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF90007FF);                 // str xzr,[sp,#8]
-  m_emit(0xF9400520);                 // ldr x0,[x9,#8] (pid)
-  m_emit(0x910023E1);                 // add x1,sp,#8
-  m_emit_imm_reg(0, 2);
-  m_emit_imm_reg(0, 3);
-  m_emit_imm_reg(7, 16);              // SYS_wait4
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF94007E0);                 // ldr x0,[sp,#8] (status)
+  m_bcond(0, dojoin);                 // b.eq dojoin
+  m_emit(0xF9400520);                 // ldr x0,[x9,#8]
+  m_emit(0xF9400921);                 // ldr x1,[x9,#16]
+  m_b(finish);
+  m_bind(dojoin);
+  m_emit(0xAA0903F3);                 // mov x19,x9 (record)
+  m_emit(0xF9400260);                 // ldr x0,[x19] (pthread_t value)
+  m_emit_imm_reg(0, 1);               // attr = NULL
+  m_emit_data_addr(MACHO_DATA_BASE + MACHO_GOT_JOIN_OFF, 9);
+  m_emit(0xF9400129);                 // ldr x9,[x9] (pthread_join)
+  m_emit(0xD63F0120);                 // blr x9
   m_emit(0xF100001F);                 // cmp x0,#0
   m_bcond(1, m_task_panic_label);     // b.ne task failed
-  m_emit(0xF94003E0);                 // ldr x0,[sp] (result)
-  m_emit(0x910043FF);                 // add sp,sp,#16
+  m_emit(0xAA1303E9);                 // mov x9,x19
   m_emit_imm_reg(1, 11);
-  m_emit(0xF900092B);                 // str x11,[x9,#16] (joined)
-  m_bind(done);
+  m_emit(0xF9000D2B);                 // str x11,[x9,#24] (joined)
+  m_emit(0xF9400520);                 // ldr x0,[x9,#8]
+  m_emit(0xF9400921);                 // ldr x1,[x9,#16]
+  m_bind(finish);
+  m_emit(0xF84107F3);                 // ldr x19,[sp],#16
 }
 
 fn m_join_task_slot(slot: int) {
@@ -1495,7 +1510,7 @@ fn m_join_task_slot(slot: int) {
   m_emit(0xF81F0FE0);                 // str x0,[sp,#-16]!
   m_emit(0xF81F0FE1);                 // str x1,[sp,#-16]!
   m_emit(0xF81F0FE2);                 // str x2,[sp,#-16]!
-  m_emit_join_record();
+  m_emit_task_join_record();
   m_emit(0xF84107E2);                 // ldr x2,[sp],#16
   m_emit(0xF84107E1);                 // ldr x1,[sp],#16
   m_emit(0xF84107E0);                 // ldr x0,[sp],#16
@@ -1514,9 +1529,8 @@ fn m_spawn_builtin(ref nodes: List[Node], n: Node,
                    ref locals: Map[string, int],
                    ref ltypes: Map[string, int]) {
   let name = n.name;
-  let isbytes = 0;
   if has(ref m_fn_bytesret, name) && get(ref m_fn_bytesret, name) == 1 {
-    isbytes = 1;
+    // bytes result: x0 = length, x1 = pointer
   } else if !has(ref m_fn_intret, name) || get(ref m_fn_intret, name) != 1 {
     die("seedc: macos-arm64 task: only int- or bytes-returning functions are supported");
   }
@@ -1533,72 +1547,32 @@ fn m_spawn_builtin(ref nodes: List[Node], n: Node,
     m_push_x0();
     i = i - 1;
   }
-  let frame = 16 + len(args) * 8;
-  frame = ((frame + 15) / 16) * 16;
-  m_emit(0xD10003FF | (frame << 10)); // sub sp,sp,#frame (pipe fds + args)
-  m_emit_imm_reg(42, 16);             // SYS_pipe: x0=read, x1=write
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF90003E0);                 // str x0,[sp]
-  m_emit(0xF90007E1);                 // str x1,[sp,#8]
-  m_emit_imm_reg(2, 16);              // SYS_fork
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF100003F);                 // cmp x1,#0
-  let child = m_new_label();
-  let done = m_new_label();
-  m_bcond(0, child);                  // b.eq child
-  // Parent: close write end, record, discard stack args.
-  m_emit(0xAA0003EC);                 // mov x12,x0 (pid)
-  m_emit(0xF94003ED);                 // ldr x13,[sp] (read fd)
-  m_emit(0xF94007E0);                 // ldr x0,[sp,#8] (write fd)
-  m_emit_imm_reg(6, 16);              // SYS_close
-  m_emit(0xD4001001);                 // svc
-  m_emit_imm_reg(24, 0);
+  // Record: +0 thread, +8 result0, +16 result1, +24 joined, +32 args.
+  let size = 32 + len(args) * 8;
+  size = ((size + 15) / 16) * 16;
+  m_emit_imm_reg(size, 0);
   m_bl(m_heap_alloc_label);
-  m_emit(0xF900014D);                 // str x13,[x10]
-  m_emit(0xF900054C);                 // str x12,[x10,#8]
-  m_emit_imm_reg(0, 11);
-  m_emit(0xF900094B);                 // str x11,[x10,#16]
-  m_emit(0x910003FF | (frame << 10)); // add sp,sp,#frame
-  m_emit(0xAA0A03E0);                 // mov x0,x10
-  m_b(done);
-  // Child: close read end, load arguments, run, write the result.
-  m_bind(child);
-  m_emit(0xF94003E0);                 // ldr x0,[sp]
-  m_emit_imm_reg(6, 16);              // SYS_close
-  m_emit(0xD4001001);                 // svc
+  m_emit(0xAA0A03F3);                 // mov x19,x10 (record)
+  m_emit(0xF900027F);                 // str xzr,[x19,#0]
+  m_emit(0xF900067F);                 // str xzr,[x19,#8]
+  m_emit(0xF9000A7F);                 // str xzr,[x19,#16]
+  m_emit(0xF9000E7F);                 // str xzr,[x19,#24]
   let ai = 0;
   while ai < len(args) {
-    let off = frame + ai * 8;
-    m_emit(0xF94003E0 | ((off / 8) << 10) | ai);
+    m_pop_to(0);
+    m_emit(0xF9000000 | (((32 + ai * 8) / 8) << 10) | (19 << 5));
     ai = ai + 1;
   }
-  m_bl(get(ref m_fn_labels, name));
-  if isbytes == 1 {
-    m_emit(0xAA0003EE);               // mov x14,x0 (len)
-    m_emit(0xAA0103EF);               // mov x15,x1 (ptr)
-    m_emit(0xF90003EE);               // str x14,[sp]
-    m_emit(0xF94007E0);               // ldr x0,[sp,#8]
-    m_emit(0x910003E1);               // mov x1,sp
-    m_emit_imm_reg(8, 2);
-    m_emit_imm_reg(4, 16);
-    m_emit(0xD4001001);               // svc (write length)
-    m_emit(0xF94007E0);               // ldr x0,[sp,#8]
-    m_emit(0xAA0F03E1);               // mov x1,x15
-    m_emit(0xAA0E03E2);               // mov x2,x14
-    m_emit_imm_reg(4, 16);
-    m_emit(0xD4001001);               // svc (write payload)
-  } else {
-    m_emit(0xF90003E0);               // str x0,[sp]
-    m_emit(0xF94007E0);               // ldr x0,[sp,#8]
-    m_emit(0x910003E1);               // mov x1,sp
-    m_emit_imm_reg(8, 2);
-    m_emit_imm_reg(4, 16);
-    m_emit(0xD4001001);               // svc
-  }
-  m_emit_imm_reg(0, 0);
-  m_emit_imm_reg(1, 16);
-  m_emit(0xD4001001);                 // svc (exit)
-  m_bind(done);
+  m_emit(0xAA1303E0);                 // x0 = &thread
+  m_emit_imm_reg(0, 1);               // attr = NULL
+  m_adrp_add_label(2, m_task_stub_for(name)); // x2 = start routine
+  m_emit(0xAA1303E3);                 // x3 = record
+  m_emit_data_addr(MACHO_DATA_BASE + MACHO_GOT_CREATE_OFF, 9);
+  m_emit(0xF9400129);                 // ldr x9,[x9] (pthread_create)
+  m_emit(0xD63F0120);                 // blr x9
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(1, m_task_panic_label);     // b.ne task failed
+  m_emit(0xAA1303E0);                 // x0 = record
 }
 
 fn m_join_builtin(ref nodes: List[Node], id: int,
@@ -1606,60 +1580,65 @@ fn m_join_builtin(ref nodes: List[Node], id: int,
                   ref ltypes: Map[string, int]) {
   m_expr(ref nodes, id, ref locals, ref ltypes);
   m_emit(0xAA0003E9);                 // mov x9,x0 (record)
-  m_emit_join_record();
+  m_emit_task_join_record();
 }
 
 fn m_join_bytes_builtin(ref nodes: List[Node], id: int, base: int,
                         ref locals: Map[string, int],
                         ref ltypes: Map[string, int]) {
   m_expr(ref nodes, id, ref locals, ref ltypes);
-  m_emit(0xAA0003F4);                 // mov x20,x0 (record)
-  m_emit(0xD10043FF);                 // sub sp,sp,#16
-  m_emit(0xF9400280);                 // ldr x0,[x20] (read fd)
-  m_emit(0x910003E1);                 // mov x1,sp
-  m_emit_imm_reg(8, 2);
-  m_emit_imm_reg(3, 16);              // SYS_read length
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF100201F);                 // cmp x0,#8
-  m_bcond(1, m_task_panic_label);
-  m_emit(0xF94003EE);                 // ldr x14,[sp] (len)
-  m_emit(0xAA0E03E0);                 // mov x0,x14
-  m_bl(m_heap_alloc_label);
-  m_emit(0xAA0A03F3);                 // mov x19,x10 (data)
-  m_emit_imm_reg(0, 12);              // received = 0
-  let rtop = m_new_label();
-  let rdone = m_new_label();
-  m_bind(rtop);
-  m_emit(0xEB0E019F);                 // cmp x12,x14
-  m_bcond(2, rdone);
-  m_emit(0xF9400280);                 // ldr x0,[x20]
-  m_emit(0x8B0C0261);                 // add x1,x19,x12
-  m_emit(0xCB0C01C2);                 // sub x2,x14,x12
-  m_emit_imm_reg(3, 16);
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF100001F);                 // cmp x0,#0
-  m_bcond(13, m_task_panic_label);    // b.le task failed
-  m_emit(0x8B00018C);                 // add x12,x12,x0
-  m_b(rtop);
-  m_bind(rdone);
-  m_store_slot(19, base);
-  m_store_slot(14, base + 1);
-  m_emit(0xF9400280);                 // ldr x0,[x20]
-  m_emit_imm_reg(6, 16);              // close
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF90007FF);                 // str xzr,[sp,#8]
-  m_emit(0xF9400680);                 // ldr x0,[x20,#8]
-  m_emit(0x910023E1);                 // add x1,sp,#8
-  m_emit_imm_reg(0, 2);
-  m_emit_imm_reg(0, 3);
-  m_emit_imm_reg(7, 16);              // wait4
-  m_emit(0xD4001001);                 // svc
-  m_emit(0xF94007E0);                 // ldr x0,[sp,#8]
-  m_emit(0xF100001F);                 // cmp x0,#0
-  m_bcond(1, m_task_panic_label);
-  m_emit_imm_reg(1, 11);
-  m_emit(0xF9000A8B);                 // str x11,[x20,#16]
-  m_emit(0x910043FF);                 // add sp,sp,#16
+  m_emit(0xAA0003E9);                 // mov x9,x0 (record)
+  m_emit_task_join_record();
+  m_store_slot(1, base);              // ptr
+  m_store_slot(0, base + 1);          // len
+}
+
+fn m_emit_task_stub(name: string) {
+  let stub = get(ref m_task_stub, name);
+  let isbytes = 0;
+  if has(ref m_fn_bytesret, name) && get(ref m_fn_bytesret, name) == 1 {
+    isbytes = 1;
+  }
+  let nargs = 0;
+  if has(ref m_fn_nparams, name) {
+    nargs = get(ref m_fn_nparams, name);
+  }
+  m_bind(stub);
+  m_emit(0xA9BF7BFD);                 // stp x29,x30,[sp,#-16]!
+  m_emit(0x910003FD);                 // mov x29,sp
+  m_emit(0xD10143FF);                 // sub sp,sp,#80
+  m_emit(0xA90053F3);                 // stp x19,x20,[sp,#0]
+  m_emit(0xA9015BF5);                 // stp x21,x22,[sp,#16]
+  m_emit(0xA90263F7);                 // stp x23,x24,[sp,#32]
+  m_emit(0xA9036BF9);                 // stp x25,x26,[sp,#48]
+  m_emit(0xA90473FB);                 // stp x27,x28,[sp,#64]
+  m_emit(0xAA0003F3);                 // mov x19,x0 (record)
+  let ai = 0;
+  while ai < nargs {
+    m_emit(0xF9400000 | (((32 + ai * 8) / 8) << 10) | (19 << 5) | ai);
+    ai = ai + 1;
+  }
+  m_bl(get(ref m_fn_labels, name));
+  m_emit(0xF9000660);                 // str x0,[x19,#8]
+  if isbytes == 1 {
+    m_emit(0xF9000A61);               // str x1,[x19,#16]
+  }
+  m_emit(0xA94053F3);                 // ldp x19,x20,[sp,#0]
+  m_emit(0xA9415BF5);                 // ldp x21,x22,[sp,#16]
+  m_emit(0xA94263F7);                 // ldp x23,x24,[sp,#32]
+  m_emit(0xA9436BF9);                 // ldp x25,x26,[sp,#48]
+  m_emit(0xA94473FB);                 // ldp x27,x28,[sp,#64]
+  m_emit(0x910143FF);                 // add sp,sp,#80
+  m_emit(0xA8C17BFD);                 // ldp x29,x30,[sp],#16
+  m_emit(0xD65F03C0);                 // ret
+}
+
+fn m_emit_task_stubs() {
+  let i = 0;
+  while i < len(m_task_stub_names) {
+    m_emit_task_stub(get(ref m_task_stub_names, i));
+    i = i + 1;
+  }
 }
 
 fn m_open_flags(mode_id: int, ref nodes: List[Node]) -> int {
@@ -3000,6 +2979,7 @@ fn m_mark_reach(ref nodes: List[Node], ref fns: List[Fn]) {
   while i < len(fns) {
     let f = get(ref fns, i);
     set(ref m_fn_body, f.name, f.body);
+    set(ref m_fn_nparams, f.name, f.nparams);
     if f.ret == "int" {
       set(ref m_fn_intret, f.name, 1);
     } else {
@@ -3065,6 +3045,21 @@ fn m_patch_code() {
       insn = 0x14000000 | (off & 0x3ffffff);
     } else if kind == 3 {
       insn = 0x54000000 | ((off & 0x7ffff) << 5) | cond;
+    } else if kind == 4 {
+      let pc = MACHO_TEXT_BASE + m_code_off + site * 4;
+      let page_pc = pc - (pc % 4096);
+      let tp = MACHO_TEXT_BASE + m_code_off + tw * 4;
+      let page_target = tp - (tp % 4096);
+      let delta = (page_target - page_pc) / 4096;
+      let immlo = delta & 3;
+      let immhi = (delta >> 2) & 0x7ffff;
+      set(ref m_words, site,
+          0x90000000 | (immlo << 29) | (immhi << 5) | cond);
+      let off2 = tp - page_target;
+      set(ref m_words, site + 1,
+          0x91000000 | (off2 << 10) | (cond << 5) | cond);
+      i = i + 4;
+      continue;
     } else {
       die("seedc: macos-arm64 M2: unknown patch kind");
     }
@@ -3100,12 +3095,14 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   }
 
   m_data_next = MACHO_DATA_BASE + 0x1000;
+  m_task_stub = Map[string, int]();
+  m_task_stub_names = List[string]();
   m_err_off = len(m_text_bytes);
   m_err_len = m_append_text("not found");
   push(ref m_text_bytes, 10);
   let early_dcmd = m_align8(12 + len(macho_dylinker) + 1);
   let early_lcmd = m_align8(24 + len(macho_libsystem) + 1);
-  let early_cmds = 72 + 152 + 72 + 72 + early_dcmd + 24 + early_lcmd + 24 + 24;
+  let early_cmds = 72 + 152 + 72 + 72 + 48 + early_dcmd + 24 + early_lcmd + 24 + 24;
   m_code_off = m_align8(32 + early_cmds + 16);
   m_mark_reach(ref nodes, ref fns);
   let i = 0;
@@ -3147,6 +3144,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
     i = i + 1;
   }
   m_emit_print_int();
+  m_emit_task_stubs();
   m_panic_off = len(m_text_bytes);
   m_panic_len = m_append_text("seedc: array index out of bounds\n");
   m_utf8_panic_off = len(m_text_bytes);
@@ -3167,9 +3165,31 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
 
   let dylinker_cmd = m_align8(12 + len(macho_dylinker) + 1);
   let dylib_cmd = m_align8(24 + len(macho_libsystem) + 1);
-  let cmds = 72 + 152 + 72 + 72 + dylinker_cmd + 24 + dylib_cmd + 24 + 24;
+  let cmds = 72 + 152 + 72 + 72 + 48 + dylinker_cmd + 24 + dylib_cmd + 24 + 24;
   let code_off = m_code_off;               // computed before function emission
   let string_base = code_off + code_bytes;
+  let bind = Buf();
+  append_u8(ref bind, 0x11);               // dylib ordinal 1 (libSystem)
+  append_u8(ref bind, 0x40);               // SET_SYMBOL_TRAILING_FLAGS_IMM
+  append_bytes(ref bind, "_pthread_create");
+  append_u8(ref bind, 0);
+  append_u8(ref bind, 0x51);               // BIND_TYPE_POINTER
+  append_u8(ref bind, 0x72);               // segment 2 (__DATA)
+  append_u8(ref bind, 0x80);               // ULEB 0x300
+  append_u8(ref bind, 0x06);
+  append_u8(ref bind, 0x90);               // DO_BIND
+  append_u8(ref bind, 0x11);
+  append_u8(ref bind, 0x40);               // SET_SYMBOL_TRAILING_FLAGS_IMM
+  append_bytes(ref bind, "_pthread_join");
+  append_u8(ref bind, 0);
+  append_u8(ref bind, 0x51);
+  append_u8(ref bind, 0x72);
+  append_u8(ref bind, 0x88);               // ULEB 0x308
+  append_u8(ref bind, 0x06);
+  append_u8(ref bind, 0x90);
+  append_u8(ref bind, 0x00);               // DONE
+  let bind_bytes = bytes(bind);
+  let bind_size = len(bind_bytes);
   let sb = buffer(len(m_text_bytes));
   let bi = 0;
   while bi < len(m_text_bytes) {
@@ -3179,14 +3199,15 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   let file_size = string_base + len(sb);
   let text_file_size = m_align_page(file_size);
   let total_file_size = text_file_size + MACHO_HEAP_BYTES;
+  let full_file_size = total_file_size + bind_size;
 
-  let img = buffer(total_file_size);
+  let img = buffer(full_file_size);
 
   put32(ref img, 0, MACHO_MH_MAGIC_64);
   put32(ref img, 4, MACHO_CPU_TYPE_ARM64);
   put32(ref img, 8, 0);
   put32(ref img, 12, MACHO_MH_EXECUTE);
-  put32(ref img, 16, 9);
+  put32(ref img, 16, 10);
   put32(ref img, 20, cmds);
   put32(ref img, 24, MACHO_FLAGS);
   put32(ref img, 28, 0);
@@ -3244,13 +3265,28 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, off + 68, 0);
   off = off + 72;
 
+  // Classic dyld bind for the two pthread entry points.
+  put32(ref img, off, MACHO_LC_DYLD_INFO_ONLY);
+  put32(ref img, off + 4, 48);
+  put32(ref img, off + 8, 0);              // rebase_off
+  put32(ref img, off + 12, 0);             // rebase_size
+  put32(ref img, off + 16, total_file_size); // bind_off
+  put32(ref img, off + 20, bind_size);     // bind_size
+  put32(ref img, off + 24, 0);             // weak_bind_off
+  put32(ref img, off + 28, 0);
+  put32(ref img, off + 32, 0);             // lazy_bind_off
+  put32(ref img, off + 36, 0);
+  put32(ref img, off + 40, 0);             // export_off
+  put32(ref img, off + 44, 0);
+  off = off + 48;
+
   put32(ref img, off, MACHO_LC_SEGMENT_64);
   put32(ref img, off + 4, 72);
   m_put_name(ref img, off + 8, "__LINKEDIT");
   m_put64(ref img, off + 24, MACHO_DATA_BASE + MACHO_HEAP_BYTES);
-  m_put64(ref img, off + 32, 0);
+  m_put64(ref img, off + 32, m_align_page(bind_size));
   m_put64(ref img, off + 40, total_file_size);
-  m_put64(ref img, off + 48, 0);
+  m_put64(ref img, off + 48, bind_size);
   put32(ref img, off + 56, 1);
   put32(ref img, off + 60, 1);
   put32(ref img, off + 64, 0);
@@ -3315,6 +3351,11 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   while si < len(sb) {
     img[string_base + si] = sb[si];
     si = si + 1;
+  }
+  let bi2 = 0;
+  while bi2 < bind_size {
+    img[total_file_size + bi2] = bind_bytes[bi2];
+    bi2 = bi2 + 1;
   }
 
   write_file(out_path, img);
