@@ -3726,6 +3726,19 @@ fn emit_user_call(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_mov(ref em, call_arg_role(first - 1), REG_ACC);
   }
   if has(ref g_fextern, node.name) {
+    if g_macos_arm64 == 1 {
+      let atn = 0;
+      if node.name == "__atomic_fetch_add_4" { atn = 1000; }
+      else if node.name == "__atomic_exchange_4" { atn = 1001; }
+      else if node.name == "__atomic_compare_exchange_4" { atn = 1002; }
+      if atn != 0 {
+        // libatomic's sized entry points become inline LSE atomics in the
+        // macOS backend; route them through a private syscall number.
+        lower_movi(ref em, REG_ACC, atn, 1);
+        eb(ref em, 0x0f); eb(ref em, 0x05);
+        return;
+      }
+    }
     if win_extern {
       // Build the home area and outgoing stack arguments on a 16-byte aligned frame,
       // then translate the first four Seed argument registers to RCX/RDX/R8/R9.

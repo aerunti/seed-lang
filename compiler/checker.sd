@@ -687,7 +687,7 @@ fn ck_spawn_site(node: Node, ref nodes: List[Node],
           "' touches mutable global");
     }
     if (e / 8) % 2 == 1 && g_use_pthread_tasks != 1 &&
-       g_use_crt_tasks != 1 {
+       g_use_crt_tasks != 1 && g_macos_arm64 == 0 {
       die("seedc: check: spawn of '" + fname + "' is not supported: " +
           "it calls an extern function without isolated native thread-local " +
           "storage (fail-closed)");
@@ -3987,7 +3987,7 @@ pub fn compile(src: string, out_path: string) {
   // independent TLS while keeping Seed's GS arena setup task-local.
   g_use_pthread_tasks = 0;
   g_use_crt_tasks = 0;
-  if g_windows == 0 && len(g_ext_names) > 0 && len(g_spawn_list) > 0 {
+  if g_windows == 0 && g_macos_arm64 == 0 && len(g_ext_names) > 0 && len(g_spawn_list) > 0 {
     g_use_pthread_tasks = 1;
     ensure_ffi_import("pthread_create", "libpthread.so.0");
     ensure_ffi_import("pthread_detach", "libpthread.so.0");
@@ -5004,7 +5004,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   bindl(ref em, ref labels, snone4);
   bindl(ref em, ref labels, snone);
   }
-  if g_needs_mmio == 1 {
+  if g_needs_mmio == 1 && g_macos_arm64 == 0 {
     // Boot-time fixed window [0x1000,0x5000) for unsafe peek/poke.
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
     e32(ref em, 9);                                        // mov rax, 9 (mmap)

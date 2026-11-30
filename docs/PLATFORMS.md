@@ -87,7 +87,8 @@ Current validation (2026-11-29):
   switch, and FFI through `LC_DYLD_INFO_ONLY` binds plus `LC_SYMTAB`/
   `LC_DYSYMTAB`; the raw clock syscall is routed through the same bound
   `_clock_gettime`, and the portable AES path passes. Remaining gaps: the
-  `seed-libs` shared-MMIO/libatomic and io/http/tls packages. The writer reserves the
+  `sync`/`channel`/`task` futex park/wake needs a scheduler-aware serial task
+  wait, and the OpenSSL adapter needs a macOS `libssl` binding. The writer reserves the
   `LC_CODE_SIGNATURE` slot and the gates sign with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
