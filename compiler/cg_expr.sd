@@ -916,7 +916,6 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
     eb(ref em, 0x41); eb(ref em, 0x5a);                        // pop r10
     eb(ref em, 0x59);                                          // pop rcx (len)
     eb(ref em, 0x5e);                                          // pop rsi (src)
-    lower_mov(ref em, REG_IDX, REG_IDX);       // rcx already holds len
     lower_st(ref em, REG_IDX, REG_ACC, 0);     // mov [rax],rcx
     lower_st8(ref em, REG_R10, REG_ACC, 8);    // mov [rax+8],r10
     lower_mov(ref em, REG_ARG0, REG_R10);      // mov rdi,r10
@@ -3230,6 +3229,10 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_pop(ref em, REG_ARG1);
     lower_pop(ref em, REG_ARG0);
     lower_pop(ref em, REG_ACC);
+    // A literal syscall number is re-materialised as a mov so the target can
+    // route it statically (macOS replaces Linux numbers with BSD ones).
+    let snum = get(ref nodes, get(ref kids, 0));
+    if snum.kind == N_INT { lower_movi(ref em, REG_ACC, snum.ival, 1); }
     lower_push(ref em, REG_IDX);
     os_enter(ref em);
     lower_pop(ref em, REG_IDX);

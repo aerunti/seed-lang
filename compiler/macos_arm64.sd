@@ -862,11 +862,6 @@ fn ma_is_data(v: int) -> int {
   return 0;
 }
 
-fn ma_is_image_data(v: int) -> int {
-  if v >= g_ma_data_base && v < g_ma_data_base + MA_HEAP + g_ma_data_len + 0x10000 { return 1; }
-  return 0;
-}
-
 fn ma_slot_has(off: int, ref slots: List[int]) -> int {
   let k = 0;
   while k < len(slots) {
@@ -2157,6 +2152,14 @@ fn ma_tr_0f(x: MIns) {
     return;
   }
   if op2 == 0x1f || op2 == 0x77 || op2 == 0x1e { return; }
+  if op2 >= 0xc8 && op2 <= 0xcf {   // bswap r32/r64
+    let rd = op2 - 0xc8;
+    if (x.rex & 1) != 0 { rd = rd + 8; }
+    if (x.rex & 8) != 0 { ma_e(0xdac00c00 | (rd << 5) | rd); }
+    else { ma_e(0x5ac00800 | (rd << 5) | rd); }
+    if rd == 0 { ma_kill_rax(); }
+    return;
+  }
   if op2 == 0xb6 || op2 == 0xb7 || op2 == 0xbe || op2 == 0xbf {
     let signed = 0;
     if op2 == 0xbe || op2 == 0xbf { signed = 1; }

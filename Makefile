@@ -106,7 +106,7 @@ llm-refs:
 llm-baseline:
 	./tools/llm_baseline.sh
 
-.PHONY: macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-gates symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native surface-exists install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
+.PHONY: macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-libs macos-arm64-gates symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native surface-exists install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
 
 test-native:
 	bash tests/run_tests_native.sh
@@ -213,7 +213,10 @@ macos-arm64-net:
 macos-arm64-fs:
 	bash tests/macos_arm64_fs.sh
 
-macos-arm64-gates: macos-arm64-smoke macos-arm64-corpus macos-arm64-fs macos-arm64-net
+macos-arm64-libs:
+	bash tests/macos_arm64_libs.sh
+
+macos-arm64-gates: macos-arm64-smoke macos-arm64-corpus macos-arm64-fs macos-arm64-net macos-arm64-libs
 	@echo "macos-arm64-gates: ok"
 
 seed-deps:
