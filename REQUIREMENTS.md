@@ -34,7 +34,7 @@ direct `file`/`resource` drop, enum `file`/`List`/`Buf`/`Map` payload drop,
 `List[int]`, `Buf`, `Map[string,int]`, and the `seed-libs/fs` read, write,
 ownership, enum-drop, list-drop, bufmap-drop, string, growth, task and
 bytes-task consumers plus the `seed-libs/net` IPv4/IPv6 loopback consumers.
-mmap region reuse, string reclamation, mutex/condvar synchronization,
+mmap region reuse, string reclamation, channels,
 `List` beyond `int`, container/API parity, DNS/TLS networking and most of
 the runtime are still pending. The target matrix, CI roles and `seed-libs` port
 plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
@@ -124,7 +124,7 @@ records its current status in `../seed-libs/README.md`.
   `seed-libs/fs` read/write/ownership/enum-drop/list-drop/bufmap-drop/string/
   growth/task/bytes-task/atomic consumers, plus the load-command checks and the
   checker. mmap
-  region reuse, string reclamation, mutex/condvar synchronization, `List` beyond `int`,
+  region reuse, string reclamation, channels, `List` beyond `int`,
   container/API parity, DNS/TLS networking and most of the runtime are pending. See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple

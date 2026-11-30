@@ -129,10 +129,13 @@ task/bytes-task consumers, plus the `seed-libs/net` IPv4/IPv6 loopback consumers
 grows through `mmap` and `mem_peak` is available, but
 mmap regions are not reused and strings are not individually reclaimed. Tasks
 use libSystem `pthread_create`/`pthread_join`, return `int` or `bytes`, share
-the process address space, and are joined explicitly or at scope exit. `int`
-globals (int, string, List[int], Buf, Map[string,int]) carry their initial\nvalues and are dropped at program exit, and `atomic_load`/`atomic_store`/`atomic_add`
-are the shared-state path inside a task; mutexes and condition variables are
-still pending. The network slice is IPv4/IPv6 loopback through libSystem, with the
+the process address space, and are joined explicitly or at scope exit. Globals
+(int, string, List[int], Buf, Map[string,int]) carry their initial values and
+container globals are dropped at program exit, and
+`atomic_load`/`atomic_store`/`atomic_add` are the shared-state path inside a
+task; `sync_mutex_*`/`sync_cond_*` add libSystem mutex and condition-variable
+handles, while channels are still pending. The network slice is IPv4/IPv6
+loopback through libSystem, with the
 two-argument address form supported; DNS and TLS still pending. `List` beyond `int`,
 container/API parity and most of the macOS runtime/`seed-libs` port are not
 done.

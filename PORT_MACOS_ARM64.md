@@ -76,7 +76,11 @@ M3 has its first vertical slice:
   where a spawned client connects to a 127.0.0.1 listener and exchanges
   `ping`/`pong`, and `net/tests/macos_arm64_ipv6_loopback_smoke.sd`, where
   `net_listen6("::1", port)`/`net_connect6("::1", port)` go through
-  `inet_pton` and `sockaddr_in6` and exchange `ping6`/`pong6`.
+  `inet_pton` and `sockaddr_in6` and exchange `ping6`/`pong6`;
+- the first `seed-libs/sync` consumer:
+  `sync/tests/macos_arm64_mutex_cond_smoke.sd`, where one pthread waits on a
+  condition variable under a mutex, main signals it, and the worker performs
+  1000 mutex-protected increments.
 
 The core examples now run natively:
 
@@ -275,8 +279,10 @@ the first slice: `spawn` uses libSystem `pthread_create`, tasks return `int`
 or `bytes`, arguments are scalar `int`/`bool`, and joins happen explicitly or
 at block/function exit. Threads share the process address space. `int` globals
 carry their initial value, and `atomic_load`/`atomic_store`/`atomic_add` are the
-sanctioned shared-state path inside a task; `string`, `List[int]`, `Buf` and\n`Map[string,int]` globals are initialized and dropped at program exit; mutexes,
-condition variables and channels are not implemented yet. The network slice is
+sanctioned shared-state path inside a task; `string`, `List[int]`, `Buf` and
+`Map[string,int]` globals are initialized and dropped at program exit.
+libSystem `pthread_mutex`/`pthread_cond` handles synchronize shared state;
+channels are not implemented yet. The network slice is
 IPv4/IPv6 loopback: `net_listen(port)`, `net_listen(address, port)`,
 `net_listen6(address, port)`, the matching `net_connect` forms, `net_accept`,
 `net_read` and `net_try_write` go through libSystem; string addresses are
@@ -328,12 +334,13 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
    recursion, struct locals/fields/copy, fixed arrays with
    `a[i]`/`len`/bounds panic, and strings with local literals,
    runtime concat, `print`/`len`/`byte_at`, `bytes`, UTF-8-validating `str`,
-   initial `List[int]`, `Buf` and `Map[string,int]`, int and non-int globals and the
-   `atomic_load`/`atomic_store`/`atomic_add` primitives; generic enum `match`,
+   initial `List[int]`, `Buf` and `Map[string,int]`, int and non-int globals,
+   the `atomic_load`/`atomic_store`/`atomic_add` primitives and the
+   mutex/condvar handles; generic enum `match`,
    file/List/Buf/Map payload drop, and pthread-backed int/bytes tasks with
    implicit join are also covered. The full backend still needs string
    allocation reclamation, `List` element types beyond `int`, container
-   copy/parity, mutex/condvar/channel synchronization and the rest of the ABI.
+   copy/parity, channels and the rest of the ABI.
 2. **Mach-O writer/linker.** The writer emits `__PAGEZERO`, `__TEXT`/`__text`,
    a materialized `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`,
    `LC_UUID`, `LC_MAIN`, `LC_BUILD_VERSION`, a classic `LC_DYLD_INFO_ONLY`
@@ -345,10 +352,11 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 3. **macOS runtime and ABI.** `write_file`/`read_file`, `buffer`/`mem_live`,
    block-scope buffer release, `List[int]`, `Buf`, `Map[string,int]`,
    `try_open`/`write`/`try_close`, mmap heap growth, `mem_peak`, payload drop,
-   pthread tasks, int/non-int globals, atomics, IPv4/IPv6 loopback sockets, the twelve
-   `seed-libs/fs` consumers and the two `seed-libs/net` consumers work, but
+   pthread tasks, int/non-int globals, atomics, mutex/condvar, IPv4/IPv6
+   loopback sockets, the twelve `seed-libs/fs` consumers, the two
+   `seed-libs/net` consumers and the first `seed-libs/sync` consumer work, but
    non-literal buffer sizes, mmap-region reuse, string reclamation, `List`
-   beyond `int`, container copy/parity, mutex/condvar synchronization, signals,
+   beyond `int`, container copy/parity, channels,
    DNS/TLS/non-loopback networking and FFI still need the macOS
    libSystem/POSIX ABI instead of Linux syscalls or Win32.
 4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
@@ -386,7 +394,7 @@ result; the dynamic probe is the layout reference.
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, containers, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, strings/`bytes` with runtime concat and UTF-8 validation, `List[int]`, `Buf`, `Map[string,int]`, generic enum `match`, and enum file/List/Buf/Map-payload drop done; string reclamation and container/API parity pending |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, List/Buf/Map/string bump allocation, mmap heap growth, `mem_peak`, block cleanup, 128 KiB `__DATA` base, `Result`/`match`, `try_open`/`write`/`try_close`, payload drop, int/non-int globals, atomic load/store/add, pthread-backed int/bytes tasks with implicit join, IPv4/IPv6 loopback sockets (port and address forms) and the twelve `fs` plus two `net` consumers are green; region reuse/mutex/condvar/DNS/TLS/FFI/container parity remain |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, List/Buf/Map/string bump allocation, mmap heap growth, `mem_peak`, block cleanup, 128 KiB `__DATA` base, `Result`/`match`, `try_open`/`write`/`try_close`, payload drop, int/non-int globals, atomic load/store/add, pthread mutex/condvar, pthread-backed int/bytes tasks with implicit join, IPv4/IPv6 loopback sockets (port and address forms), the twelve `fs`, two `net` and one `sync` consumers are green; region reuse/channels/DNS/TLS/FFI/container parity remain |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 

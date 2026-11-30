@@ -469,6 +469,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "bytes_ptr" || n == "file_fd" ||
     n == "string_from_bytes" ||
     n == "atomic_load" || n == "atomic_store" || n == "atomic_add" ||
+    is_sync_builtin(n) ||
     n == "clone";
 }
 
@@ -589,7 +590,8 @@ fn ck_builtin_arity(name: string, k: int) {
     want = 5;
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
-     name == "clock_monotonic_ms" || name == "task_mark" {
+     name == "clock_monotonic_ms" || name == "task_mark" ||
+     name == "sync_mutex_new" || name == "sync_cond_new" {
     want = 0;
   } else if name == "task_pending" || name == "task_join_last" ||
             name == "task_join_any" || name == "task_any_ready" {
@@ -597,6 +599,13 @@ fn ck_builtin_arity(name: string, k: int) {
   }
   if (name == "net_listen" || name == "net_listen6" ||
       name == "net_connect" || name == "net_connect6") && k == 2 {
+    want = 2;
+  }
+  if name == "sync_mutex_lock" || name == "sync_mutex_unlock" ||
+     name == "sync_cond_signal" || name == "sync_cond_broadcast" {
+    want = 1;
+  }
+  if name == "sync_cond_wait" {
     want = 2;
   }
   if want >= 0 && k != want {
@@ -608,6 +617,13 @@ fn ck_builtin_arity(name: string, k: int) {
 fn is_raw_builtin(n: string) -> bool {
   return n == "peek8" || n == "peek64" || n == "poke8" || n == "poke64" ||
     n == "bytes_ptr" || n == "file_fd" || n == "syscall";
+}
+
+fn is_sync_builtin(n: string) -> bool {
+  return n == "sync_mutex_new" || n == "sync_mutex_lock" ||
+    n == "sync_mutex_unlock" || n == "sync_cond_new" ||
+    n == "sync_cond_wait" || n == "sync_cond_signal" ||
+    n == "sync_cond_broadcast";
 }
 
 fn ck_ptr_index() {
@@ -1100,6 +1116,20 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
          get(ref g_gtag, ga.name) != 0 {
         die("seedc: check: '" + node.name +
             "' expects a global int variable");
+      }
+      return;
+    }
+    if is_sync_builtin(node.name) {
+      if node.ival != 0 {
+        die("seedc: check: '" + node.name + "' takes values, not 'ref'");
+      }
+      let si = 0;
+      while si < k {
+        if expr_tag(get(ref kids, si), ref nodes, ref slots) != 0 {
+          die("seedc: check: '" + node.name + "' expects int handles");
+        }
+        ck_expr(get(ref kids, si), ref nodes, ref slots);
+        si = si + 1;
       }
       return;
     }

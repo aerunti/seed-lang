@@ -30,6 +30,13 @@ std.isa store64be
 std.isa atomic_load
 std.isa atomic_store
 std.isa atomic_add
+std.isa sync_mutex_new
+std.isa sync_mutex_lock
+std.isa sync_mutex_unlock
+std.isa sync_cond_new
+std.isa sync_cond_wait
+std.isa sync_cond_signal
+std.isa sync_cond_broadcast
 #
 # std.os: operating-system services. These are candidates to move into a Seed
 # library over the unsafe `syscall` primitive (Linux) and extern FFI (Windows).

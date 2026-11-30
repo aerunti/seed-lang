@@ -57,6 +57,13 @@ const MACHO_GOT_READ_OFF = 0x338;    // _read
 const MACHO_GOT_WRITE_OFF = 0x340;   // _write
 const MACHO_GOT_SETSOCKOPT_OFF = 0x348; // _setsockopt
 const MACHO_GOT_INET_PTON_OFF = 0x350; // _inet_pton
+const MACHO_GOT_MUTEX_INIT_OFF = 0x358; // _pthread_mutex_init
+const MACHO_GOT_MUTEX_LOCK_OFF = 0x360;
+const MACHO_GOT_MUTEX_UNLOCK_OFF = 0x368;
+const MACHO_GOT_COND_INIT_OFF = 0x370;
+const MACHO_GOT_COND_WAIT_OFF = 0x378;
+const MACHO_GOT_COND_SIGNAL_OFF = 0x380;
+const MACHO_GOT_COND_BROADCAST_OFF = 0x388;
 const MACHO_LC_DYLD_INFO_ONLY = 0x80000022;
 const MACHO_LIST_CURSOR = 0x101000008; // runtime bump cursor
 const MACHO_LIST_END_ADDR = 0x101000010; // end of the current bump region
@@ -1017,6 +1024,47 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       let ga = m_node_at(ref nodes, ref args, 0);
       m_global_addr(ga.name, 1);
       m_emit(0xC8DFFC20);                           // ldar x0,[x1]
+      return;
+    }
+    if n.name == "sync_mutex_new" || n.name == "sync_cond_new" {
+      let size = 64;
+      let initoff = MACHO_GOT_MUTEX_INIT_OFF;
+      if n.name == "sync_cond_new" {
+        size = 48;
+        initoff = MACHO_GOT_COND_INIT_OFF;
+      }
+      m_emit_imm_reg(size, 0);
+      m_bl(m_heap_alloc_label);
+      m_mem_add(size);
+      m_emit(0xAA0A03F3);                 // mov x19,x10
+      m_emit(0xAA1303E0);                 // x0 = obj
+      m_emit_imm_reg(0, 1);               // attr = NULL
+      m_call_got(initoff);
+      m_emit(0xAA1303E0);                 // return obj
+      return;
+    }
+    if (n.name == "sync_mutex_lock" || n.name == "sync_mutex_unlock" ||
+        n.name == "sync_cond_signal" || n.name == "sync_cond_broadcast") &&
+       len(args) == 1 {
+      let off = MACHO_GOT_MUTEX_LOCK_OFF;
+      if n.name == "sync_mutex_unlock" {
+        off = MACHO_GOT_MUTEX_UNLOCK_OFF;
+      } else if n.name == "sync_cond_signal" {
+        off = MACHO_GOT_COND_SIGNAL_OFF;
+      } else if n.name == "sync_cond_broadcast" {
+        off = MACHO_GOT_COND_BROADCAST_OFF;
+      }
+      m_expr_at(ref nodes, ref args, 0, ref locals, ref ltypes);
+      m_call_got(off);
+      return;
+    }
+    if n.name == "sync_cond_wait" && len(args) == 2 {
+      m_expr_at(ref nodes, ref args, 0, ref locals, ref ltypes);
+      m_emit(0xAA0003F3);                 // x19 = cond
+      m_expr_at(ref nodes, ref args, 1, ref locals, ref ltypes);
+      m_emit(0xAA0003E1);                 // x1 = mutex
+      m_emit(0xAA1303E0);                 // x0 = cond
+      m_call_got(MACHO_GOT_COND_WAIT_OFF);
       return;
     }
     if n.name == "net_listen" {
@@ -4117,6 +4165,14 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_append_bind(ref bind, "_write", MACHO_GOT_WRITE_OFF);
   m_append_bind(ref bind, "_setsockopt", MACHO_GOT_SETSOCKOPT_OFF);
   m_append_bind(ref bind, "_inet_pton", MACHO_GOT_INET_PTON_OFF);
+  m_append_bind(ref bind, "_pthread_mutex_init", MACHO_GOT_MUTEX_INIT_OFF);
+  m_append_bind(ref bind, "_pthread_mutex_lock", MACHO_GOT_MUTEX_LOCK_OFF);
+  m_append_bind(ref bind, "_pthread_mutex_unlock", MACHO_GOT_MUTEX_UNLOCK_OFF);
+  m_append_bind(ref bind, "_pthread_cond_init", MACHO_GOT_COND_INIT_OFF);
+  m_append_bind(ref bind, "_pthread_cond_wait", MACHO_GOT_COND_WAIT_OFF);
+  m_append_bind(ref bind, "_pthread_cond_signal", MACHO_GOT_COND_SIGNAL_OFF);
+  m_append_bind(ref bind, "_pthread_cond_broadcast",
+                MACHO_GOT_COND_BROADCAST_OFF);
   append_u8(ref bind, 0x00);               // DONE
   let bind_bytes = bytes(bind);
   let bind_size = len(bind_bytes);
