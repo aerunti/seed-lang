@@ -186,7 +186,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
-| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair and a libSystem `abs` extern through a dyld bind table from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon), signs in-writer and builds arm64+x86-64 universal hello/file/socket binaries through the same gate; tasks, `read_dir`, UDP and `args()` are refused, and the full Intel corpus is pending |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer and builds arm64+x86-64 universal hello/spawn/file/socket binaries through the same gate. Bytes-returning tasks, `parallel for`, `read_dir`, UDP and `args()` are refused, and the full Intel corpus is pending |
 
 ## Commands on the Mac mini
 
@@ -240,17 +240,26 @@ backend. Three target-specific pieces make it run:
   accepted (`libc.so.6`, `libpthread.so.0`, `libm.so.6`, `libdl.so.2`,
   `libSystem*`); anything else is refused at compile time. `_abs` is exercised
   by the gate, and `otool -dyld_info` shows the bind.
+- **Tasks**: `spawn` uses libSystem `pthread_create` + `pthread_detach` through
+  the same bind table. Because Darwin has no user `gs` base, the desk is
+  per-thread through a `pthread_key_t`: the entry creates the key, the task
+  stub calls `pthread_setspecific` with its own desk frame, and `desk_get`
+  (a register-preserving helper emitted before the entry) calls
+  `pthread_getspecific`, falling back to the static desk for the main thread.
+  `join` waits on the record's finished word; the Linux futex opcode returns
+  `-ENOSYS` on Darwin, so the wait re-checks the word (a bounded spin). The
+  stack-floor guard is disabled on this target: its floor lives in the
+  thread's desk, and reading it at every function entry would need another
+  `desk_get` call — an overflow hits the OS guard page instead of a Seed panic.
 
-Out of scope for this slice and refused by the checker: tasks, `read_dir`,
-`try_read_file_beneath`, `syscall()`, `mmap`-backed growth, `args()` (the
-`LC_MAIN` stack shape is not the Linux `_start` shape) and the accept4/UDP
-network forms. Tasks additionally need a thread-local desk: the Darwin target's
-desk is a static word (no `gs` base), so the pthread start routine cannot switch
-a task's arena the way the Linux `ARCH_SET_GS` path does. `make
-macos-x86-64-smoke` runs natively on an Intel Mac and through Rosetta 2 on
-Apple Silicon; on Apple Silicon it also combines the arm64 translator slice and
-this x86-64 slice with `lipo` and runs universal hello, file and socket
-programs.
+Out of scope for this slice and refused by the checker: bytes-returning tasks
+(the task arena is the pthread stack and does not outlive the join),
+`parallel for`, `read_dir`, `try_read_file_beneath`, `syscall()`,
+`mmap`-backed growth, `args()` (the `LC_MAIN` stack shape is not the Linux
+`_start` shape) and the accept4/UDP network forms. `make macos-x86-64-smoke`
+runs natively on an Intel Mac and through Rosetta 2 on Apple Silicon; on Apple
+Silicon it also combines the arm64 translator slice and this x86-64 slice with
+`lipo` and runs universal hello, spawn, file and socket programs.
 
 The sibling is at `~/seed/seed-libs` (`../seed-libs` from the language tree).
 

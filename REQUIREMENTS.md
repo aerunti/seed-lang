@@ -130,15 +130,19 @@ records its current status in `../seed-libs/README.md`.
   and TCP loopback work without clang or the SDK. An `LC_DYLD_INFO_ONLY` bind
   stream fills each `extern fn` GOT slot from libSystem, so a basic FFI call
   works without the system loader; libraries outside libSystem are refused.
-  `make macos-x86-64-smoke` runs `01_hello`, `02_fib`, `03_structs`,
-  `04_memory_scope`, `08_arrays`, `09_strings`, a file round-trip, a
-  server/client TCP pair and an `abs` extern; on Apple Silicon it also builds
-  and runs arm64+x86-64 `lipo` universal hello, file and socket programs. It
-  checks the load commands and signature and asserts the out-of-scope
-  refusals. Tasks, `read_dir`, `try_read_file_beneath`, UDP, `syscall()` and
-  `args()` are refused on x86-64 for now (tasks need a thread-local desk,
-  which the static-desk Darwin target does not have). The gate runs natively
-  on Intel and through Rosetta 2 on Apple Silicon.
+  `spawn` runs on libSystem pthreads: the task stub stores its desk in a
+  pthread key, and a register-preserving helper reads it back for every
+  allocation, so tasks keep their own arena. `make macos-x86-64-smoke` runs
+  `01_hello`, `02_fib`, `03_structs`, `04_memory_scope`, `08_arrays`,
+  `09_strings`, `25_spawn`, `27_join_implicit`, `35_task_lexical_scope`, a
+  file round-trip, a server/client TCP pair, an `abs` extern and a
+  spawn+FFI task; on Apple Silicon it also builds and runs arm64+x86-64
+  `lipo` universal hello, spawn, file and socket programs. It checks the load
+  commands and signature and asserts the out-of-scope refusals.
+  Bytes-returning tasks (the task arena is the pthread stack), `parallel for`,
+  `read_dir`, `try_read_file_beneath`, UDP, `syscall()` and `args()` are
+  refused on x86-64 for now. The gate runs natively on Intel and through
+  Rosetta 2 on Apple Silicon.
 - **ARM64:** the `macos-arm64` emitter covers the M2 integer/control/calls plus
   struct/array slice; there is no general aarch64 backend or other ARM64 target
   yet.

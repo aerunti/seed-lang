@@ -56,7 +56,7 @@ consumer pass. A compiler that emits an image is not enough.
 | 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
 | 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native M1/M2 core and M3 file/task/network slice**; FFI and `seed-libs` I/O pending |
-| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Files/sockets/FFI subset (M5)**: core examples, file I/O, TCP loopback, libSystem bind table, lipo universal; Intel/Rosetta gate |
+| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Tasks/FFI/sockets subset (M5)**: core examples, pthread tasks, file I/O, TCP loopback, libSystem bind table, lipo universal; Intel/Rosetta gate |
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
 | 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | **Planned**; emulator |
@@ -301,16 +301,17 @@ slice with their tests, not stubbed to make the target look green.
    `gates-fast-macos` (293/293), the native smoke/corpus/fs/net/ffi/tls gates
    and the 25-package seed-libs gate, plus the behavior half of
    `gates-broad-macos`. M5 now emits its own x86-64 Mach-O for the core
-   subset plus files, TCP sockets and libSystem FFI: `make
+   subset plus pthread tasks, files, TCP sockets and libSystem FFI: `make
    macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays,
-   buffers, strings, a `write_file`/`read_file` round-trip, a server/client
-   loopback pair and an `abs` extern filled by the in-writer
-   `LC_DYLD_INFO_ONLY` bind table, natively on Intel or through Rosetta 2,
-   with an in-writer signature; on Apple Silicon it also combines both slices
-   into signed `lipo` universal hello, file and socket programs. Tasks,
-   `read_dir`, UDP and `args()` remain refused (tasks need a thread-local
-   desk), and the ELF/`otool`/`nm` and x86-64 self-host targets and the full
-   Intel corpus remain.
+   buffers, strings, the spawn/join examples, a `write_file`/`read_file`
+   round-trip, a server/client loopback pair, an `abs` extern and a
+   spawn+FFI task filled by the in-writer `LC_DYLD_INFO_ONLY` bind table,
+   natively on Intel or through Rosetta 2, with an in-writer signature; on
+   Apple Silicon it also combines both slices into signed `lipo` universal
+   hello, spawn, file and socket programs. Bytes-returning tasks,
+   `parallel for`, `read_dir`, UDP and `args()` remain refused, and the
+   ELF/`otool`/`nm` and x86-64 self-host targets and the full Intel corpus
+   remain.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,
    notarization, asset pipeline.
 5. **Android.** arm64/x86-64 ELF, NDK, JNI, APK/AAB, device tests.
