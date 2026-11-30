@@ -71,15 +71,15 @@ Current validation (2026-11-29):
   0 gaps, 0 breaks and 0 skips.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters. macOS arm64 has a native gate for 11 portable packages
-  (`text`, `cli`, `scan`, `asn1`, `bignum`, `fs`, `guard`, `net`, `markdown`,
-  `template`, `mem`); the shared-MMIO, x86-SIMD and `io`/`http`/`tls` packages
-  still need macOS backends. iOS and Android are not validated.
+  (`text`, `cli`, `scan`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`, `fs`,
+  `guard`, `net`, `markdown`, `template`, `mem`); the shared-MMIO, `crypto`
+  AES/GCM and `io`/`http`/`tls` packages still need macOS backends. iOS and Android are not validated.
 - macOS arm64: native M1/M2 core plus the M3 vertical slice.
   `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
   (hello, fib, structs, arrays, strings, control, containers, enums,
   Result/Option, lists/maps, f64, tasks and the portable file slice), a
   filesystem gate (write/read/read_dir with getdents and fstatat), a loopback
-  socket gate and an 11-package `seed-libs` gate through the compiler-owned
+  socket gate and a 14-package `seed-libs` gate through the compiler-owned
   Mach-O writer and native execution. The BSD syscall translation covers write/read/open/close,
   fstat64/fstatat64, getdirentries64, mmap, poll, nanosleep, the TCP socket
   calls with `sockaddr_in` conversion, and clone/futex through a serial

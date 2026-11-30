@@ -32,7 +32,7 @@ fi
 SEED0="$ROOT/bootstrap/seed0"
 
 # Portable Seed packages that do not depend on Linux-only primitives.
-CASES="text cli scan asn1 bignum fs guard net markdown template mem"
+CASES="text cli scan asn1 bignum rsa ecdsa x509 fs guard net markdown template mem"
 
 pass=0; fail=0
 for name in $CASES; do

@@ -2205,7 +2205,7 @@ fn ma_tr_0f(x: MIns) {
     ma_mov_u64(0, 0, 8);
     return;
   }
-  ma_die("macos-arm64: unsupported 0f opcode " + str(op2));
+  ma_die("macos-arm64: unsupported 0f opcode " + str(op2) + " at " + str(x.addr));
 }
 
 fn ma_sse(x: MIns, op2: int) {

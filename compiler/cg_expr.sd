@@ -1221,6 +1221,12 @@ fn emit_aesni_encrypt_blocks(ref em: Buf, node: Node,
                             ref labels: List[int], ref patches: List[int],
                             ref flabels: Map[string, int], rt: int,
                             ref next_slot: int) {
+  // AES-NI is x86-only. On other targets report "no hardware AES" so the
+  // portable Seed implementation runs instead.
+  if g_macos_arm64 == 1 {
+    lower_movi(ref em, REG_ACC, 0, 1);
+    return;
+  }
   let kids = node.kids;
   // The checker restricts these operands to local bytes variables. A ref slot
   // already stores the address of the original descriptor; an owned local's
