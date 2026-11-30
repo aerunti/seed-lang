@@ -56,6 +56,7 @@ const MACHO_GOT_CONNECT_OFF = 0x330; // _connect
 const MACHO_GOT_READ_OFF = 0x338;    // _read
 const MACHO_GOT_WRITE_OFF = 0x340;   // _write
 const MACHO_GOT_SETSOCKOPT_OFF = 0x348; // _setsockopt
+const MACHO_GOT_INET_PTON_OFF = 0x350; // _inet_pton
 const MACHO_LC_DYLD_INFO_ONLY = 0x80000022;
 const MACHO_LIST_CURSOR = 0x101000008; // runtime bump cursor
 const MACHO_LIST_END_ADDR = 0x101000010; // end of the current bump region
@@ -793,7 +794,8 @@ fn m_expr_type(ref nodes: List[Node], id: int,
       return MACHO_STR_TAG;
     }
     if n.name == "net_listen" || n.name == "net_accept" ||
-       n.name == "net_connect" {
+       n.name == "net_connect" || n.name == "net_listen6" ||
+       n.name == "net_connect6" {
       return struct_sidx(std_result("file", "string"));
     }
     if n.name == "net_try_read" {
@@ -997,11 +999,19 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       return;
     }
     if n.name == "net_listen" {
-      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 1);
+      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 1, 0);
       return;
     }
     if n.name == "net_connect" {
-      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 0);
+      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 0, 0);
+      return;
+    }
+    if n.name == "net_listen6" {
+      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 1, 1);
+      return;
+    }
+    if n.name == "net_connect6" {
+      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 0, 1);
       return;
     }
     if n.name == "net_accept" {
@@ -2169,6 +2179,7 @@ fn m_eval_result(ref nodes: List[Node], id: int,
   }
   if n.kind == N_CALL && (n.name == "net_listen" ||
       n.name == "net_connect" || n.name == "net_accept" ||
+      n.name == "net_listen6" || n.name == "net_connect6" ||
       n.name == "net_try_read" || n.name == "net_try_write") {
     m_expr(ref nodes, id, ref locals, ref ltypes);
     return;
@@ -3448,54 +3459,123 @@ fn m_emit_ok_int(reg: int) {
   m_emit_imm_reg(0, 2);
 }
 
-fn m_emit_sockaddr(port_id: int, ref nodes: List[Node],
+fn m_net_addr_into(is_v6: int, addr_id: int, aoff: int, family: int,
+                   scratch: int, err_label: int, ref nodes: List[Node],
                    ref locals: Map[string, int],
                    ref ltypes: Map[string, int]) {
-  // sockaddr_in on the stack: len=16, family=AF_INET, port BE, 127.0.0.1.
-  m_expr(ref nodes, port_id, ref locals, ref ltypes);
-  m_emit_imm_reg(0x0100007F00000210, 1);
-  m_emit(0x5AC00403);                   // rev16 w3,w0
-  m_emit(0xD370BC63);                   // lsl x3,x3,#16
-  m_emit(0xAA030021);                   // orr x1,x1,x3
-  m_emit(0xD10043FF);                   // sub sp,sp,#16
-  m_emit(0xF90003E1);                   // str x1,[sp]
-  m_emit(0xF90007FF);                   // str xzr,[sp,#8]
+  let an = get(ref nodes, addr_id);
+  let want = 4;
+  if is_v6 == 1 {
+    want = 16;
+  }
+  if an.kind == N_VAR && has(ref ltypes, an.name) &&
+     get(ref ltypes, an.name) == MACHO_BYTES_TAG {
+    let base = m_slot(ref locals, an.name);
+    m_load_slot(1, base);                // ptr
+    m_load_slot(2, base + 1);            // len
+    m_emit_imm_reg(want, 3);
+    m_emit(0xEB03005F);                  // cmp x2,x3
+    m_bcond(1, err_label);               // b.ne err
+    let i = 0;
+    while i < want {
+      m_emit(0x39400000 | (i << 10) | (1 << 5) | 2);   // ldrb w2,[x1,#i]
+      m_emit(0x39000000 | ((aoff + i) << 10) | (31 << 5) | 2);
+      i = i + 1;
+    }
+    return;
+  }
+  if m_expr_type(ref nodes, addr_id, ref ltypes) == MACHO_STR_TAG {
+    m_eval_string(ref nodes, addr_id, ref locals, ref ltypes);
+    m_emit(0xAA0103E0);                  // x0 = ptr
+    m_emit(0xAA0203E1);                  // x1 = len
+    m_emit_data_addr(scratch, 2);
+    m_bl(m_cstr_label);
+    m_emit_imm_reg(family, 0);
+    m_emit_data_addr(scratch, 1);
+    m_emit(0x91000000 | (aoff << 10) | (31 << 5) | 2); // add x2,sp,#aoff
+    m_call_got(MACHO_GOT_INET_PTON_OFF);
+    m_emit_imm_reg(1, 3);
+    m_emit(0xEB03001F);                  // cmp x0,x3
+    m_bcond(1, err_label);               // b.ne err
+    return;
+  }
+  die("seedc: macos-arm64: net address must be bytes or string");
 }
 
 fn m_net_listen_connect(ref nodes: List[Node], n: Node,
                         ref locals: Map[string, int],
-                        ref ltypes: Map[string, int], is_listen: int) {
+                        ref ltypes: Map[string, int], is_listen: int,
+                        is_v6: int) {
   let args = n.kids;
-  if len(args) != 1 {
-    die("seedc: macos-arm64: only net_listen/connect(port) is supported");
+  if len(args) < 1 || len(args) > 2 {
+    die("seedc: macos-arm64: net_listen/connect takes (port) or (address, port)");
   }
-  m_emit_sockaddr(get(ref args, 0), ref nodes, ref locals, ref ltypes);
-  m_emit_imm_reg(2, 0);                 // AF_INET
-  m_emit_imm_reg(1, 1);                 // SOCK_STREAM
-  m_emit_imm_reg(0, 2);
-  m_call_got(MACHO_GOT_SOCKET_OFF);
-  m_emit(0xF100001F);                   // cmp x0,#0
+  let port_id = get(ref args, len(args) - 1);
+  let family = 2;
+  let alen = 16;
+  let aoff = 4;
+  if is_v6 == 1 {
+    family = 30;
+    alen = 28;
+    aoff = 8;
+  }
+  m_emit(0xD10083FF);                   // sub sp,sp,#32
+  m_emit(0xA9007FFF);                   // stp xzr,xzr,[sp]
+  m_emit(0xA9017FFF);                   // stp xzr,xzr,[sp,#16]
+  m_emit_imm_reg(alen, 0);
+  m_emit(0x390003E0);                   // strb w0,[sp] (len)
+  m_emit_imm_reg(family, 0);
+  m_emit(0x390007E0);                   // strb w0,[sp,#1] (family)
+  m_expr(ref nodes, port_id, ref locals, ref ltypes);
+  m_emit(0x5AC00401);                   // rev16 w1,w0
+  m_emit(0x39000BE1);                   // strb w1,[sp,#2]
+  m_emit(0x53087C21);                   // lsr w1,w1,#8
+  m_emit(0x39000FE1);                   // strb w1,[sp,#3]
+
+  let err_addr = m_new_label();
   let havefd = m_new_label();
   let failfd = m_new_label();
   let failnofd = m_new_label();
   let done = m_new_label();
+
+  if len(args) == 1 {
+    if is_v6 == 1 {
+      m_emit_imm_reg(1, 0);
+      m_emit(0x39005FE0);               // strb w0,[sp,#23] (::1)
+    } else {
+      m_emit_imm_reg(0x0100007F, 0);
+      m_emit(0xB90007E0);               // str w0,[sp,#4] (127.0.0.1)
+    }
+  } else {
+    let scratch = m_data_alloc(64);
+    m_net_addr_into(is_v6, get(ref args, 0), aoff, family, scratch,
+                    err_addr, ref nodes, ref locals, ref ltypes);
+  }
+
+  m_emit_imm_reg(0, 2);                 // proto = 0
+  m_emit_imm_reg(1, 1);                 // SOCK_STREAM
+  m_emit_imm_reg(family, 0);
+  m_call_got(MACHO_GOT_SOCKET_OFF);
+  m_emit(0xF100001F);                   // cmp x0,#0
   m_bcond(10, havefd);                  // b.ge havefd
   m_b(failnofd);
+
   m_bind(havefd);
   m_emit(0xAA0003F3);                   // mov x19,x0 (fd)
   if is_listen == 1 {
     m_emit_imm_reg(1, 0);               // x0 = 1
-    m_emit(0xF90007E0);                 // str x0,[sp,#8]
+    m_emit(0xF9000FE0);                 // str x0,[sp,#24]
     m_emit(0xAA1303E0);                 // x0 = fd
     m_emit_imm_reg(0xffff, 1);          // SOL_SOCKET
     m_emit_imm_reg(4, 2);               // SO_REUSEADDR
-    m_emit(0x910023E3);                 // x3 = sp+8
+    m_emit(0x910063E3);                 // x3 = sp+24
     m_emit_imm_reg(4, 4);               // optlen
     m_call_got(MACHO_GOT_SETSOCKOPT_OFF);
+    m_emit(0xF9000FFF);                 // str xzr,[sp,#24]
   }
   m_emit(0xAA1303E0);                   // x0 = fd
   m_emit(0x910003E1);                   // x1 = &sa
-  m_emit_imm_reg(16, 2);                // sizeof(sockaddr_in)
+  m_emit_imm_reg(alen, 2);
   if is_listen == 1 {
     m_call_got(MACHO_GOT_BIND_OFF);
   } else {
@@ -3510,25 +3590,38 @@ fn m_net_listen_connect(ref nodes: List[Node], n: Node,
     m_emit(0xF100001F);
     m_bcond(1, failfd);
   }
-  m_emit(0x910043FF);                   // add sp,sp,#16
+  m_emit(0x910083FF);                   // add sp,sp,#32
   m_emit_imm_reg(0, 0);                 // Ok tag
   m_emit(0xAA1303E1);                   // mov x1,x19
   m_emit_imm_reg(0, 2);
   m_b(done);
+
+  m_bind(err_addr);
+  m_emit(0x910083FF);                   // add sp,sp,#32
+  m_emit_err_text("address failed");
+  m_b(done);
+
   m_bind(failfd);
   m_emit(0xAA1303E0);                   // x0 = fd
   m_emit_imm_reg(6, 16);                // close
   m_emit(0xD4001001);
   m_bind(failnofd);
-  m_emit(0x910043FF);                   // add sp,sp,#16
+  m_emit(0x910083FF);                   // add sp,sp,#32
   if is_listen == 1 {
-    m_emit_err_text("listen failed");
+    if is_v6 == 1 {
+      m_emit_err_text("listen6 failed");
+    } else {
+      m_emit_err_text("listen failed");
+    }
   } else {
-    m_emit_err_text("connect failed");
+    if is_v6 == 1 {
+      m_emit_err_text("connect6 failed");
+    } else {
+      m_emit_err_text("connect failed");
+    }
   }
   m_bind(done);
 }
-
 fn m_net_accept(ref nodes: List[Node], n: Node,
                 ref locals: Map[string, int],
                 ref ltypes: Map[string, int]) {
@@ -3852,6 +3945,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_append_bind(ref bind, "_read", MACHO_GOT_READ_OFF);
   m_append_bind(ref bind, "_write", MACHO_GOT_WRITE_OFF);
   m_append_bind(ref bind, "_setsockopt", MACHO_GOT_SETSOCKOPT_OFF);
+  m_append_bind(ref bind, "_inet_pton", MACHO_GOT_INET_PTON_OFF);
   append_u8(ref bind, 0x00);               // DONE
   let bind_bytes = bytes(bind);
   let bind_size = len(bind_bytes);

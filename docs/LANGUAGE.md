@@ -939,16 +939,16 @@ this table is the reviewed list that keeps the language budget honest.
 | `disk_set_byte(sector, off, byte)` | `(int, int, int) -> void` | bare-metal only; read-modify-write of one byte, then the sector is written back and flushed |
 | `read_dir(path)` | `(string) -> Result[string, string]` | one `name<TAB>size<TAB>kind` line per entry (`kind` is `d` or `f`), `.`/`..` excluded, filesystem order; host only |
 | `net_listen(port)` | `(int) -> Result[file, string]` | compatibility form: IPv4 127.0.0.1 |
-| `net_listen(address, port)` | `(bytes, int) -> Result[file, string]` | requires exactly four network-order IPv4 octets; `0.0.0.0` accepts on all local interfaces; `SO_REUSEADDR`, backlog 128 |
-| `net_listen6(address, port)` | `(bytes, int) -> Result[file, string]` | requires 16 network-order IPv6 octets; IPv6 TCP listener |
+| `net_listen(address, port)` | `(bytes, int) -> Result[file, string]` | four network-order IPv4 octets or a dotted string (macOS arm64); `0.0.0.0` accepts on all local interfaces; `SO_REUSEADDR`, backlog 128 |
+| `net_listen6(address, port)` | `(bytes, int) -> Result[file, string]` | 16 network-order IPv6 octets or a string (macOS arm64); IPv6 TCP listener |
 | `net_accept(l)` | `(file) -> Result[file, string]` | blocking accept; `EINTR` retries inside the stub; the accepted socket gets `TCP_NODELAY` |
 | `net_wait_readable(a, b, ms)` | `(file, file, int) -> Result[int, string]` | Linux `poll(2)` for two listeners; returns readiness bits 1/2, 0 on timeout; timeout is 0..600000 ms |
 | `net_dup(f)` | `(file) -> Result[file, string]` | returns a close-on-exec duplicate with independent ownership; both handles share the kernel socket |
 | `net_accept_wait(listener, shutdown)` | `(file, file) -> Result[file, int]` | waits for either listener; `Err(-1)` means shutdown is readable, other errors are positive Linux errno values |
 | `net_accept_wait_signal(listener, shutdown, signal_fd)` | `(file, file, int) -> Result[file, int]` | also wakes when a Linux `signalfd` is readable; `Err(-1)` means shutdown/signal, other errors are positive Linux errno values |
 | `net_connect(port)` | `(int) -> Result[file, string]` | compatibility form: IPv4 loopback connect; connect timeout is 10 seconds |
-| `net_connect(address, port)` | `(bytes, int) -> Result[file, string]` | requires exactly four network-order IPv4 octets; 10-second connect timeout; no DNS or TLS |
-| `net_connect6(address, port)` | `(bytes, int) -> Result[file, string]` | requires 16 network-order IPv6 octets; 10-second connect timeout; no DNS or TLS |
+| `net_connect(address, port)` | `(bytes, int) -> Result[file, string]` | four network-order IPv4 octets or a dotted string (macOS arm64); no DNS or TLS |
+| `net_connect6(address, port)` | `(bytes, int) -> Result[file, string]` | 16 network-order IPv6 octets or a string (macOS arm64); no DNS or TLS |
 | `net_read(f, n)` | `(file, int) -> string` | up to `n` bytes; `""` at EOF; an I/O error is fatal, like `read_file` |
 | `net_try_read(f, n)` | `(file, int) -> Result[string, string]` | one read of up to `n` bytes; `Ok("")` at EOF; errors and sizes outside 0..1 MiB return `Err` |
 | `net_try_write(f, data)` | `(file, string\|bytes) -> Result[int, string]` | one write attempt, retrying `EINTR`; may write only a prefix, so callers must loop |
@@ -960,10 +960,11 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_random_u16()` | `() -> Result[int, string]` | two bytes from Linux `getrandom(2)`; used for unpredictable DNS transaction IDs |
 | `clock_monotonic_ms()` | `() -> int` | Linux `CLOCK_MONOTONIC` in milliseconds from an unspecified origin; `-1` if the syscall fails; safe in tasks |
 
-On macOS arm64 the raw IPv4 loopback subset is implemented for the one-argument
-`net_listen(port)`/`net_connect(port)` forms plus `net_accept`, `net_read` and
-`net_try_write` through libSystem. The two-argument address forms, IPv6, DNS,
-TLS, UDP and non-loopback routing remain Linux-only for now.
+On macOS arm64 the raw loopback subset is implemented for `net_listen(port)`,
+`net_listen(address, port)`, `net_listen6(address, port)` and the matching
+`net_connect` forms plus `net_accept`, `net_read` and `net_try_write` through
+libSystem. Addresses may be 4/16 network-order bytes or a string parsed with
+`inet_pton`; DNS, TLS, UDP and non-loopback routing remain Linux-only for now.
 
 ### 7.2 Unsafe
 

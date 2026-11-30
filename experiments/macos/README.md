@@ -68,5 +68,5 @@ shared process address space and explicit or implicit join. `int` globals and
 writer emits its own ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so binaries run
 without external `codesign`. The next slices add mmap-region reuse, string
 reclamation, mutex/condvar synchronization, `List` beyond `int`, container/API
-parity, IPv6/DNS/TLS/non-loopback networking, and replace direct syscalls with
+parity, DNS/TLS/non-loopback networking, and replace direct syscalls with
 libSystem bindings.

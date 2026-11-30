@@ -344,6 +344,58 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
     cmp -s "$TMP/net_loop.expected" "$TMP/net_loop.out" \
       || fail "seed-libs/net loopback consumer output differs"
   fi
+
+  if [ -f "$SEED_LIBS/net/tests/macos_arm64_ipv6_loopback_smoke.sd" ]; then
+    "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/net/tests/macos_arm64_ipv6_loopback_smoke.sd" \
+      "$TMP/net6_loop_consumer" macos-arm64 >"$TMP/net6_loop-compile.log" 2>&1 \
+      || fail "seed-libs/net IPv6 consumer did not compile"
+    chmod +x "$TMP/net6_loop_consumer" || fail "chmod net6 consumer failed"
+    (cd "$TMP" && ./net6_loop_consumer >net6_loop.out 2>net6_loop.err) \
+      || fail "seed-libs/net IPv6 consumer did not run"
+    printf 'ping6\n5\n5\n' >"$TMP/net6_loop.expected"
+    cmp -s "$TMP/net6_loop.expected" "$TMP/net6_loop.out" \
+      || fail "seed-libs/net IPv6 consumer output differs"
+  fi
+
+  cat >"$TMP/net4_addr.sd" <<'EOF'
+const PORT = 34622;
+
+fn main() {
+  let a = buffer(4);
+  a[0] = 127;
+  a[1] = 0;
+  a[2] = 0;
+  a[3] = 1;
+  match net_listen(a, PORT) {
+    Result.Ok(l) => {
+      match net_connect(a, PORT) {
+        Result.Ok(c) => {
+          match net_accept(l) {
+            Result.Ok(s) => {
+              match net_try_write(s, "v4b") {
+                Result.Ok(w) => { print(w); }
+                Result.Err(e) => { print(0 - 1); }
+              }
+              print(net_read(c, 8));
+            }
+            Result.Err(e) => { print(0 - 2); }
+          }
+        }
+        Result.Err(e) => { print(0 - 3); }
+      }
+    }
+    Result.Err(e) => { print(0 - 4); }
+  }
+}
+EOF
+  "$SEED0" compiler/seedc.sd -- "$TMP/net4_addr.sd" "$TMP/net4_addr" macos-arm64 \
+    >"$TMP/net4_addr-compile.log" 2>&1 || fail "IPv4 address-form program did not compile"
+  chmod +x "$TMP/net4_addr" || fail "chmod net4 addr failed"
+  (cd "$TMP" && ./net4_addr >net4_addr.out 2>net4_addr.err) \
+    || fail "IPv4 address-form program did not run"
+  printf '3\nv4b\n' >"$TMP/net4_addr.expected"
+  cmp -s "$TMP/net4_addr.expected" "$TMP/net4_addr.out" \
+    || fail "IPv4 address-form program output differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -418,4 +470,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int globals, atomic load/store/add, pthread tasks, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic consumers, libSystem net loopback, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int globals, atomic load/store/add, pthread tasks, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic consumers, libSystem IPv4/IPv6 loopback and address forms, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"

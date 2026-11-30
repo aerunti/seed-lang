@@ -27,15 +27,15 @@ UTF-8-validating `str`; `02_fib`, `03_structs`, `08_arrays` and `09_strings`
 run natively. The M3 slice
 adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
 128 KiB `__DATA` base plus `mmap` heap growth, `mem_peak` and pthread
-int/bytes tasks, int globals and atomic load/store/add, IPv4 loopback
+int/bytes tasks, int globals and atomic load/store/add, IPv4/IPv6 loopback
 sockets (`net_listen`/`net_connect`/`net_accept`/`net_read`/`net_try_write`),
 generic enum `match`, `try_open`/`write`/`try_close`,
 direct `file`/`resource` drop, enum `file`/`List`/`Buf`/`Map` payload drop,
 `List[int]`, `Buf`, `Map[string,int]`, and the `seed-libs/fs` read, write,
 ownership, enum-drop, list-drop, bufmap-drop, string, growth, task and
-bytes-task consumers plus the `seed-libs/net` loopback consumer.
+bytes-task consumers plus the `seed-libs/net` IPv4/IPv6 loopback consumers.
 mmap region reuse, string reclamation, mutex/condvar synchronization,
-`List` beyond `int`, container/API parity, IPv6/DNS/TLS networking and most of
+`List` beyond `int`, container/API parity, DNS/TLS networking and most of
 the runtime are still pending. The target matrix, CI roles and `seed-libs` port
 plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
@@ -118,14 +118,14 @@ records its current status in `../seed-libs/README.md`.
   `make macos-arm64-smoke` runs
   `01_hello`, `03_structs`, `08_arrays`, `09_strings`, `04_memory_scope`, string
   locals, runtime concat, UTF-8 validation, heap growth, `mem_peak`, int
-  globals, atomic load/store/add, tasks, the IPv4 loopback socket consumer,
+  globals, atomic load/store/add, tasks, the IPv4/IPv6 loopback socket consumer,
   general enum `match`, the bounds panic, `02_fib`, an arithmetic program, M3
   file I/O, `try_open`/`write`/`try_close`, container payload drop, and the
   `seed-libs/fs` read/write/ownership/enum-drop/list-drop/bufmap-drop/string/
   growth/task/bytes-task/atomic consumers, plus the load-command checks and the
   checker. mmap
   region reuse, string reclamation, mutex/condvar synchronization, `List` beyond `int`,
-  container/API parity, IPv6/DNS/TLS networking and most of the runtime are pending. See
+  container/API parity, DNS/TLS networking and most of the runtime are pending. See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD
