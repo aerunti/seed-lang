@@ -61,6 +61,7 @@ const STAT_SIZE_OFFSET = 48;      // offsetof(struct stat, st_size)
 const SYS_READ = 0;
 const SYS_WRITE = 1;
 const SYS_OPEN = 2;
+const SYS_OPENAT = 257;          // openat(dirfd, path, flags, mode)
 const SYS_CLOSE = 3;
 const SYS_POLL = 7;
 const SYS_FCNTL = 72;

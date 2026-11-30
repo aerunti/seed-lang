@@ -226,6 +226,10 @@ pub fn emit_rt_read_file_beneath(ref em: Buf, ref labels: List[int],
     emit_rt_read_file_beneath_windows(ref em, ref labels, ref patches);
     return;
   }
+  if g_macos_x64 == 1 {
+    emit_rt_read_file_beneath_macos(ref em, ref labels, ref patches);
+    return;
+  }
   // rdi = root string descriptor, rsi = relative path descriptor.
   // openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS) prevents traversal and
   // symlinks from escaping the chosen root. Return a string descriptor or
@@ -395,6 +399,280 @@ pub fn emit_rt_read_file_beneath(ref em: Buf, ref labels: List[int],
   os_enter(ref em);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe8);     // rax=error
   eb(ref em, 0xc3);
+}
+
+// Darwin has no openat2. A `beneath` read is contained by walking the relative
+// path one component at a time with openat(O_NOFOLLOW): absolute paths, `..`
+// and empty components are rejected before any open, and a symlink at any
+// component fails with ELOOP instead of escaping the root. The final fd is
+// fstat'ed (regular file, at most 1 MiB), read, closed, and wrapped in the same
+// string descriptor the plain read_file stub returns.
+fn emit_rt_read_file_beneath_macos(ref em: Buf, ref labels: List[int],
+                                   ref patches: List[int]) {
+  let l_vloop = nlabel(ref labels);
+  let l_vsep = nlabel(ref labels);
+  let l_vfinal = nlabel(ref labels);
+  let l_vafter = nlabel(ref labels);
+  let l_vok = nlabel(ref labels);
+  let l_oloop = nlabel(ref labels);
+  let l_ocopy = nlabel(ref labels);
+  let l_ocopy_end = nlabel(ref labels);
+  let l_olast = nlabel(ref labels);
+  let l_oop = nlabel(ref labels);
+  let l_odone = nlabel(ref labels);
+  let l_rloop = nlabel(ref labels);
+  let l_rdone = nlabel(ref labels);
+  let l_alloc = nlabel(ref labels);
+  let l_invalid = nlabel(ref labels);
+  let l_name_long = nlabel(ref labels);
+  let l_root_fail = nlabel(ref labels);
+  let l_open_fail = nlabel(ref labels);
+  let l_stat_fail = nlabel(ref labels);
+  let l_bad_type = nlabel(ref labels);
+  let l_too_large = nlabel(ref labels);
+  let l_read_fail = nlabel(ref labels);
+  let l_read_eof = nlabel(ref labels);
+  let l_epilogue = nlabel(ref labels);
+
+  eb(ref em, 0x53);                                        // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                      // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                      // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                      // push r14
+  eb(ref em, 0x41); eb(ref em, 0x57);                      // push r15
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 4096);
+  rx_movr(ref em, 12, 7);                                  // r12=root descriptor
+  rx_movr(ref em, 13, 6);                                  // r13=relative descriptor
+
+  rx_movr(ref em, 7, 12);
+  pcall(ref em, ref patches, g_rt_pathz);
+  rx_movr(ref em, 14, 0);                                  // r14=root C string
+  rx_movi64(ref em, 0, 0 - 1);
+  rx_st(ref em, 0, 14, 0 - 8);                             // copy is dead
+  rx_movr(ref em, 7, 13);
+  pcall(ref em, ref patches, g_rt_pathz);
+  rx_movr(ref em, 15, 0);                                  // r15=relative C string
+  rx_movi64(ref em, 0, 0 - 1);
+  rx_st(ref em, 0, 15, 0 - 8);
+
+  // ---- validate: no absolute path, no "..", no empty component ----------
+  rx_movr(ref em, 8, 15);                                  // r8 = p
+  rx_movr(ref em, 9, 15);                                  // r9 = component start
+  rx_ld8(ref em, 0, 8, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, l_invalid);              // empty path
+  rx_cmpi(ref em, 0, 47);                                  // '/'
+  pjcc(ref em, ref patches, 0x84, l_invalid);
+  bindl(ref em, ref labels, l_vloop);
+  rx_ld8(ref em, 0, 8, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, l_vfinal);
+  rx_cmpi(ref em, 0, 47);
+  pjcc(ref em, ref patches, 0x84, l_vsep);
+  rx_addi(ref em, 8, 1);
+  pjmp(ref em, ref patches, l_vloop);
+  bindl(ref em, ref labels, l_vsep);
+  rx_movr(ref em, 1, 8);
+  rx_subrr(ref em, 1, 9);                                  // rcx = component len
+  rx_testr(ref em, 1, 1);
+  pjcc(ref em, ref patches, 0x84, l_invalid);              // empty component
+  rx_cmpi(ref em, 1, 2);
+  pjcc(ref em, ref patches, 0x85, l_vafter);
+  rx_ld8(ref em, 0, 9, 0);
+  rx_cmpi(ref em, 0, 46);                                  // '.'
+  pjcc(ref em, ref patches, 0x85, l_vafter);
+  rx_ld8(ref em, 0, 9, 1);
+  rx_cmpi(ref em, 0, 46);
+  pjcc(ref em, ref patches, 0x84, l_invalid);              // ".."
+  bindl(ref em, ref labels, l_vafter);
+  rx_addi(ref em, 8, 1);
+  rx_movr(ref em, 9, 8);
+  pjmp(ref em, ref patches, l_vloop);
+  bindl(ref em, ref labels, l_vfinal);
+  rx_movr(ref em, 1, 8);
+  rx_subrr(ref em, 1, 9);
+  rx_testr(ref em, 1, 1);
+  pjcc(ref em, ref patches, 0x84, l_invalid);
+  rx_cmpi(ref em, 1, 2);
+  pjcc(ref em, ref patches, 0x85, l_vok);
+  rx_ld8(ref em, 0, 9, 0);
+  rx_cmpi(ref em, 0, 46);
+  pjcc(ref em, ref patches, 0x85, l_vok);
+  rx_ld8(ref em, 0, 9, 1);
+  rx_cmpi(ref em, 0, 46);
+  pjcc(ref em, ref patches, 0x84, l_invalid);
+  bindl(ref em, ref labels, l_vok);
+
+  // ---- root directory capability ---------------------------------------
+  rx_movr(ref em, 7, 14);
+  rx_movi(ref em, 6, 0x80000 | 0x10000);                   // O_CLOEXEC|O_DIRECTORY
+  rx_xorrr(ref em, 2, 2);
+  os_num(ref em, SYS_OPEN);
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, l_root_fail);
+  rx_movr(ref em, 3, 0);                                   // rbx = dirfd
+
+  // ---- one openat(O_NOFOLLOW) per component ----------------------------
+  rx_movr(ref em, 8, 15);
+  bindl(ref em, ref labels, l_oloop);
+  rx_ld8(ref em, 0, 8, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, l_odone);
+  rx_movr(ref em, 1, 4);                                   // rcx = rsp
+  rx_movi(ref em, 9, 4095);                                // room left
+  bindl(ref em, ref labels, l_ocopy);
+  rx_ld8(ref em, 0, 8, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, l_ocopy_end);
+  rx_cmpi(ref em, 0, 47);
+  pjcc(ref em, ref patches, 0x84, l_ocopy_end);
+  rx_subi(ref em, 9, 1);
+  pjcc(ref em, ref patches, 0x84, l_name_long);
+  rx_st8(ref em, 0, 1, 0);
+  rx_addi(ref em, 1, 1);
+  rx_addi(ref em, 8, 1);
+  pjmp(ref em, ref patches, l_ocopy);
+  bindl(ref em, ref labels, l_ocopy_end);
+  rx_xorrr(ref em, 0, 0);
+  rx_st8(ref em, 0, 1, 0);                                 // NUL terminate
+  rx_ld8(ref em, 0, 8, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, l_olast);
+  rx_movi(ref em, 2, 0x80000 | 0x20000 | 0x10000);         // CLOEXEC|NOFOLLOW|DIR
+  pjmp(ref em, ref patches, l_oop);
+  bindl(ref em, ref labels, l_olast);
+  rx_movi(ref em, 2, 0x80000 | 0x20000);                   // CLOEXEC|NOFOLLOW
+  bindl(ref em, ref labels, l_oop);
+  rx_movr(ref em, 7, 3);                                   // rdi = dirfd
+  rx_movr(ref em, 6, 4);                                   // rsi = component
+  rx_xorrr(ref em, 10, 10);                                // r10 = mode 0
+  os_num(ref em, SYS_OPENAT);
+  os_enter(ref em);
+  rx_movr(ref em, 9, 0);                                   // new fd or -errno
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);                                        // close the parent dir
+  rx_testr(ref em, 9, 9);
+  pjcc(ref em, ref patches, 0x88, l_open_fail);
+  rx_movr(ref em, 3, 9);
+  rx_ld8(ref em, 0, 8, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, l_odone);
+  rx_addi(ref em, 8, 1);                                   // skip '/'
+  pjmp(ref em, ref patches, l_oloop);
+  bindl(ref em, ref labels, l_odone);
+
+  // ---- regular file, at most 1 MiB --------------------------------------
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, STAT_BYTES);
+  rx_movr(ref em, 7, 3);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);    // rsi = rsp
+  os_num(ref em, SYS_FSTAT);
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, l_stat_fail);
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); // mode
+  eb(ref em, 0x25); e32(ref em, 0xf000);
+  eb(ref em, 0x3d); e32(ref em, 0x8000);                   // S_IFREG
+  pjcc(ref em, ref patches, 0x85, l_bad_type);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);
+  eb(ref em, 0x24); eb(ref em, STAT_SIZE_OFFSET);          // rax = st_size
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 1048576);
+  pjcc(ref em, ref patches, 0x87, l_too_large);
+  rx_movr(ref em, 14, 0);                                  // r14 = capacity
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, STAT_BYTES);
+  rx_movr(ref em, 7, 14);
+  rx_testr(ref em, 14, 14);
+  pjcc(ref em, ref patches, 0x85, l_alloc);
+  rx_movi(ref em, 7, 1);                                   // empty file: one byte
+  bindl(ref em, ref labels, l_alloc);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_movr(ref em, 12, 0);                                  // r12 = buffer
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 12, 0 - 8);                             // char rc
+  rx_xorrr(ref em, 15, 15);                                // r15 = total
+  bindl(ref em, ref labels, l_rloop);
+  rx_cmprr(ref em, 15, 14);
+  pjcc(ref em, ref patches, 0x83, l_rdone);                // total >= capacity
+  rx_movr(ref em, 7, 3);
+  rx_movr(ref em, 6, 12);
+  rx_addrr(ref em, 6, 15);
+  rx_movr(ref em, 2, 14);
+  rx_subrr(ref em, 2, 15);
+  os_num(ref em, SYS_READ);
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, l_read_fail);
+  pjcc(ref em, ref patches, 0x84, l_read_eof);
+  rx_addrr(ref em, 15, 0);
+  pjmp(ref em, ref patches, l_rloop);
+  bindl(ref em, ref labels, l_rdone);
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 12, 0, 0);                                 // [desc]=buffer
+  rx_st(ref em, 15, 0, 8);                                 // [desc+8]=length
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  pjmp(ref em, ref patches, l_epilogue);
+
+  bindl(ref em, ref labels, l_invalid);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 22); // mov rax,-EINVAL
+  pjmp(ref em, ref patches, l_epilogue);
+  bindl(ref em, ref labels, l_name_long);
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 63); // mov rax,-ENAMETOOLONG
+  pjmp(ref em, ref patches, l_epilogue);
+  bindl(ref em, ref labels, l_root_fail);
+  pjmp(ref em, ref patches, l_epilogue);                   // rax = -errno
+  bindl(ref em, ref labels, l_open_fail);
+  rx_movr(ref em, 0, 9);
+  pjmp(ref em, ref patches, l_epilogue);
+  bindl(ref em, ref labels, l_stat_fail);
+  rx_movr(ref em, 13, 0);                                  // save errno
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, STAT_BYTES);
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);
+  rx_movr(ref em, 0, 13);
+  pjmp(ref em, ref patches, l_epilogue);
+  bindl(ref em, ref labels, l_bad_type);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, STAT_BYTES);
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 22); // -EINVAL
+  pjmp(ref em, ref patches, l_epilogue);
+  bindl(ref em, ref labels, l_too_large);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, STAT_BYTES);
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 27); // mov rax,-EFBIG
+  pjmp(ref em, ref patches, l_epilogue);
+  bindl(ref em, ref labels, l_read_fail);
+  rx_movr(ref em, 13, 0);
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);
+  rx_movr(ref em, 0, 13);
+  pjmp(ref em, ref patches, l_epilogue);
+  bindl(ref em, ref labels, l_read_eof);
+  rx_movr(ref em, 7, 3);
+  os_num(ref em, SYS_CLOSE);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 5); // mov rax,-EIO
+  bindl(ref em, ref labels, l_epilogue);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 4096);
+  eb(ref em, 0x41); eb(ref em, 0x5f);                      // pop r15
+  eb(ref em, 0x41); eb(ref em, 0x5e);                      // pop r14
+  eb(ref em, 0x41); eb(ref em, 0x5d);                      // pop r13
+  eb(ref em, 0x41); eb(ref em, 0x5c);                      // pop r12
+  eb(ref em, 0x5b);                                        // pop rbx
+  eb(ref em, 0xc3);                                        // ret
 }
 
 fn emit_rt_read_file_beneath_windows(ref em: Buf, ref labels: List[int],

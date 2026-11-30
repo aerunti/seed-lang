@@ -83,6 +83,50 @@ printf 'b.txt\t0\tf\na.txt\t3\tf\n\n' >"$TMP/readdir.expected"
 cmp -s "$TMP/readdir.expected" "$TMP/readdir.out" \
   || fail "read_dir output differs"
 
+# ---- try_read_file_beneath: containment via per-component openat ----
+mkdir -p "$TMP/broot/sub" "$TMP/boutside" || fail "mkdir beneath failed"
+printf 'inside\n' >"$TMP/broot/ok.txt"
+printf 'nested\n' >"$TMP/broot/sub/nested.txt"
+printf 'secret\n' >"$TMP/boutside/secret.txt"
+ln -s "$TMP/boutside/secret.txt" "$TMP/broot/escape" || fail "beneath symlink failed"
+ln -s "$TMP/boutside" "$TMP/broot/escdir" || fail "beneath dir symlink failed"
+cat >"$TMP/beneath.sd" <<EOF
+fn main() {
+  match try_read_file_beneath("$TMP/broot", "ok.txt") {
+    Result.Ok(s) => { print(len(s)); print(s); }
+    Result.Err(e) => { print("err"); }
+  }
+  match try_read_file_beneath("$TMP/broot", "sub/nested.txt") {
+    Result.Ok(s) => { print(len(s)); print(s); }
+    Result.Err(e) => { print("err"); }
+  }
+  match try_read_file_beneath("$TMP/broot", "../boutside/secret.txt") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
+  match try_read_file_beneath("$TMP/broot", "/etc/hosts") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
+  match try_read_file_beneath("$TMP/broot", "escape") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
+  match try_read_file_beneath("$TMP/broot", "escdir/secret.txt") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/beneath.sd" "$TMP/beneath" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "beneath program did not compile"
+chmod +x "$TMP/beneath"
+"$TMP/beneath" >"$TMP/beneath.out" 2>"$TMP/beneath.err" \
+  || fail "beneath program did not run"
+printf '7\ninside\n\n7\nnested\n\nblocked\nblocked\nblocked\nblocked\n' >"$TMP/beneath.expected"
+cmp -s "$TMP/beneath.expected" "$TMP/beneath.out" \
+  || fail "beneath output differs"
+
 PORT=$(( 43000 + ($$ % 500) ))
 cat >"$TMP/udp.sd" <<EOF
 fn main() {
@@ -196,4 +240,4 @@ printf '4\npong\n' >"$TMP/awc.expected"
 cmp -s "$TMP/aws.expected" "$TMP/aws.out" || fail "accept_wait server output differs"
 cmp -s "$TMP/awc.expected" "$TMP/awc.out" || fail "accept_wait client output differs"
 
-echo "macos-x86-64-corpus: ok (293-case shared corpus, args, read_dir, $UDP_EXTRA, accept_wait)"
+echo "macos-x86-64-corpus: ok (293-case shared corpus, args, read_dir, beneath, $UDP_EXTRA, accept_wait)"

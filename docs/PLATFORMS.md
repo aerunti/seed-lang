@@ -315,8 +315,9 @@ slice with their tests, not stubbed to make the target look green.
    through `make macos-x86-64-corpus` (293 pass, no skips), plus args(),
    read_dir(), UDP and accept4 cases; the arena grows past 64 MiB through
    Darwin `mmap`, and `make macos-x86-64-selfhost` proves a byte-identical
-   gen2/gen3 fixed point. `try_read_file_beneath`, `net_accept_wait_signal`
-   and `syscall()` remain refused, and the ELF/`otool`/`nm` targets remain.
+   gen2/gen3 fixed point. `try_read_file_beneath` is contained with
+   per-component `openat(O_NOFOLLOW)`. `net_accept_wait_signal` and `syscall()`
+   remain refused, and the ELF/`otool`/`nm` targets remain.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,
    notarization, asset pipeline.
 5. **Android.** arm64/x86-64 ELF, NDK, JNI, APK/AAB, device tests.

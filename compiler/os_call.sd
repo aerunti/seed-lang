@@ -140,7 +140,8 @@ pub fn cap_dirent() -> int {
 // handle against the root handle. A lexical check alone cannot contain
 // reparse points, so this capability remains target-specific.
 pub fn cap_beneath() -> int {
-  if g_macos_x64 == 1 { return 0; }
+  // M5: Darwin has no openat2; the runtime walks the relative path with
+  // openat(O_NOFOLLOW) per component and rejects '..'/absolute paths.
   return 1;
 }
 

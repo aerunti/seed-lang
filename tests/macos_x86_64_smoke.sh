@@ -370,17 +370,53 @@ fi
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-cat >"$TMP/refuse_beneath.sd" <<'EOF'
+# ---- try_read_file_beneath: per-component openat(O_NOFOLLOW). A valid read
+# inside the root works; '..', an absolute path and symlinks that point outside
+# are refused.
+mkdir -p "$TMP/beneath/root/sub" "$TMP/beneath/outside" || fail "mkdir beneath failed"
+printf 'inside\n' >"$TMP/beneath/root/ok.txt"
+printf 'nested\n' >"$TMP/beneath/root/sub/nested.txt"
+printf 'secret\n' >"$TMP/beneath/outside/secret.txt"
+ln -s "$TMP/beneath/outside/secret.txt" "$TMP/beneath/root/escape" || fail "symlink failed"
+ln -s "$TMP/beneath/outside" "$TMP/beneath/root/escdir" || fail "dir symlink failed"
+cat >"$TMP/beneath.sd" <<EOF
 fn main() {
-  let r = try_read_file_beneath("/tmp", "x");
+  match try_read_file_beneath("$TMP/beneath/root", "ok.txt") {
+    Result.Ok(s) => { print(len(s)); print(s); }
+    Result.Err(e) => { print("err"); }
+  }
+  match try_read_file_beneath("$TMP/beneath/root", "sub/nested.txt") {
+    Result.Ok(s) => { print(len(s)); print(s); }
+    Result.Err(e) => { print("err"); }
+  }
+  match try_read_file_beneath("$TMP/beneath/root", "../outside/secret.txt") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
+  match try_read_file_beneath("$TMP/beneath/root", "/etc/hosts") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
+  match try_read_file_beneath("$TMP/beneath/root", "escape") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
+  match try_read_file_beneath("$TMP/beneath/root", "escdir/secret.txt") {
+    Result.Ok(s) => { print("LEAK"); }
+    Result.Err(e) => { print("blocked"); }
+  }
 }
 EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_beneath.sd" "$TMP/refuse_beneath" macos-x86-64 \
-   >"$TMP/refuse_beneath.log" 2>&1; then
-  fail "try_read_file_beneath() was accepted on macos-x86-64"
-fi
-grep -q 'not available' "$TMP/refuse_beneath.log" \
-  || fail "the beneath refusal message is missing"
+compile_signed "$TMP/beneath.sd" "$TMP/m5_beneath"
+"$TMP/m5_beneath" >"$TMP/beneath.out" 2>"$TMP/run.err" || fail "beneath program did not run"
+printf '7\ninside\n\n7\nnested\n\nblocked\nblocked\nblocked\nblocked\n' >"$TMP/beneath.expected"
+cmp -s "$TMP/beneath.expected" "$TMP/beneath.out" || {
+  echo "macos-x86-64-smoke: beneath expected:" >&2
+  sed 's/^/  /' "$TMP/beneath.expected" >&2
+  echo "macos-x86-64-smoke: beneath got:" >&2
+  sed 's/^/  /' "$TMP/beneath.out" >&2
+  fail "try_read_file_beneath output differs"
+}
 
 cat >"$TMP/refuse_signal.sd" <<'EOF'
 fn main() {
@@ -423,4 +459,4 @@ printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
 cmp -s "$TMP/args.expected" "$TMP/args.out" \
   || fail "args() output differs"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), read_dir, args, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), read_dir, args, beneath, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"

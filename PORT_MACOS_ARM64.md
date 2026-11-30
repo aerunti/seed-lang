@@ -186,7 +186,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
-| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), runs the shared 293-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 293 cases, no skips), grows the arena past 64 MiB through Darwin `mmap`, and self-hosts to a byte-identical fixed point (`make macos-x86-64-selfhost`); `try_read_file_beneath`, `net_accept_wait_signal` and `syscall()` are refused |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), runs the shared 293-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 293 cases, no skips), grows the arena past 64 MiB through Darwin `mmap`, and self-hosts to a byte-identical fixed point (`make macos-x86-64-selfhost`); `net_accept_wait_signal` and `syscall()` are refused |
 
 ## Commands on the Mac mini
 
@@ -231,9 +231,10 @@ backend. Three target-specific pieces make it run:
   (Darwin adds `sin_len` and numbers `AF_INET6` 30, while port/address stay at
   the same offsets), `AF_INET6` in `socket`, `SO_REUSEADDR`/`SO_*TIMEO` and
   `MSG_NOSIGNAL`. Unknown services return `-ENOSYS`.
-- **Static desk**: Darwin owns `gs`, so `emit_desk_load` uses a RIP-relative
-  `lea` to the desk and the stack-floor guard reads `desk+8`; the task/gs paths
-  are refused.
+- **Static desk**: Darwin owns `gs`, so the desk is reached through a
+  pthread-key helper (`desk_get`) that returns the per-thread desk or the
+  static one; the stack floor lives in the dedicated `g_desk_ptr_off+8` word
+  (not `desk+8`, which is the arena end) and the guard reads it there.
 - **Low non-PIE image**: the walker emits 32-bit absolute data moves, so the
   Mach-O loads at `0x10000000`/`0x20000000` with `MH_PIE` clear; all pointers
   stay below 4 GiB. The in-writer signature uses 4 KiB pages.
@@ -273,6 +274,13 @@ backend. Three target-specific pieces make it run:
   reads the `argc`/`argv` that `LC_MAIN` passes in `rdi`/`rsi`; the entry saves
   them before the `pthread_key_create` call and the shared argv scan reads
   `argv[1]`/`argv[2]` from the saved pointer.
+- **Contained reads**: `try_read_file_beneath` validates the relative path (no
+  leading `/`, no `..`, no empty component) and then opens it one component at
+  a time with `openat` (Linux 257 -> Darwin 463) and `O_NOFOLLOW`, so a symlink
+  at any component fails with ELOOP instead of escaping the root. The open
+  translation covers `O_NOFOLLOW` (0x20000 -> 0x100) and `O_CLOEXEC`
+  (0x80000 -> 0x1000000); `fstat64` now copies `st_mode` +4 -> +24 as well as
+  the size, so the regular-file check reads the right field.
 - **parallel for**: the block runner reuses the task machinery. `emit_thread_start`
   allocates a 64-byte record (argument at +48, heap desk pointer at +56),
   publishes it on the per-desk task pool, and starts the normal task stub with
@@ -306,8 +314,8 @@ backend. Three target-specific pieces make it run:
   and the self-hosted compiler emits and runs `01_hello`. No clang, SDK or
   external linker is involved.
 
-Out of scope for this slice and refused by the checker: `try_read_file_beneath`,
-`syscall()` and `net_accept_wait_signal` (its signal arm is Linux `signalfd`).
+Out of scope for this slice and refused by the checker: `syscall()` and
+`net_accept_wait_signal` (its signal arm is Linux `signalfd`).
 `make macos-x86-64-smoke`
 runs natively on an Intel Mac and through Rosetta 2 on Apple Silicon; on Apple
 Silicon it also combines the arm64 translator slice and this x86-64 slice with
