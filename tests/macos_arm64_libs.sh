@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# macos_arm64_libs.sh - native arm64 seed-libs gate for the portable packages.
+# macos_arm64_libs.sh - native arm64 seed-libs gate.
 #
-# Compiles the seed-libs unit tests with the compiler-owned Mach-O backend,
-# signs them ad hoc and runs them natively.  Packages that still need Linux
-# primitives (shared MMIO window, x86 SIMD crypto, signalfd/epoll) are listed
-# as known gaps and are not part of this gate.
+# The package list and the compile/run/check loop are shared with the Linux
+# seed-libs runner (seed-libs/tests/units.txt and tests/lib/units.sh).  This
+# file only supplies the arm64 pieces: the seed0 compiler driver, the target
+# word, ad-hoc signing, and the io module swap (io_macos.sd over io.sd) in a
+# temporary overlay tree.
+#
+# Packages that still need Linux primitives (shared MMIO window, x86 SIMD
+# crypto, signalfd/epoll) are excluded by the list; `io` is added here because
+# the arm64 tree carries its macOS backend.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,53 +34,30 @@ if ! make -C bootstrap seed0 >"$TMP/bootstrap.log" 2>&1; then
   sed 's/^/  /' "$TMP/bootstrap.log" >&2
   exit 1
 fi
-SEED0="$ROOT/bootstrap/seed0"
 
-# Portable Seed packages that do not depend on Linux-only primitives.
-CASES="text cli json i18n scan log asn1 bignum rsa ecdsa x509 crypto fs guard net http web tls sync channel task markdown template mem io"
+# The Linux epoll module and the macOS poll/kqueue module share one API; the
+# language has no conditional import, so the gate runs the same test against
+# the macOS source in an overlay tree.
+mkdir -p "$TMP/io-overlay"
+cp -R "$LIBS/io" "$TMP/io-overlay/io" || exit 1
+if [ ! -f "$TMP/io-overlay/io/src/io_macos.sd" ]; then
+  echo "macos-arm64-libs: io_macos.sd missing" >&2
+  exit 1
+fi
+cp "$TMP/io-overlay/io/src/io_macos.sd" "$TMP/io-overlay/io/src/io.sd"
 
-pass=0; fail=0
-for name in $CASES; do
-  src="$LIBS/$name/tests/${name}_test.sd"
-  out="$TMP/$name"
-  if [ ! -f "$src" ]; then
-    echo "FAIL $name: missing $src"
-    fail=$((fail+1)); continue
-  fi
-  if [ "$name" = "io" ]; then
-    # The language has no conditional import: the Linux epoll module and the
-    # macOS poll/kqueue module share one API, and the gate runs the same test
-    # against the macOS source in a temporary tree.
-    rm -rf "$TMP/io-src"
-    cp -R "$LIBS/io" "$TMP/io-src" || { echo "FAIL io: copy"; fail=$((fail+1)); continue; }
-    if [ ! -f "$TMP/io-src/src/io_macos.sd" ]; then
-      echo "FAIL io: io_macos.sd missing"
-      fail=$((fail+1)); continue
-    fi
-    cp "$TMP/io-src/src/io_macos.sd" "$TMP/io-src/src/io.sd"
-    src="$TMP/io-src/tests/io_test.sd"
-  fi
-  if ! "$SEED0" compiler/seedc.sd -- "$src" "$out" macos-arm64 >"$TMP/$name.build" 2>&1; then
-    echo "FAIL $name: compile"
-    sed 's/^/  /' "$TMP/$name.build" | head -4
-    fail=$((fail+1)); continue
-  fi
-  chmod +x "$out" || { echo "FAIL $name: chmod"; fail=$((fail+1)); continue; }
-  if ! codesign --force --sign - "$out" >/dev/null 2>&1; then
-    echo "FAIL $name: codesign"; fail=$((fail+1)); continue
-  fi
-  (cd "$TMP" && perl -e 'alarm 30; exec @ARGV' "$out") >"$TMP/$name.out" 2>"$TMP/$name.err"
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "FAIL $name: run rc=$rc $(head -c 80 "$TMP/$name.err")"
-    fail=$((fail+1)); continue
-  fi
-  if [ "$(cat "$TMP/$name.out")" != "ok" ]; then
-    echo "FAIL $name: output $(head -c 80 "$TMP/$name.out")"
-    fail=$((fail+1)); continue
-  fi
-  pass=$((pass+1))
-done
+# The shared driver calls COMPILER SRC OUT TARGET; tests/lib/macos_seedc.sh is
+# exactly that CLI over `seed0 compiler/seedc.sd -- ... macos-arm64`.
+export SEED_LANG_ROOT="$ROOT"
+export SEED_MACOS_SEED0="$ROOT/bootstrap/seed0"
+export RUN_UNITS_EXTRA="io"
+export RUN_UNITS_OVERLAY="$TMP/io-overlay"
+export RUN_UNITS_SIGN=1
+
+pass=0
+fail=0
+. "$LIBS/tests/lib/units.sh"
+run_units "$LIBS" "$ROOT/tests/lib/macos_seedc.sh" "macos-arm64" 30
 
 echo "macos-arm64-libs: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

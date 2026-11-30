@@ -23,6 +23,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${SEED_TEST_TARGET:-native}"
 MACOS=0
 if [ "$TARGET" = "macos-arm64" ]; then MACOS=1; fi
+SUBSET="${SEED_TEST_SUBSET:-}"
 CC="${CC:-cc}"
 STAGE0_CFLAGS="${STAGE0_CFLAGS:--std=c11 -O2 -Wall -Wextra}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"
@@ -122,25 +123,38 @@ if [ "$COLD_CHAIN_ONLY" = "1" ]; then
 fi
 
 POSITIVES="01_hello 02_fib 03_structs 14_control 16_const 21_fizzbuzz 23_swap 34_lexical_scope 35_assignment_order rune_arith 10_ref 09_strings 25_spawn 26_spawn_buffer 27_join_implicit 35_task_lexical_scope 07_import 40_loop_break_resource 41_return_drops 42_result_file 43_try_open 44_container_params 45_try_close 46_io_pair 47_enum_copy 48_list_return 49_try_read_file 50_result_list 51_resource_file 52_resource_move 53_count_lines 54_average 55_vowels 56_result_param 57_result_annotated 58_resource_close 59_resource_nested 60_result_resource 61_try_out 62_try_list 63_try_resource 64_ref_bytes 65_alloc_baseline 66_field_borrow 67_ref_field_borrow 04_memory_scope 05_file_io 08_arrays 11_file_move 12_leak 13_copy 15_return_scope 17_file_scope 18_kernel_ring 19_widths 20_lines 22_loop_cleanup 24_parallel_for 28_par_matrix 29_utf8 30_containers 31_enums 32_result_option 33_ptr 34_ptr_index_once 36_assignment_order_array 36_storage_widths 37_match_resource_branches 38_resource_terminated_branches 39_short_circuit_resource 71_match_ref 72_for_map 73_string_order 74_long_chain 76_f64_abi 77_f64_format 78_view 79_parallel_reduce 80_stored_result 81_string_slice_copies 82_clock_monotonic 83_ghash_window result_file_bind try_open_bind"
-for name in $POSITIVES; do
+run_positive() { # name
+  local name="$1"
   src="$ROOT/examples/$name.sd"
   golden="$ROOT/examples/$name.out"
   wd="$TMP/pos-$name"; mkdir -p "$wd"
   if ! compile_case "$src" "$wd/prog.elf" "$wd/compile.err"; then
     fail_case "$name (compile)" "$(cat "$wd/compile.err")"
-    continue
+    return
   fi
   chmod +x "$wd/prog.elf"
   if ! (cd "$wd" && timeout "$CASE_TIMEOUT" ./prog.elf >"$wd/stdout.txt" 2>"$wd/stderr.txt"); then
     fail_case "$name (run)" "$(cat "$wd/stderr.txt")"
-    continue
+    return
   fi
   if ! cmp -s "$golden" "$wd/stdout.txt"; then
     fail_case "$name (golden)" "expected:" "$(cat "$golden")" "got:" "$(cat "$wd/stdout.txt")"
-    continue
+    return
   fi
   pass=$((pass + 1))
-done
+}
+
+if [ -n "$SUBSET" ]; then
+  # Subset mode: run exactly the named examples and skip the negative,
+  # runtime-failure, UTF-8 and exit-status sections. Used by the fast
+  # target-specific corpus gates, which share this runner.
+  for name in $SUBSET; do run_positive "$name"; done
+  echo
+  echo "test-native: subset pass=$pass fail=$fail"
+  [ "$fail" -eq 0 ] || { echo "test-native: FAIL"; exit 1; }
+  exit 0
+fi
+for name in $POSITIVES; do run_positive "$name"; done
 
 # Checked unaligned 64-bit byte accesses and store no-mutation behavior.
 wd="$TMP/pos-byte64"; mkdir -p "$wd"

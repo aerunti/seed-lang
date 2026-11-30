@@ -59,14 +59,18 @@ end is selected for eventfd writes. FFI is live: `extern` calls emit `LC_DYLD_IN
 The raw clock syscall is routed through the bound `_clock_gettime`, and
 `__atomic_*_4` becomes inline LSE atomics on arm64. Tasks, `read_dir`, f64,
 containers, crypto's portable AES/GCM path, `json`, `i18n`, `log`, `sync`, `channel`, `task` and the
-24-package seed-libs set run natively. `libssl.so.3`/`libcrypto.so.3` map to
+25-package seed-libs set run natively. `libssl.so.3`/`libcrypto.so.3` map to
 Homebrew OpenSSL 3, so the TLS adapter has a macOS binding, and the whole
 `gates-fast` case list is evidenced natively (293/293).
 
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,
 `tests/macos_arm64_net.sh`, `tests/macos_arm64_ffi.sh` and
-`tests/macos_arm64_libs.sh`; all are independent of the x86-64 gate scripts.
+`tests/macos_arm64_libs.sh`. These reuse the shared runners with a target
+switch instead of duplicating case lists: the corpus slice calls
+`tests/run_tests_native.sh` with `SEED_TEST_SUBSET` and the libs gate calls the
+`seed-libs/tests/lib/units.sh` driver; the Mach-O structural checks (load
+commands, dyld binds, codesign) are the arm64-specific parts.
 The gates-fast corpus also runs natively: `make gates-fast-macos` drives the
 same `tests/run_tests_native.sh` case list and goldens through
 `SEED_TEST_TARGET=macos-arm64` (each case is an arm64 Mach-O, signed ad hoc and
