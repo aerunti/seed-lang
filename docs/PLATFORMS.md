@@ -77,10 +77,11 @@ Current validation (2026-11-29):
   case list runs natively through `make gates-fast-macos` (293/293), and
   `libssl.so.3`/`libcrypto.so.3` map to Homebrew OpenSSL 3 for the TLS
   adapter, which `tests/macos_arm64_tls.sh` exercises with a real handshake
-  through the `http_tls.sd` client. `make gates-broad-macos` adds the
-  host-agnostic broad checks
-  (`surface_coverage`); the ELF-header and x86-64 self-host targets still need
-  a native port. iOS and Android are not validated.
+  through the `http_tls.sd` client. `make gates-broad-macos` runs the
+  behavior half of the broad matrix natively (truncation, intersections,
+  diagnostics, parked, surface coverage) through the Mach-O backend; the
+  ELF-header/x86-64-byte-pattern/self-host targets still need a native
+  equivalent, and the `io` package (epoll/signalfd) has no macOS backend yet. iOS and Android are not validated.
 - macOS arm64: native M1/M2 core plus the M3 vertical slice.
   `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
   (hello, fib, structs, arrays, strings, control, containers, enums,

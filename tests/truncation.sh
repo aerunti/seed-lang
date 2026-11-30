@@ -64,7 +64,8 @@ fi
 fail=0
 cases=0
 for src in "$ROOT"/examples/*.sd; do
-  n=$(stat -c%s "$src")
+  # GNU stat first (the Linux gate), BSD/macOS stat second.
+  n=$(stat -c%s "$src" 2>/dev/null || stat -f%z "$src")
   [ "$n" -gt 12 ] || continue
   # deterministic offsets: early (mid-header), the middle, and near the end
   for off in 1 3 7 12 $((n / 3)) $((n / 2)) $((n - 7)) $((n - 1)); do

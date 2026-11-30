@@ -150,13 +150,13 @@ gates-fast-macos: gates-smoke test-native-macos
 	SEED_SURFACE_HOST=macos bash tests/surface_exists.sh
 	@echo "gates-fast-macos: ok"
 
-# The broad matrix is host-tooling heavy: the remaining targets inspect ELF
-# headers, readelf/objdump output or run the x86-64 self-host compiler. The
-# host-agnostic part runs natively here; the ELF-only targets are listed in
-# docs/PLATFORMS.md.
+# The broad matrix is host-tooling heavy: the remaining targets inspect x86-64
+# ELF headers, readelf/objdump output or run the self-host compiler. The
+# behavior half runs natively here through the arm64 Mach-O backend; the
+# ELF/x86-only targets are listed in docs/PLATFORMS.md.
 gates-broad-macos: gates-fast-macos
-	sh tools/surface_coverage.sh
-	@echo "gates-broad-macos: ok (native host-agnostic subset)"
+	bash tests/run_broad_macos.sh
+	@echo "gates-broad-macos: ok (native behavior gates)"
 
 gates-fast: gates-smoke toolchain
 	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) test-native surface-exists

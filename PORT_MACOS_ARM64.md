@@ -73,11 +73,17 @@ same `tests/run_tests_native.sh` case list and goldens through
 run, not an ELF), and `surface-exists` checks the declared builtins through
 seed0. Result: 293 cases pass, 0 fail, 0 skips, including the defined
 stack-overflow error (`seedc: stack overflow` on stderr, exit 1) for unbounded
-recursion. `make gates-broad-macos` adds the host-agnostic broad checks
-(`tools/surface_coverage.sh`); the remaining broad targets inspect ELF
-headers/`readelf`/`objdump` output or run the x86-64 self-host compiler
-(`install-check`, `symbols`, `truncation`, `mutation`, `limits`, `codegen-*`,
-`seed0-diff`, `seedc-*`, `r8-control`, `seed-deps`) and are not ported yet.
+recursion. `make gates-broad-macos` adds the behavior half of the broad
+matrix natively (`tests/run_broad_macos.sh`): truncation (720 cut sources),
+35 pairwise intersections, the nine diagnostic classes, the parked-decision
+tripwires and surface coverage all compile, sign and run through the arm64
+Mach-O backend, driven by `tests/lib/macos_seedc.sh` (the `seedc SOURCE OUTPUT`
+CLI over `seed0 compiler/seedc.sd -- ... macos-arm64`). The remaining broad
+targets inspect x86-64 ELF headers, `readelf`/`objdump` output, byte patterns,
+`gdb` or a self-hosted compiler (`install-check`, `symbols`, `mutation`,
+`limits`, `codegen-*`, `seed0-diff`, `seedc-*`, `r8-control`, `seed-deps`,
+`fuzz-native`, `beginner-kit`); they describe the Linux target and are not
+ported.
 `extern` libraries named with Linux SONAMEs are mapped to macOS
 providers: `libssl.so.3`/`libcrypto.so.3` load Homebrew OpenSSL 3. The FFI
 gate exercises `OpenSSL_version_num` and `TLS_client_method`, and
@@ -86,8 +92,15 @@ seed-libs `http_tls.sd` adapter against a private CA, so the binding is
 covered end to end. The seed-libs gate runs the portable `text`, `cli`,
 `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`,
 `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`, `sync`, `channel`,
-`task`, `markdown`, `template` and `mem` unit tests natively. The writer still expects an external `codesign --force --sign -` for
-the ad-hoc signature.
+`task`, `markdown`, `template` and `mem` unit tests natively. The event-loop
+package `io` (epoll/eventfd/timerfd/signalfd over the Linux syscall ABI) is the
+one remaining seed-libs gap: a macOS backend has to be rebuilt on kqueue and
+`EVFILT_SIGNAL`, which is a new subsystem rather than a gate adaptation, so it
+is recorded as a milestone gap. Tasks on macOS are a cooperative futex
+scheduler inside `compiler/macos_arm64.sd`, not kernel threads, so `sync`,
+`channel` and `task` keep their semantics but not Linux's parallel speedup.
+The writer still expects an external `codesign --force --sign -` for the
+ad-hoc signature.
 
 The host side also works on arm64:
 

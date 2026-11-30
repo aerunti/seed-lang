@@ -15,18 +15,23 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-if ! cc -O2 -o "$TMP/seed0" "$ROOT"/bootstrap/*.c 2>"$TMP/cc.err"; then
-  echo "parked: FAIL — seed0 did not build" >&2
-  sed 's/^/  /' "$TMP/cc.err" >&2
-  exit 1
+. "$ROOT/tests/lib/prebuilt.sh"
+if prebuilt_seedc; then
+  echo "parked: using prebuilt compiler"
+else
+  if ! cc -O2 -o "$TMP/seed0" "$ROOT"/bootstrap/*.c 2>"$TMP/cc.err"; then
+    echo "parked: FAIL — seed0 did not build" >&2
+    sed 's/^/  /' "$TMP/cc.err" >&2
+    exit 1
+  fi
+  if ! (cd "$ROOT" && timeout 1800 "$TMP/seed0" "$ROOT/compiler/seedc.sd" -- \
+        "$ROOT/compiler/seedc.sd" "$TMP/seedc") 2>"$TMP/build.err"; then
+    echo "parked: FAIL — the compiler did not build" >&2
+    sed 's/^/  /' "$TMP/build.err" >&2
+    exit 1
+  fi
+  chmod +x "$TMP/seedc"
 fi
-if ! (cd "$ROOT" && timeout 1800 "$TMP/seed0" "$ROOT/compiler/seedc.sd" -- \
-      "$ROOT/compiler/seedc.sd" "$TMP/seedc") 2>"$TMP/build.err"; then
-  echo "parked: FAIL — the compiler did not build" >&2
-  sed 's/^/  /' "$TMP/build.err" >&2
-  exit 1
-fi
-chmod +x "$TMP/seedc"
 
 # refusal <name> <expected substring> <source on stdin>
 refusal() {
