@@ -59,6 +59,13 @@ writes `build/NAME`; `seed run` builds and runs it, forwarding arguments after
 `tests/*.sd` file; a nonzero exit fails the command. The build cache is stored
 in `${XDG_CACHE_HOME:-$HOME/.cache}/seed/projects`.
 
+A project with `kind = "lib"` in `[package]` uses `src/NAME.sd` as its library
+source and publishes `build/libNAME.so`; `seed run` is refused because a
+library has no entry point. The compiler also treats a standalone source with
+no `main` and at least one `pub fn` as a shared library by default. This first
+slice is x86-64 ELF only; see
+[SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
+
 ## Local dependencies
 
 Dependencies are local source directories. Declare them in `seed.toml` and

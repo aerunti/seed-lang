@@ -94,6 +94,26 @@ Use the narrowest gate while iterating, then `make gates` before treating a
 compiler change as complete. `make docs` validates the language surface against
 `spec/grammar.ebnf`, `spec/budget.json`, `spec/surface.txt` and test fixtures.
 
+## Shared libraries (first slice)
+
+A source with no `main` and at least one `pub fn` builds an x86-64 **ET_DYN**
+shared object by default. The explicit `shared` mode word forces the same
+shape. The writer exports the root module's `pub fn` symbols through `.dynsym`,
+a SysV hash and a `DT_SONAME`; imported `extern fn` symbols use `DT_NEEDED`
+plus GLOB_DAT relocations. An executable calls the library through the existing
+FFI path:
+
+```sd
+extern fn seed_add(a: int, b: int) -> int from "libmath.so";
+fn main() { unsafe { print(seed_add(2, 3)); } }
+```
+
+A `[package] kind = "lib"` project publishes `build/lib<name>.so`.
+`make shared-lib` is the gate, and `gates-fast` includes it. The slice is
+limited to x86-64 ELF and scalar signatures: relocated global string/Buf/List
+data, the PE DLL and Mach-O dylib writers, a stable ABI and the binary store
+are later phases. See [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
+
 ## Memory and safety contract
 
 The normative rules are in [LANGUAGE.md](LANGUAGE.md). In brief, resources

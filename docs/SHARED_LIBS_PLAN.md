@@ -21,6 +21,27 @@ same `text`, `fs` and `http` libraries should install one copy of each library,
 not ten copies inside ten executables. The same store then makes a binary
 artifact reusable across projects and machines.
 
+### Implementation status (2026-11-30)
+
+The first Linux x86-64 slice is landed:
+
+- a source with no `main` and at least one `pub fn` builds an **ET_DYN** `.so`
+  by default; `seedc ... shared` forces the mode;
+- the writer exports the root module's `pub fn` symbols through `.dynsym`, a
+  SysV hash and `DT_SONAME`, and supports imported `extern fn` symbols through
+  `DT_NEEDED` + GLOB_DAT;
+- an executable can call the library through the existing
+  `extern fn ... from "libNAME.so"` path;
+- `[package] kind = "lib"` project builds publish `build/libNAME.so` by
+  default;
+- `make shared-lib` (and `gates-fast`) proves the library, the dynamic
+  dependency, the SONAME, the exported hash and the runtime output.
+
+The slice is intentionally narrow: x86-64 ELF, root-module exports, scalar
+signatures, and no relocated global string/Buf/List data yet. Windows PE
+`.dll`, macOS Mach-O `.dylib`, a stable ABI and the binary store remain the
+next phases.
+
 ## 2. Why this is a language decision, not only a package-manager decision
 
 Seed currently compiles a whole program:
@@ -242,7 +263,7 @@ store remains the fallback.
 
 | Target | Shared format | Loader / deployment work | Status |
 |---|---|---|---|
-| Linux x86-64 | ELF `.so` | PIC, `.dynsym`, `SONAME`, version script, `RPATH`/`RUNPATH`, `RELRO` | First shared target |
+| Linux x86-64 | ELF `.so` | PIC, `.dynsym`, `SONAME`, version script, `RPATH`/`RUNPATH`, `RELRO` | **First slice landed** (ET_DYN, pub exports, GLOB_DAT imports, project kind=lib, gate) |
 | Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | Second |
 | macOS arm64 | Mach-O `.dylib` | `LC_ID_DYLIB`, export trie, dyld bind, `install_name`, `@rpath`, codesign, notarization, hardened runtime | Third |
 | macOS x86-64 | Mach-O `.dylib` | same, plus PIC/PIE work and Intel validation | With macOS arm64 |
