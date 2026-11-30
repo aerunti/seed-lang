@@ -81,7 +81,9 @@ Current validation (2026-11-29):
   behavior half of the broad matrix natively (truncation, intersections,
   diagnostics, parked, surface coverage) through the Mach-O backend; the
   ELF-header/x86-64-byte-pattern/self-host targets still need a native
-  equivalent, and the `io` package (epoll/signalfd) has no macOS backend yet. iOS and Android are not validated.
+  equivalent. The `io` package runs on macOS through `io_macos.sd`
+  (`poll(2)` readiness plus `EVFILT_SIGNAL` for `signalfd`), so the 25-package
+  libs gate is complete. iOS and Android are not validated.
 - macOS arm64: native M1/M2 core plus the M3 vertical slice.
   `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
   (hello, fib, structs, arrays, strings, control, containers, enums,
@@ -274,7 +276,7 @@ Current `seed-libs` portability, in implementation order:
 | `crypto` | Seed + x86 intrinsics with fallback | arm64 crypto/NEON or scalar fallback | arm64 or scalar fallback | arm64 or scalar fallback |
 | `mem` | Linux runtime constants | Re-derive from Mach-O runtime | Re-derive from Android runtime | Re-derive from iOS runtime |
 | `net` | Linux sockets and errno | libSystem sockets and Darwin errno | bionic sockets and JNI lifecycle | libSystem sockets and sandbox |
-| `io` | epoll/eventfd/timerfd | kqueue or poll over libSystem | epoll is available; adapt lifecycle | kqueue or poll |
+| `io` | epoll/eventfd/timerfd | poll(2) + kqueue EVFILT_SIGNAL (`io_macos.sd`) | epoll is available; adapt lifecycle | **done**: `poll` readiness, `EVFILT_SIGNAL` signalfd |
 | `sync`, `channel`, `task` | Linux futex and shared page | pthread/condvar or ulock backend | pthread backend | pthread backend |
 | `http`, `web` | Linux `openat2`, `signalfd` | Replace with libSystem equivalents | Replace with Android equivalents | Replace with iOS equivalents |
 | `tls` | OpenSSL 3 `libssl.so.3` | OpenSSL dylib or Security.framework | NDK OpenSSL or platform TLS | Security.framework or bundled OpenSSL |
@@ -285,15 +287,19 @@ slice with their tests, not stubbed to make the target look green.
 
 ## Sequencing
 
-1. **macOS arm64 core (M1/M2).** M1 is done: target descriptor, dynamic
-   Mach-O writer, `main`/`print`/`exit`, reserved signature slot and the
-   `macos-arm64-smoke` gate. M2 is in progress: int/control/calls/recursion,
-   structs, fixed arrays with bounds panic, string locals, containers, f64
-   and the runtime file/task/network slice are green; FFI and `seed-libs`
-   package parity remain.
-2. **macOS runtime (M3).** Files, arena growth, tasks, FFI, network subset.
-3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
-   universal binaries, Intel MacBook validation.
+1. **macOS arm64 core (M1/M2).** Done: target descriptor, dynamic Mach-O
+   writer, `main`/`print`/`exit`, reserved signature slot, the
+   `macos-arm64-smoke` gate and the 42-case native corpus (int/control/calls/
+   recursion, structs, fixed arrays with bounds panic, strings, containers,
+   f64).
+2. **macOS runtime (M3).** Done: files, arena growth, cooperative tasks, FFI
+   (libSystem, user dylibs, OpenSSL 3) and the network subset, exercised by
+   `make macos-arm64-gates`.
+3. **macOS gates and x86-64 (M4/M5).** M4 is done for the arm64 target:
+   `gates-fast-macos` (293/293), the native smoke/corpus/fs/net/ffi/tls gates
+   and the 25-package seed-libs gate, plus the behavior half of
+   `gates-broad-macos`. The ELF/`otool`/`nm` and x86-64 self-host targets and a
+   universal binary remain in M4/M5.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,
    notarization, asset pipeline.
 5. **Android.** arm64/x86-64 ELF, NDK, JNI, APK/AAB, device tests.

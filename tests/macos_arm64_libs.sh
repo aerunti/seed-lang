@@ -32,7 +32,7 @@ fi
 SEED0="$ROOT/bootstrap/seed0"
 
 # Portable Seed packages that do not depend on Linux-only primitives.
-CASES="text cli json i18n scan log asn1 bignum rsa ecdsa x509 crypto fs guard net http web tls sync channel task markdown template mem"
+CASES="text cli json i18n scan log asn1 bignum rsa ecdsa x509 crypto fs guard net http web tls sync channel task markdown template mem io"
 
 pass=0; fail=0
 for name in $CASES; do
@@ -41,6 +41,19 @@ for name in $CASES; do
   if [ ! -f "$src" ]; then
     echo "FAIL $name: missing $src"
     fail=$((fail+1)); continue
+  fi
+  if [ "$name" = "io" ]; then
+    # The language has no conditional import: the Linux epoll module and the
+    # macOS poll/kqueue module share one API, and the gate runs the same test
+    # against the macOS source in a temporary tree.
+    rm -rf "$TMP/io-src"
+    cp -R "$LIBS/io" "$TMP/io-src" || { echo "FAIL io: copy"; fail=$((fail+1)); continue; }
+    if [ ! -f "$TMP/io-src/src/io_macos.sd" ]; then
+      echo "FAIL io: io_macos.sd missing"
+      fail=$((fail+1)); continue
+    fi
+    cp "$TMP/io-src/src/io_macos.sd" "$TMP/io-src/src/io.sd"
+    src="$TMP/io-src/tests/io_test.sd"
   fi
   if ! "$SEED0" compiler/seedc.sd -- "$src" "$out" macos-arm64 >"$TMP/$name.build" 2>&1; then
     echo "FAIL $name: compile"

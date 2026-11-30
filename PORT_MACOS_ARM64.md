@@ -92,13 +92,14 @@ seed-libs `http_tls.sd` adapter against a private CA, so the binding is
 covered end to end. The seed-libs gate runs the portable `text`, `cli`,
 `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`,
 `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`, `sync`, `channel`,
-`task`, `markdown`, `template` and `mem` unit tests natively. The event-loop
-package `io` (epoll/eventfd/timerfd/signalfd over the Linux syscall ABI) is the
-one remaining seed-libs gap: a macOS backend has to be rebuilt on kqueue and
-`EVFILT_SIGNAL`, which is a new subsystem rather than a gate adaptation, so it
-is recorded as a milestone gap. Tasks on macOS are a cooperative futex
-scheduler inside `compiler/macos_arm64.sd`, not kernel threads, so `sync`,
-`channel` and `task` keep their semantics but not Linux's parallel speedup.
+`task`, `markdown`, `template`, `mem` and `io` unit tests natively. The
+event-loop package has a macOS backend in `seed-libs/io/src/io_macos.sd` with
+the same API: readiness comes from `poll(2)` (level-triggered like epoll) with
+a registration table, and `signalfd` is `EVFILT_SIGNAL` over a kqueue with a
+synthetic descriptor, so the shared `io_test.sd` passes unchanged. Tasks on
+macOS are a cooperative futex scheduler inside `compiler/macos_arm64.sd`, not
+kernel threads, so `sync`, `channel` and `task` keep their semantics but not
+Linux's parallel speedup.
 The writer still expects an external `codesign --force --sign -` for the
 ad-hoc signature.
 
@@ -179,8 +180,8 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 24-package `seed-libs` gate; tasks use the cooperative futex scheduler |
-| M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 24-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
+| M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 
 ## Commands on the Mac mini

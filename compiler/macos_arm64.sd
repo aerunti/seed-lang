@@ -1900,6 +1900,49 @@ fn ma_syscall_known(n: int) {
     ma_bcond_fix(ef_end, 2, ef_done);
     ma_bcond_fix(ef_free, 0, ef_store);
     ma_b_fix(ef_back, ef);
+  } else if n == 72 {  // fcntl: F_GETFL/F_SETFL share the Linux numbers
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 92, 8);
+    ma_svc();
+  } else if n == 48 {  // shutdown
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(16, 134, 8);
+    ma_svc();
+  } else if n == 51 {  // getsockname
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 32, 8);
+    ma_svc();
+  } else if n == 52 {  // getpeername
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 31, 8);
+    ma_svc();
+  } else if n == 39 {  // getpid
+    ma_mov_u64(16, 20, 8);
+    ma_svc();
+  } else if n == 62 {  // kill
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(16, 37, 8);
+    ma_svc();
+  } else if n == 14 {  // rt_sigprocmask: Linux block/unblock/set -> BSD 1/2/3
+    ma_mov_reg(0, 7);
+    ma_add_imm(0, 0, 1, 0);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 48, 8);
+    ma_svc();
+  } else if n == 318 {  // getrandom -> getentropy (one record per call)
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(16, 500, 8);
+    ma_svc();
   } else if n == 202 {  // futex: cooperative scheduler
     ma_futex();
   } else {
