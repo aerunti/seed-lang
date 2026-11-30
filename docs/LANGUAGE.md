@@ -942,6 +942,17 @@ this table is the reviewed list that keeps the language budget honest.
 | `sync_cond_new()` | `() -> int` | Allocates and `pthread_cond_init`s a 48-byte condition variable; returns its handle |
 | `sync_cond_wait(c, m)` | `(int, int) -> int` | `pthread_cond_wait`: releases `m` while waiting and reacquires it |
 | `sync_cond_signal(c)` / `sync_cond_broadcast(c)` | `(int) -> int` | Wakes one/all waiters on a condition handle |
+| `chan_new(cap)` | `(int) -> int` | Allocates a bounded channel with `cap` 8-byte int slots and a pthread mutex/condvar; returns its address |
+| `chan_send(ch, v)` | `(int, int) -> int` | Blocks while the ring is full and queues the non-negative int `v`; returns 0 sent, 1 closed |
+| `chan_recv(ch)` | `(int) -> int` | Blocks on an empty ring; returns the next non-negative int, or -1 once the channel is closed and drained |
+| `chan_close(ch)` | `(int) -> int` | Marks the channel closed and broadcasts so blocked senders and receivers wake |
+| `chan_pending(ch)` | `(int) -> int` | Number of queued messages (tail minus head) |
+
+On macOS arm64 these names are the target ABI, not a language channel: there is
+still no `channel` type, keyword or syntax, and the payload is one non-negative
+int per message. The Linux `seed-libs/channel` library keeps its futex/eventfd
+implementation; `channel/tests/macos_arm64_channel_smoke.sd` exercises this
+subset.
 | `xor_bytes16_at(dst, src, offset)` | `(ref bytes, ref bytes, int) -> bool` | Bounds-checked 16-byte XOR from `src[offset..offset+16]` into `dst[0..16]`; x86-64 lowering uses two unaligned 64-bit XORs, returns false without mutation when ranges do not fit |
 | `ghash_table_rows_xor_window(acc, scratch, table, table_off, window, window_off, blocks)` | `(ref bytes, ref bytes, ref bytes, int, ref bytes, int, int) -> bool` | Folds `blocks` 16-byte blocks of `window[window_off..]` into `acc`: each block is XORed in and then multiplied by H by the 32-row nibble fold, all inside one dispatch; `blocks = 0` multiplies the current `acc` alone and reads no window, so a single block still costs what the per-block shape cost. Validates before mutation that `acc` and `scratch` hold at least 16 bytes, that `table_off + 8192` fits `table`, that `window_off + blocks*16` fits `window`, and that no two of `acc`, `window` and `table` are the same buffer; otherwise returns false with `acc` and `scratch` byte-identical. `scratch` is neither read nor written: it stays in the signature so the per-block and the window shape share one call form. A *view* that partially overlaps another argument is not detected, as in the shape this replaced |
 | `try_read_file_beneath(root, relative)` | `(string, string) -> Result[string, string]` | Linux 5.6+ `openat2` read confined beneath `root`; regular files up to 1 MiB |
@@ -1111,7 +1122,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
 | Safe builtins | ≤ 25 | 25 |
-| Target ABI names | ≤ 45 | 45 (`spec/target-abi.txt`) |
+| Target ABI names | ≤ 50 | 50 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
 | Type forms | ≤ 7 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std) |

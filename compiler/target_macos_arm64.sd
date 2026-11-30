@@ -1067,6 +1067,26 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_call_got(MACHO_GOT_COND_WAIT_OFF);
       return;
     }
+    if n.name == "chan_new" && len(args) == 1 {
+      m_chan_new(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "chan_send" && len(args) == 2 {
+      m_chan_send(ref nodes, n, ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "chan_recv" && len(args) == 1 {
+      m_chan_recv(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "chan_close" && len(args) == 1 {
+      m_chan_close(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "chan_pending" && len(args) == 1 {
+      m_chan_pending(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      return;
+    }
     if n.name == "net_listen" {
       m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 1, 0);
       return;
@@ -3809,6 +3829,183 @@ fn m_net_try_write(ref nodes: List[Node], n: Node,
   m_bind(err);
   m_emit_err_text("write failed");
   m_bind(done);
+}
+
+fn m_chan_save_callee() {
+  m_emit(0xF81F0FF3);                 // str x19,[sp,#-16]!
+  m_emit(0xF81F0FF4);                 // str x20,[sp,#-16]!
+}
+
+fn m_chan_restore_callee() {
+  m_emit(0xF84107F4);                 // ldr x20,[sp],#16
+  m_emit(0xF84107F3);                 // ldr x19,[sp],#16
+}
+
+// Channel record, in the shared runtime heap:
+//   +0 mutex (64 bytes), +64 cond (48 bytes), +112 cap, +120 head, +128 tail,
+//   +136 closed, +144 ring. The ring is `cap` 8-byte int slots. Messages are
+//   non-negative ints; -1 is the closed-and-drained answer of chan_recv.
+fn m_chan_new(ref nodes: List[Node], id: int,
+              ref locals: Map[string, int],
+              ref ltypes: Map[string, int]) {
+  m_expr(ref nodes, id, ref locals, ref ltypes);
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(13, m_panic_label);         // b.le panic (cap must be >= 1)
+  m_push_x0();                        // [cap]
+  m_emit(0xD37DF000);                 // lsl x0,x0,#3
+  m_bl(m_heap_alloc_label);           // ring
+  m_emit(0xF81F0FEA);                 // str x10,[sp,#-16]!
+  m_emit_imm_reg(160, 0);             // record
+  m_bl(m_heap_alloc_label);
+  m_emit(0xF84107E1);                 // ldr x1,[sp],#16 (ring)
+  m_emit(0xF84107E2);                 // ldr x2,[sp],#16 (cap)
+  m_emit(0xF900015F);                 // str xzr,[x10,#0] (mutex)
+  m_emit(0xF900055F);                 // str xzr,[x10,#8]
+  m_emit(0xF9003942);                 // str x2,[x10,#112] (cap)
+  m_emit(0xF9003D5F);                 // str xzr,[x10,#120] (head)
+  m_emit(0xF900415F);                 // str xzr,[x10,#128] (tail)
+  m_emit(0xF900455F);                 // str xzr,[x10,#136] (closed)
+  m_emit(0xF9004941);                 // str x1,[x10,#144] (ring)
+  m_emit(0xF81F0FEA);                 // str x10,[sp,#-16]!
+  m_emit(0xAA0A03E0);                 // x0 = record
+  m_emit_imm_reg(0, 1);
+  m_call_got(MACHO_GOT_MUTEX_INIT_OFF);
+  m_emit(0xF94003E0);                 // ldr x0,[sp] (record)
+  m_emit(0x91010000);                 // add x0,x0,#64 (cond)
+  m_emit_imm_reg(0, 1);
+  m_call_got(MACHO_GOT_COND_INIT_OFF);
+  m_emit(0xF84107E0);                 // ldr x0,[sp],#16 (record)
+  m_push_x0();                        // keep the record across accounting
+  m_emit(0xF9403802);                 // ldr x2,[x0,#112] (cap)
+  m_emit(0xD37DF042);                 // lsl x2,x2,#3
+  m_emit(0x91028042);                 // add x2,x2,#160
+  m_mem_add_reg(2);
+  m_emit(0xF84107E0);                 // ldr x0,[sp],#16 (record)
+}
+
+fn m_chan_send(ref nodes: List[Node], n: Node,
+               ref locals: Map[string, int],
+               ref ltypes: Map[string, int]) {
+  let args = n.kids;
+  m_chan_save_callee();
+  m_expr_at(ref nodes, ref args, 0, ref locals, ref ltypes);
+  m_push_x0();                        // [channel]
+  m_expr_at(ref nodes, ref args, 1, ref locals, ref ltypes);
+  m_emit(0xAA0003F4);                 // x20 = value
+  m_emit(0xF84107F3);                 // ldr x19,[sp],#16 (channel)
+  m_emit(0xAA1303E0);                 // x0 = channel
+  m_call_got(MACHO_GOT_MUTEX_LOCK_OFF);
+  let top = m_new_label();
+  let room = m_new_label();
+  let closed = m_new_label();
+  let done = m_new_label();
+  m_bind(top);
+  m_emit(0xF9404262);                 // ldr x2,[x19,#128] (tail)
+  m_emit(0xF9403E63);                 // ldr x3,[x19,#120] (head)
+  m_emit(0xF9403A64);                 // ldr x4,[x19,#112] (cap)
+  m_emit(0xCB030045);                 // sub x5,x2,x3
+  m_emit(0xEB0400BF);                 // cmp x5,x4
+  m_bcond(3, room);                   // b.lo room
+  m_emit(0xF9404660);                 // ldr x0,[x19,#136] (closed)
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(1, closed);                 // b.ne closed
+  m_emit(0x91010260);                 // add x0,x19,#64 (cond address)
+  m_emit(0xAA1303E1);                 // x1 = mutex
+  m_call_got(MACHO_GOT_COND_WAIT_OFF);
+  m_b(top);
+  m_bind(room);
+  m_emit(0xF9404A66);                 // ldr x6,[x19,#144] (ring)
+  m_emit(0x9AC40847);                 // udiv x7,x2,x4
+  m_emit(0x9B049C47);                 // msub x7,x2,x4,x7
+  m_emit(0xD37DF0E7);                 // lsl x7,x7,#3
+  m_emit(0x8B0700C6);                 // add x6,x6,x7
+  m_emit(0xF90000D4);                 // str x20,[x6]
+  m_emit(0x91000442);                 // add x2,x2,#1
+  m_emit(0xF9004262);                 // str x2,[x19,#128]
+  m_emit(0x91010260);                 // add x0,x19,#64 (cond address)
+  m_call_got(MACHO_GOT_COND_BROADCAST_OFF);
+  m_emit(0xD2800014);                 // movz x20,#0 (sent)
+  m_b(done);
+  m_bind(closed);
+  m_emit(0xD2800034);                 // movz x20,#1 (closed)
+  m_bind(done);
+  m_emit(0xAA1303E0);                 // x0 = channel
+  m_call_got(MACHO_GOT_MUTEX_UNLOCK_OFF);
+  m_emit(0xAA1403E0);                 // x0 = result
+  m_chan_restore_callee();
+}
+
+fn m_chan_recv(ref nodes: List[Node], id: int,
+               ref locals: Map[string, int],
+               ref ltypes: Map[string, int]) {
+  m_chan_save_callee();
+  m_expr(ref nodes, id, ref locals, ref ltypes);
+  m_emit(0xAA0003F3);                 // x19 = channel
+  m_emit(0xAA1303E0);                 // x0 = channel
+  m_call_got(MACHO_GOT_MUTEX_LOCK_OFF);
+  let top = m_new_label();
+  let have = m_new_label();
+  let closed = m_new_label();
+  let done = m_new_label();
+  m_bind(top);
+  m_emit(0xF9403E62);                 // ldr x2,[x19,#120] (head)
+  m_emit(0xF9404263);                 // ldr x3,[x19,#128] (tail)
+  m_emit(0xEB03005F);                 // cmp x2,x3
+  m_bcond(1, have);                   // b.ne have
+  m_emit(0xF9404660);                 // ldr x0,[x19,#136] (closed)
+  m_emit(0xF100001F);                 // cmp x0,#0
+  m_bcond(1, closed);                 // b.ne closed
+  m_emit(0x91010260);                 // add x0,x19,#64 (cond address)
+  m_emit(0xAA1303E1);                 // x1 = mutex
+  m_call_got(MACHO_GOT_COND_WAIT_OFF);
+  m_b(top);
+  m_bind(have);
+  m_emit(0xF9403A64);                 // ldr x4,[x19,#112] (cap)
+  m_emit(0xF9404A66);                 // ldr x6,[x19,#144] (ring)
+  m_emit(0x9AC40847);                 // udiv x7,x2,x4
+  m_emit(0x9B049C47);                 // msub x7,x2,x4,x7
+  m_emit(0xD37DF0E7);                 // lsl x7,x7,#3
+  m_emit(0x8B0700C6);                 // add x6,x6,x7
+  m_emit(0xF94000D4);                 // ldr x20,[x6] (value)
+  m_emit(0x91000442);                 // add x2,x2,#1
+  m_emit(0xF9003E62);                 // str x2,[x19,#120]
+  m_emit(0x91010260);                 // add x0,x19,#64 (cond address)
+  m_call_got(MACHO_GOT_COND_BROADCAST_OFF);
+  m_b(done);
+  m_bind(closed);
+  m_emit(0x92800014);                 // movn x20,#0 (-1)
+  m_bind(done);
+  m_emit(0xAA1303E0);                 // x0 = channel
+  m_call_got(MACHO_GOT_MUTEX_UNLOCK_OFF);
+  m_emit(0xAA1403E0);                 // x0 = value
+  m_chan_restore_callee();
+}
+
+fn m_chan_close(ref nodes: List[Node], id: int,
+                ref locals: Map[string, int],
+                ref ltypes: Map[string, int]) {
+  m_chan_save_callee();
+  m_expr(ref nodes, id, ref locals, ref ltypes);
+  m_emit(0xAA0003F3);                 // x19 = channel
+  m_emit(0xAA1303E0);                 // x0 = channel
+  m_call_got(MACHO_GOT_MUTEX_LOCK_OFF);
+  m_emit(0xD2800020);                 // movz x0,#1
+  m_emit(0xF9004660);                 // str x0,[x19,#136]
+  m_emit(0x91010260);                 // add x0,x19,#64 (cond address)
+  m_call_got(MACHO_GOT_COND_BROADCAST_OFF);
+  m_emit(0xAA1303E0);                 // x0 = channel
+  m_call_got(MACHO_GOT_MUTEX_UNLOCK_OFF);
+  m_emit(0xD2800000);                 // movz x0,#0
+  m_chan_restore_callee();
+}
+
+fn m_chan_pending(ref nodes: List[Node], id: int,
+                  ref locals: Map[string, int],
+                  ref ltypes: Map[string, int]) {
+  m_expr(ref nodes, id, ref locals, ref ltypes);
+  m_emit(0xF9404001);                 // ldr x1,[x0,#128] (tail)
+  m_emit(0xF9403C02);                 // ldr x2,[x0,#120] (head)
+  m_emit(0xCB020020);                 // sub x0,x1,x2
 }
 
 fn m_prepare_globals() {

@@ -134,7 +134,8 @@ the process address space, and are joined explicitly or at scope exit. Globals
 container globals are dropped at program exit, and
 `atomic_load`/`atomic_store`/`atomic_add` are the shared-state path inside a
 task; `sync_mutex_*`/`sync_cond_*` add libSystem mutex and condition-variable
-handles, while channels are still pending. The network slice is IPv4/IPv6
+handles, and the `chan_*` target names add a bounded int channel; a
+language-level channel type is still pending. The network slice is IPv4/IPv6
 loopback through libSystem, with the
 two-argument address form supported; DNS and TLS still pending. `List` beyond `int`,
 container/API parity and most of the macOS runtime/`seed-libs` port are not

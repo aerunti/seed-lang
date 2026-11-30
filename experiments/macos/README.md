@@ -67,6 +67,6 @@ shared process address space and explicit or implicit join. int/string/List/Buf/
 `atomic_load`/`atomic_store`/`atomic_add` let tasks share a counter safely. The
 writer emits its own ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so binaries run
 without external `codesign`. The next slices add mmap-region reuse, string
-reclamation, channels, `List` beyond `int`, container/API
+reclamation, a language-level channel, `List` beyond `int`, container/API
 parity, DNS/TLS/non-loopback networking, and replace direct syscalls with
 libSystem bindings.

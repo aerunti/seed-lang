@@ -87,7 +87,7 @@ Current validation (2026-11-29):
   `List[int]`, `Buf`, `Map[string,int]`, payload drop
   (`file`/`List`/`Buf`/`Map`), and the `seed-libs/fs` read, write, ownership,
   enum-drop, list-drop, bufmap-drop, string and growth consumers. Region reuse,
-  string reclamation, channels, `List` beyond `int`,
+  string reclamation, a language-level channel, `List` beyond `int`,
   container/API parity and most of the runtime are pending. The writer emits an
   in-process ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so the gate runs the
   binaries without an external `codesign` step.
@@ -293,9 +293,10 @@ slice with their tests, not stubbed to make the target look green.
    atomic load/store/add, pthread int/bytes tasks, and the `fs_read_text`,
    `fs_write_text`, ownership, enum-drop, list-drop, bufmap-drop, string,
    growth, task, bytes-task, atomic and globals consumers, plus the
-   mutex/condvar sync consumer and IPv4/IPv6 loopback `net` consumers. Region
+   mutex/condvar sync consumer, the int-channel consumer and IPv4/IPv6 loopback
+   `net` consumers. Region
    reuse, non-literal
-   buffer sizes, string reclamation, channels, `List`
+   buffer sizes, string reclamation, a language-level channel, `List`
    beyond `int`, container/API parity, DNS/TLS/non-loopback networking and
    FFI remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,

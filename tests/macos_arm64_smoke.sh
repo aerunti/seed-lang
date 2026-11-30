@@ -357,6 +357,18 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
       || fail "seed-libs/sync mutex/cond consumer output differs"
   fi
 
+  if [ -f "$SEED_LIBS/channel/tests/macos_arm64_channel_smoke.sd" ]; then
+    "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/channel/tests/macos_arm64_channel_smoke.sd" \
+      "$TMP/chan_consumer" macos-arm64 >"$TMP/chan-compile.log" 2>&1 \
+      || fail "seed-libs/channel consumer did not compile"
+    chmod +x "$TMP/chan_consumer" || fail "chmod channel consumer failed"
+    (cd "$TMP" && ./chan_consumer >chan.out 2>chan.err) \
+      || fail "seed-libs/channel consumer did not run"
+    printf '1000\n499500\n0\n-1\n' >"$TMP/chan.expected"
+    cmp -s "$TMP/chan.expected" "$TMP/chan.out" \
+      || fail "seed-libs/channel consumer output differs"
+  fi
+
   if [ -f "$SEED_LIBS/net/tests/macos_arm64_loopback_smoke.sd" ]; then
     "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/net/tests/macos_arm64_loopback_smoke.sd" \
       "$TMP/net_loop_consumer" macos-arm64 >"$TMP/net_loop-compile.log" 2>&1 \
@@ -494,4 +506,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int/non-int globals, atomic load/store/add, pthread tasks, pthread mutex/condvar, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic/globals consumers, libSystem IPv4/IPv6 loopback and address forms, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int/non-int globals, atomic load/store/add, pthread tasks, pthread mutex/condvar, int channels, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic/globals consumers, libSystem IPv4/IPv6 loopback and address forms, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"

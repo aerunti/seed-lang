@@ -470,6 +470,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "string_from_bytes" ||
     n == "atomic_load" || n == "atomic_store" || n == "atomic_add" ||
     is_sync_builtin(n) ||
+    is_chan_builtin(n) ||
     n == "clone";
 }
 
@@ -608,6 +609,13 @@ fn ck_builtin_arity(name: string, k: int) {
   if name == "sync_cond_wait" {
     want = 2;
   }
+  if name == "chan_new" || name == "chan_recv" || name == "chan_close" ||
+     name == "chan_pending" {
+    want = 1;
+  }
+  if name == "chan_send" {
+    want = 2;
+  }
   if want >= 0 && k != want {
     die("seedc: check: '" + name + "' expects " + str(want) +
         " argument(s) in '" + g_ck_fn + "'");
@@ -624,6 +632,11 @@ fn is_sync_builtin(n: string) -> bool {
     n == "sync_mutex_unlock" || n == "sync_cond_new" ||
     n == "sync_cond_wait" || n == "sync_cond_signal" ||
     n == "sync_cond_broadcast";
+}
+
+fn is_chan_builtin(n: string) -> bool {
+  return n == "chan_new" || n == "chan_send" || n == "chan_recv" ||
+    n == "chan_close" || n == "chan_pending";
 }
 
 fn ck_ptr_index() {
@@ -1130,6 +1143,20 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         }
         ck_expr(get(ref kids, si), ref nodes, ref slots);
         si = si + 1;
+      }
+      return;
+    }
+    if is_chan_builtin(node.name) {
+      if node.ival != 0 {
+        die("seedc: check: '" + node.name + "' takes values, not 'ref'");
+      }
+      let ci = 0;
+      while ci < k {
+        if expr_tag(get(ref kids, ci), ref nodes, ref slots) != 0 {
+          die("seedc: check: '" + node.name + "' expects int handles/values");
+        }
+        ck_expr(get(ref kids, ci), ref nodes, ref slots);
+        ci = ci + 1;
       }
       return;
     }
