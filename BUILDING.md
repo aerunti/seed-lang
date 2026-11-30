@@ -52,64 +52,70 @@ HTTPS/TLS gates also need OpenSSL 3, and library-dependent gates need the siblin
 
 ## Windows x86-64
 
-**Supported subset (beta), not full parity.** The PowerShell path does not
-require Git Bash or GNU make. You need PowerShell 7 and either a prebuilt
-`bootstrap\seed0.exe` or a C11 compiler to build it. The documented gaps are in
-[docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md); the support-level definitions
-are in [docs/PLATFORMS.md](docs/PLATFORMS.md#support-levels).
+**Supported subset (beta), not full parity.** The Windows path uses
+**PowerShell 7 only**; it does not require Git Bash, MSYS2, GNU make or the
+POSIX shell tools. You need PowerShell 7 and either a prebuilt
+`bootstrap\seed0.exe` or a C11 compiler (MinGW-w64 GCC) to build it. The
+documented gaps are in [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md); the
+support-level definitions are in
+[docs/PLATFORMS.md](docs/PLATFORMS.md#support-levels).
 
-### Build the stage-0 interpreter
-
-With MinGW-w64 GCC on `PATH`:
-
-```powershell
-gcc -std=c11 -O2 -Wall -Wextra -Ibootstrap -o bootstrap\seed0.exe `
-  bootstrap\main.c bootstrap\common.c bootstrap\lexer.c bootstrap\parser.c `
-  bootstrap\values.c bootstrap\interp.c
-```
-
-Alternatively, use a `seed0.exe` built from the same `bootstrap/` sources. The
-binary is an artifact and is not tracked by the repository.
-
-### Compile a PE with the stage-0 interpreter
+### Build and install with PowerShell
 
 ```powershell
-.\bootstrap\seed0.exe compiler\seedc.sd -- examples\01_hello.sd hello.exe windows
+pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
+$env:PATH = "$PWD\prefix\bin;$env:PATH"
+seed --version
+seed .\examples\01_hello.sd
 .\hello.exe
 ```
 
-The three arguments after `--` are the source, the output and the target mode.
-`windows` selects PE/COFF; the stage-0 path compiles `compiler/seedc.sd` first
-and then the requested program.
+The installer builds `bootstrap\seed0.exe` when needed, then builds
+`seedc.exe` through the cached PowerShell build path. The installed launcher is
+`prefix\bin\seed.cmd`, which runs `prefix\bin\seed.ps1`; it supports both the
+project commands (`new`, `init`, `check`, `build`, `run`, `test`, `pkg`) and the
+legacy single-file form.
 
-### Self-host the compiler
+To build the compiler without installing it:
 
 ```powershell
-.\bootstrap\seed0.exe compiler\seedc.sd -- compiler\seedc.sd seedc.exe windows
-.\seedc.exe examples\01_hello.sd hello-self.exe windows
-.\hello-self.exe
+pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+  --out .\.build\seedc.exe --cache .\.build\seed-cache
+.\.build\seedc.exe .\examples\01_hello.sd .\hello.exe windows
+.\hello.exe
 ```
-
-The generated `seedc.exe` is a Windows PE. It defaults to Linux ELF output; pass
-`windows` to emit a PE. A hello program compiled this way is a valid Windows
-executable.
 
 ### Tests on Windows
 
 ```powershell
-pwsh -NoProfile -File .\bootstrap\tests\run_diff.ps1
-pwsh -NoProfile -File .\tests\windows_corpus.ps1 -Seed0 .\bootstrap\seed0.exe
+pwsh -NoProfile -File .\tests\gates.ps1 -CheckInstructions
 ```
 
-PowerShell 7 is required; Windows PowerShell 5.1 fails on
-`ProcessStartInfo.ArgumentList`. Use `-CheckInstructions` when `objdump` is on
-`PATH`. The corpus uses `subst` for Unix-style absolute paths and needs `gcc` for
-three C fixtures (`rebase_loader`, `ffi`, `net_udp`). The HTTP/DNS cases need the
-sibling `../seed-libs` checkout; without it those cases report compile breaks.
+`tests\gates.ps1` runs the stage-0 differential, the Windows PE corpus and the
+HTTP signal integration. It uses `ProcessStartInfo.ArgumentList`, so PowerShell
+7 is required; Windows PowerShell 5.1 is not supported. The corpus uses `subst`
+for Unix-style absolute paths and needs `gcc` for three C fixtures
+(`rebase_loader`, `ffi`, `net_udp`). The HTTP/DNS cases need the sibling
+`..\seed-libs` checkout; without it those cases report compile breaks. The
+workspace also accepts `..\libs` during the rename.
 
 A restricted terminal may skip the absolute-path cases or break
 `beneath`/`task_directory_services`; run from a normal Windows Terminal session
 with junction/isolated-directory support.
+
+### Library tests on Windows
+
+From the sibling library checkout:
+
+```powershell
+cd ..\seed-libs
+pwsh -NoProfile -File .\run-tests.ps1
+```
+
+`run-tests.ps1` builds `seedc.exe` with the seed-lang PowerShell builder and
+compiles the portable package tests. The Linux-only `io`, `sync`, `channel` and
+`task` packages and the shell integration suites are reported as skipped; pass
+`-IncludeLinuxOnly` to try them explicitly.
 
 ## macOS and ARM64
 
@@ -204,15 +210,12 @@ Measured with PowerShell 7.7.0 and a prebuilt `bootstrap/seed0.exe`:
 | `seedc --check examples/01_hello.sd` | exit 0 | **0.04 s** |
 | Compile `01_hello.sd` to PE | 195,072 bytes | **0.02 s** |
 | Run the PE | `hello, world` | immediate |
-| `windows_corpus.ps1` without `../seed-libs` | 119 cases: 110 ok, 1 refused, 8 breaks | **36.95 s** |
-| `windows_corpus.ps1` with a temporary `seed-libs` junction | 119 cases: 113 ok, 1 refused, 5 breaks | **71.50 s** |
+| `tests/gates.ps1` (latest recorded corpus) | cases=125, ok=124, refused=1, gaps=0, breaks=0, skipped=0 | — |
 
-The breaks in the first corpus run were: three missing `../seed-libs` compile
-paths, three missing `gcc` C-fixture cases, plus `beneath` and
-`task_directory_services` in this test session. With the library junction,
-only the three `gcc` cases and those two session-specific cases remained. The
-junction was removed after the run; it is a test fixture, not a tracked or
-permanent checkout.
+The 125-case result is recorded in
+[docs/WINDOWS_PORT.md](docs/WINDOWS_PORT.md). Earlier 119-case runs reported
+breaks for a missing library sibling and missing `gcc` fixtures; those are
+historical and are superseded by the PowerShell gate.
 
 `gates-broad` completed on this host in **796 s** (~13.3 min) and reported
 `gates-broad: ok`, including mutation, truncation, fuzz, tasks, network/IO,

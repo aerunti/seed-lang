@@ -8,7 +8,9 @@ declared shared libraries.
 
 ## Install
 
-From a checkout, install into a prefix and add its `bin` directory to `PATH`:
+From a checkout, install into a prefix and add its `bin` directory to `PATH`.
+
+Linux and macOS:
 
 ```sh
 bash tools/seed_install.sh "$HOME/.local"
@@ -16,10 +18,19 @@ export PATH="$HOME/.local/bin:$PATH"
 seed --version
 ```
 
+Windows PowerShell 7:
+
+```powershell
+pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
+$env:PATH = "$PWD\prefix\bin;$env:PATH"
+seed --version
+```
+
 The installer builds the compiler and installs its project/dependency helpers
-under `lib/seed`. Project commands require Bash, `jq`, `flock`, `timeout` and
-standard Linux utilities. They do not download packages or execute dependency
-scripts.
+under `lib/seed`. On Linux and macOS the project commands require Bash, `jq`,
+`flock`, `timeout` and standard utilities. On Windows the PowerShell helpers
+use native PowerShell/.NET facilities and local path dependencies only. Neither
+path downloads packages or executes dependency scripts.
 
 ## Create and use a project
 
@@ -85,6 +96,11 @@ stay inside the project; symlinks in dependency trees are refused. The default
 store is `${XDG_DATA_HOME:-$HOME/.local/share}/seed`; `SEED_STORE` can select a
 different location.
 
+On Windows, `pkg install` validates the lock and the local dependency trees and
+stages them directly; it does not use the content-addressed store. Dependency
+paths must stay inside the project, and `seed.lock` records the same file
+hashes as the Linux tool.
+
 ## Single-file compatibility
 
 The original compiler wrapper remains available:
@@ -94,8 +110,16 @@ seed hello.sd            # writes ./hello
 seed hello.sd -o /tmp/hello
 ```
 
+On Windows the same command writes `hello.exe`:
+
+```powershell
+seed hello.sd
+seed hello.sd -o .\hello.exe
+```
+
 For compiler-only options such as `--check`, invoke the installed compiler:
-`$HOME/.local/lib/seed/seedc --check hello.sd`.
+`$HOME/.local/lib/seed/seedc --check hello.sd` on Linux/macOS, or
+`.\prefix\lib\seed\seedc.exe --check hello.sd` on Windows.
 
 ## Current scope
 

@@ -24,12 +24,17 @@ if [ ! -x "$SEED0" ]; then
     SEED0="$built"
 fi
 
+LIBS="${SEED_LIBS:-$ROOT/../seed-libs}"
+if [ -z "${SEED_LIBS:-}" ] && [ ! -d "$LIBS" ] && [ -d "$ROOT/../libs" ]; then
+  LIBS="$ROOT/../libs"
+fi
+[ -d "$LIBS" ] || fail "missing sibling seed-libs checkout at $LIBS"
 mkdir -p "$TMP/dir/sub" "$TMP/net/src" "$TMP/http/src" "$TMP/web/src"
 mkdir -p "$TMP/www"
 printf 'static-data' > "$TMP/www/page.txt"
-cp "$ROOT/../seed-libs/http/src/http.sd" "$TMP/http/src/http.sd"
-cp "$ROOT/../seed-libs/web/src/web.sd" "$TMP/web/src/web.sd"
-cp "$ROOT/../seed-libs/net/src/net.sd" "$TMP/net/src/net.sd"
+cp "$LIBS/http/src/http.sd" "$TMP/http/src/http.sd"
+cp "$LIBS/web/src/web.sd" "$TMP/web/src/web.sd"
+cp "$LIBS/net/src/net.sd" "$TMP/net/src/net.sd"
 printf 'abc' > "$TMP/dir/a.txt"
 printf '12345' > "$TMP/dir/b.txt"
 

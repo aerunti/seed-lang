@@ -1,0 +1,727 @@
+#!/usr/bin/env pwsh
+# seed_project.ps1 -- project commands behind the installed `seed` dispatcher.
+#
+# Windows/PowerShell twin of tools/seed_project.sh. It supports local path
+# dependencies (the current packaging boundary), content-addressed project
+# builds and the same user-facing commands:
+#
+#   seed new NAME [DIR]
+#   seed init [DIR]
+#   seed check [PROJECT]
+#   seed build [PROJECT]
+#   seed run [PROJECT] [-- ARG...]
+#   seed test [PROJECT]
+#   seed pkg resolve|install|verify [PROJECT]
+#
+# `pkg install` validates the lock and local dependency trees. The Windows path
+# stages those trees directly; it does not require a content-addressed store.
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$ProjectScriptRoot = $PSScriptRoot
+$UnitsScript = if ($env:SEED_UNITS_PS1) { $env:SEED_UNITS_PS1 } else { Join-Path $ProjectScriptRoot 'seed_units.ps1' }
+. $UnitsScript
+
+$Seedc = if ($env:SEEDC_BIN) {
+    $env:SEEDC_BIN
+} else {
+    $candidate = Join-Path $ProjectScriptRoot '..\compiler\seedc.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate } else { Join-Path $ProjectScriptRoot '..\compiler\seedc-native' }
+}
+
+$BuildCache = if ($env:SEED_PROJECT_CACHE) {
+    $env:SEED_PROJECT_CACHE
+} elseif ($IsWindows) {
+    $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $env:USERPROFILE }
+    Join-Path $base 'seed/projects'
+} else {
+    $base = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }
+    Join-Path $base 'seed/projects'
+}
+
+$MaxProjectSources = 512
+$MaxProjectBytes = 32MB
+
+function Fail {
+    param([Parameter(Mandatory = $true)][string]$Message)
+    [Console]::Error.WriteLine("seed: $Message")
+    exit 1
+}
+
+function Write-Usage {
+    param([int]$Status = 2)
+    $text = @'
+usage:
+  seed new NAME [DIR]
+  seed init [DIR]
+  seed check [PROJECT]
+  seed build [PROJECT]
+  seed run [PROJECT] [-- ARG...]
+  seed test [PROJECT]
+  seed pkg resolve|install|verify [PROJECT]
+
+Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock.
+'@
+    [Console]::Error.WriteLine($text)
+    exit $Status
+}
+
+function Assert-Compiler {
+    if (-not (Test-Path -LiteralPath $Seedc -PathType Leaf)) {
+        Fail "compiler not found: $Seedc"
+    }
+}
+
+function Get-FileSha256 {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Get-TextSha256 {
+    param([Parameter(Mandatory = $true)][string]$Text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text))
+        return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function New-TempDirectory {
+    $path = Join-Path ([System.IO.Path]::GetTempPath()) ('seed-project-' + [guid]::NewGuid().ToString('N'))
+    [void][System.IO.Directory]::CreateDirectory($path)
+    return $path
+}
+
+function Invoke-Process {
+    param(
+        [Parameter(Mandatory = $true)][string]$File,
+        [string[]]$Arguments = @(),
+        [string]$WorkingDirectory = (Get-Location).Path,
+        [int]$TimeoutSeconds = 0
+    )
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $File
+    foreach ($argument in $Arguments) { $psi.ArgumentList.Add($argument) }
+    $psi.WorkingDirectory = $WorkingDirectory
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    if ($TimeoutSeconds -gt 0) {
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $process.Kill($true) } catch { }
+            [void]$process.WaitForExit(5000)
+            return [pscustomobject]@{
+                ExitCode = 124
+                Stdout = $stdoutTask.Result
+                Stderr = $stderrTask.Result + "`ntimed out after $TimeoutSeconds s"
+            }
+        }
+    } else {
+        $process.WaitForExit()
+    }
+    return [pscustomobject]@{
+        ExitCode = $process.ExitCode
+        Stdout = $stdoutTask.Result
+        Stderr = $stderrTask.Result
+    }
+}
+
+function Test-PackageName {
+    param([string]$Name)
+    return ($Name -match '^[a-z][a-z0-9_]*$')
+}
+
+function ConvertTo-RelativeDependencyPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if ($Path -match '^[\\/]' -or $Path -match '^[A-Za-z]:') {
+        throw "absolute path is not allowed: $Path"
+    }
+    $parts = $Path -split '[\\/]'
+    $stack = [System.Collections.Generic.List[string]]::new()
+    foreach ($part in $parts) {
+        if ([string]::IsNullOrEmpty($part) -or $part -eq '.') { continue }
+        if ($part -eq '..') {
+            if ($stack.Count -eq 0) { throw "path escapes the project: $Path" }
+            $stack.RemoveAt($stack.Count - 1)
+            continue
+        }
+        $stack.Add($part)
+    }
+    if ($stack.Count -eq 0) { throw "invalid empty dependency path: $Path" }
+    return ($stack -join '/')
+}
+
+function Read-Toml {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Fail "no seed.toml at $Path"
+    }
+    $package = [ordered]@{
+        Name = $null
+        Version = $null
+    }
+    $dependencies = [ordered]@{}
+    $section = ''
+    foreach ($raw in [System.IO.File]::ReadLines($Path)) {
+        $line = $raw
+        if ($line.TrimStart().StartsWith('#')) { continue }
+        if ($line -match '\s+#') { $line = $line.Substring(0, $line.IndexOf('#')) }
+        $line = $line.Trim()
+        if ($line -eq '') { continue }
+        if ($line -match '^\[(.+)\]$') {
+            $section = $Matches[1].Trim()
+            continue
+        }
+        if ($line -notmatch '^([A-Za-z0-9_]+)\s*=\s*"(.*)"\s*$') {
+            Fail "invalid line in $Path`: $raw"
+        }
+        $key = $Matches[1]
+        $value = $Matches[2]
+        switch ($section) {
+            'package' {
+                if ($key -eq 'name') { $package.Name = $value }
+                elseif ($key -eq 'version') { $package.Version = $value }
+            }
+            'dependencies' {
+                $dependencies[$key] = $value
+            }
+        }
+    }
+    if (-not (Test-PackageName $package.Name)) {
+        Fail "seed.toml has no valid [package].name"
+    }
+    if ($package.Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+        Fail "seed.toml has no valid [package].version"
+    }
+    return [pscustomobject]@{
+        Name = $package.Name
+        Version = $package.Version
+        Dependencies = $dependencies
+    }
+}
+
+function Get-DependencyFiles {
+    param([Parameter(Mandatory = $true)][string]$Directory)
+
+    $root = [System.IO.Path]::GetFullPath($Directory)
+    $files = [ordered]@{}
+    foreach ($file in (Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.sd' | Sort-Object FullName)) {
+        if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "symlink in dependency: $($file.FullName)"
+        }
+        $relative = $file.FullName.Substring($root.Length).TrimStart('\', '/') -replace '\\', '/'
+        $files[$relative] = Get-FileSha256 -Path $file.FullName
+    }
+    return $files
+}
+
+function Write-ProjectLock {
+    param(
+        [Parameter(Mandatory = $true)][string]$Project,
+        [Parameter(Mandatory = $true)]$Toml
+    )
+
+    $dependencies = [ordered]@{}
+    foreach ($name in ($Toml.Dependencies.Keys | Sort-Object)) {
+        $path = ConvertTo-RelativeDependencyPath -Path $Toml.Dependencies[$name]
+        $full = Join-Path $Project $path
+        if (-not (Test-Path -LiteralPath $full -PathType Container)) {
+            Fail "dependency directory not found: $name -> $path"
+        }
+        $dependencies[$name] = [ordered]@{
+            files = Get-DependencyFiles -Directory $full
+            path = $path
+            version = ''
+        }
+    }
+    $lock = [ordered]@{
+        dependencies = $dependencies
+        package = [ordered]@{
+            name = $Toml.Name
+            version = $Toml.Version
+        }
+    }
+    $json = ConvertTo-Json -InputObject $lock -Depth 10
+    [System.IO.File]::WriteAllText((Join-Path $Project 'seed.lock'), $json + "`n")
+}
+
+function Read-ProjectLock {
+    param([Parameter(Mandatory = $true)][string]$Project)
+
+    $path = Join-Path $Project 'seed.lock'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Fail "seed.lock is missing; run 'seed pkg resolve' first"
+    }
+    try {
+        return (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json)
+    } catch {
+        Fail "seed.lock is not valid JSON: $($_.Exception.Message)"
+    }
+}
+
+function Assert-ProjectLock {
+    param(
+        [Parameter(Mandatory = $true)][string]$Project,
+        [Parameter(Mandatory = $true)]$Toml,
+        [Parameter(Mandatory = $true)]$Lock
+    )
+
+    if ($Lock.package.name -ne $Toml.Name -or $Lock.package.version -ne $Toml.Version) {
+        Fail 'manifest package differs from seed.lock; run ''seed pkg resolve'''
+    }
+    $lockNames = @($Lock.dependencies.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
+    $tomlNames = @($Toml.Dependencies.Keys | Sort-Object)
+    if (($lockNames -join ',') -ne ($tomlNames -join ',')) {
+        Fail 'manifest or dependencies differ from seed.lock; run ''seed pkg resolve'''
+    }
+    foreach ($name in $tomlNames) {
+        $entry = $Lock.dependencies.$name
+        $path = ConvertTo-RelativeDependencyPath -Path $Toml.Dependencies[$name]
+        if ($entry.path -ne $path) {
+            Fail "lock path differs for $name; run 'seed pkg resolve'"
+        }
+        $full = Join-Path $Project $path
+        if (-not (Test-Path -LiteralPath $full -PathType Container)) {
+            Fail "locked dependency is missing: $name"
+        }
+        $current = Get-DependencyFiles -Directory $full
+        $locked = $entry.files
+        $lockedNames = @($locked.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
+        $currentNames = @($current.Keys | Sort-Object)
+        if (($lockedNames -join ',') -ne ($currentNames -join ',')) {
+            Fail "locked dependency files differ for $name; run 'seed pkg resolve'"
+        }
+        foreach ($file in $currentNames) {
+            if ($locked.$file -ne $current[$file]) {
+                Fail "locked dependency file changed: $name/$file; run 'seed pkg resolve'"
+            }
+        }
+    }
+}
+
+function Find-Project {
+    param([string]$Candidate = '.')
+
+    if (-not (Test-Path -LiteralPath $Candidate -PathType Container)) {
+        Fail "project directory not found: $Candidate"
+    }
+    $current = [System.IO.Path]::GetFullPath($Candidate)
+    while ($current) {
+        if (Test-Path -LiteralPath (Join-Path $current 'seed.toml') -PathType Leaf) {
+            return $current
+        }
+        $parent = [System.IO.Path]::GetDirectoryName($current)
+        if ($parent -eq $current -or [string]::IsNullOrEmpty($parent)) { break }
+        $current = $parent
+    }
+    Fail "no seed.toml found from $Candidate; run 'seed init' or pass a project directory"
+}
+
+function Get-ProjectNameFromDirectory {
+    param([Parameter(Mandatory = $true)][string]$Directory)
+
+    $name = Split-Path -Leaf ([System.IO.Path]::GetFullPath($Directory))
+    $name = $name.ToLowerInvariant() -replace '[^a-z0-9_]', '_'
+    if (-not (Test-PackageName $name)) {
+        Fail 'project directory must yield a package name [a-z][a-z0-9_]*; pass a valid name explicitly'
+    }
+    return $name
+}
+
+function New-ProjectFiles {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Directory,
+        [switch]$AllowExisting
+    )
+
+    if (-not (Test-PackageName $Name)) {
+        Fail "invalid package name '$Name' (use lowercase letters, digits and underscores)"
+    }
+    if ((Test-Path -LiteralPath $Directory) -and -not $AllowExisting) {
+        Fail "destination already exists: $Directory"
+    }
+    foreach ($existing in @('seed.toml', 'seed.lock', 'src/main.sd', 'tests/smoke.sd')) {
+        if (Test-Path -LiteralPath (Join-Path $Directory $existing)) {
+            Fail "$Directory/$existing already exists"
+        }
+    }
+    [void][System.IO.Directory]::CreateDirectory($Directory)
+    [void][System.IO.Directory]::CreateDirectory((Join-Path $Directory 'src'))
+    [void][System.IO.Directory]::CreateDirectory((Join-Path $Directory 'tests'))
+
+    $toml = @"
+[package]
+name = "$Name"
+version = "0.1.0"
+
+[dependencies]
+"@
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'seed.toml'), $toml + "`n")
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'src/main.sd'), "fn main() {`n  print(`"hello from Seed`");`n}`n")
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'tests/smoke.sd'), "fn main() {`n  print(`"smoke test passed`");`n}`n")
+
+    $lock = [ordered]@{
+        dependencies = [ordered]@{}
+        package = [ordered]@{
+            name = $Name
+            version = '0.1.0'
+        }
+    }
+    $json = ConvertTo-Json -InputObject $lock -Depth 10
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'seed.lock'), $json + "`n")
+}
+
+function New-Snapshot {
+    param(
+        [Parameter(Mandatory = $true)][string]$Project,
+        [Parameter(Mandatory = $true)][string]$Entry,
+        [Parameter(Mandatory = $true)]$Lock
+    )
+
+    $temp = New-TempDirectory
+    $snapshot = Join-Path $temp 'snapshot'
+    [void][System.IO.Directory]::CreateDirectory($snapshot)
+
+    $sourceSubdir = Split-Path -Parent $Entry
+    if ($sourceSubdir -eq '.') { $sourceSubdir = '' }
+    $sourceRoot = if ($sourceSubdir) { Join-Path $Project $sourceSubdir } else { $Project }
+    $units = @(Get-SeedUnits -Directory $sourceRoot -Main (Split-Path -Leaf $Entry))
+    $count = 0
+    [long]$total = 0
+    foreach ($unit in $units) {
+        $source = Join-Path $sourceRoot $unit
+        $size = (Get-Item -LiteralPath $source).Length
+        $count++
+        $total += $size
+        if ($count -gt $MaxProjectSources) { Fail "project exceeds $MaxProjectSources source files" }
+        if ($total -gt $MaxProjectBytes) { Fail "project exceeds $MaxProjectBytes source bytes" }
+        $relative = if ($sourceSubdir) { "$sourceSubdir/$unit" } else { $unit }
+        $target = Join-Path $snapshot $relative
+        $parent = Split-Path -Parent $target
+        if ($parent) { [void][System.IO.Directory]::CreateDirectory($parent) }
+        Copy-Item -LiteralPath $source -Destination $target -Force
+    }
+
+    foreach ($property in $Lock.dependencies.PSObject.Properties) {
+        $name = $property.Name
+        $rel = $Lock.dependencies.$name.path
+        $source = Join-Path $Project $rel
+        $dest = [System.IO.Path]::GetFullPath((Join-Path $snapshot $rel))
+        if (-not $dest.StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Fail "dependency snapshot escapes the build directory: $rel"
+        }
+        [void][System.IO.Directory]::CreateDirectory($dest)
+        Copy-Item -Path (Join-Path $source '*') -Destination $dest -Recurse -Force
+    }
+
+    return [pscustomobject]@{
+        Temp = $temp
+        Path = $snapshot
+        Entry = if ($sourceSubdir) { "$sourceSubdir/$(Split-Path -Leaf $Entry)" } else { $Entry }
+    }
+}
+
+function Get-SnapshotKey {
+    param(
+        [Parameter(Mandatory = $true)][string]$Snapshot,
+        [Parameter(Mandatory = $true)][string]$Entry,
+        [Parameter(Mandatory = $true)][string]$LockPath
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('seed-project-build-v1')
+    $lines.Add("compiler $(Get-FileSha256 -Path $Seedc)")
+    $lines.Add("lock $(Get-FileSha256 -Path $LockPath)")
+    $lines.Add("entry $Entry")
+    foreach ($file in (Get-ChildItem -LiteralPath $Snapshot -Recurse -File | Sort-Object FullName)) {
+        $relative = $file.FullName.Substring($Snapshot.Length).TrimStart('\', '/') -replace '\\', '/'
+        $lines.Add("$relative $($file.Length) $(Get-FileSha256 -Path $file.FullName)")
+    }
+    return Get-TextSha256 -Text ($lines -join "`n")
+}
+
+function Get-CacheArtifact {
+    param(
+        [Parameter(Mandatory = $true)][string]$Key,
+        [Parameter(Mandatory = $true)][string]$Output
+    )
+
+    $entry = Join-Path $BuildCache "$Key.bin"
+    $meta = Join-Path $BuildCache "$Key.sha256"
+    if (-not (Test-Path -LiteralPath $entry -PathType Leaf) -or -not (Test-Path -LiteralPath $meta -PathType Leaf)) {
+        return $false
+    }
+    $expected = ([System.IO.File]::ReadAllText($meta)).Trim().ToLowerInvariant()
+    if ($expected -notmatch '^[0-9a-f]{64}$') { return $false }
+    if ((Get-FileSha256 -Path $entry) -ne $expected) { return $false }
+    $parent = Split-Path -Parent $Output
+    if ($parent) { [void][System.IO.Directory]::CreateDirectory($parent) }
+    Copy-Item -LiteralPath $entry -Destination $Output -Force
+    return $true
+}
+
+function Set-CacheArtifact {
+    param(
+        [Parameter(Mandatory = $true)][string]$Key,
+        [Parameter(Mandatory = $true)][string]$Source
+    )
+
+    [void][System.IO.Directory]::CreateDirectory($BuildCache)
+    $entry = Join-Path $BuildCache "$Key.bin"
+    $meta = Join-Path $BuildCache "$Key.sha256"
+    $entryTemp = Join-Path $BuildCache ".$Key.bin.$PID.tmp"
+    $metaTemp = Join-Path $BuildCache ".$Key.sha256.$PID.tmp"
+    Copy-Item -LiteralPath $Source -Destination $entryTemp -Force
+    [System.IO.File]::WriteAllText($metaTemp, (Get-FileSha256 -Path $entryTemp) + "`n")
+    Move-Item -LiteralPath $entryTemp -Destination $entry -Force
+    Move-Item -LiteralPath $metaTemp -Destination $meta -Force
+}
+
+function Compile-Entry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Output
+    )
+
+    $arguments = @($Source, $Output)
+    if ($IsWindows) { $arguments += 'windows' }
+    return Invoke-Process -File $Seedc -Arguments $arguments -WorkingDirectory (Split-Path -Parent $Source)
+}
+
+function Build-ProjectEntry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Project,
+        [Parameter(Mandatory = $true)][string]$Entry,
+        [Parameter(Mandatory = $true)][string]$Output,
+        [Parameter(Mandatory = $true)]$Lock
+    )
+
+    $snapshot = New-Snapshot -Project $Project -Entry $Entry -Lock $Lock
+    try {
+        $key = Get-SnapshotKey -Snapshot $snapshot.Path -Entry $snapshot.Entry -LockPath (Join-Path $Project 'seed.lock')
+        if (Get-CacheArtifact -Key $key -Output $Output) {
+            if (-not $IsWindows) { & chmod 755 $Output 2>$null }
+            Write-Host "seed: build cache hit ($($key.Substring(0, 12)))"
+            return
+        }
+        $artifact = Join-Path $snapshot.Path '.seed-artifact'
+        $entryPath = Join-Path $snapshot.Path $snapshot.Entry
+        $result = Compile-Entry -Source $entryPath -Output $artifact
+        if ($result.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
+            Fail "build failed: $Entry`n$($result.Stderr)"
+        }
+        Set-CacheArtifact -Key $key -Source $artifact
+        $parent = Split-Path -Parent $Output
+        if ($parent) { [void][System.IO.Directory]::CreateDirectory($parent) }
+        Copy-Item -LiteralPath $artifact -Destination $Output -Force
+        if (-not $IsWindows) { & chmod 755 $Output 2>$null }
+        Write-Host "seed: build cache miss ($($key.Substring(0, 12)))"
+    } finally {
+        if (Test-Path -LiteralPath $snapshot.Temp) {
+            Remove-Item -LiteralPath $snapshot.Temp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Check-ProjectEntry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Project,
+        [Parameter(Mandatory = $true)][string]$Entry,
+        [Parameter(Mandatory = $true)]$Lock
+    )
+
+    $snapshot = New-Snapshot -Project $Project -Entry $Entry -Lock $Lock
+    try {
+        $entryPath = Join-Path $snapshot.Path $snapshot.Entry
+        $result = Invoke-Process -File $Seedc -Arguments @('--check', $entryPath) -WorkingDirectory (Split-Path -Parent $entryPath)
+        if ($result.ExitCode -ne 0) {
+            Fail "check failed: $Entry`n$($result.Stderr)"
+        }
+    } finally {
+        if (Test-Path -LiteralPath $snapshot.Temp) {
+            Remove-Item -LiteralPath $snapshot.Temp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Write-Host "seed: check ok ($Entry)"
+}
+
+function Get-ProjectOutput {
+    param(
+        [Parameter(Mandatory = $true)][string]$Project,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+
+    $leaf = if ($IsWindows) { "$Name.exe" } else { $Name }
+    return (Join-Path $Project "build/$leaf")
+}
+
+function Invoke-ProjectCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$Command,
+        [string[]]$Arguments = @()
+    )
+
+    $projectArgument = $null
+    $runArguments = @()
+    switch ($Command) {
+        'run' {
+            $rest = @($Arguments)
+            if ($rest.Count -gt 0 -and $rest[0] -ne '--' -and (Test-Path -LiteralPath $rest[0] -PathType Container)) {
+                $projectArgument = $rest[0]
+                $rest = @($rest | Select-Object -Skip 1)
+            }
+            if ($rest.Count -gt 0 -and $rest[0] -eq '--') {
+                $runArguments = @($rest | Select-Object -Skip 1)
+            } elseif ($rest.Count -gt 0) {
+                Write-Usage
+            }
+        }
+        default {
+            if ($Arguments.Count -gt 0) {
+                $projectArgument = $Arguments[0]
+                if ($Arguments.Count -gt 1) { Write-Usage }
+            }
+        }
+    }
+
+    $project = Find-Project -Candidate ($(if ($projectArgument) { $projectArgument } else { '.' }))
+    $toml = Read-Toml -Path (Join-Path $project 'seed.toml')
+    $lock = Read-ProjectLock -Project $project
+    Assert-ProjectLock -Project $project -Toml $toml -Lock $lock
+
+    switch ($Command) {
+        'check' {
+            Check-ProjectEntry -Project $project -Entry 'src/main.sd' -Lock $lock
+        }
+        'build' {
+            $output = Get-ProjectOutput -Project $project -Name $toml.Name
+            Build-ProjectEntry -Project $project -Entry 'src/main.sd' -Output $output -Lock $lock
+            Write-Host "seed: built $output"
+        }
+        'run' {
+            $output = Get-ProjectOutput -Project $project -Name $toml.Name
+            Build-ProjectEntry -Project $project -Entry 'src/main.sd' -Output $output -Lock $lock
+            $result = Invoke-Process -File $output -Arguments $runArguments -WorkingDirectory $project
+            if ($result.Stdout) { Write-Host -NoNewline $result.Stdout }
+            if ($result.Stderr) { [Console]::Error.Write($result.Stderr) }
+            exit $result.ExitCode
+        }
+        'test' {
+            $tests = @(Get-ChildItem -LiteralPath (Join-Path $project 'tests') -Filter '*.sd' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+            $count = 0
+            foreach ($test in $tests) {
+                $relative = "tests/$($test.Name)"
+                $snapshot = New-Snapshot -Project $project -Entry $relative -Lock $lock
+                try {
+                    $entryPath = Join-Path $snapshot.Path $snapshot.Entry
+                    $output = Join-Path $snapshot.Path '.seed-test'
+                    if ($IsWindows) { $output += '.exe' }
+                    $compile = Compile-Entry -Source $entryPath -Output $output
+                    if ($compile.ExitCode -ne 0) {
+                        Fail "test compile failed: $relative`n$($compile.Stderr)"
+                    }
+                    if (-not $IsWindows) { & chmod 755 $output 2>$null }
+                    $run = Invoke-Process -File $output -Arguments @() -WorkingDirectory $snapshot.Path -TimeoutSeconds 120
+                    if ($run.Stdout) { Write-Host -NoNewline $run.Stdout }
+                    if ($run.ExitCode -ne 0) {
+                        Fail "test failed ($($run.ExitCode)): $relative`n$($run.Stderr)"
+                    }
+                } finally {
+                    if (Test-Path -LiteralPath $snapshot.Temp) {
+                        Remove-Item -LiteralPath $snapshot.Temp -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                Write-Host "seed: test ok ($relative)"
+                $count++
+            }
+            Write-Host "seed: tests passed ($count)"
+        }
+        default { Write-Usage }
+    }
+}
+
+function Invoke-PackageCommand {
+    param([string[]]$Arguments = @())
+
+    if ($Arguments.Count -lt 1) { Write-Usage }
+    $subcommand = $Arguments[0]
+    $projectArgument = if ($Arguments.Count -ge 2) { $Arguments[1] } else { '.' }
+    if ($Arguments.Count -gt 2) { Write-Usage }
+    $project = Find-Project -Candidate $projectArgument
+    $toml = Read-Toml -Path (Join-Path $project 'seed.toml')
+
+    switch ($subcommand) {
+        'resolve' {
+            Write-ProjectLock -Project $project -Toml $toml
+            Write-Host 'seed: resolved local dependencies'
+        }
+        'install' {
+            $lock = Read-ProjectLock -Project $project
+            Assert-ProjectLock -Project $project -Toml $toml -Lock $lock
+            Write-Host 'seed: local dependencies are ready'
+        }
+        'verify' {
+            $lock = Read-ProjectLock -Project $project
+            Assert-ProjectLock -Project $project -Toml $toml -Lock $lock
+            Write-Host 'seed: dependencies verified'
+        }
+        default { Write-Usage }
+    }
+}
+
+# --- dispatch ---------------------------------------------------------------
+
+$argv = @($args)
+if ($argv.Count -eq 0) { Write-Usage }
+$command = $argv[0]
+if ($command -in @('--help', '-h', 'help')) { Write-Usage -Status 0 }
+$rest = @($argv | Select-Object -Skip 1)
+
+switch ($command) {
+    'new' {
+        if ($rest.Count -lt 1 -or $rest.Count -gt 2) { Write-Usage }
+        $name = $rest[0]
+        $dir = if ($rest.Count -eq 2) { $rest[1] } else { $rest[0] }
+        New-ProjectFiles -Name $name -Directory $dir
+        Write-Host "seed: created project $name at $dir"
+    }
+    'init' {
+        if ($rest.Count -gt 1) { Write-Usage }
+        $dir = if ($rest.Count -eq 1) { $rest[0] } else { '.' }
+        $name = Get-ProjectNameFromDirectory -Directory $dir
+        New-ProjectFiles -Name $name -Directory $dir -AllowExisting
+        Write-Host "seed: initialized project at $dir"
+    }
+    'check' {
+        Assert-Compiler
+        Invoke-ProjectCommand -Command 'check' -Arguments $rest
+    }
+    'build' {
+        Assert-Compiler
+        Invoke-ProjectCommand -Command 'build' -Arguments $rest
+    }
+    'run' {
+        Assert-Compiler
+        Invoke-ProjectCommand -Command 'run' -Arguments $rest
+    }
+    'test' {
+        Assert-Compiler
+        Invoke-ProjectCommand -Command 'test' -Arguments $rest
+    }
+    'pkg' {
+        Assert-Compiler
+        Invoke-PackageCommand -Arguments $rest
+    }
+    default { Write-Usage }
+}

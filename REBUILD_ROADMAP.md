@@ -127,9 +127,11 @@ run `git gc --prune=now` so the new `.git` contains only this history.
   293/293 in 55.30 s; `gates-fast` (warm toolchain) 293/293 in 113 s;
   `gates-broad` complete in 796 s (~13.3 min), including mutation, truncation,
   fuzz, tasks, network/IO and packaging. `gates-full` was not run. Windows
-  `seedc` self-host 99.12 s; Windows corpus 36.95 s without the library sibling
-  and 71.50 s with a temporary `../seed-libs` junction (113/119 ok, 1 expected
-  refusal, 5 environment/tooling breaks). Details in `BUILDING.md`.
+  `seedc` self-host 99.12 s. The reconstruction session recorded 113/119 ok
+  with a temporary `../seed-libs` junction and 5 environment/tooling breaks;
+  the current PowerShell gate records 125 cases, 124 ok, 1 expected refusal,
+  0 gaps, 0 breaks and 0 skips. Details in `BUILDING.md` and
+  `docs/WINDOWS_PORT.md`.
 - History: the old commits, tags and remotes were removed; after
   `git gc --prune=now` the repository keeps only this ten-commit history.
 

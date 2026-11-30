@@ -19,8 +19,9 @@ Mach-O slice for the M2 integer/control/calls/structs/arrays/strings shape. Prog
 `extern fn` imports use the system loader and the named shared libraries. The
 general arm64 backend and macOS runtime are still in progress, not current
 platform support.
-The bootstrap compiler is C11; the build and test path uses C, Bash, awk and jq.
-Platform requirements and commands are in [REQUIREMENTS.md](REQUIREMENTS.md) and
+The bootstrap compiler is C11. Linux and macOS use C, Bash, awk and jq; Windows
+uses PowerShell 7 and native tools only (no Git Bash). Platform requirements
+and commands are in [REQUIREMENTS.md](REQUIREMENTS.md) and
 [BUILDING.md](BUILDING.md).
 
 ```sh
@@ -37,7 +38,17 @@ fn main() {
 }
 ```
 
-For installation, use `bash tools/seed_install.sh PREFIX`. For a guided
+On Windows, the same path is PowerShell 7, not Bash:
+
+```powershell
+pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+  --out .\.build\seedc.exe
+.\.build\seedc.exe .\examples\01_hello.sd .\hello.exe windows
+.\hello.exe
+```
+
+For installation, use `bash tools/seed_install.sh PREFIX` on Linux/macOS and
+`pwsh -NoProfile -File .\tools\seed_install.ps1 PREFIX` on Windows. For a guided
 introduction, see [docs/START_HERE.md](docs/START_HERE.md). The installed
 project commands (`seed new`, `check`, `build`, `run`, `test`, `pkg`) are
 documented in [docs/TOOLS.md](docs/TOOLS.md).

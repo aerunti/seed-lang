@@ -41,8 +41,14 @@ The support-level definitions are in
 Run the Windows regression matrix with:
 
 ```powershell
-pwsh -NoProfile -File tests/windows_corpus.ps1 -CheckInstructions
+pwsh -NoProfile -File tests/gates.ps1 -CheckInstructions
 ```
+
+The Windows path is PowerShell 7 only. It does not require Git Bash, MSYS2,
+GNU make or the POSIX shell tools. The commands are in
+[`WINDOWS_POWERSHELL.md`](WINDOWS_POWERSHELL.md). `tests/gates.ps1` runs the stage-0
+differential, the PE corpus and the HTTP signal integration; the individual
+runners remain available for diagnosis.
 
 The current corpus totals and its per-case coverage are recorded at the top of
 [`WINDOWS_PORT.md`](WINDOWS_PORT.md).

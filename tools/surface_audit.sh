@@ -13,6 +13,9 @@ set -u
 set -o pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LIBS="${SEED_LIBS:-$ROOT/../seed-libs}"
+if [ -z "${SEED_LIBS:-}" ] && [ ! -d "$LIBS" ] && [ -d "$ROOT/../libs" ]; then
+  LIBS="$ROOT/../libs"
+fi
 TARGET="${SEED_TARGET_ABI:-$ROOT/spec/target-abi.txt}"
 SURFACE="${SEED_SURFACE:-$ROOT/spec/surface.txt}"
 STRICT="${SEED_AUDIT_STRICT:-0}"

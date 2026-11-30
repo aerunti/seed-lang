@@ -37,20 +37,21 @@ platform parity.
 | Tool | Needed for | Linux | Windows |
 |---|---|---|---|
 | C11 compiler | `bootstrap/seed0` and the stage-0 chain | GCC or Clang | MinGW-w64 GCC, or a prebuilt `seed0.exe` |
-| Bash 4+ | `tools/*.sh`, `tests/*.sh`, the bootstrap gate | yes | Git Bash only for the POSIX scripts; the PowerShell corpus does not need it |
-| GNU make | `make -C bootstrap seed0`, the top-level gates | yes | MinGW make, or invoke GCC directly |
-| `sha256sum`, `stat`, `mktemp`, `uname` | `tools/seedbuild.sh` cache keys | coreutils | Git Bash/MSYS2 for the POSIX path |
-| POSIX shell utilities (`sed`, `awk`, `grep`, `find`, `cmp`, `diff`) | tests, gates and install helpers | yes | Git Bash/MSYS2 for the POSIX path |
-| `jq` | `make docs`, `make budget`, spec/tooling gates | yes | optional; needed by those gates |
-| PowerShell 7+ | `bootstrap/tests/run_diff.ps1`, `tests/windows_corpus.ps1` | optional | yes |
+| PowerShell 7+ | Windows build, install, gates and library tests | optional | **required** |
+| Bash 4+ | Linux/macOS `tools/*.sh`, `tests/*.sh` and the bootstrap gate | yes | **not required**; the Windows path is PowerShell-only |
+| GNU make | Linux/macOS `make -C bootstrap seed0` and gates | yes | not required on Windows; the PowerShell scripts build directly |
+| `sha256sum`, `stat`, `mktemp`, `uname` | `tools/seedbuild.sh` cache keys | coreutils | not required on Windows; `tools/seedbuild.ps1` uses .NET hashes |
+| POSIX shell utilities (`sed`, `awk`, `grep`, `find`, `cmp`, `diff`) | Linux/macOS tests, gates and install helpers | yes | **not required** on Windows |
+| `jq` | `make docs`, `make budget`, spec/tooling gates | yes | optional; those gates are Linux/macOS |
 | `subst.exe` | Windows corpus absolute-path cases; built into Windows | n/a | yes |
 | `gcc` on `PATH` | Windows C fixtures: `rebase_loader`, `ffi`, `net_udp` | n/a | optional; three corpus cases break without it |
-| `objdump` (binutils) | `windows_corpus.ps1 -CheckInstructions` | optional | optional |
+| `objdump` (binutils) | `tests/windows_corpus.ps1 -CheckInstructions` | optional | optional |
 | Python 3 | `tools/win64_dis.py` and a few developer checks | optional | optional |
 | OpenSSL 3 (runtime/dev) | HTTPS/TLS tests and `seed-libs/crypto` integration | optional | optional; DLLs must be beside the executable or on the DLL search path |
 
-`seedbuild.sh` itself does not require Python. Python is not on the required
-build path; it is used by optional analysis tools and some library tests.
+`tools/seedbuild.sh` and `tools/seedbuild.ps1` do not require Python. Python is
+not on the required build path; it is used by optional analysis tools and some
+library tests.
 
 ## Sibling library checkout
 
@@ -63,9 +64,14 @@ libraries. The following need the sibling `../seed-libs` checkout:
 - the `sortfield` installed-project consumer.
 
 The repository expects `../seed-libs`, the name reserved for the library
-rewrite. The older workspace library checkout is not used by this tree. A temporary
-junction or symlink to an existing library tree is acceptable for local test
-runs; do not commit it.
+rewrite. During the rename the workspace still has a `../libs` checkout, so the
+shell helpers fall back to it and the environment variables `SEED_LIBS` and
+`SEED_LANG` override the sibling lookup. A temporary junction or symlink to an
+existing library tree is acceptable for local test runs; do not commit it.
+
+The Windows PowerShell runners look for `../seed-libs` first and then `../libs`;
+set `SEED_LIBS` (for seed-lang) or `SEED_LANG` (for seed-libs) to select an
+explicit checkout.
 
 `seed-libs` is also the portability layer for a new platform. The compiler owns
 the target ABI and runtime primitives; the libraries own the portable packages
@@ -83,8 +89,11 @@ records its current status in `../seed-libs/README.md`.
   `sync`/`channel`/`task` need a low `vm.mmap_min_addr`; HTTP static files need
   Linux `openat2`.
 - **Windows:** supported subset (beta), not full parity; see
-  [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). PowerShell 7 is required;
-  Windows PowerShell 5.1 cannot run the corpus because the scripts use
+  [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). The supported path is
+  **PowerShell 7 only**: `tools/seedbuild.ps1`, `tools/seed_install.ps1`,
+  `tests/gates.ps1` and `seed-libs/run-tests.ps1`. Git Bash, MSYS2, GNU make and
+  the POSIX shell tools are not part of the Windows contract. Windows
+  PowerShell 5.1 cannot run the runners because they use
   `ProcessStartInfo.ArgumentList`. The corpus uses `subst` for Unix-style
   absolute paths; restricted terminals may mark those cases skipped. `beneath`
   and `task_directory_services` also need a session that permits the

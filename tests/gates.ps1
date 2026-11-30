@@ -1,0 +1,98 @@
+#!/usr/bin/env pwsh
+# gates.ps1 -- Windows/PowerShell gate runner for seed-lang.
+#
+#   pwsh -NoProfile -File tests/gates.ps1 [-SkipDiff] [-SkipCorpus]
+#       [-SkipHttpSignal] [-NoInstructions] [-Seed0 PATH] [-Cache DIR]
+#
+# This is the supported Windows validation path. It uses PowerShell 7 and
+# native tools only; Linux and macOS keep using `make gates-*` and the shell
+# scripts. The full Linux behavior matrix is not claimed on Windows.
+
+[CmdletBinding()]
+param(
+    [string]$Seed0 = '',
+    [string]$Cache = '',
+    [switch]$SkipDiff,
+    [switch]$SkipCorpus,
+    [switch]$SkipHttpSignal,
+    [switch]$NoInstructions
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    [Console]::Error.WriteLine('gates: PowerShell 7 or newer is required')
+    exit 1
+}
+
+$Root = Split-Path -Parent $PSScriptRoot
+$failures = [System.Collections.Generic.List[string]]::new()
+
+function Invoke-Gate {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][scriptblock]$Action
+    )
+
+    Write-Host "gates: $Name"
+    try {
+        & $Action
+        if ($LASTEXITCODE -ne 0) {
+            $failures.Add("$Name (exit $LASTEXITCODE)")
+        }
+    } catch {
+        $failures.Add("$Name ($($_.Exception.Message))")
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($Seed0)) {
+    $seedbuild = Join-Path $Root 'tools/seedbuild.ps1'
+    $seedc = Join-Path $Root '.build/seedc.exe'
+    $buildArguments = @('build', (Join-Path $Root 'compiler/seedc.sd'), '--out', $seedc)
+    if ($Cache) { $buildArguments += @('--cache', $Cache) }
+    & $seedbuild @buildArguments
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine('gates: the compiler build failed')
+        exit 1
+    }
+    $Seed0 = Join-Path $Root 'bootstrap/seed0.exe'
+}
+if (-not (Test-Path -LiteralPath $Seed0 -PathType Leaf)) {
+    [Console]::Error.WriteLine("gates: seed0 not found: $Seed0")
+    exit 1
+}
+
+if (-not $SkipDiff) {
+    Invoke-Gate -Name 'stage-0 differential' -Action {
+        & (Join-Path $Root 'bootstrap/tests/run_diff.ps1') -Seed0 $Seed0
+    }
+}
+
+if (-not $SkipCorpus) {
+    Invoke-Gate -Name 'Windows PE corpus' -Action {
+        $arguments = @{
+            Seed0 = $Seed0
+        }
+        $hasObjdump = $null -ne (Get-Command objdump.exe -ErrorAction SilentlyContinue)
+        if (-not $NoInstructions -and $hasObjdump) { $arguments.CheckInstructions = $true }
+        elseif (-not $NoInstructions) {
+            Write-Host 'gates: objdump not found; corpus runs without -CheckInstructions'
+        }
+        & (Join-Path $Root 'tests/windows_corpus.ps1') @arguments
+    }
+}
+
+if (-not $SkipHttpSignal) {
+    Invoke-Gate -Name 'HTTP signal integration' -Action {
+        & (Join-Path $Root 'tests/windows_http_signal_integration.ps1')
+    }
+}
+
+if ($failures.Count -gt 0) {
+    Write-Host "gates: failed ($($failures.Count))"
+    foreach ($failure in $failures) { Write-Host "  $failure" }
+    exit 1
+}
+Write-Host 'gates: ok'
+exit 0
