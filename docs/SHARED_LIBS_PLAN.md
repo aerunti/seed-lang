@@ -53,6 +53,14 @@ the symbol by name, and the loader finds the DLL beside the executable.
 `tests/shared_lib.ps1` (included in `tests/gates.ps1`) builds the DLL, reads
 the PE headers, links an executable and runs the pair.
 
+`tools/seed_pack.ps1` turns a built app into the end-user distribution: an
+app-local payload with a SHA-256 manifest, a portable ZIP, and (with
+`-Installer`) an Inno Setup installer with a directory page, an all-users /
+current-user choice and a Programs and Features uninstall entry. The installer
+is a release-time wrapper around the same payload; installed apps do not need
+the Seed toolchain. `tests/pack.ps1` covers install, registry entry, run and
+uninstall.
+
 Still narrow: root-module exports, scalar signatures, no relocated global
 string/Buf/List data in a library, no Windows `seed pkg` store/packaging path,
 no Authenticode, no stable ABI and no binary store yet. The macOS call path
@@ -284,7 +292,7 @@ store remains the fallback.
 | Target | Shared format | Loader / deployment work | Status |
 |---|---|---|---|
 | Linux x86-64 | ELF `.so` | PIC, `.dynsym`, `SONAME`, version script, `RPATH`/`RUNPATH`, `RELRO` | **First slice landed** (ET_DYN, pub exports, GLOB_DAT imports, project kind=lib, gate) |
-| Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | **Third slice landed** (export directory, zero entry, base relocations, import-by-name, gate); store/packaging, Authenticode and DLL search policy pending |
+| Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | **Third slice landed** (export directory, zero entry, base relocations, import-by-name, gate); `seed pack` adds a portable ZIP and an Inno Setup installer with folder/scope choice and ARP uninstall. Store, Authenticode and DLL search policy pending |
 | macOS arm64 | Mach-O `.dylib` | `LC_ID_DYLIB`, export trie, dyld bind, `install_name`, `@rpath`, codesign, notarization, hardened runtime | **Second slice landed** (MH_DYLIB, export trie, bind, Seed-call ABI, ad-hoc signing, gate); install_name/rpath/notarization pending |
 | macOS x86-64 | Mach-O `.dylib` | same, plus PIC/PIE work and Intel validation | With macOS arm64 |
 | Linux arm64 | ELF `.so` | aarch64 backend and PIC first | After arm64 backend |

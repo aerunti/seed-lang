@@ -95,6 +95,10 @@ Invoke-Gate -Name 'shared library (PE DLL)' -Action {
     & (Join-Path $Root 'tests/shared_lib.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
 }
 
+Invoke-Gate -Name 'Windows packaging (install/uninstall)' -Action {
+    & (Join-Path $Root 'tests/pack.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "gates: failed ($($failures.Count))"
     foreach ($failure in $failures) { Write-Host "  $failure" }

@@ -69,6 +69,35 @@ still Linux-only: the Windows project tool stages `src/main.sd` executables
 and has no store or `kind = "lib"` packaging yet. See
 [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 
+## Packaging a Windows app
+
+`pwsh tools/seed_pack.ps1 -Project DIR -Installer` builds the project and
+writes a distribution under `DIR/dist`:
+
+```text
+NAME-VERSION-x86_64-windows/     app.exe, app-local DLLs, manifest.json (SHA-256)
+NAME-VERSION-x86_64-windows.zip  portable ZIP (no installer, no registry)
+NAME.iss                         generated Inno Setup script
+NAME-VERSION-setup.exe           standard Windows installer (with -Installer)
+```
+
+The installer gives the usual Windows experience:
+
+- directory page with `{autopf}\NAME` as the default;
+- **"install for all users" / "only for me"** via
+  `PrivilegesRequiredOverridesAllowed=dialog commandline`: all-users needs UAC
+  and installs under `%ProgramFiles%`, per-user under
+  `%LOCALAPPDATA%\Programs`;
+- Start Menu shortcut, optional desktop icon and PATH entry;
+- an uninstaller registered in **Programs and Features** (HKCU or HKLM with the
+  chosen scope), with `DisplayName`, version, publisher, icon and size.
+
+`-Exe APP.exe -Libs a.dll,b.dll` packs a prebuilt payload without a project.
+Inno Setup is a **release-time** tool (`-Iscc PATH`, or the default per-user
+install); installed apps need no Seed toolchain. `tests/pack.ps1` covers
+build → pack → per-user install → Programs and Features → run → uninstall.
+Signing (`signtool`) is not wired yet.
+
 ## Local dependencies
 
 Dependencies are local source directories. Declare them in `seed.toml` and

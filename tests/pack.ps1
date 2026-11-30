@@ -1,0 +1,157 @@
+#!/usr/bin/env pwsh
+# pack.ps1 - Windows distribution gate.
+#
+# Builds a toy app + Seed DLL, runs `seed pack` to produce the portable ZIP and
+# the Inno Setup installer, installs it silently for the current user, checks
+# the Programs and Features entry and the installed program, then uninstalls it
+# and checks that the files and the entry are gone.
+#
+# Skips (exit 0) when Inno Setup is not installed; the installer path is opt-in
+# tooling, not a compiler requirement.
+
+[CmdletBinding()]
+param(
+    [string]$Seedc = '',
+    [string]$Iscc = '',
+    [string]$Work = ''
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$Root = Split-Path -Parent $PSScriptRoot
+if (-not $IsWindows) {
+    Write-Host 'pack: skipped (requires Windows)'
+    exit 0
+}
+if ([string]::IsNullOrWhiteSpace($Seedc)) { $Seedc = Join-Path $Root '.build/seedc.exe' }
+if (-not (Test-Path -LiteralPath $Seedc -PathType Leaf)) {
+    [Console]::Error.WriteLine("pack: seedc not found: $Seedc")
+    exit 1
+}
+if ([string]::IsNullOrWhiteSpace($Iscc)) {
+    foreach ($c in @((Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'),
+                     'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+                     'C:\Program Files\Inno Setup 6\ISCC.exe')) {
+        if (Test-Path -LiteralPath $c) { $Iscc = $c; break }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Iscc) -or -not (Test-Path -LiteralPath $Iscc -PathType Leaf)) {
+    Write-Host 'pack: skipped (Inno Setup not installed)'
+    exit 0
+}
+
+$cleanup = $false
+if ([string]::IsNullOrWhiteSpace($Work)) {
+    $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("seed-pack-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $Work | Out-Null
+    $cleanup = $true
+}
+
+function Fail([string]$message) {
+    [Console]::Error.WriteLine("pack: FAIL - $message")
+    exit 1
+}
+
+try {
+    Set-Content -LiteralPath (Join-Path $Work 'libmath.sd') -Value @'
+pub fn seed_add(a: int, b: int) -> int { return a + b; }
+pub fn seed_mul(a: int, b: int) -> int { return a * b; }
+'@
+    Set-Content -LiteralPath (Join-Path $Work 'app.sd') -Value @'
+extern fn seed_add(a: int, b: int) -> int from "libmath.dll";
+extern fn seed_mul(a: int, b: int) -> int from "libmath.dll";
+
+fn main() {
+  unsafe {
+    print(seed_add(2, 3));
+    print(seed_mul(4, 5));
+  }
+}
+'@
+    Push-Location $Work
+    try {
+        & $Seedc 'libmath.sd' 'libmath.dll' windows
+        if ($LASTEXITCODE -ne 0) { Fail 'the DLL did not build' }
+        & $Seedc 'app.sd' 'app.exe' windows
+        if ($LASTEXITCODE -ne 0) { Fail 'the app did not build' }
+    }
+    finally {
+        Pop-Location
+    }
+
+    $dist = Join-Path $Work 'dist'
+    & (Join-Path $Root 'tools/seed_pack.ps1') -Exe (Join-Path $Work 'app.exe') `
+        -Libs (Join-Path $Work 'libmath.dll') -Name 'SeedPackDemo' -Version '1.0.0' `
+        -Publisher 'Seed' -Out $dist -Installer -Iscc $Iscc
+    if ($LASTEXITCODE -ne 0) { Fail 'seed pack failed' }
+
+    $setup = Join-Path $dist 'SeedPackDemo-1.0.0-setup.exe'
+    $zip = Join-Path $dist 'SeedPackDemo-1.0.0-x86_64-windows.zip'
+    $manifest = Join-Path $dist 'SeedPackDemo-1.0.0-x86_64-windows/manifest.json'
+    $iss = Join-Path $dist 'SeedPackDemo.iss'
+    foreach ($p in @($setup, $zip, $manifest, $iss)) {
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { Fail "missing output: $p" }
+    }
+
+    $doc = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if ($doc.name -ne 'SeedPackDemo' -or $doc.version -ne '1.0.0' -or $doc.target -ne 'x86_64-windows') {
+        Fail 'manifest identity is wrong'
+    }
+    foreach ($entry in $doc.files.PSObject.Properties) {
+        $path = Join-Path (Split-Path -Parent $manifest) $entry.Name
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($entry.Value -ne "sha256:$hash") { Fail "manifest hash mismatch for $($entry.Name)" }
+    }
+
+    $script = Get-Content -LiteralPath $iss -Raw
+    foreach ($needle in @('DefaultDirName={autopf}\SeedPackDemo',
+                          'PrivilegesRequiredOverridesAllowed=dialog commandline',
+                          'CreateUninstallRegKey=yes',
+                          'UninstallDisplayIcon={app}\SeedPackDemo.exe')) {
+        if (-not $script.Contains($needle)) { Fail "the Inno script lacks: $needle" }
+    }
+
+    $installDir = Join-Path $Work 'installed'
+    $install = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$installDir")
+    if ($install.ExitCode -ne 0) { Fail "the installer failed (exit $($install.ExitCode))" }
+    $app = Join-Path $installDir 'SeedPackDemo.exe'
+    if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { Fail 'the installer did not place the app' }
+    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'libmath.dll') -PathType Leaf)) {
+        Fail 'the installer did not place the DLL'
+    }
+
+    $output = & $app
+    if ($LASTEXITCODE -ne 0) { Fail "the installed app failed (exit $LASTEXITCODE)" }
+    if (($output -join "`n") -ne "5`n20") { Fail "unexpected output: [$($output -join ',')]" }
+
+    $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+        Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'SeedPackDemo' } |
+        Select-Object -First 1
+    if ($null -eq $entry) { Fail 'no Programs and Features entry for the per-user install' }
+    $props = Get-ItemProperty $entry.PSPath
+    if ([string]::IsNullOrWhiteSpace($props.UninstallString)) { Fail 'the uninstall entry has no command' }
+    if ($props.DisplayVersion -ne '1.0.0') { Fail 'the uninstall entry has the wrong version' }
+
+    $uninstaller = Join-Path $installDir 'unins000.exe'
+    if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) { Fail 'the uninstaller is missing' }
+    $uninstall = Start-Process -FilePath $uninstaller -Wait -PassThru -ArgumentList @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+    if ($uninstall.ExitCode -ne 0) { Fail "the uninstaller failed (exit $($uninstall.ExitCode))" }
+    Start-Sleep -Milliseconds 300
+    if (Test-Path -LiteralPath $installDir) {
+        $left = @(Get-ChildItem -LiteralPath $installDir -ErrorAction SilentlyContinue)
+        if ($left.Count -gt 0) { Fail 'the uninstaller left files behind' }
+    }
+    $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+        Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'SeedPackDemo' } |
+        Select-Object -First 1
+    if ($null -ne $entry) { Fail 'the uninstaller left the Programs and Features entry' }
+}
+finally {
+    if ($cleanup) { Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Write-Host 'pack: ok'
+exit 0

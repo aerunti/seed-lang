@@ -1,0 +1,226 @@
+#!/usr/bin/env pwsh
+# seed_pack.ps1 -- build a Windows distribution for a Seed app.
+#
+#   pwsh -NoProfile -File tools/seed_pack.ps1 -Project DIR [-Out DIR]
+#        [-Name NAME] [-Version VER] [-Publisher NAME]
+#        [-Exe APP.exe] [-Libs a.dll,b.dll] [-Icon app.ico]
+#        [-Installer] [-Iscc PATH]
+#
+# Output:
+#   OUT/NAME-VERSION-x86_64-windows/          payload (app-local DLLs)
+#   OUT/NAME-VERSION-x86_64-windows.zip       portable ZIP
+#   OUT/NAME-VERSION-setup.exe                when -Installer and Inno Setup exists
+#   OUT/NAME.iss                              the generated Inno Setup script
+#
+# The installer is a standard Windows wizard: folder page, "install for all
+# users / only for me" choice, Start Menu shortcut, optional PATH entry and an
+# uninstaller registered in Programs and Features.
+
+[CmdletBinding()]
+param(
+    [string]$Project = '',
+    [string]$Out = '',
+    [string]$Name = '',
+    [string]$Version = '',
+    [string]$Publisher = 'Seed',
+    [string]$Exe = '',
+    [string[]]$Libs = @(),
+    [string]$Icon = '',
+    [switch]$Installer,
+    [string]$Iscc = ''
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$Root = Split-Path -Parent $PSScriptRoot
+
+function Fail([string]$message) {
+    [Console]::Error.WriteLine("seed pack: $message")
+    exit 1
+}
+
+function Read-PackageField([string]$text, [string]$field) {
+    $m = [regex]::Match($text, "(?ms)^\[package\].*?^[ \t]*$field[ \t]*=[ \t]*`"([^`"]+)`"")
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ''
+}
+
+if ([string]::IsNullOrWhiteSpace($Project) -and [string]::IsNullOrWhiteSpace($Exe)) {
+    Fail 'pass -Project DIR or -Exe APP.exe'
+}
+
+$ProjectPath = $null
+if (-not [string]::IsNullOrWhiteSpace($Project)) {
+    $ProjectPath = (Resolve-Path -LiteralPath $Project).Path
+    $tomlPath = Join-Path $ProjectPath 'seed.toml'
+    if (-not (Test-Path -LiteralPath $tomlPath -PathType Leaf)) { Fail "no seed.toml in $ProjectPath" }
+    $toml = Get-Content -LiteralPath $tomlPath -Raw
+    if ([string]::IsNullOrWhiteSpace($Name)) { $Name = Read-PackageField $toml 'name' }
+    if ([string]::IsNullOrWhiteSpace($Version)) { $Version = Read-PackageField $toml 'version' }
+}
+if ([string]::IsNullOrWhiteSpace($Name)) { Fail 'no package name (seed.toml or -Name)' }
+if ([string]::IsNullOrWhiteSpace($Version)) { $Version = '0.0.0' }
+if ($Name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { Fail "invalid package name: $Name" }
+
+if ([string]::IsNullOrWhiteSpace($Out)) {
+    $Out = if ($ProjectPath) { Join-Path $ProjectPath 'dist' } else { Join-Path (Get-Location) 'dist' }
+}
+$Out = [System.IO.Path]::GetFullPath($Out)
+[void][System.IO.Directory]::CreateDirectory($Out)
+$PayloadName = "$Name-$Version-x86_64-windows"
+$Payload = Join-Path $Out $PayloadName
+
+if (Test-Path -LiteralPath $Payload) { Remove-Item -LiteralPath $Payload -Recurse -Force }
+[void][System.IO.Directory]::CreateDirectory($Payload)
+
+# Build the app unless a prebuilt binary was supplied.
+if ([string]::IsNullOrWhiteSpace($Exe)) {
+    & (Join-Path $PSScriptRoot 'seed_project.ps1') build $ProjectPath
+    if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { Fail "project build failed (exit $LASTEXITCODE)" }
+    $Exe = Join-Path $ProjectPath "build/$Name.exe"
+}
+$Exe = (Resolve-Path -LiteralPath $Exe).Path
+$AppLeaf = "$Name.exe"
+Copy-Item -LiteralPath $Exe -Destination (Join-Path $Payload $AppLeaf) -Force
+
+foreach ($lib in $Libs) {
+    if ([string]::IsNullOrWhiteSpace($lib)) { continue }
+    $resolved = (Resolve-Path -LiteralPath $lib).Path
+    Copy-Item -LiteralPath $resolved -Destination (Join-Path $Payload (Split-Path -Leaf $resolved)) -Force
+}
+if ($ProjectPath) {
+    foreach ($extra in @('LICENSE', 'LICENSE.txt', 'THIRD-PARTY-NOTICES', 'THIRD-PARTY-NOTICES.txt', 'README.md')) {
+        $p = Join-Path $ProjectPath $extra
+        if (Test-Path -LiteralPath $p -PathType Leaf) {
+            Copy-Item -LiteralPath $p -Destination (Join-Path $Payload $extra) -Force
+        }
+    }
+}
+
+$files = [ordered]@{}
+Get-ChildItem -LiteralPath $Payload -File | Sort-Object Name | ForEach-Object {
+    $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $files[$_.Name] = "sha256:$hash"
+}
+$manifest = [ordered]@{
+    schema = 1
+    name = $Name
+    version = $Version
+    target = 'x86_64-windows'
+    abi = 'seed-abi-1'
+    files = $files
+}
+$manifestPath = Join-Path $Payload 'manifest.json'
+$manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
+
+$zipPath = Join-Path $Out "$PayloadName.zip"
+if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+Compress-Archive -Path (Join-Path $Payload '*') -DestinationPath $zipPath -Force
+
+# Stable AppId: Programs and Features shows one entry across upgrades.
+$sha = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($Name.ToLowerInvariant()))
+$guidBytes = [byte[]]::new(16)
+[Array]::Copy($sha, $guidBytes, 16)
+$guidBytes[7] = ($guidBytes[7] -band 0x0f) -bor 0x50
+$guidBytes[8] = ($guidBytes[8] -band 0x3f) -bor 0x80
+$appId = ([guid]::new($guidBytes)).ToString()
+
+$iconLine = ''
+$iconName = ''
+if (-not [string]::IsNullOrWhiteSpace($Icon)) {
+    $iconPath = (Resolve-Path -LiteralPath $Icon).Path
+    $iconName = Split-Path -Leaf $iconPath
+    Copy-Item -LiteralPath $iconPath -Destination (Join-Path $Payload $iconName) -Force
+    $iconLine = "SetupIconFile=$($iconPath -replace '\\','\\')"
+    $manifest.files[$iconName] = "sha256:$((Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant())"
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
+}
+
+$issPath = Join-Path $Out "$Name.iss"
+$payloadEscaped = $Payload
+$outEscaped = $Out
+$iss = @"
+; Generated by seed pack. Do not edit; regenerate instead.
+[Setup]
+AppId={{$appId}
+AppName=$Name
+AppVersion=$Version
+AppVerName=$Name $Version
+AppPublisher=$Publisher
+DefaultDirName={autopf}\$Name
+DefaultGroupName=$Name
+AllowNoIcons=yes
+DisableDirPage=no
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=$outEscaped
+OutputBaseFilename=$Name-$Version-setup
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
+UninstallDisplayName=$Name
+UninstallDisplayIcon={app}\$AppLeaf
+CreateUninstallRegKey=yes
+$iconLine
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
+Name: "addtopath"; Description: "Add $Name to PATH"; GroupDescription: "Other:"
+
+[Files]
+Source: "$payloadEscaped\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\$Name"; Filename: "{app}\$AppLeaf"
+Name: "{group}\Uninstall $Name"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\$Name"; Filename: "{app}\$AppLeaf"; Tasks: desktopicon
+
+[Registry]
+Root: HKA; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath('{app}')
+
+[Run]
+Filename: "{app}\$AppLeaf"; Description: "Launch $Name"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function NeedsAddPath(Param: string): boolean;
+var
+  OrigPath: string;
+begin
+  if not RegQueryStringValue(HKA, 'Environment', 'Path', OrigPath) then
+  begin
+    Result := True;
+    exit;
+  end;
+  Result := Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
+end;
+"@
+Set-Content -LiteralPath $issPath -Value $iss -Encoding utf8NoBOM
+
+$setupPath = $null
+if ($Installer) {
+    if ([string]::IsNullOrWhiteSpace($Iscc)) {
+        $local = Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'
+        if (Test-Path -LiteralPath $local) { $Iscc = $local }
+        elseif (Test-Path -LiteralPath 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe') { $Iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' }
+        elseif (Test-Path -LiteralPath 'C:\Program Files\Inno Setup 6\ISCC.exe') { $Iscc = 'C:\Program Files\Inno Setup 6\ISCC.exe' }
+    }
+    if ([string]::IsNullOrWhiteSpace($Iscc) -or -not (Test-Path -LiteralPath $Iscc -PathType Leaf)) {
+        Fail 'Inno Setup (ISCC.exe) not found; install it or pass -Iscc PATH'
+    }
+    & $Iscc '/Qp' $issPath
+    if ($LASTEXITCODE -ne 0) { Fail "ISCC failed (exit $LASTEXITCODE)" }
+    $setupPath = Join-Path $Out "$Name-$Version-setup.exe"
+    if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) { Fail "the installer was not written: $setupPath" }
+}
+
+Write-Host "seed pack: payload $Payload"
+Write-Host "seed pack: zip     $zipPath"
+Write-Host "seed pack: script  $issPath"
+if ($setupPath) { Write-Host "seed pack: setup   $setupPath" }
+exit 0

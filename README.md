@@ -55,6 +55,11 @@ force each shape). `[package] kind = "lib"` projects publish
 [shared-library plan](docs/SHARED_LIBS_PLAN.md). Windows project/store
 packaging and a wider exported ABI are still ahead.
 
+For Windows end users, `pwsh tools/seed_pack.ps1 -Project DIR -Installer`
+produces a portable ZIP and a standard installer with a directory page, an
+all-users/current-user choice and an uninstall entry in Programs and Features;
+see [docs/TOOLS.md](docs/TOOLS.md).
+
 For installation, use `bash tools/seed_install.sh PREFIX` on Linux/macOS and
 `pwsh -NoProfile -File .\tools\seed_install.ps1 PREFIX` on Windows. For a guided
 introduction, see [docs/START_HERE.md](docs/START_HERE.md). The installed
