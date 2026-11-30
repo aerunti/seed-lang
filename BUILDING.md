@@ -119,9 +119,10 @@ arithmetic/comparisons, `if/else`, `while`, `for i in a..b`, calls, recursion,
 `print(int)`/string literals, struct locals/fields/copy, fixed arrays with
 `a[i]`/`len(a)`/bounds panic, string locals with `print`/`len`/`byte_at`, and
 literal-backed concat/`bytes`/`str`. The M3 slice adds `write_file`/`read_file`,
-`buffer`/`mem_live` with block cleanup, a 128 KiB `__DATA` arena and a
-`seed-libs/fs` consumer. General concat, UTF-8 validation, ownership and most
-of the macOS runtime/`seed-libs` port are not done.
+`buffer`/`mem_live` with block cleanup, a 128 KiB `__DATA` arena,
+`Result`/`match`, `try_open`/`write`/`try_close` and the `seed-libs/fs` read and
+write consumers. General concat, UTF-8 validation, general ownership/drop and
+most of the macOS runtime/`seed-libs` port are not done.
 
 Build the host and run the native gate:
 

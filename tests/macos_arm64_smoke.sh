@@ -167,6 +167,21 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf 'seed fs m3\n\n' >"$TMP/fs_consumer.expected"
   cmp -s "$TMP/fs_consumer.expected" "$TMP/fs_consumer.out" \
     || fail "seed-libs/fs consumer output differs"
+
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_write_smoke.sd" \
+    "$TMP/fs_write_consumer" macos-arm64 >"$TMP/fs_write-compile.log" 2>&1 \
+    || fail "seed-libs/fs write consumer did not compile"
+  chmod +x "$TMP/fs_write_consumer" || fail "chmod fs write consumer failed"
+  codesign --force --sign - "$TMP/fs_write_consumer" >"$TMP/fs_write-sign.log" 2>&1 \
+    || fail "codesign fs write consumer failed"
+  (cd "$TMP" && ./fs_write_consumer >fs_write.out 2>fs_write.err) \
+    || fail "seed-libs/fs write consumer did not run"
+  printf '9\nhello fs\n\n' >"$TMP/fs_write.expected"
+  cmp -s "$TMP/fs_write.expected" "$TMP/fs_write.out" \
+    || fail "seed-libs/fs write consumer output differs"
+  printf 'hello fs\n' >"$TMP/fs_write.file.expected"
+  cmp -s "$TMP/fs_write.file.expected" "$TMP/m3_fs_out.txt" \
+    || fail "seed-libs/fs write consumer file differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -249,4 +264,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, M3 file I/O, fs consumer, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, M3 file I/O, fs read/write consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"

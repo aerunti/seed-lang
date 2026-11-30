@@ -1,12 +1,12 @@
 # macOS arm64 port
 
-**Branch:** `main` (M1/M2 core + M3 file I/O/fs slice; port in progress)
+**Branch:** `main` (M1/M2 core + M3 file I/O/Result/fs slice; port in progress)
 
 **Target machine:** Mac mini, macOS 26.6.2, Apple silicon arm64, Xcode CLT 21
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
 
-## Current status (M1/M2 core + M3 file I/O/fs slice)
+## Current status (M1/M2 core + M3 file I/O/Result/fs slice)
 
 M1 is complete: the compiler-owned writer emits a dynamic arm64 Mach-O that
 prints a string literal and exits. M2 now covers int literals, `let`,
@@ -25,10 +25,14 @@ M3 has its first vertical slice:
 - `buffer(n)` backed by the `__DATA` arena, `mem_live()` and block-scope
   release of buffer locals;
 - string parameters and string returns;
+- `Result`/`Option` as tag + two payload words, `match` arms with bindings,
+  the `?` operator and `try_open`/`write`/`try_close` for `file`;
 - reachability-based function emission, so a consumer importing `fs.sd` emits
   only the functions it uses;
-- the first `seed-libs/fs` consumer:
-  `fs/tests/macos_arm64_smoke.sd` calling `fs_read_text`.
+- two `seed-libs/fs` consumers:
+  `fs/tests/macos_arm64_smoke.sd` calling `fs_read_text`, and
+  `fs/tests/macos_arm64_write_smoke.sd` calling `fs_write_text` then
+  `fs_read_text`.
 
 The core examples now run natively:
 
@@ -69,10 +73,20 @@ $ codesign --force --sign - /tmp/mem && /tmp/mem
 An out-of-range array index writes `seedc: array index out of bounds` to
 stderr and exits 1.
 
+The `fs_write_text` consumer prints the written length, the read-back text and
+leaves exactly `hello fs\n` in the file:
+
+```text
+9
+hello fs
+
+```
+
 `make macos-arm64-smoke` covers `01_hello`, a two-`print` program,
-`03_structs`, `08_arrays`, `09_strings`, string locals, the bounds panic,
-`02_fib`, an arithmetic/negative/division/remainder program, the Mach-O load
-commands and the checker path.
+`03_structs`, `04_memory_scope`, `08_arrays`, `09_strings`, string locals, the
+bounds panic, `02_fib`, an arithmetic/negative/division/remainder program, M3
+file I/O, both `seed-libs/fs` consumers, the Mach-O load commands and the
+checker path.
 
 The host side also works on arm64:
 
@@ -92,15 +106,17 @@ The host side also works on arm64:
   `seedc-self` because the generated compiler is an x86-64 ELF and arm64 macOS
   cannot execute it.
 
-This is **M1/M2 plus an M3 file-I/O/fs slice, not a general native macOS port**.
-The arm64 writer supports the examples above, but still refuses ownership
-cleanup, `match`, tasks and most of the runtime/`seed-libs` surface. String
-concatenation is literal-backed, `bytes(s)` has a 63-byte frame-buffer limit,
-and `str(b)` does not yet perform UTF-8 validation. The M3 arena is a
-materialized 128 KiB `__DATA` segment; `read_file` has a 64 KiB cap and no
-recoverable error path yet. `buffer` sizes are compile-time literals and only
+This is **M1/M2 plus an M3 file-I/O/Result/fs slice, not a general native macOS
+port**. The arm64 writer supports the examples above, but still refuses general
+ownership/drop, tasks and most of the runtime/`seed-libs` surface. The current
+`Result`/`Option` lowering covers the shapes `fs.sd` uses; `?`/`match` on
+arbitrary enums is not general yet. String concatenation is literal-backed,
+`bytes(s)` has a 63-byte frame-buffer limit, and `str(b)` does not yet perform
+UTF-8 validation. The M3 arena is a materialized 128 KiB `__DATA` segment;
+`read_file` has a 64 KiB cap. `buffer` sizes are compile-time literals and only
 buffer locals are released at block exit; there is no arena growth or
-`mem_peak` yet. The stage-0 interpreter still executes only the
+`mem_peak` yet. `try_close` closes and consumes the file, but general automatic
+resource drop is still pending. The stage-0 interpreter still executes only the
 bootstrap subset. The writer currently reserves the `LC_CODE_SIGNATURE` slot and
 expects `codesign` to fill it; ad-hoc signing in the writer itself is the next
 hardening step.
@@ -115,8 +131,9 @@ keeps the promise that a Seed-only macOS desktop program builds without Xcode,
 the same way Go's internal linker does.
 
 M1 does not use clang as a bridge at all. It emits the dynamic load commands,
-the `__TEXT`/`__LINKEDIT` layout and the arm64 code itself; libSystem is loaded
-for platform validity, while the first slice uses XNU `write`/`exit` syscalls.
+the `__TEXT`/`__DATA`/`__LINKEDIT` layout and the arm64 code itself; libSystem is
+loaded for platform validity, while the current slices use XNU
+`write`/`exit`/`open`/`read`/`close` syscalls.
 `osxcross` is not a supported path: it reintroduces the Apple SDK and still
 needs a Mac for signing and notarization.
 
@@ -130,23 +147,26 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
    arithmetic, comparisons, `if/else`, `while`, `for i in a..b`, calls,
    recursion, struct locals/fields/copy, fixed arrays with
    `a[i]`/`len`/bounds panic, and strings with local literals,
-   literal-backed concat, `print`/`len`/`byte_at`, `bytes` and `str`. The full
-   backend still needs general (non-literal) string concat, UTF-8 validation,
-   ownership cleanup, `match`, tasks, atomics and the rest of the ABI.
+   literal-backed concat, `print`/`len`/`byte_at`, `bytes` and `str`; the
+   `fs.sd` `Result`/`Option`/`match` shapes are also covered. The full backend
+   still needs general (non-literal) string concat, UTF-8 validation, general
+   ownership/drop, arbitrary-enum `match`, tasks, atomics and the rest of the
+   ABI.
 2. **Mach-O writer/linker.** The writer emits `__PAGEZERO`, `__TEXT`/`__text`,
-   `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`, `LC_UUID`, `LC_MAIN` and
-   `LC_BUILD_VERSION`. The full writer needs `__DATA`, symbols, dyld bindings
-   for libSystem calls, and in-writer ad-hoc signing.
+   a materialized `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`,
+   `LC_UUID`, `LC_MAIN` and `LC_BUILD_VERSION`. The full writer still needs
+   symbols, dyld bindings for libSystem calls and in-writer ad-hoc signing.
 3. **macOS runtime and ABI.** `write_file`/`read_file`, `buffer`/`mem_live`,
-   block-scope buffer release and the first `seed-libs/fs` consumer work, but
-   mmap/arena growth, non-literal buffer sizes, `mem_peak`, process
-   spawn/join, task threads, signals, DNS/network and FFI still need the macOS
-   libSystem/POSIX ABI instead of Linux syscalls or Win32.
+   block-scope buffer release, `try_open`/`write`/`try_close` and both
+   `seed-libs/fs` consumers work, but mmap/arena growth, non-literal buffer
+   sizes, `mem_peak`, general resource drop, process spawn/join, task threads,
+   signals, DNS/network and FFI still need the macOS libSystem/POSIX ABI instead
+   of Linux syscalls or Win32.
 4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
    `03_structs`, `04_memory_scope`, `08_arrays`, `09_strings`, string locals,
-   the bounds panic, `02_fib`, arithmetic, M3 file I/O and the `seed-libs/fs`
-   consumer. The full native corpus still needs arm64 Mach-O goldens and
-   portable gate scripts;
+   the bounds panic, `02_fib`, arithmetic, M3 file I/O and both
+   `seed-libs/fs` consumers. The full native corpus still needs arm64 Mach-O
+   goldens and portable gate scripts;
    macOS has BSD `stat`, `otool`/`nm`, and no `flock` by default.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
    TLS, DNS and task packages need a macOS backend or a documented subset.
@@ -173,7 +193,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, and strings/`bytes`/`str` (literal-backed) done; general concat, UTF-8 validation and ownership pending |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, block cleanup, 128 KiB `__DATA` arena and `fs_read_text` consumer are green; arena growth/tasks/network/FFI remain |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, block cleanup, 128 KiB `__DATA` arena, `Result`/`match`, `try_open`/`write`/`try_close` and the `fs` read/write consumers are green; arena growth/tasks/network/FFI/general drop remain |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 
@@ -189,18 +209,21 @@ codesign --force --sign - /tmp/hello
 /tmp/hello
 ./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/03_structs.sd /tmp/structs macos-arm64
+./bootstrap/seed0 compiler/seedc.sd -- examples/04_memory_scope.sd /tmp/mem macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/08_arrays.sd /tmp/arrays macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/09_strings.sd /tmp/strings macos-arm64
-chmod +x /tmp/fib /tmp/structs /tmp/arrays /tmp/strings
+chmod +x /tmp/fib /tmp/structs /tmp/mem /tmp/arrays /tmp/strings
 codesign --force --sign - /tmp/fib
 codesign --force --sign - /tmp/structs
+codesign --force --sign - /tmp/mem
 codesign --force --sign - /tmp/arrays
 codesign --force --sign - /tmp/strings
 /tmp/fib
 /tmp/structs
+/tmp/mem
 /tmp/arrays
 /tmp/strings
-make macos-arm64-smoke  # hello, structs, arrays, 02_fib, arithmetic, checker
+SEED_LIBS=../seed-libs make macos-arm64-smoke  # core, memory, fs read/write, checker
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 

@@ -38,6 +38,7 @@ const MACHO_MAX_SLOT = 120;
 const MACHO_STR_TAG = -1000000;      // string local: pointer + length slots
 const MACHO_BYTES_TAG = -2000000;    // bytes local: descriptor + 64-byte buffer
 const MACHO_BYTES_WORDS = 8;         // 64 bytes of mutable frame storage
+const MACHO_RESULT_TAG = -3000000;   // Result/Option local: tag + 2 payload words
 
 // The stage-0 binding allows const only for integer literals, so the two
 // Mach-O path strings are ordinary top-level values.
@@ -72,6 +73,8 @@ let m_fn_strmask = Map[string, int](); // bit i: parameter i is string
 let m_reach = Map[string, int]();
 let m_cur_ret = 0;
 let m_code_off = 0;                  // image offset of m_words[0], known before emission
+let m_err_off = 0;
+let m_err_len = 0;
 
 fn m_align8(v: int) -> int {
   return ((v + 7) / 8) * 8;
@@ -300,9 +303,15 @@ fn m_expr_type(ref nodes: List[Node], id: int,
   if n.kind == N_STR {
     return MACHO_STR_TAG;
   }
+  if n.kind == N_VARIANT {
+    return MACHO_RESULT_TAG;
+  }
   if n.kind == N_CALL {
     if n.name == "read_file" {
       return MACHO_STR_TAG;
+    }
+    if n.name == "try_open" || n.name == "try_close" {
+      return MACHO_RESULT_TAG;
     }
     if has(ref m_fn_ret, n.name) {
       return get(ref m_fn_ret, n.name);
@@ -438,6 +447,17 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     m_load_slot(0, m_slot(ref locals, b.name) + fo);
     return;
   }
+  if n.kind == N_TRY {
+    let ks = n.kids;
+    m_eval_result(ref nodes, get(ref ks, 0), ref locals, ref ltypes);
+    let ok = m_new_label();
+    m_emit(0xF100001F);                              // cmp x0,#0
+    m_bcond(0, ok);                                  // b.eq ok
+    m_b(m_epi_label);
+    m_bind(ok);
+    m_emit(0xAA0103E0);                              // mov x0,x1 (Ok payload)
+    return;
+  }
   if n.kind == N_NEG {
     let ks = n.kids;
     m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
@@ -455,6 +475,11 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
   }
   if n.kind == N_CALL {
     let args = n.kids;
+    if n.name == "write" && len(args) == 2 {
+      m_write_builtin(ref nodes, get(ref args, 0), get(ref args, 1),
+                      ref locals, ref ltypes);
+      return;
+    }
     if n.name == "mem_live" && len(args) == 0 {
       m_read_mem_live();
       return;
@@ -715,6 +740,201 @@ fn m_write_file_builtin(ref nodes: List[Node], path_id: int, text_id: int,
   m_emit(0xD4001001);                      // svc
 }
 
+fn m_try_open(ref nodes: List[Node], path_id: int, mode_id: int,
+              ref locals: Map[string, int],
+              ref ltypes: Map[string, int]) {
+  let path_addr = m_data_alloc(512);
+  m_eval_string(ref nodes, path_id, ref locals, ref ltypes);
+  m_emit(0xAA0103E0);                      // mov x0,x1
+  m_emit(0xAA0203E1);                      // mov x1,x2
+  m_emit_data_addr(path_addr, 2);          // x2 = scratch
+  m_bl(m_cstr_label);
+  m_emit_data_addr(path_addr, 0);          // x0 = path
+  m_emit(0xD2800001 | (0x601 << 5));       // x1 = O_WRONLY|O_CREAT|O_TRUNC
+  m_emit(0xD2800002 | (420 << 5));         // x2 = 0644
+  m_emit(0xD28000B0);                      // x16 = 5 (open)
+  m_emit(0xD4001001);                      // svc
+  let err = m_new_label();
+  let done = m_new_label();
+  m_emit(0xF100001F);                      // cmp x0,#0
+  m_bcond(11, err);                        // b.lt err
+  m_emit(0xAA0003E1);                      // mov x1,x0 (fd)
+  m_emit(0xD2800000);                      // movz x0,#0 (Ok)
+  m_emit(0xD2800002);                      // movz x2,#0
+  m_b(done);
+  m_bind(err);
+  m_adr_string(m_err_off);
+  m_emit_imm(m_err_len);
+  m_emit(0xAA0003E2);                      // mov x2,x0
+  m_emit(0xD2800020);                      // movz x0,#1 (Err)
+  m_bind(done);
+}
+
+fn m_try_close(ref nodes: List[Node], file_id: int,
+               ref locals: Map[string, int],
+               ref ltypes: Map[string, int]) {
+  m_expr(ref nodes, file_id, ref locals, ref ltypes);
+  m_emit(0xAA0003E9);                      // mov x9,x0 (fd)
+  m_emit(0xAA0903E0);                      // mov x0,x9
+  m_emit(0xD28000D0);                      // x16 = 6 (close)
+  m_emit(0xD4001001);                      // svc
+  m_emit(0xD2800000);                      // movz x0,#0 (Ok)
+  m_emit(0xD2800001);                      // movz x1,#0
+  m_emit(0xD2800002);                      // movz x2,#0
+}
+
+fn m_write_builtin(ref nodes: List[Node], file_id: int, text_id: int,
+                   ref locals: Map[string, int],
+                   ref ltypes: Map[string, int]) {
+  m_expr(ref nodes, file_id, ref locals, ref ltypes);
+  m_emit(0xAA0003E9);                      // mov x9,x0 (fd)
+  m_eval_string(ref nodes, text_id, ref locals, ref ltypes);
+  m_emit(0xAA0903E0);                      // mov x0,x9
+  m_emit(0xD2800090);                      // x16 = 4 (write)
+  m_emit(0xD4001001);                      // svc
+}
+
+fn m_eval_result(ref nodes: List[Node], id: int,
+                 ref locals: Map[string, int],
+                 ref ltypes: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    let base = m_slot(ref locals, n.name);
+    m_load_slot(0, base);
+    m_load_slot(1, base + 1);
+    m_load_slot(2, base + 2);
+    return;
+  }
+  if n.kind == N_VARIANT {
+    let ks = n.kids;
+    if len(ks) > 0 {
+      let kid = get(ref ks, 0);
+      if m_expr_type(ref nodes, kid, ref ltypes) == MACHO_STR_TAG {
+        m_eval_string(ref nodes, kid, ref locals, ref ltypes);
+      } else {
+        m_expr(ref nodes, kid, ref locals, ref ltypes);
+        m_emit(0xAA0003E1);                  // mov x1,x0
+        m_emit(0xD2800002);                  // movz x2,#0
+      }
+    } else {
+      m_emit(0xD2800001);                    // movz x1,#0
+      m_emit(0xD2800002);                    // movz x2,#0
+    }
+    if n.ival == 0 {
+      m_emit(0xD2800000);                    // movz x0,#0 (Ok/Some)
+    } else {
+      m_emit(0xD2800020);                    // movz x0,#1 (Err/None)
+    }
+    return;
+  }
+  if n.kind == N_CALL && n.name == "try_open" {
+    let ks = n.kids;
+    m_try_open(ref nodes, get(ref ks, 0), get(ref ks, 1),
+               ref locals, ref ltypes);
+    return;
+  }
+  if n.kind == N_CALL && n.name == "try_close" {
+    let ks = n.kids;
+    m_try_close(ref nodes, get(ref ks, 0), ref locals, ref ltypes);
+    return;
+  }
+  if n.kind == N_CALL && has(ref m_fn_ret, n.name) &&
+     get(ref m_fn_ret, n.name) == MACHO_RESULT_TAG {
+    let args = n.kids;
+    let smask = 0;
+    if has(ref m_fn_strmask, n.name) {
+      smask = get(ref m_fn_strmask, n.name);
+    }
+    if smask == 3 && len(args) == 2 {
+      m_eval_string(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      m_emit(0xAA0103E0);                  // mov x0,x1 (ptr0)
+      m_push_x0();
+      m_emit(0xAA0203E0);                  // mov x0,x2 (len0)
+      m_push_x0();
+      m_eval_string(ref nodes, get(ref args, 1), ref locals, ref ltypes);
+      m_emit(0xAA0103E6);                  // mov x6,x1 (ptr1)
+      m_emit(0xAA0203E7);                  // mov x7,x2 (len1)
+      m_pop_to(1);                         // x1 = len0
+      m_pop_to(0);                         // x0 = ptr0
+      m_emit(0xAA0603E2);                  // mov x2,x6
+      m_emit(0xAA0703E3);                  // mov x3,x7
+      m_bl(get(ref m_fn_labels, n.name));
+      return;
+    }
+    if smask == 1 && len(args) == 1 {
+      m_eval_string(ref nodes, get(ref args, 0), ref locals, ref ltypes);
+      m_emit(0xAA0103E0);                  // mov x0,x1
+      m_emit(0xAA0203E1);                  // mov x1,x2
+      m_bl(get(ref m_fn_labels, n.name));
+      return;
+    }
+    let i = 0;
+    while i < len(args) {
+      m_expr_at(ref nodes, ref args, i, ref locals, ref ltypes);
+      m_push_x0();
+      i = i + 1;
+    }
+    i = len(args) - 1;
+    while i >= 0 {
+      m_pop_to(i);
+      i = i - 1;
+    }
+    m_bl(get(ref m_fn_labels, n.name));
+    return;
+  }
+  die("seedc: macos-arm64 M3: unsupported Result expression");
+}
+
+fn m_match(ref nodes: List[Node], n: Node,
+           ref locals: Map[string, int],
+           ref ltypes: Map[string, int]) {
+  let ks = n.kids;
+  let scrut = get(ref ks, 0);
+  m_eval_result(ref nodes, scrut, ref locals, ref ltypes);
+  let base = m_next_slot;
+  m_next_slot = base + 3;
+  if m_next_slot > MACHO_MAX_SLOT {
+    die("seedc: macos-arm64 M3: match temp does not fit");
+  }
+  m_store_slot(0, base);
+  m_store_slot(1, base + 1);
+  m_store_slot(2, base + 2);
+  let done = m_new_label();
+  let arms = n.fields;
+  let i = 0;
+  while i < n.ival {
+    let enc = get(ref arms, i);
+    let semi = 0;
+    while semi < len(enc) && byte_at(enc, semi) != 59 {
+      semi = semi + 1;
+    }
+    let pat = enc[0..semi];
+    let vi = 0;
+    if pat == "Err" || pat == "None" {
+      vi = 1;
+    }
+    let next = m_new_label();
+    m_load_slot(0, base);
+    m_emit(0xF1000000 | (vi << 10) | (0 << 5) | 31); // cmp x0,#vi
+    m_bcond(1, next);                                  // b.ne next
+    if semi + 1 < len(enc) {
+      let bind = enc[semi + 1..len(enc)];
+      if vi == 0 {
+        set(ref locals, bind, base + 1);
+        set(ref ltypes, bind, 0);
+      } else {
+        set(ref locals, bind, base + 1);
+        set(ref ltypes, bind, MACHO_STR_TAG);
+      }
+    }
+    m_stmt_at(ref nodes, ref ks, i + 1, ref locals, ref ltypes);
+    m_b(done);
+    m_bind(next);
+    i = i + 1;
+  }
+  m_bind(done);
+}
+
 fn m_print_str(text: string) {
   let off = len(m_text_bytes);
   let n = m_append_text(text);
@@ -748,6 +968,10 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     while len(m_buf_sizes) > bmark {
       pop(ref m_buf_sizes);
     }
+    return;
+  }
+  if n.kind == N_MATCH {
+    m_match(ref nodes, n, ref locals, ref ltypes);
     return;
   }
   if n.kind == N_INDEXSET {
@@ -803,6 +1027,14 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_store_slot(0, base + 1);
       m_mem_add(bsize);
       push(ref m_buf_sizes, bsize);
+      return;
+    }
+    if t == MACHO_RESULT_TAG {
+      let base = m_alloc_words(ref locals, ref ltypes, n.name, t, 3);
+      m_eval_result(ref nodes, init_id, ref locals, ref ltypes);
+      m_store_slot(0, base);
+      m_store_slot(1, base + 1);
+      m_store_slot(2, base + 2);
       return;
     }
     if t == 0 && init.kind == N_BIN && init.op == OP_ADD {
@@ -1035,6 +1267,8 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       m_eval_string(ref nodes, get(ref ks, 0), ref locals, ref ltypes);
       m_emit(0xAA0103E0);                            // mov x0,x1 (ptr)
       m_emit(0xAA0203E1);                            // mov x1,x2 (len)
+    } else if len(ks) == 1 && m_cur_ret == MACHO_RESULT_TAG {
+      m_eval_result(ref nodes, get(ref ks, 0), ref locals, ref ltypes);
     } else if len(ks) == 1 {
       m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     } else {
@@ -1265,6 +1499,9 @@ fn m_mark_reach(ref nodes: List[Node], ref fns: List[Fn]) {
     set(ref m_fn_body, f.name, f.body);
     if f.ret == "string" {
       set(ref m_fn_ret, f.name, MACHO_STR_TAG);
+    } else if (len(f.ret) > 7 && f.ret[0..7] == "Result[") ||
+              (len(f.ret) > 7 && f.ret[0..7] == "Option[") {
+      set(ref m_fn_ret, f.name, MACHO_RESULT_TAG);
     } else {
       set(ref m_fn_ret, f.name, 0);
     }
@@ -1349,6 +1586,9 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   }
 
   m_data_next = MACHO_DATA_BASE + 0x1000;
+  m_err_off = len(m_text_bytes);
+  m_err_len = m_append_text("not found");
+  push(ref m_text_bytes, 10);
   let early_dcmd = m_align8(12 + len(macho_dylinker) + 1);
   let early_lcmd = m_align8(24 + len(macho_libsystem) + 1);
   let early_cmds = 72 + 152 + 72 + 72 + early_dcmd + 24 + early_lcmd + 24 + 24;
