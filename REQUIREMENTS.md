@@ -22,15 +22,16 @@ The compiler has one x86-64 backend with an ELF layout and a PE/COFF layout.
 arm64 M2 slice now covers ints, `let`/assignment, arithmetic/comparisons,
 `if/else`, `while`, `for i in a..b`, calls, recursion, `print(int)`, struct
 locals/fields/copy, fixed arrays with `a[i]`/`len(a)`/bounds panic, string
-locals with `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`;
-`02_fib`, `03_structs`, `08_arrays` and `09_strings` run natively. The M3 slice
+locals with `print`/`len`/`byte_at`, runtime concat, `bytes` and
+UTF-8-validating `str`; `02_fib`, `03_structs`, `08_arrays` and `09_strings`
+run natively. The M3 slice
 adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
 128 KiB `__DATA` arena, generic enum `match`, `try_open`/`write`/`try_close`,
 direct `file`/`resource` drop, enum `file`/`List`/`Buf`/`Map` payload drop,
 `List[int]`, `Buf`, `Map[string,int]`, and the `seed-libs/fs` read, write,
-ownership, enum-drop, list-drop and bufmap-drop consumers. General concat,
-UTF-8 validation, `List` beyond `int`, container/API parity and most of the
-runtime are still pending. The target matrix, CI roles and `seed-libs` port
+ownership, enum-drop, list-drop, bufmap-drop and string consumers. String
+reclamation, `List` beyond `int`, container/API parity and most of the runtime
+are still pending. The target matrix, CI roles and `seed-libs` port
 plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 The support levels are defined in
@@ -106,16 +107,17 @@ records its current status in `../seed-libs/README.md`.
   arithmetic/comparisons, `if/else`, `while`, `for i in a..b`, calls,
   recursion, `print(int)`/string literals, struct locals/fields/copy, fixed
   arrays with `a[i]`/`len(a)`/bounds panic, string locals with
-  `print`/`len`/`byte_at`, literal-backed concat/`bytes`/`str`, `List[int]`,
-  `Buf` and `Map[string,int]`. `codesign --force --sign -` is required until
-  the writer signs in-process. `make macos-arm64-smoke` runs `01_hello`,
-  `03_structs`, `08_arrays`, `09_strings`, `04_memory_scope`, string locals,
-  general enum `match`, the bounds panic, `02_fib`, an arithmetic program, M3
-  file I/O, `try_open`/`write`/`try_close`, container payload drop, and the
-  `seed-libs/fs` read/write/ownership/enum-drop/list-drop/bufmap-drop
-  consumers, plus the load-command checks and the checker. General concat, UTF-8
-  validation, `List` beyond `int`, container/API parity and most of the runtime
-  are pending. See
+  `print`/`len`/`byte_at`, runtime concat, `bytes`, UTF-8-validating `str`,
+  `List[int]`, `Buf` and `Map[string,int]`. `codesign --force --sign -` is
+  required until the writer signs in-process. `make macos-arm64-smoke` runs
+  `01_hello`, `03_structs`, `08_arrays`, `09_strings`, `04_memory_scope`, string
+  locals, runtime concat, UTF-8 validation, general enum `match`, the bounds
+  panic, `02_fib`, an arithmetic program, M3 file I/O,
+  `try_open`/`write`/`try_close`, container payload drop, and the
+  `seed-libs/fs` read/write/ownership/enum-drop/list-drop/bufmap-drop/string
+  consumers, plus the load-command checks and the checker. String reclamation,
+  `List` beyond `int`, container/API parity and most of the runtime are pending.
+  See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD

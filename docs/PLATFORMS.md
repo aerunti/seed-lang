@@ -75,17 +75,18 @@ Current validation (2026-11-29):
   `let`, assignment, arithmetic/comparisons, `if/else`, `while`, `for i in
   a..b`, calls, recursion, `print(int)`, struct locals/fields/copy, fixed
   arrays with `a[i]`/`len(a)`/bounds panic, string locals with
-  `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`.
+  `print`/`len`/`byte_at`, runtime concat, `bytes` and UTF-8-validating
+  `str`.
   `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
-  `08_arrays`, `09_strings`, string locals, the bounds panic, `02_fib`, an
-  arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
-  block cleanup, generic enum `match`, `try_open`/`write`/`try_close`,
-  `List[int]`, `Buf`, `Map[string,int]`, payload drop
-  (`file`/`List`/`Buf`/`Map`), and the `seed-libs/fs` read, write, ownership,
-  enum-drop, list-drop and bufmap-drop consumers. General concat, UTF-8
-  validation, `List` types beyond `int`, container/API parity and most of the
-  runtime are pending. The writer reserves the `LC_CODE_SIGNATURE` slot and the
-  test signs with `codesign`.
+  `08_arrays`, `09_strings`, string locals, runtime concat, UTF-8 validation,
+  the bounds panic, `02_fib`, an arithmetic program, M3
+  `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, generic enum
+  `match`, `try_open`/`write`/`try_close`, `List[int]`, `Buf`,
+  `Map[string,int]`, payload drop (`file`/`List`/`Buf`/`Map`), and the
+  `seed-libs/fs` read, write, ownership, enum-drop, list-drop, bufmap-drop and
+  string consumers. String reclamation, `List` beyond `int`, container/API
+  parity and most of the runtime are pending. The writer reserves the
+  `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2 +
@@ -277,17 +278,17 @@ slice with their tests, not stubbed to make the target look green.
 1. **macOS arm64 core (M1/M2).** M1 is done: target descriptor, dynamic
    Mach-O writer, `main`/`print`/`exit`, reserved signature slot and the
    `macos-arm64-smoke` gate. M2 is in progress: int/control/calls/recursion,
-   structs, fixed arrays with bounds panic, strings/`bytes`/`str`
-   (literal-backed), `List[int]`, `Buf`, `Map[string,int]` and generic enum
-   `match` are green; general concat, UTF-8 validation, container/API parity
-   and the runtime remain.
+   structs, fixed arrays with bounds panic, strings/`bytes`/`str` with runtime
+   concat and UTF-8 validation, `List[int]`, `Buf`, `Map[string,int]` and generic
+   enum `match` are green; string reclamation, container/API parity and the
+   runtime remain.
 2. **macOS runtime (M3).** First slices: `write_file`/`read_file`,
    `buffer`/`mem_live` with block cleanup, List/Buf/Map with a bump allocator, a
    128 KiB `__DATA` arena, `Result`/`match`, `try_open`/`write`/`try_close`,
-   container payload drop, and the `fs_read_text`, `fs_write_text`, ownership,
-   enum-drop, list-drop and bufmap-drop consumers. Arena growth, non-literal
-   buffer sizes, `List` beyond `int`, container/API parity, tasks, FFI and the
-   network subset remain.
+   container/string payload drop, and the `fs_read_text`, `fs_write_text`,
+   ownership, enum-drop, list-drop, bufmap-drop and string consumers. Arena
+   growth, non-literal buffer sizes, string reclamation, `List` beyond `int`,
+   container/API parity, tasks, FFI and the network subset remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,

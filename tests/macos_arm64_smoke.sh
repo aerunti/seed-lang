@@ -288,6 +288,23 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf '5\n2\n0\n2\n2\n0\nseed\n\n' >"$TMP/fs_bufmap_drop.expected"
   cmp -s "$TMP/fs_bufmap_drop.expected" "$TMP/fs_bufmap_drop.out" \
     || fail "seed-libs/fs bufmap-drop consumer output differs"
+
+  printf 'seed\n' >"$TMP/m3_string_input.txt"
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_string_smoke.sd" \
+    "$TMP/fs_string_consumer" macos-arm64 >"$TMP/fs_string-compile.log" 2>&1 \
+    || fail "seed-libs/fs string consumer did not compile"
+  chmod +x "$TMP/fs_string_consumer" || fail "chmod fs string consumer failed"
+  codesign --force --sign - "$TMP/fs_string_consumer" >"$TMP/fs_string-sign.log" 2>&1 \
+    || fail "codesign fs string consumer failed"
+  (cd "$TMP" && ./fs_string_consumer >fs_string.out 2>fs_string.err)
+  string_rc=$?
+  [ "$string_rc" -eq 1 ] || fail "string consumer exited $string_rc, want 1"
+  printf 'prefix | seed\n\nprefix | seed\n\n' >"$TMP/fs_string.expected"
+  cmp -s "$TMP/fs_string.expected" "$TMP/fs_string.out" \
+    || fail "seed-libs/fs string consumer output differs"
+  printf 'seedc: invalid UTF-8\n' >"$TMP/fs_string.err.expected"
+  cmp -s "$TMP/fs_string.err.expected" "$TMP/fs_string.err" \
+    || fail "seed-libs/fs string consumer stderr differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -370,4 +387,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"

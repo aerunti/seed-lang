@@ -15,7 +15,7 @@ budget. See [`std/README.md`](std/README.md) for the boundary.
 
 The compiler is written in Seed and emits static x86-64 Linux ELF programs by
 default; the `windows` mode emits PE/COFF, and `macos-arm64` emits a dynamic
-Mach-O slice for the M2 core plus the M3 file-I/O/buffer/List/Buf/Map/Result/drop/fs shape.
+Mach-O slice for the M2 core plus the M3 file-I/O/buffer/string/List/Buf/Map/Result/drop/fs shape.
 Programs that declare `extern fn` imports use the system loader and the named
 shared libraries. The general arm64 backend and macOS runtime are still in
 progress, not current platform support.

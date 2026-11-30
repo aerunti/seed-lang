@@ -118,13 +118,13 @@ The compiler emits a dynamic Mach-O arm64 image for ints, `let`/assignment,
 arithmetic/comparisons, `if/else`, `while`, `for i in a..b`, calls, recursion,
 `print(int)`/string literals, struct locals/fields/copy, fixed arrays with
 `a[i]`/`len(a)`/bounds panic, string locals with `print`/`len`/`byte_at`, and
-literal-backed concat/`bytes`/`str`, plus generic enum `match`. The M3 slice
-adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
-128 KiB `__DATA` arena, `List[int]`, `Buf`, `Map[string,int]`,
+runtime concat, `bytes`, UTF-8-validating `str`, plus generic enum `match`. The
+M3 slice adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup,
+a 128 KiB `__DATA` arena, `List[int]`, `Buf`, `Map[string,int]`,
 `try_open`/`write`/`try_close`, container payload drop and the `seed-libs/fs`
-read, write, ownership, enum-drop, list-drop and bufmap-drop consumers. General
-concat, UTF-8 validation, `List` beyond `int`, container/API parity and most of
-the macOS runtime/`seed-libs` port are not done.
+read, write, ownership, enum-drop, list-drop, bufmap-drop and string consumers.
+String reclamation, `List` beyond `int`, container/API parity and most of the
+macOS runtime/`seed-libs` port are not done.
 
 Build the host and run the native gate:
 

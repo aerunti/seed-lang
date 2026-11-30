@@ -55,12 +55,12 @@ The compiler port uses this layout in `compiler/target_macos_arm64.sd`; the
 probe is the standalone reference. The same writer now covers the M2
 integer/control/calls/struct/array slice: `02_fib`, `03_structs` and
 `08_arrays` run natively; string locals support `print`/`len`/`byte_at`, and
-`09_strings` covers literal-backed concat/`bytes`/`str` with an array bounds
-panic. M3 adds a writable `__DATA` arena, `write_file`/`read_file`,
+`09_strings` covers runtime concat, `bytes` and UTF-8-validating `str` with an
+array bounds panic. M3 adds a writable `__DATA` arena, `write_file`/`read_file`,
 `buffer`/`mem_live` with block cleanup, generic enum `match`,
 `try_open`/`write`/`try_close`, `List[int]`, `Buf`, `Map[string,int]`,
-automatic container/`file` payload drop and the `seed-libs/fs` read, write,
-ownership, enum-drop, list-drop and bufmap-drop consumers. The next slices add
-general string concat, UTF-8 validation, `List` beyond `int`, container/API
-parity, tasks/network, replace direct syscalls with libSystem bindings, and
-emit the ad-hoc signature in the writer itself.
+automatic container/string/`file` payload drop and the `seed-libs/fs` read,
+write, ownership, enum-drop, list-drop, bufmap-drop and string consumers. The
+next slices add string reclamation, `List` beyond `int`, container/API parity,
+tasks/network, replace direct syscalls with libSystem bindings, and emit the
+ad-hoc signature in the writer itself.
