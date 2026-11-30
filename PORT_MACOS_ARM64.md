@@ -54,8 +54,9 @@ translation, and `clone`/`futex` through a serial context switch. Tasks,
 gaps are FFI/libSystem dynamic bindings, the shared-MMIO packages
 (`sync`/`channel`/`task`), the `crypto` AES/GCM test (the portable fallback is
 selected, but that path still crashes) and the `io`/`http`/`tls` packages, which
-still assume Linux primitives. `log` still calls the raw `clock_gettime` syscall
-directly; an `extern` libSystem binding now exists for programs that declare it.
+still assume Linux primitives. `log`'s raw `clock_gettime` syscall is now routed through a
+bound `_clock_gettime` symbol (`log_now_ms`/`log_stamp` work), but the full
+`log_test` still crashes in a later file-logging case.
 
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,

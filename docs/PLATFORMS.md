@@ -84,8 +84,9 @@ Current validation (2026-11-29):
   fstat64/fstatat64, getdirentries64, mmap, poll, nanosleep, the TCP socket
   calls with `sockaddr_in` conversion, clone/futex through a serial context
   switch, and FFI through `LC_DYLD_INFO_ONLY` binds plus `LC_SYMTAB`/
-  `LC_DYSYMTAB`. Remaining gaps: the `seed-libs` shared-MMIO, crypto AES/GCM
-  and io/http/tls packages. The writer reserves the
+  `LC_DYSYMTAB`; the raw clock syscall is routed through the same bound
+  `_clock_gettime`. Remaining gaps: the `seed-libs` shared-MMIO, crypto AES/GCM
+  and io/http/tls packages, and one later `log_test` file case. The writer reserves the
   `LC_CODE_SIGNATURE` slot and the gates sign with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be

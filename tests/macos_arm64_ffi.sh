@@ -63,6 +63,14 @@ fn main() {
   if rc != 0 { die("clock_gettime"); }
   if u64_at(ref ts, 0) < 1000000000 { die("clock value"); }
 
+  // The legacy raw clock syscall (used by seed-libs/log) is routed to the
+  // same bound libSystem clock_gettime.
+  let ts2 = buffer(16);
+  let r2 = 0;
+  unsafe { r2 = syscall(228, 0, bytes_ptr(ts2), 16, 0, 0, 0); }
+  if r2 != 0 { die("syscall clock_gettime"); }
+  if u64_at(ref ts2, 0) < 1000000000 { die("syscall clock value"); }
+
   let p = 0;
   unsafe { p = mmap(0, 4096, 3, 4098, -1, 0); }
   if p <= 0 { die("mmap"); }

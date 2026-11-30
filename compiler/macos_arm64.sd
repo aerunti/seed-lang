@@ -114,6 +114,7 @@ let g_ma_last_flag = 0;
 let g_ma_clone_helper_off = 0;
 let g_ma_syscall_next = 0;
 let g_ma_rax_val = 0;
+let g_ma_clock_slot = 0;   // __DATA offset of the bound clock_gettime pointer
 let g_ma_text_base = 0;
 let g_ma_data_vaddr = 0;
 let g_ma_entry = 0;
@@ -1423,6 +1424,24 @@ fn ma_syscall_known(n: int) {
     ma_str(21, 20, 24, 4);            // Linux st_mode
     ma_ldr(21, 20, 0x60, 8);          // Darwin st_size
     ma_str(21, 20, 48, 8);            // Linux st_size
+  } else if n == 228 {  // clock_gettime via the bound libSystem symbol
+    if g_ma_clock_slot == 0 {
+      g_ma_clock_slot = ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM - 8;
+    }
+    ma_adrp_add_abs(19, MA_DATA_BASE + g_ma_clock_slot);
+    ma_ldr(20, 19, 0, 8);
+    ma_sub_imm(31, 31, 48, 0);
+    ma_str(3, 31, 0, 8);
+    ma_str(4, 31, 8, 8);
+    ma_str(5, 31, 16, 8);
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_adr(MA_LR, 8);
+    ma_br(20);
+    ma_ldr(3, 31, 0, 8);
+    ma_ldr(4, 31, 8, 8);
+    ma_ldr(5, 31, 16, 8);
+    ma_add_imm(31, 31, 48, 0);
   } else if n == 217 {  // getdents64 -> getdirentries64, then relayout
     ma_mov_reg(0, 7);
     ma_mov_reg(1, 6);
@@ -1604,7 +1623,7 @@ fn ma_syscall_known(n: int) {
     ma_mov_u64(0, 0 - 38, 8);
   }
   // Return Linux's negative-errno convention.
-  if n != 60 && n != 231 && n != 158 && n != 56 && n != 202 && n != 217 && n != 262 {
+  if n != 60 && n != 231 && n != 158 && n != 56 && n != 202 && n != 217 && n != 262 && n != 228 {
     ma_bcond(3, 2);
     ma_sub_reg(0, 31, 0, 0, 0);
   }
@@ -2576,6 +2595,9 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   let dl_cmd = ma_align(12 + len(dylinker) + 1, 8);
   let lib_cmd = ma_align(24 + len(dylib) + 1, 8);
   let ext_n = len(g_ext_names);
+  let clk_bind = 0;
+  if g_ma_clock_slot > 0 { clk_bind = 1; }
+  let nsyms = ext_n + clk_bind;
   // Extra shared libraries named by extern declarations, in first-use order.
   let extra_libs = List[string]();
   let ei = 0;
@@ -2593,7 +2615,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     ei = ei + 1;
   }
   let ffi_cmds = 0;
-  if ext_n > 0 { ffi_cmds = 48 + 24 + 80; }
+  if nsyms > 0 { ffi_cmds = 48 + 24 + 80; }
   let cmds = 72 + 152 + 232 + 72 + 72 + dl_cmd + 24 + lib_cmd + 24 + 24 + extra_cmds + ffi_cmds;
   let code_off = MA_CODE_OFF;
   let text_vm = ma_align(code_off + code_len, MA_PAGE);
@@ -2611,7 +2633,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   let bind = Buf();
   let symtab = Buf();
   let strtab = Buf();
-  if ext_n > 0 {
+  if nsyms > 0 {
     append_u8(ref strtab, 0);
     let k = 0;
     while k < ext_n {
@@ -2645,19 +2667,43 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
       while z < 8 { append_u8(ref symtab, 0); z = z + 1; } // n_value
       k = k + 1;
     }
+    if clk_bind == 1 {
+      append_u8(ref bind, 0x11);             // libSystem ordinal 1
+      append_u8(ref bind, 0x40);
+      append_u8(ref bind, 95);
+      let cn = "clock_gettime";
+      let cq = 0;
+      while cq < len(cn) { append_u8(ref bind, byte_at(cn, cq)); cq = cq + 1; }
+      append_u8(ref bind, 0);
+      append_u8(ref bind, 0x51);
+      append_u8(ref bind, 0x72);
+      ma_uleb(ref bind, g_ma_clock_slot);
+      append_u8(ref bind, 0x90);
+      let cstrx = len(strtab);
+      append_u8(ref strtab, 95);
+      cq = 0;
+      while cq < len(cn) { append_u8(ref strtab, byte_at(cn, cq)); cq = cq + 1; }
+      append_u8(ref strtab, 0);
+      ma_put32_buf(ref symtab, cstrx);
+      append_u8(ref symtab, 1);
+      append_u8(ref symtab, 0);
+      append_u8(ref symtab, 0); append_u8(ref symtab, 0);
+      let cz = 0;
+      while cz < 8 { append_u8(ref symtab, 0); cz = cz + 1; }
+    }
     append_u8(ref bind, 0);
   }
   let bind_off = total;
   let bind_len = len(bind);
   let symoff = ma_align(total + bind_len, 8);
-  let stroff = symoff + 16 * ext_n;
+  let stroff = symoff + 16 * nsyms;
   let str_len = len(strtab);
   let link_end = stroff + str_len;
   let link_file = link_end - total;
   let link_vm = ma_align(link_file, MA_PAGE);
   let img = buffer(link_end);
   let ncmds = 10 + len(extra_libs);
-  if ext_n > 0 { ncmds = ncmds + 3; }
+  if nsyms > 0 { ncmds = ncmds + 3; }
   put32(ref img, 0, MA_MH_MAGIC);
   put32(ref img, 4, MA_CPU_ARM64);
   put32(ref img, 8, 0);
@@ -2731,7 +2777,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   put32(ref img, off + 16, MA_SDK);
   put32(ref img, off + 20, 0);
   off = off + 24;
-  if ext_n > 0 {
+  if nsyms > 0 {
     put32(ref img, off, MA_LC_DYLD_INFO_ONLY);
     put32(ref img, off + 4, 48);
     put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);      // rebase
@@ -2743,7 +2789,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     put32(ref img, off, MA_LC_SYMTAB);
     put32(ref img, off + 4, 24);
     put32(ref img, off + 8, symoff);
-    put32(ref img, off + 12, ext_n);
+    put32(ref img, off + 12, nsyms);
     put32(ref img, off + 16, stroff);
     put32(ref img, off + 20, str_len);
     off = off + 24;
@@ -2751,7 +2797,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     put32(ref img, off + 4, 80);
     put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);     // local
     put32(ref img, off + 16, 0); put32(ref img, off + 20, 0);    // extdef
-    put32(ref img, off + 24, 0); put32(ref img, off + 28, ext_n);// undef
+    put32(ref img, off + 24, 0); put32(ref img, off + 28, nsyms);// undef
     let dz = 32;
     while dz < 80 { put32(ref img, off + dz, 0); dz = dz + 4; }
     off = off + 80;
@@ -2772,11 +2818,11 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     put8(ref img, table_off + i, table[i]);
     i = i + 1;
   }
-  if ext_n > 0 {
+  if nsyms > 0 {
     i = 0;
     while i < bind_len { put8(ref img, bind_off + i, bind[i]); i = i + 1; }
     i = 0;
-    while i < 16 * ext_n { put8(ref img, symoff + i, symtab[i]); i = i + 1; }
+    while i < 16 * nsyms { put8(ref img, symoff + i, symtab[i]); i = i + 1; }
     i = 0;
     while i < str_len { put8(ref img, stroff + i, strtab[i]); i = i + 1; }
   }
