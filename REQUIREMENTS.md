@@ -9,7 +9,7 @@ tests. The commands for each platform are in [BUILDING.md](BUILDING.md).
 |---|---|---|---|
 | Linux x86-64 | yes | static x86-64 Linux ELF by default; PE with `windows` | Supported (reference); primary target |
 | Windows x86-64 | yes | PE/COFF x86-64 with `windows` or `windows-gui`; ELF by default | Supported subset (beta); not full parity |
-| macOS arm64 | partial: M2/M3 subset via `seed0`; x86-64 cross `seedc` | Mach-O arm64 M2 + M3 file I/O/Result | M1/M2 + M3 file I/O/Result/fs; full runtime/self-host pending |
+| macOS arm64 | partial: M2/M3 subset via `seed0`; x86-64 cross `seedc` | Mach-O arm64 M2 + M3 file I/O/Result/drop | M1/M2 + M3 file I/O/Result/drop/fs; full runtime/self-host pending |
 | macOS x86-64 | not validated as a host | no Mach-O backend | Planned after arm64 |
 | Linux or Windows ARM64 | no | no aarch64 backend | Planned |
 | Android | no | no ELF/bionic + JNI target | Planned vertical slice |
@@ -25,11 +25,11 @@ locals/fields/copy, fixed arrays with `a[i]`/`len(a)`/bounds panic, string
 locals with `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`;
 `02_fib`, `03_structs`, `08_arrays` and `09_strings` run natively. The M3 slice
 adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
-128 KiB `__DATA` arena, `Result`/`match`, `try_open`/`write`/`try_close`, and
-the `seed-libs/fs` read and write consumers (`fs_read_text`,
-`fs_write_text`). General concat, UTF-8 validation, general ownership/drop and
-most of the runtime are still pending. The target matrix, CI roles and
-`seed-libs` port plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
+128 KiB `__DATA` arena, generic enum `match`, `try_open`/`write`/`try_close`,
+direct `file`/`resource` drop, and the `seed-libs/fs` read, write and ownership
+consumers. General concat, UTF-8 validation, enum-payload drop and most of the
+runtime are still pending. The target matrix, CI roles and `seed-libs` port
+plan are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 The support levels are defined in
 [docs/PLATFORMS.md](docs/PLATFORMS.md#support-levels). "Supported subset (beta)"
@@ -107,11 +107,12 @@ records its current status in `../seed-libs/README.md`.
   `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`.
   `codesign --force --sign -` is required until the writer signs in-process.
   `make macos-arm64-smoke` runs `01_hello`, `03_structs`, `08_arrays`,
-  `09_strings`, `04_memory_scope`, string locals, the bounds panic, `02_fib`,
-  an arithmetic program, M3 file I/O, `Result`/`match`, `try_open`/`write`/
-  `try_close` and the `seed-libs/fs` read/write consumers, plus the load-command
-  checks and the checker. General concat, UTF-8 validation, general
-  ownership/drop and most of the runtime are pending. See
+  `09_strings`, `04_memory_scope`, string locals, general enum `match`, the
+  bounds panic, `02_fib`, an arithmetic program, M3 file I/O,
+  `try_open`/`write`/`try_close`, direct `file`/`resource` drop and the
+  `seed-libs/fs` read/write/ownership consumers, plus the load-command checks
+  and the checker. General concat, UTF-8 validation, enum-payload drop and most
+  of the runtime are pending. See
   [PORT_MACOS_ARM64.md](PORT_MACOS_ARM64.md) and
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD

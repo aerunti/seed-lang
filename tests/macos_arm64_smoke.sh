@@ -138,6 +138,31 @@ codesign --force --sign - "$TMP/strings" >"$TMP/strings-sign.log" 2>&1 \
 printf 'hello\n5\n104\n' >"$TMP/strings.expected"
 cmp -s "$TMP/strings.expected" "$TMP/strings.out" || fail "string-local output differs"
 
+cat >"$TMP/enum.sd" <<'EOF'
+enum Shape {
+  Circle(int);
+  Rect(int, int);
+  Empty;
+}
+
+fn main() {
+  let s: Shape = Shape.Rect(3, 4);
+  match s {
+    Shape.Circle(r) => { print(r); }
+    Shape.Rect(w, h) => { print(w); print(h); }
+    Shape.Empty => { print(0); }
+  }
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/enum.sd" "$TMP/enum" macos-arm64 \
+  >"$TMP/enum-compile.log" 2>&1 || fail "general enum match did not compile"
+chmod +x "$TMP/enum" || fail "chmod enum failed"
+codesign --force --sign - "$TMP/enum" >"$TMP/enum-sign.log" 2>&1 \
+  || fail "codesign enum failed"
+"$TMP/enum" >"$TMP/enum.out" 2>"$TMP/enum.err" || fail "general enum match did not run"
+printf '3\n4\n' >"$TMP/enum.expected"
+cmp -s "$TMP/enum.expected" "$TMP/enum.out" || fail "general enum match output differs"
+
 cat >"$TMP/m3_io.sd" <<'EOF'
 fn main() {
   write_file("m3_io.txt", "hello m3\n");
@@ -182,6 +207,24 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf 'hello fs\n' >"$TMP/fs_write.file.expected"
   cmp -s "$TMP/fs_write.file.expected" "$TMP/m3_fs_out.txt" \
     || fail "seed-libs/fs write consumer file differs"
+
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_ownership_smoke.sd" \
+    "$TMP/fs_owner_consumer" macos-arm64 >"$TMP/fs_owner-compile.log" 2>&1 \
+    || fail "seed-libs/fs ownership consumer did not compile"
+  chmod +x "$TMP/fs_owner_consumer" || fail "chmod fs owner consumer failed"
+  codesign --force --sign - "$TMP/fs_owner_consumer" >"$TMP/fs_owner-sign.log" 2>&1 \
+    || fail "codesign fs owner consumer failed"
+  (cd "$TMP" && ./fs_owner_consumer >fs_owner.out 2>fs_owner.err) \
+    || fail "seed-libs/fs ownership consumer did not run"
+  printf '7\n500\nx\ndrop ok\n\n' >"$TMP/fs_owner.expected"
+  cmp -s "$TMP/fs_owner.expected" "$TMP/fs_owner.out" \
+    || fail "seed-libs/fs ownership consumer output differs"
+  printf 'x' >"$TMP/fs_owner.loop.expected"
+  cmp -s "$TMP/fs_owner.loop.expected" "$TMP/m3_fs_drop_loop.txt" \
+    || fail "seed-libs/fs ownership loop file differs"
+  printf 'drop ok\n' >"$TMP/fs_owner.drop.expected"
+  cmp -s "$TMP/fs_owner.drop.expected" "$TMP/m3_fs_drop.txt" \
+    || fail "seed-libs/fs ownership drop file differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -264,4 +307,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, M3 file I/O, fs read/write consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
