@@ -46,11 +46,14 @@ is not a supported build path (this predates the slice).
 
 Still narrow: root-module exports, scalar signatures, no relocated global
 string/Buf/List data in a library, and no Windows PE `.dll` writer, stable ABI
-or binary store yet. The macOS call path classifies an import by library name:
-a relative `.dylib` is a Seed library and keeps the Seed convention, while an
-absolute path or a libSystem/mapped C name keeps the FFI convention. A C
-library referenced by a relative path must therefore be given as an absolute
-path until the import ABI is explicit in the declaration.
+or binary store yet. The Windows target still writes only executables with an
+import table and now **refuses** the shared shape with
+`seedc: shared libraries are not supported on the windows target yet`, rather
+than emitting a misleading PE. The macOS call path classifies an import by
+library name: a relative `.dylib` is a Seed library and keeps the Seed
+convention, while an absolute path or a libSystem/mapped C name keeps the FFI
+convention. A C library referenced by a relative path must therefore be given
+as an absolute path until the import ABI is explicit in the declaration.
 
 ## 2. Why this is a language decision, not only a package-manager decision
 
@@ -274,7 +277,7 @@ store remains the fallback.
 | Target | Shared format | Loader / deployment work | Status |
 |---|---|---|---|
 | Linux x86-64 | ELF `.so` | PIC, `.dynsym`, `SONAME`, version script, `RPATH`/`RUNPATH`, `RELRO` | **First slice landed** (ET_DYN, pub exports, GLOB_DAT imports, project kind=lib, gate) |
-| Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | Second |
+| Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | **Not implemented**; the compiler refuses the shared shape on this target (executables only) |
 | macOS arm64 | Mach-O `.dylib` | `LC_ID_DYLIB`, export trie, dyld bind, `install_name`, `@rpath`, codesign, notarization, hardened runtime | **Second slice landed** (MH_DYLIB, export trie, bind, Seed-call ABI, ad-hoc signing, gate); install_name/rpath/notarization pending |
 | macOS x86-64 | Mach-O `.dylib` | same, plus PIC/PIE work and Intel validation | With macOS arm64 |
 | Linux arm64 | ELF `.so` | aarch64 backend and PIC first | After arm64 backend |

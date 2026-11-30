@@ -4299,6 +4299,11 @@ pub fn compile(src: string, out_path: string) {
       g_shared_soname = out_path;
     }
   }
+  // The PE writer only emits executables with an import table. Refuse the
+  // shared shape instead of writing a PE that looks like a program.
+  if g_shared == 1 && g_windows == 1 {
+    die("seedc: shared libraries are not supported on the windows target yet");
+  }
   let entry_main = 0;
   if has(ref flabels, "main") {
     entry_main = get(ref flabels, "main");
