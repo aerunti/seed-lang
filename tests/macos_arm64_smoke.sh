@@ -140,6 +140,20 @@ bounds_rc=$?
 grep -q 'array index out of bounds' "$TMP/bounds.err" \
   || fail "bounds panic message missing"
 
+"$SEED0" compiler/seedc.sd -- examples/09_strings.sd "$TMP/strings09" macos-arm64 \
+  >"$TMP/strings09-compile.log" 2>&1 || fail "09_strings did not compile"
+chmod +x "$TMP/strings09" || fail "chmod strings09 failed"
+codesign --force --sign - "$TMP/strings09" >"$TMP/strings09-sign.log" 2>&1 \
+  || fail "codesign strings09 failed"
+"$TMP/strings09" >"$TMP/strings09.out" 2>"$TMP/strings09.err" || fail "09_strings did not run"
+cmp -s examples/09_strings.out "$TMP/strings09.out" || {
+  echo "macos-arm64-smoke: expected:" >&2
+  sed 's/^/  /' examples/09_strings.out >&2
+  echo "macos-arm64-smoke: got:" >&2
+  sed 's/^/  /' "$TMP/strings09.out" >&2
+  fail "09_strings output differs"
+}
+
 "$SEED0" compiler/seedc.sd -- examples/02_fib.sd "$TMP/fib" macos-arm64 \
   >"$TMP/fib-compile.log" 2>&1 || fail "02_fib did not compile"
 chmod +x "$TMP/fib" || fail "chmod fib failed"
@@ -187,4 +201,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings, 09_strings, bounds panic, 02_fib, arithmetic, load commands, checker)"

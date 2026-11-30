@@ -54,7 +54,8 @@ exit: 0
 The compiler port uses this layout in `compiler/target_macos_arm64.sd`; the
 probe is the standalone reference. The same writer now covers the M2
 integer/control/calls/struct/array slice: `02_fib`, `03_structs` and
-`08_arrays` run natively, and string locals support `print`/`len`/`byte_at`
-with an array bounds panic. The next slices add string concat/`bytes`/`str`,
+`08_arrays` run natively; string locals support `print`/`len`/`byte_at`, and
+`09_strings` covers literal-backed concat/`bytes`/`str` with an array bounds
+panic. The next slices add general string concat, UTF-8 validation,
 ownership/runtime, replace direct syscalls with libSystem bindings, and emit
 the ad-hoc signature in the writer itself.

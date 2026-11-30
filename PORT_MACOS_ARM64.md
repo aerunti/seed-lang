@@ -1,19 +1,21 @@
 # macOS arm64 port
 
-**Branch:** `main` (M1 hello + M2 int/control/calls/aggregates/strings; core port in progress)
+**Branch:** `main` (M1 hello + M2 int/control/calls/aggregates/strings/bytes; core port in progress)
 
 **Target machine:** Mac mini, macOS 26.6.2, Apple silicon arm64, Xcode CLT 21
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
 
-## Current status (M1 hello + M2 int/control/calls/aggregates/strings)
+## Current status (M1 hello + M2 int/control/calls/aggregates/strings/bytes)
 
 M1 is complete: the compiler-owned writer emits a dynamic arm64 Mach-O that
 prints a string literal and exits. M2 now covers int literals, `let`,
 assignment, `+ - * / %`, comparisons, `if/else`, `while`, `for i in a..b`,
 function calls with up to eight arguments, recursion, `print(int)`, struct
 locals/field access/copy, fixed arrays with `a[i]`/`len(a)`/bounds panic, and
-string locals with `print(s)`, `len(s)` and `byte_at(s,i)`.
+strings: local literals, literal-backed concatenation, `print(s)`, `len(s)`,
+`byte_at(s,i)`, `bytes(s)` into a mutable frame buffer, `b[i] = v` and
+`str(b)`.
 
 The core examples now run natively:
 
@@ -36,20 +38,21 @@ $ codesign --force --sign - /tmp/arrays && /tmp/arrays
 20
 3
 
-$ ./bootstrap/seed0 compiler/seedc.sd -- strings.sd /tmp/strings macos-arm64
+$ ./bootstrap/seed0 compiler/seedc.sd -- examples/09_strings.sd /tmp/strings macos-arm64
 $ codesign --force --sign - /tmp/strings && /tmp/strings
-hello
 5
 104
+hello world
+Hello world
 ```
 
-An out-of-range array index now writes
-`seedc: array index out of bounds` to stderr and exits 1.
+An out-of-range array index writes `seedc: array index out of bounds` to
+stderr and exits 1.
 
 `make macos-arm64-smoke` covers `01_hello`, a two-`print` program,
-`03_structs`, `08_arrays`, string locals, the bounds panic, `02_fib`, an
-arithmetic/negative/division/remainder program, the Mach-O load commands and
-the checker path.
+`03_structs`, `08_arrays`, `09_strings`, string locals, the bounds panic,
+`02_fib`, an arithmetic/negative/division/remainder program, the Mach-O load
+commands and the checker path.
 
 The host side also works on arm64:
 
@@ -70,12 +73,13 @@ The host side also works on arm64:
   cannot execute it.
 
 This is **M1 + an M2 slice, not a general native macOS port**. The arm64 writer
-supports the examples above, but still refuses string concatenation,
-`bytes`/`str`, ownership cleanup, `match`, tasks and the runtime/`seed-libs`
-surface. String locals currently support `print`, `len` and `byte_at`.
-The stage-0 interpreter still executes only the bootstrap subset. The writer
-currently reserves the `LC_CODE_SIGNATURE` slot and expects `codesign` to fill
-it; ad-hoc signing in the writer itself is the next hardening step.
+supports the examples above, but still refuses ownership cleanup, `match`,
+tasks and the runtime/`seed-libs` surface. String concatenation is
+literal-backed, `bytes(s)` has a 63-byte frame-buffer limit, and `str(b)` does
+not yet perform UTF-8 validation. The stage-0 interpreter still executes only
+the bootstrap subset. The writer currently reserves the `LC_CODE_SIGNATURE`
+slot and expects `codesign` to fill it; ad-hoc signing in the writer itself is
+the next hardening step.
 
 ## Port decision (2026-11-29)
 
@@ -101,10 +105,10 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 1. **arm64 code generation.** The M2 slice covers `main`, int/string `print`,
    arithmetic, comparisons, `if/else`, `while`, `for i in a..b`, calls,
    recursion, struct locals/fields/copy, fixed arrays with
-   `a[i]`/`len`/bounds panic, and string locals with
-   `print`/`len`/`byte_at`. The full backend still needs string
-   concatenation/`bytes`/`str`, ownership cleanup, `match`, tasks, atomics and
-   the rest of the ABI.
+   `a[i]`/`len`/bounds panic, and strings with local literals,
+   literal-backed concat, `print`/`len`/`byte_at`, `bytes` and `str`. The full
+   backend still needs general (non-literal) string concat, UTF-8 validation,
+   ownership cleanup, `match`, tasks, atomics and the rest of the ABI.
 2. **Mach-O writer/linker.** The writer emits `__PAGEZERO`, `__TEXT`/`__text`,
    `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`, `LC_UUID`, `LC_MAIN` and
    `LC_BUILD_VERSION`. The full writer needs `__DATA`, symbols, dyld bindings
@@ -113,10 +117,10 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
    task threads, signals, DNS/network and FFI must use the macOS libSystem/POSIX
    ABI instead of Linux syscalls or Win32.
 4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
-   `03_structs`, `08_arrays`, string locals, the bounds panic, `02_fib`,
-   arithmetic and load commands. The full native corpus still needs arm64
-   Mach-O goldens and portable gate scripts; macOS has BSD `stat`, `otool`/`nm`,
-   and no `flock` by default.
+   `03_structs`, `08_arrays`, `09_strings`, string locals, the bounds panic,
+   `02_fib`, arithmetic and load commands. The full native corpus still needs
+   arm64 Mach-O goldens and portable gate scripts; macOS has BSD `stat`,
+   `otool`/`nm`, and no `flock` by default.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
    TLS, DNS and task packages need a macOS backend or a documented subset.
 
@@ -141,7 +145,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 |---|---|---|
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
-| M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, and string locals (`print`/`len`/`byte_at`) done; string concat/`bytes`/`str` and ownership pending |
+| M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, and strings/`bytes`/`str` (literal-backed) done; general concat, UTF-8 validation and ownership pending |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | the runtime and `seed-libs` gates have macOS equivalents |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
@@ -159,13 +163,16 @@ codesign --force --sign - /tmp/hello
 ./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/03_structs.sd /tmp/structs macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/08_arrays.sd /tmp/arrays macos-arm64
-chmod +x /tmp/fib /tmp/structs /tmp/arrays
+./bootstrap/seed0 compiler/seedc.sd -- examples/09_strings.sd /tmp/strings macos-arm64
+chmod +x /tmp/fib /tmp/structs /tmp/arrays /tmp/strings
 codesign --force --sign - /tmp/fib
 codesign --force --sign - /tmp/structs
 codesign --force --sign - /tmp/arrays
+codesign --force --sign - /tmp/strings
 /tmp/fib
 /tmp/structs
 /tmp/arrays
+/tmp/strings
 make macos-arm64-smoke  # hello, structs, arrays, 02_fib, arithmetic, checker
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```

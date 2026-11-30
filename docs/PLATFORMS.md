@@ -55,7 +55,7 @@ consumer pass. A compiler that emits an image is not enough.
 |---|---|---|---|---|
 | 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
-| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native subset (M2: int/control/calls/structs/arrays/strings)**; runtime pending |
+| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native subset (M2: int/control/calls/structs/arrays/strings/bytes)**; runtime pending |
 | 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Planned**; validated on the Intel MacBook |
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
@@ -74,17 +74,18 @@ Current validation (2026-11-29):
 - macOS arm64: M1 emits and runs a dynamic Mach-O hello; M2 adds int literals,
   `let`, assignment, arithmetic/comparisons, `if/else`, `while`, `for i in
   a..b`, calls, recursion, `print(int)`, struct locals/fields/copy, fixed
-  arrays with `a[i]`/`len(a)`/bounds panic, and string locals with
-  `print`/`len`/`byte_at`. `make macos-arm64-smoke` covers hello, two prints,
-  `03_structs`, `08_arrays`, string locals, the bounds panic, `02_fib` and an
-  arithmetic program. String concat/`bytes`/`str`, ownership and the runtime
-  are refused or pending. The writer reserves the `LC_CODE_SIGNATURE` slot and
-  the test signs with `codesign`.
+  arrays with `a[i]`/`len(a)`/bounds panic, string locals with
+  `print`/`len`/`byte_at`, and literal-backed concat/`bytes`/`str`.
+  `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
+  `08_arrays`, `09_strings`, string locals, the bounds panic, `02_fib` and an
+  arithmetic program. General concat, UTF-8 validation, ownership and the
+  runtime are refused or pending. The writer reserves the
+  `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2
-int/control/calls/structs/arrays/strings)**, not a supported platform yet. None
-is a complete platform family:
+int/control/calls/structs/arrays/strings/bytes)**, not a supported platform yet.
+None is a complete platform family:
 Linux ARM64 and Windows ARM64 do not exist, and Windows does not have full
 `seed-libs` parity.
 
@@ -271,9 +272,9 @@ slice with their tests, not stubbed to make the target look green.
 1. **macOS arm64 core (M1/M2).** M1 is done: target descriptor, dynamic
    Mach-O writer, `main`/`print`/`exit`, reserved signature slot and the
    `macos-arm64-smoke` gate. M2 is in progress: int/control/calls/recursion,
-   structs, fixed arrays with bounds panic, and string locals
-   (`print`/`len`/`byte_at`) are green; string concat/`bytes`/`str`, ownership
-   and the runtime remain.
+   structs, fixed arrays with bounds panic, and strings/`bytes`/`str`
+   (literal-backed) are green; general concat, UTF-8 validation, ownership and
+   the runtime remain.
 2. **macOS runtime (M3).** Files, arena growth, tasks, FFI, network subset.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.

@@ -33,6 +33,8 @@ const MACHO_SDK = 0x001a0000;        // macOS 26.0 SDK
 const MACHO_FRAME = 1024;            // per-function frame; 128 eight-byte slots
 const MACHO_MAX_SLOT = 120;
 const MACHO_STR_TAG = -1000000;      // string local: pointer + length slots
+const MACHO_BYTES_TAG = -2000000;    // bytes local: descriptor + 64-byte buffer
+const MACHO_BYTES_WORDS = 8;         // 64 bytes of mutable frame storage
 
 // The stage-0 binding allows const only for integer literals, so the two
 // Mach-O path strings are ordinary top-level values.
@@ -53,6 +55,9 @@ let m_print_int_label = 0;
 let m_panic_label = 0;
 let m_panic_off = 0;
 let m_panic_len = 0;
+// Literal-backed string locals: name -> text offset/length in m_text_bytes.
+let m_str_off = Map[string, int]();
+let m_str_len = Map[string, int]();
 
 fn m_align8(v: int) -> int {
   return ((v + 7) / 8) * 8;
@@ -499,6 +504,15 @@ fn m_init_struct(ref nodes: List[Node], n: Node, base: int,
   }
 }
 
+fn m_append_slice(off: int, n: int) -> int {
+  let i = 0;
+  while i < n {
+    push(ref m_text_bytes, get(ref m_text_bytes, off + i));
+    i = i + 1;
+  }
+  return n;
+}
+
 fn m_print_str(text: string) {
   let off = len(m_text_bytes);
   let n = m_append_text(text);
@@ -525,6 +539,29 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     }
     return;
   }
+  if n.kind == N_INDEXSET {
+    if n.ival != 1 {
+      die("seedc: macos-arm64 M2: only one-dimensional bytes assignment is supported");
+    }
+    if !has(ref ltypes, n.name) || get(ref ltypes, n.name) != MACHO_BYTES_TAG {
+      die("seedc: macos-arm64 M2: indexed assignment needs a bytes local");
+    }
+    let ks = n.kids;
+    let base = m_slot(ref locals, n.name);
+    m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes); // index
+    m_push_x0();
+    m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes); // value
+    m_push_x0();
+    m_load_slot(9, base);                 // x9 = data pointer
+    m_load_slot(2, base + 1);             // x2 = length
+    m_pop_x1();                           // x1 = value
+    m_pop_to(0);                          // x0 = index
+    m_emit(0xEB02001F);                   // cmp x0,x2
+    m_bcond(2, m_panic_label);            // b.hs panic
+    m_emit(0x8B000120);                   // add x0,x9,x0
+    m_emit(0x39000001);                   // strb w1,[x0]
+    return;
+  }
   if n.kind == N_LET {
     let ks = n.kids;
     let init_id = get(ref ks, 0);
@@ -539,12 +576,23 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
         t = struct_sidx(ann);
       }
     }
+    if t == 0 && init.kind == N_BIN && init.op == OP_ADD {
+      let cks = init.kids;
+      let cleft = m_node_at(ref nodes, ref cks, 0);
+      let cright = m_node_at(ref nodes, ref cks, 1);
+      if cleft.kind == N_VAR && has(ref m_str_off, cleft.name) &&
+         cright.kind == N_STR {
+        t = MACHO_STR_TAG;
+      }
+    }
     if t == MACHO_STR_TAG {
       let base = m_alloc_words(ref locals, ref ltypes, n.name, t, 2);
       if init.kind == N_STR {
         let off = len(m_text_bytes);
         let slen = m_append_text(init.name);
         push(ref m_text_bytes, 10);       // print-local newline at ptr+len
+        set(ref m_str_off, n.name, off);
+        set(ref m_str_len, n.name, slen);
         m_adr_string(off);                // adr x1,text
         m_emit(0xAA0103E0);               // mov x0,x1
         m_store_slot(0, base);
@@ -552,6 +600,32 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
         m_store_slot(0, base + 1);
       } else if init.kind == N_VAR {
         m_copy_words(base, m_slot(ref locals, init.name), 2);
+        if has(ref m_str_off, init.name) {
+          set(ref m_str_off, n.name, get(ref m_str_off, init.name));
+          set(ref m_str_len, n.name, get(ref m_str_len, init.name));
+        }
+      } else if init.kind == N_BIN && init.op == OP_ADD {
+        let iks = init.kids;
+        let left = m_node_at(ref nodes, ref iks, 0);
+        let right = m_node_at(ref nodes, ref iks, 1);
+        if left.kind != N_VAR || !has(ref m_str_off, left.name) ||
+           right.kind != N_STR {
+          die("seedc: macos-arm64 M2: only literal-backed string concatenation is supported");
+        }
+        let loff = get(ref m_str_off, left.name);
+        let llen = get(ref m_str_len, left.name);
+        let noff = len(m_text_bytes);
+        m_append_slice(loff, llen);
+        let rlen = m_append_text(right.name);
+        push(ref m_text_bytes, 10);
+        let total = llen + rlen;
+        set(ref m_str_off, n.name, noff);
+        set(ref m_str_len, n.name, total);
+        m_adr_string(noff);
+        m_emit(0xAA0103E0);               // mov x0,x1
+        m_store_slot(0, base);
+        m_emit_imm(total);
+        m_store_slot(0, base + 1);
       } else {
         die("seedc: macos-arm64 M2: unsupported string initializer");
       }
@@ -588,6 +662,45 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       } else {
         die("seedc: macos-arm64 M2: unsupported array initializer");
       }
+      return;
+    }
+    if (init.kind == N_BYTESOF ||
+        (init.kind == N_CALL && init.name == "bytes")) && len(init.kids) == 1 {
+      let aks = init.kids;
+      let arg = m_node_at(ref nodes, ref aks, 0);
+      if arg.kind != N_VAR || !has(ref m_str_off, arg.name) {
+        die("seedc: macos-arm64 M2: bytes() needs a literal-backed string local");
+      }
+      let soff = get(ref m_str_off, arg.name);
+      let slen = get(ref m_str_len, arg.name);
+      if slen >= MACHO_BYTES_WORDS * 8 {
+        die("seedc: macos-arm64 M2: bytes() local exceeds the 63-byte limit");
+      }
+      let base = m_alloc_words(ref locals, ref ltypes, n.name,
+                               MACHO_BYTES_TAG, 2 + MACHO_BYTES_WORDS);
+      let w = 0;
+      while w < MACHO_BYTES_WORDS {
+        let packed = 0;
+        let b = 0;
+        while b < 8 {
+          let pos = w * 8 + b;
+          let byte = 0;
+          if pos < slen {
+            byte = get(ref m_text_bytes, soff + pos);
+          } else if pos == slen {
+            byte = 10;                    // newline after the bytes
+          }
+          packed = packed | (byte << (8 * b));
+          b = b + 1;
+        }
+        m_emit_imm(packed);
+        m_store_slot(0, base + 2 + MACHO_BYTES_WORDS - 1 - w);
+        w = w + 1;
+      }
+      m_address_var(base + 2 + MACHO_BYTES_WORDS - 1, 0);
+      m_store_slot(0, base);
+      m_emit_imm(slen);
+      m_store_slot(0, base + 1);
       return;
     }
     m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
@@ -699,6 +812,20 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     let ex = get(ref nodes, exid);
     if ex.kind == N_STR {
       m_print_str(ex.name);
+    } else if ex.kind == N_CALL && ex.name == "str" && len(ex.kids) == 1 {
+      let sks = ex.kids;
+      let a = m_node_at(ref nodes, ref sks, 0);
+      if a.kind != N_VAR || !has(ref ltypes, a.name) ||
+         get(ref ltypes, a.name) != MACHO_BYTES_TAG {
+        die("seedc: macos-arm64 M2: str() needs a bytes local");
+      }
+      let base = m_slot(ref locals, a.name);
+      m_load_slot(1, base);                // x1 = ptr
+      m_load_slot(2, base + 1);            // x2 = len
+      m_emit(0x91000442);                  // add x2,x2,#1 (newline)
+      m_emit(0xD2800020);                  // movz x0,#1
+      m_emit(0xD2800090);                  // movz x16,#4
+      m_emit(0xD4001001);                  // svc
     } else if m_expr_type(ref nodes, exid, ref ltypes) == MACHO_STR_TAG {
       if ex.kind != N_VAR {
         die("seedc: macos-arm64 M2: print(string) expects a string local");
