@@ -56,6 +56,7 @@ probe is the standalone reference. The same writer now covers the M2
 integer/control/calls/struct/array slice: `02_fib`, `03_structs` and
 `08_arrays` run natively; string locals support `print`/`len`/`byte_at`, and
 `09_strings` covers literal-backed concat/`bytes`/`str` with an array bounds
-panic. The next slices add general string concat, UTF-8 validation,
-ownership/runtime, replace direct syscalls with libSystem bindings, and emit
-the ad-hoc signature in the writer itself.
+panic. M3 adds a writable `__DATA` arena, `write_file`/`read_file` and a
+`seed-libs/fs` `fs_read_text` consumer. The next slices add general string
+concat, UTF-8 validation, ownership/tasks/network, replace direct syscalls with
+libSystem bindings, and emit the ad-hoc signature in the writer itself.

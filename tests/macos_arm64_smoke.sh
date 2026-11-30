@@ -8,6 +8,7 @@
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SEED_LIBS=${SEED_LIBS:-$ROOT/../seed-libs}
 cd "$ROOT" || exit 1
 
 if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
@@ -123,6 +124,39 @@ codesign --force --sign - "$TMP/strings" >"$TMP/strings-sign.log" 2>&1 \
 printf 'hello\n5\n104\n' >"$TMP/strings.expected"
 cmp -s "$TMP/strings.expected" "$TMP/strings.out" || fail "string-local output differs"
 
+cat >"$TMP/m3_io.sd" <<'EOF'
+fn main() {
+  write_file("m3_io.txt", "hello m3\n");
+  let t = read_file("m3_io.txt");
+  print(t);
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/m3_io.sd" "$TMP/m3_io" macos-arm64 \
+  >"$TMP/m3_io-compile.log" 2>&1 || fail "M3 write_file/read_file did not compile"
+chmod +x "$TMP/m3_io" || fail "chmod M3 io failed"
+codesign --force --sign - "$TMP/m3_io" >"$TMP/m3_io-sign.log" 2>&1 \
+  || fail "codesign M3 io failed"
+(cd "$TMP" && ./m3_io >m3_io.out 2>m3_io.err) || fail "M3 write_file/read_file did not run"
+printf 'hello m3\n\n' >"$TMP/m3_io.expected"
+cmp -s "$TMP/m3_io.expected" "$TMP/m3_io.out" || fail "M3 write/read output differs"
+
+if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
+  printf 'seed fs m3\n' >"$TMP/m3_fs_input.txt"
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" \
+    "$TMP/fs_consumer" macos-arm64 >"$TMP/fs_consumer-compile.log" 2>&1 \
+    || fail "seed-libs/fs consumer did not compile"
+  chmod +x "$TMP/fs_consumer" || fail "chmod fs consumer failed"
+  codesign --force --sign - "$TMP/fs_consumer" >"$TMP/fs_consumer-sign.log" 2>&1 \
+    || fail "codesign fs consumer failed"
+  (cd "$TMP" && ./fs_consumer >fs_consumer.out 2>fs_consumer.err) \
+    || fail "seed-libs/fs consumer did not run"
+  printf 'seed fs m3\n\n' >"$TMP/fs_consumer.expected"
+  cmp -s "$TMP/fs_consumer.expected" "$TMP/fs_consumer.out" \
+    || fail "seed-libs/fs consumer output differs"
+else
+  echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
+fi
+
 cat >"$TMP/bounds.sd" <<'EOF'
 fn main() {
   let a: [3]int = [1, 2, 3];
@@ -201,4 +235,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings, 09_strings, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings, 09_strings, M3 file I/O, fs consumer, bounds panic, 02_fib, arithmetic, load commands, checker)"
