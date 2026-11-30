@@ -79,8 +79,9 @@ M3 has its first vertical slice:
   `inet_pton` and `sockaddr_in6` and exchange `ping6`/`pong6`;
 - the first `seed-libs/sync` consumer:
   `sync/tests/macos_arm64_mutex_cond_smoke.sd`, where one pthread waits on a
-  condition variable under a mutex, main signals it, and the worker performs
-  1000 mutex-protected increments.
+  condition variable and main wakes it with `sync_cond_signal` while a second
+  pthread performs 1000 mutex-protected increments and main wakes it with
+  `sync_cond_broadcast`.
 
 The core examples now run natively:
 

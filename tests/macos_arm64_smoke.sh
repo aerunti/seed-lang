@@ -352,7 +352,7 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
     chmod +x "$TMP/sync_consumer" || fail "chmod sync consumer failed"
     (cd "$TMP" && ./sync_consumer >sync.out 2>sync.err) \
       || fail "seed-libs/sync mutex/cond consumer did not run"
-    printf '0\n1000\n1\n' >"$TMP/sync.expected"
+    printf '1\n0\n1000\n1\n' >"$TMP/sync.expected"
     cmp -s "$TMP/sync.expected" "$TMP/sync.out" \
       || fail "seed-libs/sync mutex/cond consumer output differs"
   fi
