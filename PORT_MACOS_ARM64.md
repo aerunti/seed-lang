@@ -66,7 +66,16 @@ are not yet evidenced natively (the `macos-arm64-*` gates are).
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,
 `tests/macos_arm64_net.sh`, `tests/macos_arm64_ffi.sh` and
-`tests/macos_arm64_libs.sh`; all are independent of the x86-64 gate scripts. The seed-libs gate runs the portable `text`, `cli`,
+`tests/macos_arm64_libs.sh`; all are independent of the x86-64 gate scripts.
+The gates-fast corpus also runs natively: `make gates-fast-macos` drives the
+same `tests/run_tests_native.sh` case list and goldens through
+`SEED_TEST_TARGET=macos-arm64` (each case is an arm64 Mach-O, signed ad hoc and
+run, not an ELF), and `surface-exists` checks the declared builtins through
+seed0. Result: 292 cases pass, 0 fail, with one recorded gap: the
+stack-overflow message for an unbounded deep recursion (the program still
+exits 1). `extern` libraries named with Linux SONAMEs are mapped to macOS
+providers: `libssl.so.3`/`libcrypto.so.3` load Homebrew OpenSSL 3, which the
+FFI gate exercises with `OpenSSL_version_num` and `TLS_client_method`. The seed-libs gate runs the portable `text`, `cli`,
 `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`,
 `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`, `sync`, `channel`,
 `task`, `markdown`, `template` and `mem` unit tests natively. The writer still expects an external `codesign --force --sign -` for

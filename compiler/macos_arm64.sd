@@ -2863,6 +2863,20 @@ fn ma_list_has(ref list: List[string], v: string) -> int {
   return 0;
 }
 
+fn ma_macos_lib(lib: string) -> string {
+  // Linux SONAMEs that seed-libs uses map to the macOS provider with the same
+  // exported symbols. Homebrew's OpenSSL 3 is the supported libssl/libcrypto.
+  if lib == "libssl.so.3" {
+    return "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib";
+  }
+  if lib == "libcrypto.so.3" {
+    return "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib";
+  }
+  if lib == "libssl.so" { return "/opt/homebrew/opt/openssl@3/lib/libssl.dylib"; }
+  if lib == "libcrypto.so" { return "/opt/homebrew/opt/openssl@3/lib/libcrypto.dylib"; }
+  return lib;
+}
+
 fn ma_list_index(ref list: List[string], v: string) -> int {
   let i = 0;
   while i < len(list) {
@@ -2911,9 +2925,10 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   ei = 0;
   while ei < ext_n {
     let lib = get(ref g_ext_libs, ei);
+    let ml = ma_macos_lib(lib);
     if ma_is_macos_atomic(get(ref g_ext_names, ei)) == 0 &&
-       ma_is_libsystem(lib) == 0 && ma_list_has(ref extra_libs, lib) == 0 {
-      push(ref extra_libs, lib);
+       ma_is_libsystem(lib) == 0 && ma_list_has(ref extra_libs, ml) == 0 {
+      push(ref extra_libs, ml);
     }
     ei = ei + 1;
   }
@@ -2951,7 +2966,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
       if ma_is_macos_atomic(name) == 1 { k = k + 1; } else {
       let ord = 1;
       if ma_is_libsystem(lib) == 0 {
-        ord = 2 + ma_list_index(ref extra_libs, lib);
+        ord = 2 + ma_list_index(ref extra_libs, ma_macos_lib(lib));
       }
       append_u8(ref bind, 0x10 + ord);       // SET_DYLIB_ORDINAL_IMM
       append_u8(ref bind, 0x40);             // SET_SYMBOL_TRAILING_FLAGS_IMM

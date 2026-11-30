@@ -106,10 +106,13 @@ llm-refs:
 llm-baseline:
 	./tools/llm_baseline.sh
 
-.PHONY: macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-libs macos-arm64-gates symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native surface-exists install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
+.PHONY: macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-libs macos-arm64-gates test-native-macos gates-fast-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native surface-exists install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
 
 test-native:
 	bash tests/run_tests_native.sh
+
+test-native-macos:
+	SEED_TEST_TARGET=macos-arm64 bash tests/run_tests_native.sh
 
 surface-exists:
 	bash tests/surface_exists.sh
@@ -142,6 +145,10 @@ boot:
 gates-smoke:
 	+@$(MAKE) --no-print-directory -j1 docs budget surface-audit
 	@echo "gates-smoke: ok"
+
+gates-fast-macos: gates-smoke test-native-macos
+	SEED_SURFACE_HOST=macos bash tests/surface_exists.sh
+	@echo "gates-fast-macos: ok"
 
 gates-fast: gates-smoke toolchain
 	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) test-native surface-exists

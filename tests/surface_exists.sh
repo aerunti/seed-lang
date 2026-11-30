@@ -10,6 +10,8 @@
 set -u
 set -o pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+MACOS=0
+if [ "${SEED_SURFACE_HOST:-native}" = "macos" ]; then MACOS=1; fi
 CC="${CC:-cc}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"
 if ! TMP="$(mktemp -d)"; then
@@ -24,13 +26,18 @@ if ! "$CC" -std=c11 -O2 -I "$ROOT/bootstrap" "$ROOT"/bootstrap/*.c \
   sed 's/^/  /' "$TMP/stage0.err" >&2
   exit 1
 fi
-if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- \
-       compiler/seedc.sd "$TMP/seedc") 2>"$TMP/self.err"; then
-  echo "surface-exists: FAIL — seedc did not compile under seed0" >&2
-  sed 's/^/  /' "$TMP/self.err" >&2
-  exit 1
+if [ "$MACOS" = "1" ]; then
+  HOST_RUN=("$TMP/seed0" "$ROOT/compiler/seedc.sd" "--")
+else
+  if ! (cd "$ROOT" && timeout 600 "$TMP/seed0" compiler/seedc.sd -- \
+         compiler/seedc.sd "$TMP/seedc") 2>"$TMP/self.err"; then
+    echo "surface-exists: FAIL — seedc did not compile under seed0" >&2
+    sed 's/^/  /' "$TMP/self.err" >&2
+    exit 1
+  fi
+  chmod +x "$TMP/seedc"
+  HOST_RUN=("$TMP/seedc")
 fi
-chmod +x "$TMP/seedc"
 
 pass=0
 fail=0
@@ -59,7 +66,7 @@ check_name() { # check_name NAME KIND SOURCE
       [ "$kind" = "unsafe_builtins" ] && echo "  }"
       echo "}"
     } > "$src"
-    if timeout "$COMPILE_TIMEOUT" "$TMP/seedc" --check "$src" >"$TMP/$name.out" 2>"$TMP/$name.err"; then
+    if timeout "$COMPILE_TIMEOUT" "${HOST_RUN[@]}" --check "$src" >"$TMP/$name.out" 2>"$TMP/$name.err"; then
       known=1
       break
     fi

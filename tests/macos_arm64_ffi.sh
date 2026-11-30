@@ -156,4 +156,35 @@ EOF
   fi
 fi
 
-echo "macos-arm64-ffi: ok (dyld bind; 0/1/2/6-arg libSystem calls, user dylib)"
+# OpenSSL 3 from Homebrew is the supported macOS libssl/libcrypto provider.
+if [ -f /opt/homebrew/opt/openssl@3/lib/libssl.3.dylib ]; then
+  cat >"$TMP/ossl.sd" <<'EOF'
+extern fn OpenSSL_version_num() -> int from "libcrypto.so.3";
+extern fn TLS_client_method() -> int from "libssl.so.3";
+fn main() {
+  let v = 0;
+  let m = 0;
+  unsafe {
+    v = OpenSSL_version_num();
+    m = TLS_client_method();
+  }
+  print(v > 0);
+  print(m != 0);
+}
+EOF
+  if ! "$SEED0" compiler/seedc.sd -- "$TMP/ossl.sd" "$TMP/ossl" macos-arm64 >"$TMP/ossl.build" 2>&1; then
+    echo "macos-arm64-ffi: libssl compile failed" >&2
+    sed 's/^/  /' "$TMP/ossl.build" | head -5 >&2
+    exit 1
+  fi
+  chmod +x "$TMP/ossl"
+  codesign --force --sign - "$TMP/ossl" >/dev/null 2>&1
+  perl -e 'alarm 10; exec @ARGV' "$TMP/ossl" >"$TMP/ossl.out" 2>"$TMP/ossl.err"
+  orc=$?
+  if [ "$orc" -ne 0 ] || [ "$(cat "$TMP/ossl.out")" != "$(printf 'true\ntrue')" ]; then
+    echo "macos-arm64-ffi: libssl run rc=$orc $(head -c 120 "$TMP/ossl.err")" >&2
+    exit 1
+  fi
+fi
+
+echo "macos-arm64-ffi: ok (dyld bind; 0/1/2/6-arg libSystem calls, user dylib, libssl)"
