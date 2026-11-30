@@ -104,6 +104,16 @@ otool -l "$TMP/libmath.1.2.3.dylib" | grep -A1 'current version' | grep -q '1.2.
   || fail "LC_ID_DYLIB current version is not 1.2.3"
 otool -l "$TMP/libmath.1.2.3.dylib" | grep -A1 'compatibility version' | grep -q '1.0.0' \
   || fail "LC_ID_DYLIB compatibility version is not 1.0.0"
+info="$("$SEED0" "$ROOT/compiler/seedc.sd" -- --lib-info "$TMP/libmath.1.2.3.dylib")" \
+  || fail "lib-info did not read the versioned dylib"
+case "$info" in
+  *"name=libmath.1.dylib"*) ;;
+  *) fail "lib-info did not report name=libmath.1.dylib: [$info]" ;;
+esac
+case "$info" in
+  *"version=1.2.3"*) ;;
+  *) fail "lib-info did not report version=1.2.3: [$info]" ;;
+esac
 codesign -s - -f "$TMP/libmath.1.2.3.dylib" >/dev/null 2>&1 \
   || fail "ad-hoc signing the versioned dylib failed"
 ln -sfn libmath.1.2.3.dylib "$TMP/libmath.1.dylib"

@@ -59,7 +59,7 @@ extern const char *const KW_NAMES[KW_KW_COUNT];
 typedef enum {
     B_ARGS, B_READ_FILE, B_WRITE_FILE, B_DIE, B_LEN, B_BYTE_AT, B_INT,
     B_STR, B_U8, B_BUFFER, B_BYTES, B_APPEND_U8, B_APPEND_BYTES,
-    B_PUSH, B_POP, B_GET, B_SET, B_HAS, B_BUF,
+    B_PUSH, B_POP, B_GET, B_SET, B_HAS, B_BUF, B_PRINT,
     B_COUNT
 } BuiltinId;
 

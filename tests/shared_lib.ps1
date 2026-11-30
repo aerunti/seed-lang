@@ -100,6 +100,14 @@ pub fn seed_mul(a: int, b: int) -> int { return a * b; }
             Fail "the PE image version is $verMajor.$verMinor, expected 1.2"
         }
         if (-not (Test-Contains-Text $ver 'seed_add')) { Fail 'the versioned DLL has no exports' }
+        $infoPath = Join-Path $Work 'libinfo.txt'
+        & $Seedc '--lib-info' (Join-Path $Work 'libmath-versioned.dll') $infoPath
+        if ($LASTEXITCODE -ne 0) { Fail "lib-info failed on the DLL (exit $LASTEXITCODE)" }
+        $info = Get-Content -LiteralPath $infoPath -Raw
+        if ($info -notmatch 'version=1\.2') { Fail "lib-info did not report version=1.2: [$info]" }
+        if ($info -notmatch 'name=libmath-versioned\.dll') {
+            Fail "lib-info did not report the DLL name: [$info]"
+        }
 
         # The explicit mode word produces the same shape.
         & $Seedc 'libmath.sd' 'libmath-explicit.dll' shared-windows

@@ -4981,7 +4981,17 @@ pub fn compile(src: string, out_path: string) {
       si2 = si2 + 1;
     }
     let strtab_bytes = bytes(strtab);
-    // ".text\0.data\0.symtab\0.strtab\0.shstrtab\0"
+    // A shared library embeds its identity in a .seed section (ELF only; the
+    // macOS flow translates the intermediate ELF and the PE writer has no
+    // section table). --lib-info reads it back.
+    let meta_buf = Buf();
+    let has_meta = 0;
+    if g_shared == 1 && g_macos_arm64 == 0 {
+      append_bytes(ref meta_buf, lib_seed_meta());
+      has_meta = 1;
+    }
+    let meta_bytes = bytes(meta_buf);
+    // ".text\0.data\0.symtab\0.strtab\0.shstrtab\0[.seed\0]"
     let shstr = Buf();
     let shnames = List[string]();
     push(ref shnames, "");
@@ -4990,6 +5000,7 @@ pub fn compile(src: string, out_path: string) {
     push(ref shnames, ".symtab");
     push(ref shnames, ".strtab");
     push(ref shnames, ".shstrtab");
+    if has_meta == 1 { push(ref shnames, ".seed"); }
     let sh_off = List[int]();
     let sj = 0;
     while sj < len(shnames) {
@@ -5005,9 +5016,11 @@ pub fn compile(src: string, out_path: string) {
     let strtab_len = len(strtab_bytes);
     let shstr_off2 = strtab_off + strtab_len;
     let shstr_len = len(shstr_bytes);
-    let shoff_un = shstr_off2 + shstr_len;
+    let meta_off = shstr_off2 + shstr_len;
+    let meta_len = len(meta_bytes);
+    let shoff_un = meta_off + meta_len;
     let shoff = ((shoff_un + 7) / 8) * 8;
-    let shnum = 6;
+    let shnum = 6 + has_meta;
     let newtotal = shoff + 64 * shnum;
     let img2 = buffer(newtotal);
     let cp = 0;
@@ -5037,6 +5050,11 @@ pub fn compile(src: string, out_path: string) {
     while sh < shstr_len {
       put8(ref img2, shstr_off2 + sh, shstr_bytes[sh]);
       sh = sh + 1;
+    }
+    let mt = 0;
+    while mt < meta_len {
+      put8(ref img2, meta_off + mt, meta_bytes[mt]);
+      mt = mt + 1;
     }
     // section headers: 64 bytes each
     let sec = 0;
@@ -5078,6 +5096,12 @@ pub fn compile(src: string, out_path: string) {
         put32(ref img2, h + 4, 3);                // STRTAB
         put32(ref img2, h + 24, shstr_off2);
         put32(ref img2, h + 32, shstr_len);
+        put32(ref img2, h + 48, 1);
+      }
+      if sec == 6 && has_meta == 1 {
+        put32(ref img2, h + 4, 1);                // PROGBITS
+        put32(ref img2, h + 24, meta_off);
+        put32(ref img2, h + 32, meta_len);
         put32(ref img2, h + 48, 1);
       }
       sec = sec + 1;

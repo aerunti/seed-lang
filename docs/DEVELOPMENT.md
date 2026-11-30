@@ -149,6 +149,9 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 libver=1.2.3 libname=math
   `MinorImageVersion` record the package version.
 - Without `libver`, the SONAME/install name is the output basename (never the
   full path).
+- ELF libraries embed `.seed` (`abi=seed-abi-1`, name, version, soname, target);
+  `seedc --lib-info FILE [OUT]` prints the identity for ELF, Mach-O and PE
+  images, or writes it to `OUT`.
 - `seed.lock` records each dependency's `[package].version`.
 - Still pending: an ABI tag embedded in the image, ELF symbol versioning and
   Windows side-by-side/versioned DLL names.

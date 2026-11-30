@@ -803,6 +803,186 @@ pub fn lib_macho_compat() -> int {
   return g_lib_major << 16;
 }
 
+// Identity embedded in the ELF `.seed` section. `seedc --lib-info` prints it,
+// and the store/pack can copy it without guessing from the file name.
+pub fn lib_seed_meta() -> string {
+  let base = lib_base_name();
+  let b = Buf();
+  append_bytes(ref b, "seed=1\n");
+  append_bytes(ref b, "abi=seed-abi-1\n");
+  append_bytes(ref b, "name=");
+  append_bytes(ref b, base);
+  append_bytes(ref b, "\n");
+  if g_lib_versioned == 1 {
+    append_bytes(ref b, "version=");
+    append_bytes(ref b, str(g_lib_major) + "." + str(g_lib_minor) + "." +
+                 str(g_lib_patch));
+    append_bytes(ref b, "\n");
+  }
+  append_bytes(ref b, "soname=");
+  append_bytes(ref b, g_shared_soname);
+  append_bytes(ref b, "\n");
+  append_bytes(ref b, "target=x86_64-linux\n");
+  return str(bytes(b));
+}
+
+// ---- lib-info readers ----------------------------------------------------
+let g_info_text = "";
+
+fn info_line(s: string) {
+  g_info_text = g_info_text + s + "\n";
+}
+
+fn info_u16(ref b: bytes, o: int) -> int {
+  return u8(b[o]) + (u8(b[o + 1]) << 8);
+}
+
+fn info_u32(ref b: bytes, o: int) -> int {
+  return u8(b[o]) + (u8(b[o + 1]) << 8) + (u8(b[o + 2]) << 16) +
+         (u8(b[o + 3]) << 24);
+}
+
+fn info_u64(ref b: bytes, o: int) -> int {
+  return info_u32(ref b, o) + (info_u32(ref b, o + 4) << 32);
+}
+
+fn info_cstr(ref b: bytes, o: int) -> string {
+  let out = Buf();
+  let i = o;
+  while i < len(b) && u8(b[i]) != 0 {
+    append_u8(ref out, u8(b[i]));
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn info_elf(ref b: bytes) {
+  info_line("format=elf");
+  let machine = info_u16(ref b, 18);
+  if machine == 62 { info_line("target=x86_64-linux"); }
+  else { info_line("target=unknown-linux"); }
+  let shoff = info_u64(ref b, 40);
+  let shentsize = info_u16(ref b, 58);
+  let shnum = info_u16(ref b, 60);
+  let shstrndx = info_u16(ref b, 62);
+  if shoff == 0 || shnum == 0 {
+    die("seedc: lib-info: the ELF has no section headers");
+  }
+  let strh = shoff + shstrndx * shentsize;
+  let stroff = info_u64(ref b, strh + 24);
+  let i = 0;
+  while i < shnum {
+    let h = shoff + i * shentsize;
+    let nm = info_cstr(ref b, stroff + info_u32(ref b, h));
+    if nm == ".seed" {
+      let off = info_u64(ref b, h + 24);
+      let size = info_u64(ref b, h + 32);
+      let out = Buf();
+      let k = 0;
+      while k < size {
+        append_u8(ref out, u8(b[off + k]));
+        k = k + 1;
+      }
+      g_info_text = g_info_text + str(bytes(out));
+      return;
+    }
+    i = i + 1;
+  }
+  die("seedc: lib-info: no .seed section (rebuild the library)");
+}
+
+fn info_macho(ref b: bytes) {
+  info_line("format=macho");
+  let cpu = info_u32(ref b, 4);
+  if cpu == 0x0100000c { info_line("target=arm64-macos"); }
+  else if cpu == 0x01000007 { info_line("target=x86_64-macos"); }
+  else { info_line("target=unknown-macos"); }
+  let ncmds = info_u32(ref b, 16);
+  let off = 32;
+  let i = 0;
+  while i < ncmds {
+    let cmd = info_u32(ref b, off);
+    let size = info_u32(ref b, off + 4);
+    if cmd == 0x0d {
+      let nameoff = info_u32(ref b, off + 8);
+      let cur = info_u32(ref b, off + 16);
+      let cmp = info_u32(ref b, off + 20);
+      info_line("name=" + info_cstr(ref b, off + nameoff));
+      info_line("version=" + str(cur >> 16) + "." + str((cur >> 8) & 255) +
+                "." + str(cur & 255));
+      info_line("compat=" + str(cmp >> 16) + "." + str((cmp >> 8) & 255) +
+                "." + str(cmp & 255));
+      return;
+    }
+    off = off + size;
+    i = i + 1;
+  }
+  die("seedc: lib-info: no LC_ID_DYLIB (not a dylib)");
+}
+
+fn info_pe(ref b: bytes) {
+  info_line("format=pe");
+  let lfanew = info_u32(ref b, 0x3c);
+  let machine = info_u16(ref b, lfanew + 4);
+  if machine == 0x8664 { info_line("target=x86_64-windows"); }
+  else { info_line("target=unknown-windows"); }
+  let nsec = info_u16(ref b, lfanew + 6);
+  let optsize = info_u16(ref b, lfanew + 20);
+  let opt = lfanew + 24;
+  if info_u16(ref b, opt) != 0x20b { die("seedc: lib-info: not PE32+"); }
+  info_line("version=" + str(info_u16(ref b, opt + 44)) + "." +
+            str(info_u16(ref b, opt + 46)));
+  let exp_rva = info_u32(ref b, opt + 112);
+  if exp_rva == 0 { info_line("name="); return; }
+  let sect = opt + optsize;
+  let i = 0;
+  let name_rva = 0;
+  while i < nsec {
+    let s = sect + i * 40;
+    let va = info_u32(ref b, s + 12);
+    let rawsize = info_u32(ref b, s + 16);
+    let rawptr = info_u32(ref b, s + 20);
+    if exp_rva >= va && exp_rva < va + rawsize {
+      name_rva = info_u32(ref b, rawptr + (exp_rva - va) + 12);
+    }
+    i = i + 1;
+  }
+  i = 0;
+  while i < nsec {
+    let s = sect + i * 40;
+    let va = info_u32(ref b, s + 12);
+    let rawsize = info_u32(ref b, s + 16);
+    let rawptr = info_u32(ref b, s + 20);
+    if name_rva >= va && name_rva < va + rawsize {
+      info_line("name=" + info_cstr(ref b, rawptr + (name_rva - va)));
+      return;
+    }
+    i = i + 1;
+  }
+  info_line("name=");
+}
+
+fn lib_info(path: string, out_path: string) {
+  g_info_text = "";
+  let b = bytes(read_file(path));
+  if len(b) >= 4 && u8(b[0]) == 0x7f && u8(b[1]) == 0x45 && u8(b[2]) == 0x4c &&
+     u8(b[3]) == 0x46 {
+    info_elf(ref b);
+  } else if len(b) >= 4 && u8(b[0]) == 0xcf && u8(b[1]) == 0xfa &&
+            u8(b[2]) == 0xed && u8(b[3]) == 0xfe {
+    info_macho(ref b);
+  } else if len(b) >= 2 && u8(b[0]) == 77 && u8(b[1]) == 90 {
+    info_pe(ref b);
+  } else {
+    die("seedc: lib-info: unknown image format");
+  }
+  if out_path != "" {
+    write_file(out_path, g_info_text);
+    return;
+  }
+  print(g_info_text);
+}
+
 fn main() {
   let a = args();
   if len(a) == 2 && get(ref a, 0) == "--boot" {
@@ -815,8 +995,14 @@ fn main() {
     compile(read_file(get(ref a, 1)), "");
     return;
   }
+  if (len(a) == 2 || len(a) == 3) && get(ref a, 0) == "--lib-info" {
+    let out = "";
+    if len(a) == 3 { out = get(ref a, 2); }
+    lib_info(get(ref a, 1), out);
+    return;
+  }
   if len(a) < 2 || len(a) > 8 {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [libver=X.Y.Z] [libname=NAME] | seedc --boot <image> | seedc --check <input.sd>");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [libver=X.Y.Z] [libname=NAME] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out]");
   }
   let wmode = 2;
   while wmode < len(a) {

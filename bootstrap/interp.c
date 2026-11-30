@@ -578,6 +578,20 @@ static Value *call_builtin(Node *n, Frame *fr) {
         return out;
     }
     case B_BUF: return v_buf_new();
+    case B_PRINT: {
+        bool fresh;
+        Value *v = eval_node(n->kids[0], fr, false, &fresh);
+        if (v->tag == V_INT) {
+            printf("%lld", (long long)v->i);
+        } else if (v->tag == V_BOOL) {
+            printf("%s", v->i ? "true" : "false");
+        } else if (v->tag == V_BYTES) {
+            if (v->by.n) fwrite(v->by.d, 1, (size_t)v->by.n, stdout);
+        }
+        fflush(stdout);
+        if (fresh) destroy_value(v);
+        return v_void();
+    }
     case B_DIE: {
         int64_t len;
         Value *v = Eb(n->kids[0], fr);
@@ -625,13 +639,10 @@ static Value *call_builtin(Node *n, Frame *fr) {
             return NULL;
         }
         int64_t bad; const char *why;
-        if (!utf8_decode_ok(buf, len, &bad, &why)) {
-            char *rep = py_repr((const uint8_t *)ps, plen);
-            seed_die("read_file(%s): 'utf-8' codec can't decode byte 0x%02x "
-                     "in position %lld: %s", rep, buf[bad],
-                     (long long)bad, why);
-            return NULL;
-        }
+        /* read_file returns the bytes; UTF-8 is validated by str(bytes), the
+         * same as the self-hosted runtime. Validating here would make seed0
+         * unable to read ELF/Mach-O/PE images (e.g. seedc --lib-info). */
+        (void)bad; (void)why;
         Value *out = v_str_new(buf, len);
         free(buf); free(ps);
         return out;

@@ -90,6 +90,22 @@ readelf -d "$TMP/build/libmath.so" 2>/dev/null | grep -q 'SONAME.*\[libmath.so\]
   || fail "versioned shared build failed"
 readelf -d "$TMP/libmath.so.1.2.3" 2>/dev/null | grep -q 'SONAME.*\[libmath.so.1\]' \
   || fail "the versioned SONAME is not libmath.so.1"
+readelf -S "$TMP/libmath.so.1.2.3" 2>/dev/null | grep -q '\.seed' \
+  || fail "the versioned library has no .seed section"
+info="$("$NAT" --lib-info "$TMP/libmath.so.1.2.3")" \
+  || fail "lib-info did not read the versioned library"
+case "$info" in
+  *"version=1.2.3"*) ;;
+  *) fail "lib-info did not report version=1.2.3: [$info]" ;;
+esac
+case "$info" in
+  *"soname=libmath.so.1"*) ;;
+  *) fail "lib-info did not report soname=libmath.so.1: [$info]" ;;
+esac
+case "$info" in
+  *"abi=seed-abi-1"*) ;;
+  *) fail "lib-info did not report abi=seed-abi-1: [$info]" ;;
+esac
 # The app pins the major ABI in its extern declaration.
 cat >"$TMP/app-versioned.sd" <<'EOF'
 extern fn seed_add(a: int, b: int) -> int from "libmath.so.1";
