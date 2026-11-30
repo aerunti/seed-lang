@@ -5,6 +5,12 @@ bootstrap, runtime, specification and target `std` surface. The sibling
 [`seed-libs`](https://github.com/aerunti/seed-libs) repository holds ordinary
 libraries.
 
+**Contribution license.** Every contribution is offered under the
+[MIT License](LICENSE). By submitting code, tests, documentation, a patch or any
+other material, you confirm that you have the right to license it under MIT.
+You keep your copyright; no separate CLA is used. See [Licensing](#licensing)
+for the sign-off and third-party rules.
+
 Seed is an **alpha**. The implementation is intentionally narrower than the
 language contract. Read [README.md](README.md),
 [docs/LANGUAGE.md](docs/LANGUAGE.md), [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md),
@@ -125,13 +131,13 @@ the final branch history readable.
 
 ## Licensing
 
-Seed is released under the [MIT License](LICENSE). By contributing you confirm
-that you have the right to submit the change under that license. We do not use a
-separate CLA; sign off commits with `git commit -s` to record the Developer
-Certificate of Origin.
+As stated above, all contributions are offered under the [MIT
+License](LICENSE). We do not use a separate CLA. Sign off commits with
+`git commit -s` to record the Developer Certificate of Origin.
 
-Do not paste code from another project unless its license is compatible and the
-source is credited in the pull request. Do not add vendored binaries.
+Do not paste code from another project unless its license is compatible with
+MIT and the source is credited in the pull request. Do not add vendored
+binaries. If you cannot license the material under MIT, do not submit it.
 
 ## Code of conduct
 

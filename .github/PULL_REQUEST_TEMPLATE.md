@@ -36,6 +36,11 @@ impact. State if a golden was re-anchored and why. -->
 
 <!-- README, docs/*, spec/*, examples, tests. -->
 
+## Contribution license
+
+- [ ] I offer this contribution under the MIT License and have the right to submit it.
+- [ ] Commits are signed off with `git commit -s`.
+
 ## AI disclosure
 
 <!-- Delete if not applicable. Say whether the change was substantially
