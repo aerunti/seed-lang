@@ -96,7 +96,7 @@ otool -hv "$TMP/libmath-explicit.dylib" | grep -q 'DYLIB' \
 # Versioned dylib: the install name carries the major ABI, and the version
 # fields carry the package version.
 (cd "$TMP" && "$SEED0" "$ROOT/compiler/seedc.sd" -- libmath.sd libmath.1.2.3.dylib \
-  shared-macos-arm64 libver=1.2.3 libname=math) \
+  shared-macos-arm64 lib=math@1.2.3) \
   >>"$TMP/compile.log" 2>&1 || fail "the versioned dylib did not build"
 otool -l "$TMP/libmath.1.2.3.dylib" | grep -q 'name libmath.1.dylib' \
   || fail "LC_ID_DYLIB does not name libmath.1.dylib"

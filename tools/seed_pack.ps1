@@ -111,8 +111,11 @@ if ($shippedLibs.Count -gt 0) {
         else { $Seedc = Join-Path $Root '.build/seedc.exe' }
     }
     if (Test-Path -LiteralPath $Seedc -PathType Leaf) {
-        $checkArgs = @('--lib-check', (Join-Path $Payload $AppLeaf)) + @($shippedLibs | ForEach-Object { $_.FullName })
-        & $Seedc @checkArgs
+        $libList = Join-Path $Out '.libs.txt'
+        [System.IO.File]::WriteAllText($libList,
+            (($shippedLibs | ForEach-Object { $_.FullName }) -join "`n") + "`n")
+        & $Seedc '--lib-check' (Join-Path $Payload $AppLeaf) "@$libList"
+        Remove-Item -LiteralPath $libList -Force -ErrorAction SilentlyContinue
         if ($LASTEXITCODE -ne 0) { Fail 'the library ABI check failed' }
     }
     else {

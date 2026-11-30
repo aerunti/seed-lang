@@ -283,7 +283,7 @@ project_command() {
         [ ! -e "$PROJECT/build/lib$PACKAGE_NAME.so.$major" ] \
           || [ -L "$PROJECT/build/lib$PACKAGE_NAME.so.$major" ] \
           || die "refusing to replace non-symlink lib$PACKAGE_NAME.so.$major"
-        build_entry "$entry" "$output" "libname=$PACKAGE_NAME" "libver=$PACKAGE_VERSION"
+        build_entry "$entry" "$output" "lib=$PACKAGE_NAME@$PACKAGE_VERSION"
         ln -sfn "$real" "$PROJECT/build/lib$PACKAGE_NAME.so.$major" \
           || die "cannot create lib$PACKAGE_NAME.so.$major"
         ln -sfn "lib$PACKAGE_NAME.so.$major" "$link" \

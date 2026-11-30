@@ -385,7 +385,7 @@ default_store() { # default_store [user]
 read_bin_sha() { sha256sum -- "$1" | cut -d' ' -f1; }
 
 cmd_install_bin() {
-  local project="$1" binary="$2" store="$3" name version text sha digest bindir target staging lock
+  local project="$1" binary="$2" store="$3" opt_target="${4:-x86_64-linux}" opt_abi="${5:-seed-abi-1}" name version text sha digest bindir target staging lock
   text=$(mktemp) || exit 1
   if [ ! -f "$project/seed.toml" ]; then
     rm -f -- "$text"; REFUSE="no seed.toml in $project"; refused
@@ -397,6 +397,10 @@ cmd_install_bin() {
   version="${TOML_VAL[package|version]:-}"
   if ! [[ "$name" =~ $NAME_RE ]] || ! [[ "$version" =~ $VER_RE ]]; then
     rm -f -- "$text"; REFUSE="invalid manifest to install binary"; refused
+  fi
+  if ! [[ "$opt_target" =~ ^[A-Za-z0-9_.-]+$ ]] || \
+     ! [[ "$opt_abi" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+    rm -f -- "$text"; REFUSE="invalid target or abi for install-bin"; refused
   fi
   [ -f "$binary" ] && [ ! -L "$binary" ] \
     || { rm -f -- "$text"; REFUSE="invalid binary: $binary"; refused; }
@@ -423,7 +427,7 @@ cmd_install_bin() {
   mkdir -p -- "$bindir" || { rm -f -- "$text"; refused; }
   [ -d "$bindir" ] && [ ! -L "$bindir" ] \
     || { rm -f -- "$text"; REFUSE="invalid bin directory or symlink"; refused; }
-  target="$bindir/$name-$version-$digest"
+  target="$bindir/$name-$version-$opt_target-$opt_abi-$digest"
   staging=$(mktemp -- "$bindir/.staging-XXXXXXXX") || { rm -f -- "$text"; exit 1; }
   cp -- "$binary" "$staging" || { rm -f -- "$staging" "$text"; exit 1; }
   chmod 755 -- "$staging"
@@ -548,7 +552,7 @@ cmd_verify() {
 }
 
 main() {
-  local argv=("$@") store positionals=() a i rest=()
+  local argv=("$@") store positionals=() a i rest=() opt_target="x86_64-linux" opt_abi="seed-abi-1"
   _extract_store() { # sets store/positionals from remaining args
     store=""; positionals=()
     while [ $# -gt 0 ]; do
@@ -557,6 +561,12 @@ main() {
         --store) [ $# -ge 2 ] || { REFUSE="--store requires a directory"; refused; }
                  store="$2"; shift 2 ;;
         --store=*) store="${a#--store=}"; shift ;;
+        --target) [ $# -ge 2 ] || { REFUSE="--target requires a value"; refused; }
+                  opt_target="$2"; shift 2 ;;
+        --target=*) opt_target="${a#--target=}"; shift ;;
+        --abi) [ $# -ge 2 ] || { REFUSE="--abi requires a value"; refused; }
+               opt_abi="$2"; shift 2 ;;
+        --abi=*) opt_abi="${a#--abi=}"; shift ;;
         --*) shift ;;
         *) positionals+=("$a"); shift ;;
       esac
@@ -577,9 +587,10 @@ main() {
   if [ ${#argv[@]} -ge 2 ] && [ "${argv[0]}" = "install-bin" ]; then
     _extract_store "${argv[@]:1}"
     [ ${#positionals[@]} -ge 2 ] || {
-      echo "usage: seeddeps.sh install-bin DIR BIN [--store DIR]" >&2; return 2; }
+      echo "usage: seeddeps.sh install-bin DIR BIN [--store DIR] [--target TRIPLE] [--abi ABI]" >&2; return 2; }
     [ -n "$store" ] || store=$(default_store)
-    cmd_install_bin "${positionals[0]}" "${positionals[1]}" "$store"
+    cmd_install_bin "${positionals[0]}" "${positionals[1]}" "$store" \
+      "$opt_target" "$opt_abi"
     return 0
   fi
   if [ ${#argv[@]} -ge 2 ] && [ "${argv[0]}" = "install" ]; then

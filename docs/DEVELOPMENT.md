@@ -135,8 +135,8 @@ store/packaging path, a stable ABI and the binary store are later phases. See
 A shared build carries a version identity when the caller supplies it:
 
 ```sh
-seedc lib.sd libmath.so libver=1.2.3 libname=math     # ELF
-seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 libver=1.2.3 libname=math
+seedc lib.sd libmath.so lib=math@1.2.3     # ELF
+seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
 ```
 
 - **ELF**: `DT_SONAME` is `libmath.so.1` (the major). The `kind = "lib"`
@@ -145,19 +145,30 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 libver=1.2.3 libname=math
   `extern fn ... from "libmath.so.1"`.
 - **Mach-O**: `LC_ID_DYLIB` is `libmath.1.dylib`; `current version` is `1.2.3`
   and `compatibility version` is `1.0.0`.
-- **PE**: DLL names are not versioned yet, but `MajorImageVersion` and
+- **PE**: DLL projects publish `build/libNAME-MAJOR.dll` (the file name is the
+  ABI; an app pins `from "libNAME-MAJOR.dll"`), and `MajorImageVersion` /
   `MinorImageVersion` record the package version.
-- Without `libver`, the SONAME/install name is the output basename (never the
-  full path).
-- ELF libraries embed `.seed` (`abi=seed-abi-1`, name, version, soname, target);
+- `lib=NAME@MAJOR.MINOR.PATCH` combines the name and version in one mode word
+  (the runtime exposes at most four arguments; the older `libver=`/`libname=`
+  words remain for callers that have room). Without it, the SONAME/install
+  name is the output basename (never the full path).
+- ELF libraries embed `.seed` (`abi=seed-abi-1`, name, version, soname, target).
   `seedc --lib-info FILE [OUT]` prints the identity for ELF, Mach-O and PE
   images, or writes it to `OUT`.
-- `seedc --lib-check IMAGE [LIB...]` verifies that each provided library is
-  required by the image (SONAME, `LC_ID_DYLIB` or PE export name) and that
-  every non-system dependency is covered; a major mismatch is refused.
-- `seed.lock` records each dependency's `[package].version`.
-- Still pending: an ABI tag embedded in the image, ELF symbol versioning and
-  Windows side-by-side/versioned DLL names.
+- `seedc --lib-check IMAGE [LIB...|@LIST]` verifies that each provided library
+  is required by the image (SONAME, `LC_ID_DYLIB` or PE export name), that
+  every non-system dependency is covered, and, when the image carries an `abi`
+  tag, that the library's tag matches it; a mismatch is refused. `@LIST` reads
+  one library path per line, so the four-argument runtime limit does not cap
+  the set.
+- `seed.lock` records each dependency's `[package].version`; the binary store
+  keys artifacts as `bin/<name>-<version>-<target>-<abi>-<digest>`.
+- GNU symbol versioning is not used: Seed exports whole functions and pins the
+  ABI in the SONAME major plus the `.seed` `abi` tag. A per-symbol
+  `.gnu.version` table would add a C-linking contract the language does not
+  have; revisit if a C ABI shim ships.
+- Still pending: Windows side-by-side packaging (`.rsrc`/`VERSIONINFO`); PE
+  image version and app-local DLLs cover the current Windows slice.
 
 ## Memory and safety contract
 

@@ -64,11 +64,14 @@ uninstall.
 **Versioning (landed).** `libver=MAJOR.MINOR.PATCH` (with `libname=NAME`) gives
 the artifact an ABI identity: the ELF `DT_SONAME` is `libNAME.so.MAJOR`, the
 Mach-O `LC_ID_DYLIB` is `libNAME.MAJOR.dylib` with `current version` from the
-package version and `compatibility version` from the major, and the PE image
-records `MajorImageVersion`/`MinorImageVersion`. A `kind = "lib"` project
-publishes `libNAME.so.VERSION` plus the major/unversioned symlinks, and
-`seed.lock` records each dependency's package version. Without `libver` the
-SONAME/install name is the output basename, never the path.
+package version and `compatibility version` from the major, and a Windows
+library project publishes `libNAME-MAJOR.dll` with the package version in the PE
+image fields. A `kind = "lib"` project publishes `libNAME.so.VERSION` plus the
+major/unversioned symlinks, and `seed.lock` records each dependency's package
+version. Without `libver` the SONAME/install name is the output basename, never
+the path. `--lib-info` reads the identity back; `--lib-check` refuses a library
+the image does not import or whose ABI does not match. Installed binaries are
+keyed `bin/NAME-VERSION-TARGET-ABI-DIGEST`.
 
 A custom installer engine (own UI, elevation, rollback and ARP) is **deferred**.
 Inno Setup is a release-time dependency only: it is not shipped with the app and
@@ -77,10 +80,14 @@ does not run on the user's machine after installation. The native path stays
 
 Still narrow: root-module exports, scalar signatures, no relocated global
 string/Buf/List data in a library, no Windows `seed pkg` store/packaging path,
-no Authenticode, no stable ABI and no binary store yet. Versioning covers the
-artifact/ABI identity (SONAME, install name, PE image version); an ABI tag
-embedded in the image, ELF symbol versioning and Windows side-by-side DLLs are
-still pending. The macOS call path
+no Authenticode and no stable C ABI. Versioning covers the artifact/ABI
+identity (SONAME, install name, PE image version, `.seed` ABI tag), the
+`--lib-info`/`--lib-check` tooling and the versioned binary-store key. GNU
+symbol versioning is deliberately not used: Seed exports whole functions and
+pins the ABI in the SONAME major plus the `.seed` tag, so a `.gnu.version`
+table would add a C-linking contract the language does not have. Windows
+side-by-side packaging (`.rsrc`/`VERSIONINFO`) remains pending. The macOS call
+path
 classifies an import by library name: a relative `.dylib` is a Seed library and
 keeps the Seed convention, while an absolute path or a libSystem/mapped C name
 keeps the FFI convention. A C library referenced by a relative path must

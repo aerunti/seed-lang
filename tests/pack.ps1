@@ -59,8 +59,8 @@ pub fn seed_add(a: int, b: int) -> int { return a + b; }
 pub fn seed_mul(a: int, b: int) -> int { return a * b; }
 '@
     Set-Content -LiteralPath (Join-Path $Work 'app.sd') -Value @'
-extern fn seed_add(a: int, b: int) -> int from "libmath.dll";
-extern fn seed_mul(a: int, b: int) -> int from "libmath.dll";
+extern fn seed_add(a: int, b: int) -> int from "libmath-1.dll";
+extern fn seed_mul(a: int, b: int) -> int from "libmath-1.dll";
 
 fn main() {
   unsafe {
@@ -71,7 +71,7 @@ fn main() {
 '@
     Push-Location $Work
     try {
-        & $Seedc 'libmath.sd' 'libmath.dll' windows libver=1.2.3 libname=math
+        & $Seedc 'libmath.sd' 'libmath-1.dll' windows lib=math@1.2.3
         if ($LASTEXITCODE -ne 0) { Fail 'the DLL did not build' }
         & $Seedc 'app.sd' 'app.exe' windows
         if ($LASTEXITCODE -ne 0) { Fail 'the app did not build' }
@@ -82,7 +82,7 @@ fn main() {
 
     $dist = Join-Path $Work 'dist'
     & (Join-Path $Root 'tools/seed_pack.ps1') -Exe (Join-Path $Work 'app.exe') `
-        -Libs (Join-Path $Work 'libmath.dll') -Name 'SeedPackDemo' -Version '1.0.0' `
+        -Libs (Join-Path $Work 'libmath-1.dll') -Name 'SeedPackDemo' -Version '1.0.0' `
         -Publisher 'Seed' -Out $dist -Installer -Iscc $Iscc -Seedc $Seedc
     if ($LASTEXITCODE -ne 0) { Fail 'seed pack failed' }
 
@@ -104,7 +104,7 @@ fn main() {
         if ($entry.Value -ne "sha256:$hash") { Fail "manifest hash mismatch for $($entry.Name)" }
     }
     if ($doc.libraries.Count -ne 1) { Fail 'the manifest does not record the shipped library' }
-    if ($doc.libraries[0].name -ne 'libmath.dll') { Fail "manifest library name: [$($doc.libraries[0].name)]" }
+    if ($doc.libraries[0].name -ne 'libmath-1.dll') { Fail "manifest library name: [$($doc.libraries[0].name)]" }
     if ($doc.libraries[0].version -ne '1.2') { Fail "manifest library version: [$($doc.libraries[0].version)]" }
 
     # Shipping a library the app does not import is an ABI error.
@@ -117,6 +117,34 @@ pub fn seed_add(a: int, b: int) -> int { return a + b; }
         -Libs (Join-Path $Work 'libother.dll') -Name 'SeedPackWrong' -Version '1.0.0' `
         -Out (Join-Path $Work 'dist-wrong') -Seedc $Seedc *> $null
     if ($LASTEXITCODE -eq 0) { Fail 'seed pack accepted an unrelated library' }
+
+    # A kind = "lib" project publishes a major-versioned DLL name.
+    $proj = Join-Path $Work 'libproj'
+    [void][System.IO.Directory]::CreateDirectory((Join-Path $proj 'src'))
+    Set-Content -LiteralPath (Join-Path $proj 'seed.toml') -Value @'
+[package]
+name = "winlib"
+version = "2.3.4"
+kind = "lib"
+
+[dependencies]
+'@
+    Set-Content -LiteralPath (Join-Path $proj 'seed.lock') -Value '{"dependencies":{},"package":{"name":"winlib","version":"2.3.4"}}'
+    Set-Content -LiteralPath (Join-Path $proj 'src/winlib.sd') -Value @'
+pub fn winlib_add(a: int, b: int) -> int { return a + b; }
+'@
+    $env:SEEDC_BIN = $Seedc
+    $env:SEED_PROJECT_CACHE = Join-Path $Work 'projcache'
+    & (Join-Path $Root 'tools/seed_project.ps1') build $proj *> $null
+    if ($LASTEXITCODE -ne 0) { Fail 'the kind=lib project did not build' }
+    $libOut = Join-Path $proj 'build/libwinlib-2.dll'
+    if (-not (Test-Path -LiteralPath $libOut -PathType Leaf)) { Fail 'the project did not publish libwinlib-2.dll' }
+    $libInfo = Join-Path $Work 'winlib.info'
+    & $Seedc '--lib-info' $libOut $libInfo
+    if ($LASTEXITCODE -ne 0) { Fail 'lib-info failed on the project DLL' }
+    $infoText = Get-Content -LiteralPath $libInfo -Raw
+    if ($infoText -notmatch 'name=libwinlib-2\.dll') { Fail "project DLL identity: [$infoText]" }
+    if ($infoText -notmatch 'version=2\.3') { Fail "project DLL version: [$infoText]" }
 
     $script = Get-Content -LiteralPath $iss -Raw
     foreach ($needle in @('DefaultDirName={autopf}\SeedPackDemo',
@@ -132,7 +160,7 @@ pub fn seed_add(a: int, b: int) -> int { return a + b; }
     if ($install.ExitCode -ne 0) { Fail "the installer failed (exit $($install.ExitCode))" }
     $app = Join-Path $installDir 'SeedPackDemo.exe'
     if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { Fail 'the installer did not place the app' }
-    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'libmath.dll') -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'libmath-1.dll') -PathType Leaf)) {
         Fail 'the installer did not place the DLL'
     }
 

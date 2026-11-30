@@ -67,11 +67,11 @@ source with no `main` and at least one `pub fn` as a shared library by default:
 an ELF `.so` on Linux x86-64, an `MH_DYLIB` on macOS arm64 and a PE DLL on
 Windows x86-64. Pass `libver=MAJOR.MINOR.PATCH` (and `libname=NAME`) to pin the
 version on a standalone build; the project path reads it from `seed.toml`.
-The `kind = "lib"` project path (and the content-addressed store) is
-still Linux-only: the Windows project tool stages `src/main.sd` executables
-and has no store or `kind = "lib"` packaging yet. See
-[SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
-
+A Windows `kind = "lib"` project builds `build/libNAME-MAJOR.dll` from
+`[package].version`; an app pins the major with
+`extern fn ... from "libNAME-MAJOR.dll"`. The content-addressed source store is
+still Linux-only: the Windows project tool stages dependency trees directly.
+See [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 ## Packaging a Windows app
 
 `pwsh tools/seed_pack.ps1 -Project DIR -Installer` builds the project and
@@ -140,7 +140,10 @@ Build/check/run/test require a current lock and a valid local store. If a
 dependency changes, resolve it again. Import paths and dependency paths must
 stay inside the project; symlinks in dependency trees are refused. The default
 store is `${XDG_DATA_HOME:-$HOME/.local/share}/seed`; `SEED_STORE` can select a
-different location.
+different location. Installed binaries live under
+`<store>/bin/<name>-<version>-<target>-<abi>-<digest>`; `install-bin` accepts
+`--target TRIPLE` and `--abi ABI` (defaults `x86_64-linux` and
+`seed-abi-1`).
 
 On Windows, `pkg install` validates the lock and the local dependency trees and
 stages them directly; it does not use the content-addressed store. Dependency

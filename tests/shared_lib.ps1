@@ -89,10 +89,10 @@ pub fn seed_mul(a: int, b: int) -> int { return a * b; }
         }
 
         # The versioned build records the package version in the PE image
-        # version fields (MajorImageVersion/MinorImageVersion).
-        & $Seedc 'libmath.sd' 'libmath-versioned.dll' windows libver=1.2.3 libname=math
+        # version fields and publishes the major in the file name.
+        & $Seedc 'libmath.sd' 'libmath-1.dll' windows lib=math@1.2.3
         if ($LASTEXITCODE -ne 0) { Fail "the versioned DLL did not build (exit $LASTEXITCODE)" }
-        $ver = [System.IO.File]::ReadAllBytes((Join-Path $Work 'libmath-versioned.dll'))
+        $ver = [System.IO.File]::ReadAllBytes((Join-Path $Work 'libmath-1.dll'))
         $verOpt = [int](Read-U32 $ver 0x3c) + 24
         $verMajor = Read-U16 $ver ($verOpt + 44)
         $verMinor = Read-U16 $ver ($verOpt + 46)
@@ -101,11 +101,11 @@ pub fn seed_mul(a: int, b: int) -> int { return a * b; }
         }
         if (-not (Test-Contains-Text $ver 'seed_add')) { Fail 'the versioned DLL has no exports' }
         $infoPath = Join-Path $Work 'libinfo.txt'
-        & $Seedc '--lib-info' (Join-Path $Work 'libmath-versioned.dll') $infoPath
+        & $Seedc '--lib-info' (Join-Path $Work 'libmath-1.dll') $infoPath
         if ($LASTEXITCODE -ne 0) { Fail "lib-info failed on the DLL (exit $LASTEXITCODE)" }
         $info = Get-Content -LiteralPath $infoPath -Raw
         if ($info -notmatch 'version=1\.2') { Fail "lib-info did not report version=1.2: [$info]" }
-        if ($info -notmatch 'name=libmath-versioned\.dll') {
+        if ($info -notmatch 'name=libmath-1\.dll') {
             Fail "lib-info did not report the DLL name: [$info]"
         }
 

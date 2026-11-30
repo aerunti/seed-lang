@@ -650,6 +650,16 @@ fn lib_drop(s: string, n: int) -> string {
   return str(bytes(b));
 }
 
+fn lib_slice(s: string, a: int, b: int) -> string {
+  let out = Buf();
+  let i = a;
+  while i < b {
+    append_u8(ref out, byte_at(s, i));
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
 fn lib_path_base(path: string) -> string {
   let cut = 0;
   let i = 0;
@@ -777,7 +787,12 @@ pub fn lib_compute_soname() {
       g_shared_soname = lib_path_base(g_lib_out);
     }
   } else if g_windows == 1 {
-    if len(g_lib_name) > 0 {
+    // A PE import names the file. A versioned project publishes
+    // libNAME-MAJOR.dll, so the identity is computed from lib= rather than
+    // from the compiler's temporary artifact path.
+    if len(g_lib_name) > 0 && g_lib_versioned == 1 {
+      g_shared_soname = "lib" + base + "-" + str(g_lib_major) + ".dll";
+    } else if len(g_lib_name) > 0 {
       g_shared_soname = "lib" + base + ".dll";
     } else {
       g_shared_soname = lib_path_base(g_lib_out);
@@ -858,9 +873,6 @@ fn info_cstr(ref b: bytes, o: int) -> string {
 
 fn info_elf(ref b: bytes) {
   info_line("format=elf");
-  let machine = info_u16(ref b, 18);
-  if machine == 62 { info_line("target=x86_64-linux"); }
-  else { info_line("target=unknown-linux"); }
   let shoff = info_u64(ref b, 40);
   let shentsize = info_u16(ref b, 58);
   let shnum = info_u16(ref b, 60);
@@ -1196,10 +1208,45 @@ fn lib_identity(path: string) -> string {
   return "";
 }
 
+fn lib_abi(path: string) -> string {
+  let b = bytes(read_file(path));
+  if len(b) >= 4 && u8(b[0]) == 0x7f && u8(b[1]) == 0x45 {
+    return meta_lookup(elf_seed_text(ref b), "abi=");
+  }
+  return "";
+}
+
+fn libs_from_file(path: string) -> List[string] {
+  let text = read_file(path);
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(text) {
+    if i == len(text) || byte_at(text, i) == 10 {
+      let end = i;
+      if end > start && byte_at(text, end - 1) == 13 { end = end - 1; }
+      if end > start {
+        let keep = Buf();
+        let k = start;
+        while k < end {
+          append_u8(ref keep, byte_at(text, k));
+          k = k + 1;
+        }
+        push(ref out, str(bytes(keep)));
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
 fn lib_check(image: string, ref libs: List[string]) {
   let b = bytes(read_file(image));
   let needed = List[string]();
+  let image_abi = "";
   if len(b) >= 4 && u8(b[0]) == 0x7f && u8(b[1]) == 0x45 {
+    image_abi = meta_lookup(elf_seed_text(ref b), "abi=");
     let so = "";
     elf_dyn(ref b, ref needed, ref so);
   } else if len(b) >= 4 && u8(b[0]) == 0xcf && u8(b[1]) == 0xfa {
@@ -1215,7 +1262,13 @@ fn lib_check(image: string, ref libs: List[string]) {
   let i = 0;
   while i < len(libs) {
     let p = get(ref libs, i);
-    push(ref ids, lib_identity(p));
+    let id = lib_identity(p);
+    let labi = lib_abi(p);
+    if image_abi != "" && labi != "" && image_abi != labi {
+      die("seedc: lib-check: " + p + " uses " + labi + " but " + image +
+          " was built for " + image_abi);
+    }
+    push(ref ids, id);
     push(ref paths, p);
     i = i + 1;
   }
@@ -1283,16 +1336,20 @@ fn main() {
   }
   if len(a) >= 2 && get(ref a, 0) == "--lib-check" {
     let libs = List[string]();
-    let li = 2;
-    while li < len(a) {
-      push(ref libs, get(ref a, li));
-      li = li + 1;
+    if len(a) == 3 && lib_prefix(get(ref a, 2), "@") == 1 {
+      libs = libs_from_file(lib_drop(get(ref a, 2), 1));
+    } else {
+      let li = 2;
+      while li < len(a) {
+        push(ref libs, get(ref a, li));
+        li = li + 1;
+      }
     }
     lib_check(get(ref a, 1), ref libs);
     return;
   }
   if len(a) < 2 || len(a) > 8 {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [libver=X.Y.Z] [libname=NAME] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...]");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [lib=NAME@X.Y.Z] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
   }
   let wmode = 2;
   while wmode < len(a) {
@@ -1355,6 +1412,20 @@ fn main() {
       lib_parse_version(lib_drop(w, 7));
     } else if lib_prefix(w, "libname=") == 1 {
       g_lib_name = lib_drop(w, 8);
+    } else if lib_prefix(w, "lib=") == 1 {
+      let spec = lib_drop(w, 4);
+      let at = 0 - 1;
+      let i = 0;
+      while i < len(spec) {
+        if byte_at(spec, i) == 64 { at = i; }
+        i = i + 1;
+      }
+      if at > 0 {
+        g_lib_name = lib_slice(spec, 0, at);
+        lib_parse_version(lib_slice(spec, at + 1, len(spec)));
+      } else {
+        g_lib_name = spec;
+      }
     } else {
       die("seedc: unknown mode word");
     }

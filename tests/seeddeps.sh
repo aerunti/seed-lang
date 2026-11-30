@@ -147,9 +147,30 @@ else
   bad "file limit refused without the expected diagnostic" "$out"
 fi
 
+# 9. install-bin keys the artifact by name, version, target and abi
+p="$TMP/binproj"
+mkproj "$p"
+"$DEPS" resolve "$p" >/dev/null 2>"$TMP/err" || bad "binproj resolve failed" "$(cat "$TMP/err")"
+printf 'binary' > "$TMP/appbin"
+chmod 755 "$TMP/appbin"
+found=0
+if "$DEPS" install-bin "$p" "$TMP/appbin" --store "$TMP/binstore" \
+     --target x86_64-linux --abi seed-abi-1 >"$TMP/out" 2>"$TMP/err"; then
+  for f in "$TMP/binstore/bin/proj-0.1.0-x86_64-linux-seed-abi-1-"*; do
+    [ -f "$f" ] && found=1
+  done
+  if [ "$found" = 1 ] && [ "$(jq -r '.binaries | length // 0' "$p/seed.lock")" = 1 ]; then
+    ok
+  else
+    bad "install-bin did not use the versioned target/abi key" "$(cat "$TMP/out")"
+  fi
+else
+  bad "install-bin failed" "$(cat "$TMP/out" "$TMP/err")"
+fi
+
 echo "seeddeps: pass=$pass fail=$fail"
 if [ "$fail" -ne 0 ]; then
   echo "seeddeps: failed"
   exit 1
 fi
-echo "seeddeps: ok (resolve, install, verify, ancestor/symlink, diverged lock, tampered store, limits)"
+echo "seeddeps: ok (resolve, install, verify, ancestor/symlink, diverged lock, tampered store, limits, install-bin key)"

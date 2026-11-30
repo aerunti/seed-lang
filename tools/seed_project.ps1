@@ -169,6 +169,7 @@ function Read-Toml {
     $package = [ordered]@{
         Name = $null
         Version = $null
+        Kind = 'bin'
     }
     $dependencies = [ordered]@{}
     $section = ''
@@ -191,6 +192,7 @@ function Read-Toml {
             'package' {
                 if ($key -eq 'name') { $package.Name = $value }
                 elseif ($key -eq 'version') { $package.Version = $value }
+                elseif ($key -eq 'kind') { $package.Kind = $value }
             }
             'dependencies' {
                 $dependencies[$key] = $value
@@ -203,9 +205,13 @@ function Read-Toml {
     if ($package.Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
         Fail "seed.toml has no valid [package].version"
     }
+    if ($package.Kind -notin @('bin', 'lib')) {
+        Fail "seed.toml has an invalid [package].kind: $($package.Kind)"
+    }
     return [pscustomobject]@{
         Name = $package.Name
         Version = $package.Version
+        Kind = $package.Kind
         Dependencies = $dependencies
     }
 }
@@ -436,7 +442,8 @@ function Get-SnapshotKey {
     param(
         [Parameter(Mandatory = $true)][string]$Snapshot,
         [Parameter(Mandatory = $true)][string]$Entry,
-        [Parameter(Mandatory = $true)][string]$LockPath
+        [Parameter(Mandatory = $true)][string]$LockPath,
+        [string]$Salt = ''
     )
 
     $lines = [System.Collections.Generic.List[string]]::new()
@@ -444,6 +451,7 @@ function Get-SnapshotKey {
     $lines.Add("compiler $(Get-FileSha256 -Path $Seedc)")
     $lines.Add("lock $(Get-FileSha256 -Path $LockPath)")
     $lines.Add("entry $Entry")
+    if ($Salt) { $lines.Add("salt $Salt") }
     foreach ($file in (Get-ChildItem -LiteralPath $Snapshot -Recurse -File | Sort-Object FullName)) {
         $relative = $file.FullName.Substring($Snapshot.Length).TrimStart('\', '/') -replace '\\', '/'
         $lines.Add("$relative $($file.Length) $(Get-FileSha256 -Path $file.FullName)")
@@ -491,11 +499,13 @@ function Set-CacheArtifact {
 function Compile-Entry {
     param(
         [Parameter(Mandatory = $true)][string]$Source,
-        [Parameter(Mandatory = $true)][string]$Output
+        [Parameter(Mandatory = $true)][string]$Output,
+        [string[]]$Extra = @()
     )
 
     $arguments = @($Source, $Output)
     if ($IsWindows) { $arguments += 'windows' }
+    $arguments += $Extra
     return Invoke-Process -File $Seedc -Arguments $arguments -WorkingDirectory (Split-Path -Parent $Source)
 }
 
@@ -504,12 +514,14 @@ function Build-ProjectEntry {
         [Parameter(Mandatory = $true)][string]$Project,
         [Parameter(Mandatory = $true)][string]$Entry,
         [Parameter(Mandatory = $true)][string]$Output,
-        [Parameter(Mandatory = $true)]$Lock
+        [Parameter(Mandatory = $true)]$Lock,
+        [string[]]$Extra = @(),
+        [string]$Salt = ''
     )
 
     $snapshot = New-Snapshot -Project $Project -Entry $Entry -Lock $Lock
     try {
-        $key = Get-SnapshotKey -Snapshot $snapshot.Path -Entry $snapshot.Entry -LockPath (Join-Path $Project 'seed.lock')
+        $key = Get-SnapshotKey -Snapshot $snapshot.Path -Entry $snapshot.Entry -LockPath (Join-Path $Project 'seed.lock') -Salt $Salt
         if (Get-CacheArtifact -Key $key -Output $Output) {
             if (-not $IsWindows) { & chmod 755 $Output 2>$null }
             Write-Host "seed: build cache hit ($($key.Substring(0, 12)))"
@@ -517,7 +529,7 @@ function Build-ProjectEntry {
         }
         $artifact = Join-Path $snapshot.Path '.seed-artifact'
         $entryPath = Join-Path $snapshot.Path $snapshot.Entry
-        $result = Compile-Entry -Source $entryPath -Output $artifact
+        $result = Compile-Entry -Source $entryPath -Output $artifact -Extra $Extra
         if ($result.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
             Fail "build failed: $Entry`n$($result.Stderr)"
         }
@@ -600,18 +612,35 @@ function Invoke-ProjectCommand {
     $lock = Read-ProjectLock -Project $project
     Assert-ProjectLock -Project $project -Toml $toml -Lock $lock
 
+    $entry = if ($toml.Kind -eq 'lib') { "src/$($toml.Name).sd" } else { 'src/main.sd' }
     switch ($Command) {
         'check' {
-            Check-ProjectEntry -Project $project -Entry 'src/main.sd' -Lock $lock
+            Check-ProjectEntry -Project $project -Entry $entry -Lock $lock
         }
         'build' {
-            $output = Get-ProjectOutput -Project $project -Name $toml.Name
-            Build-ProjectEntry -Project $project -Entry 'src/main.sd' -Output $output -Lock $lock
-            Write-Host "seed: built $output"
+            if ($toml.Kind -eq 'lib') {
+                if (-not $IsWindows) {
+                    Fail 'a kind = "lib" project currently builds only on Windows'
+                }
+                $major = ($toml.Version -split '\.')[0]
+                $output = Join-Path $project "build/lib$($toml.Name)-$major.dll"
+                Build-ProjectEntry -Project $project -Entry $entry -Output $output -Lock $lock `
+                    -Extra @("lib=$($toml.Name)@$($toml.Version)") `
+                    -Salt "lib $($toml.Version)"
+                Write-Host "seed: built $output (identity lib$($toml.Name)-$major.dll)"
+            }
+            else {
+                $output = Get-ProjectOutput -Project $project -Name $toml.Name
+                Build-ProjectEntry -Project $project -Entry $entry -Output $output -Lock $lock
+                Write-Host "seed: built $output"
+            }
         }
         'run' {
+            if ($toml.Kind -eq 'lib') {
+                Fail "a library project has no main; build it with 'seed build'"
+            }
             $output = Get-ProjectOutput -Project $project -Name $toml.Name
-            Build-ProjectEntry -Project $project -Entry 'src/main.sd' -Output $output -Lock $lock
+            Build-ProjectEntry -Project $project -Entry $entry -Output $output -Lock $lock
             $result = Invoke-Process -File $output -Arguments $runArguments -WorkingDirectory $project
             if ($result.Stdout) { Write-Host -NoNewline $result.Stdout }
             if ($result.Stderr) { [Console]::Error.Write($result.Stderr) }

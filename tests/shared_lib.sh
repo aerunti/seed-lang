@@ -86,7 +86,7 @@ readelf -d "$TMP/build/libmath.so" 2>/dev/null | grep -q 'SONAME.*\[libmath.so\]
 
 # Versioned library: libver=MAJOR.MINOR.PATCH pins the ABI in the SONAME, and
 # libname=NAME supplies the identity when the output file is versioned.
-(cd "$TMP" && "$NAT" libmath.sd libmath.so.1.2.3 libver=1.2.3 libname=math) \
+(cd "$TMP" && "$NAT" libmath.sd libmath.so.1.2.3 lib=math@1.2.3) \
   || fail "versioned shared build failed"
 readelf -d "$TMP/libmath.so.1.2.3" 2>/dev/null | grep -q 'SONAME.*\[libmath.so.1\]' \
   || fail "the versioned SONAME is not libmath.so.1"
@@ -136,6 +136,18 @@ case "$lc" in
   *"lib-check: ok"*) ;;
   *) fail "lib-check did not report ok: [$lc]" ;;
 esac
+printf '%s\n' "$TMP/libmath.so.1" >"$TMP/libs.txt"
+lc="$("$NAT" --lib-check "$TMP/app-versioned" "@$TMP/libs.txt")" \
+  || fail "lib-check rejected the @list form"
+case "$lc" in
+  *"lib-check: ok"*) ;;
+  *) fail "lib-check did not report ok for @list: [$lc]" ;;
+esac
+# The executable can still be inspected; it has no .seed section, so the
+# check is on the library side only.
+if "$NAT" --lib-info "$TMP/app-versioned" >"$TMP/app.info" 2>&1; then
+  fail "lib-info accepted an executable without a .seed section"
+fi
 if "$NAT" --lib-check "$TMP/app-versioned" >"$TMP/lc-missing.log" 2>&1; then
   fail "lib-check accepted a missing provider"
 fi
