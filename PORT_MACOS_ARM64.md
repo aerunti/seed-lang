@@ -73,39 +73,39 @@ The core examples now run natively:
 
 ```text
 $ ./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
-$ codesign --force --sign - /tmp/fib && /tmp/fib
+$ chmod +x /tmp/fib && /tmp/fib
 88
 75025
 
 $ ./bootstrap/seed0 compiler/seedc.sd -- examples/03_structs.sd /tmp/structs macos-arm64
-$ codesign --force --sign - /tmp/structs && /tmp/structs
+$ chmod +x /tmp/structs && /tmp/structs
 7
 10
 4
 20
 
 $ ./bootstrap/seed0 compiler/seedc.sd -- examples/08_arrays.sd /tmp/arrays macos-arm64
-$ codesign --force --sign - /tmp/arrays && /tmp/arrays
+$ chmod +x /tmp/arrays && /tmp/arrays
 15
 20
 3
 
 $ ./bootstrap/seed0 compiler/seedc.sd -- examples/09_strings.sd /tmp/strings macos-arm64
-$ codesign --force --sign - /tmp/strings && /tmp/strings
+$ chmod +x /tmp/strings && /tmp/strings
 5
 104
 hello world
 Hello world
 
 $ ./bootstrap/seed0 compiler/seedc.sd -- examples/04_memory_scope.sd /tmp/mem macos-arm64
-$ codesign --force --sign - /tmp/mem && /tmp/mem
+$ chmod +x /tmp/mem && /tmp/mem
 0
 8
 65
 0
 
 $ ./bootstrap/seed0 compiler/seedc.sd -- examples/50_result_list.sd /tmp/rl macos-arm64
-$ codesign --force --sign - /tmp/rl && /tmp/rl
+$ chmod +x /tmp/rl && /tmp/rl
 3
 4
 0
@@ -280,9 +280,10 @@ reused or returned, and heap strings are not individually reclaimed. The
 initial static region is 128 KiB `__DATA`; `read_file` has a 64 KiB cap.
 `buffer` sizes are compile-time literals and only buffer locals are released at
 block exit. The stage-0 interpreter still
-executes only the bootstrap subset. The writer currently reserves the
-`LC_CODE_SIGNATURE` slot and expects `codesign` to fill it; ad-hoc signing in the
-writer itself is the next hardening step.
+executes only the bootstrap subset. The writer emits its own ad-hoc signature
+(`LC_CODE_SIGNATURE` with a `CodeDirectory`, Requirements and BlobWrapper
+SuperBlob), so Seed-produced arm64 binaries run without an external `codesign`
+step.
 
 ## Port decision (2026-11-29)
 
@@ -318,10 +319,10 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
    copy/parity, atomics and the rest of the ABI.
 2. **Mach-O writer/linker.** The writer emits `__PAGEZERO`, `__TEXT`/`__text`,
    a materialized `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`,
-   `LC_UUID`, `LC_MAIN`, `LC_BUILD_VERSION` and a classic `LC_DYLD_INFO_ONLY`
-   bind table for `_pthread_create`/`_pthread_join` through `__DATA` GOT slots.
-   The full writer still needs symbols, general dyld bindings for the rest of
-   libSystem and in-writer ad-hoc signing.
+   `LC_UUID`, `LC_MAIN`, `LC_BUILD_VERSION`, a classic `LC_DYLD_INFO_ONLY`
+   bind table for `_pthread_create`/`_pthread_join` through `__DATA` GOT slots,
+   and a SHA-256 ad-hoc `LC_CODE_SIGNATURE` SuperBlob. The full writer still
+   needs symbols and general dyld bindings for the rest of libSystem.
 3. **macOS runtime and ABI.** `write_file`/`read_file`, `buffer`/`mem_live`,
    block-scope buffer release, `List[int]`, `Buf`, `Map[string,int]`,
    `try_open`/`write`/`try_close`, mmap heap growth, `mem_peak`, payload drop,
@@ -350,10 +351,11 @@ executable must link with `libSystem.dylib`.
 
 The dynamic probe (`experiments/macos/macho_arm64_dynamic_probe.c`) adds
 `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` libSystem, `LC_UUID` and `MH_PIE`, and
-executes successfully. The compiler writer uses the same layout. It reserves
-16 bytes for the `LC_CODE_SIGNATURE` command that `codesign` appends, so the
-new load command cannot overwrite the first instruction. The static probe is
-kept as the negative result; the dynamic probe is the layout reference.
+executes successfully. The compiler writer uses the same layout and now emits
+its own ad-hoc signature: it reserves 16 bytes for `LC_CODE_SIGNATURE`, fills
+the command and appends a SHA-256 `CodeDirectory` SuperBlob, so no external
+`codesign` step is needed to execute. The static probe is kept as the negative
+result; the dynamic probe is the layout reference.
 
 ## Milestones
 
@@ -374,7 +376,6 @@ make -C bootstrap seed0
 ./bootstrap/seed0 compiler/seedc.sd -- --check examples/01_hello.sd
 ./bootstrap/seed0 compiler/seedc.sd -- examples/01_hello.sd /tmp/hello macos-arm64
 chmod +x /tmp/hello
-codesign --force --sign - /tmp/hello
 /tmp/hello
 ./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/03_structs.sd /tmp/structs macos-arm64
@@ -382,17 +383,12 @@ codesign --force --sign - /tmp/hello
 ./bootstrap/seed0 compiler/seedc.sd -- examples/08_arrays.sd /tmp/arrays macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/09_strings.sd /tmp/strings macos-arm64
 chmod +x /tmp/fib /tmp/structs /tmp/mem /tmp/arrays /tmp/strings
-codesign --force --sign - /tmp/fib
-codesign --force --sign - /tmp/structs
-codesign --force --sign - /tmp/mem
-codesign --force --sign - /tmp/arrays
-codesign --force --sign - /tmp/strings
 /tmp/fib
 /tmp/structs
 /tmp/mem
 /tmp/arrays
 /tmp/strings
-SEED_LIBS=../seed-libs make macos-arm64-smoke  # core, memory, fs read/write, checker
+SEED_LIBS=../seed-libs make macos-arm64-smoke  # core, memory, fs, tasks, signature, checker
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 

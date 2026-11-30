@@ -110,8 +110,9 @@ records its current status in `../seed-libs/README.md`.
   recursion, `print(int)`/string literals, struct locals/fields/copy, fixed
   arrays with `a[i]`/`len(a)`/bounds panic, string locals with
   `print`/`len`/`byte_at`, runtime concat, `bytes`, UTF-8-validating `str`,
-  `List[int]`, `Buf` and `Map[string,int]`. `codesign --force --sign -` is
-  required until the writer signs in-process. `make macos-arm64-smoke` runs
+  `List[int]`, `Buf` and `Map[string,int]`. The writer emits its own ad-hoc
+  `LC_CODE_SIGNATURE`, so no external `codesign` step is required.
+  `make macos-arm64-smoke` runs
   `01_hello`, `03_structs`, `08_arrays`, `09_strings`, `04_memory_scope`, string
   locals, runtime concat, UTF-8 validation, heap growth, `mem_peak`, tasks,
   general enum `match`, the bounds panic, `02_fib`, an arithmetic program, M3

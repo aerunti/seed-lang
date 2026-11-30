@@ -87,8 +87,9 @@ Current validation (2026-11-29):
   (`file`/`List`/`Buf`/`Map`), and the `seed-libs/fs` read, write, ownership,
   enum-drop, list-drop, bufmap-drop, string and growth consumers. Region reuse,
   string reclamation, atomics, `List` beyond `int`,
-  container/API parity and most of the runtime are pending. The writer reserves
-  the `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
+  container/API parity and most of the runtime are pending. The writer emits an
+  in-process ad-hoc `LC_CODE_SIGNATURE` SuperBlob, so the gate runs the
+  binaries without an external `codesign` step.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2 +
@@ -278,7 +279,7 @@ slice with their tests, not stubbed to make the target look green.
 ## Sequencing
 
 1. **macOS arm64 core (M1/M2).** M1 is done: target descriptor, dynamic
-   Mach-O writer, `main`/`print`/`exit`, reserved signature slot and the
+   Mach-O writer, `main`/`print`/`exit`, in-writer ad-hoc signature and the
    `macos-arm64-smoke` gate. M2 is in progress: int/control/calls/recursion,
    structs, fixed arrays with bounds panic, strings/`bytes`/`str` with runtime
    concat and UTF-8 validation, `List[int]`, `Buf`, `Map[string,int]` and generic

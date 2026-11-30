@@ -147,15 +147,14 @@ Compile and run programs:
 ./bootstrap/seed0 compiler/seedc.sd -- examples/08_arrays.sd /tmp/arrays macos-arm64
 ./bootstrap/seed0 compiler/seedc.sd -- examples/02_fib.sd /tmp/fib macos-arm64
 chmod +x /tmp/hello /tmp/structs /tmp/arrays /tmp/fib
-codesign --force --sign - /tmp/hello   # until the writer signs in-process
-codesign --force --sign - /tmp/structs
-codesign --force --sign - /tmp/arrays
-codesign --force --sign - /tmp/fib
 /tmp/hello
 /tmp/structs
 /tmp/arrays
 /tmp/fib
 ```
+
+The writer emits its own ad-hoc `LC_CODE_SIGNATURE`; no `codesign` step is
+needed to run these binaries.
 
 The host toolchain also builds `.build/seedc-cross`, an x86-64 ELF, and skips
 self-host because arm64 macOS cannot execute it:

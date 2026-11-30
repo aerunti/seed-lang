@@ -26,6 +26,7 @@ const MACHO_LC_LOAD_DYLIB = 0x0c;
 const MACHO_LC_UUID = 0x1b;
 const MACHO_LC_MAIN = 0x80000028;
 const MACHO_LC_BUILD_VERSION = 0x32;
+const MACHO_LC_CODE_SIGNATURE = 0x1d;
 const MACHO_PLATFORM_MACOS = 1;
 const MACHO_TEXT_BASE = 0x100000000;
 const MACHO_DATA_BASE = 0x101000000; // writable zero-filled segment
@@ -3087,6 +3088,271 @@ fn m_patch_strings(code_bytes: int) {
   }
 }
 
+fn m_sha256_rotr(x: int, n: int) -> int {
+  return ((x >> n) | (x << (32 - n))) & 0xffffffff;
+}
+
+fn m_sha256_range(data: bytes, off: int, n: int) -> bytes {
+  let total = n;
+  let need = 64 - total % 64;
+  if need < 9 {
+    need = need + 64;
+  }
+  let msg = buffer(total + need);
+  let i = 0;
+  while i < total {
+    msg[i] = data[off + i];
+    i = i + 1;
+  }
+  msg[total] = 0x80;
+  let bitlen = total * 8;
+  i = 0;
+  while i < 8 {
+    msg[total + need - 1 - i] = (bitlen >> (8 * i)) & 255;
+    i = i + 1;
+  }
+  let h = List[int]();
+  push(ref h, 0x6a09e667);
+  push(ref h, 0xbb67ae85);
+  push(ref h, 0x3c6ef372);
+  push(ref h, 0xa54ff53a);
+  push(ref h, 0x510e527f);
+  push(ref h, 0x9b05688c);
+  push(ref h, 0x1f83d9ab);
+  push(ref h, 0x5be0cd19);
+  let kk = List[int]();
+  push(ref kk, 0x428a2f98); push(ref kk, 0x71374491);
+  push(ref kk, 0xb5c0fbcf); push(ref kk, 0xe9b5dba5);
+  push(ref kk, 0x3956c25b); push(ref kk, 0x59f111f1);
+  push(ref kk, 0x923f82a4); push(ref kk, 0xab1c5ed5);
+  push(ref kk, 0xd807aa98); push(ref kk, 0x12835b01);
+  push(ref kk, 0x243185be); push(ref kk, 0x550c7dc3);
+  push(ref kk, 0x72be5d74); push(ref kk, 0x80deb1fe);
+  push(ref kk, 0x9bdc06a7); push(ref kk, 0xc19bf174);
+  push(ref kk, 0xe49b69c1); push(ref kk, 0xefbe4786);
+  push(ref kk, 0x0fc19dc6); push(ref kk, 0x240ca1cc);
+  push(ref kk, 0x2de92c6f); push(ref kk, 0x4a7484aa);
+  push(ref kk, 0x5cb0a9dc); push(ref kk, 0x76f988da);
+  push(ref kk, 0x983e5152); push(ref kk, 0xa831c66d);
+  push(ref kk, 0xb00327c8); push(ref kk, 0xbf597fc7);
+  push(ref kk, 0xc6e00bf3); push(ref kk, 0xd5a79147);
+  push(ref kk, 0x06ca6351); push(ref kk, 0x14292967);
+  push(ref kk, 0x27b70a85); push(ref kk, 0x2e1b2138);
+  push(ref kk, 0x4d2c6dfc); push(ref kk, 0x53380d13);
+  push(ref kk, 0x650a7354); push(ref kk, 0x766a0abb);
+  push(ref kk, 0x81c2c92e); push(ref kk, 0x92722c85);
+  push(ref kk, 0xa2bfe8a1); push(ref kk, 0xa81a664b);
+  push(ref kk, 0xc24b8b70); push(ref kk, 0xc76c51a3);
+  push(ref kk, 0xd192e819); push(ref kk, 0xd6990624);
+  push(ref kk, 0xf40e3585); push(ref kk, 0x106aa070);
+  push(ref kk, 0x19a4c116); push(ref kk, 0x1e376c08);
+  push(ref kk, 0x2748774c); push(ref kk, 0x34b0bcb5);
+  push(ref kk, 0x391c0cb3); push(ref kk, 0x4ed8aa4a);
+  push(ref kk, 0x5b9cca4f); push(ref kk, 0x682e6ff3);
+  push(ref kk, 0x748f82ee); push(ref kk, 0x78a5636f);
+  push(ref kk, 0x84c87814); push(ref kk, 0x8cc70208);
+  push(ref kk, 0x90befffa); push(ref kk, 0xa4506ceb);
+  push(ref kk, 0xbef9a3f7); push(ref kk, 0xc67178f2);
+  let w = List[int]();
+  i = 0;
+  while i < 64 {
+    push(ref w, 0);
+    i = i + 1;
+  }
+  let blocks = (total + need) / 64;
+  let b = 0;
+  while b < blocks {
+    i = 0;
+    while i < 16 {
+      let o = b * 64 + i * 4;
+      set(ref w, i, (msg[o] << 24) | (msg[o + 1] << 16) |
+                    (msg[o + 2] << 8) | msg[o + 3]);
+      i = i + 1;
+    }
+    i = 16;
+    while i < 64 {
+      let x15 = get(ref w, i - 15);
+      let x2 = get(ref w, i - 2);
+      let s0 = m_sha256_rotr(x15, 7) ^ m_sha256_rotr(x15, 18) ^ (x15 >> 3);
+      let s1 = m_sha256_rotr(x2, 17) ^ m_sha256_rotr(x2, 19) ^ (x2 >> 10);
+      set(ref w, i, (get(ref w, i - 16) + s0 + get(ref w, i - 7) + s1) &
+                    0xffffffff);
+      i = i + 1;
+    }
+    let a = get(ref h, 0);
+    let b0 = get(ref h, 1);
+    let c = get(ref h, 2);
+    let d = get(ref h, 3);
+    let e = get(ref h, 4);
+    let f = get(ref h, 5);
+    let g = get(ref h, 6);
+    let hh = get(ref h, 7);
+    i = 0;
+    while i < 64 {
+      let s1 = m_sha256_rotr(e, 6) ^ m_sha256_rotr(e, 11) ^
+               m_sha256_rotr(e, 25);
+      let ch = (e & f) ^ ((e ^ 0xffffffff) & g);
+      let t1 = (hh + s1 + ch + get(ref kk, i) + get(ref w, i)) & 0xffffffff;
+      let s0 = m_sha256_rotr(a, 2) ^ m_sha256_rotr(a, 13) ^
+               m_sha256_rotr(a, 22);
+      let maj = (a & b0) ^ (a & c) ^ (b0 & c);
+      let t2 = (s0 + maj) & 0xffffffff;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + t1) & 0xffffffff;
+      d = c;
+      c = b0;
+      b0 = a;
+      a = (t1 + t2) & 0xffffffff;
+      i = i + 1;
+    }
+    set(ref h, 0, (get(ref h, 0) + a) & 0xffffffff);
+    set(ref h, 1, (get(ref h, 1) + b0) & 0xffffffff);
+    set(ref h, 2, (get(ref h, 2) + c) & 0xffffffff);
+    set(ref h, 3, (get(ref h, 3) + d) & 0xffffffff);
+    set(ref h, 4, (get(ref h, 4) + e) & 0xffffffff);
+    set(ref h, 5, (get(ref h, 5) + f) & 0xffffffff);
+    set(ref h, 6, (get(ref h, 6) + g) & 0xffffffff);
+    set(ref h, 7, (get(ref h, 7) + hh) & 0xffffffff);
+    b = b + 1;
+  }
+  let out = buffer(32);
+  i = 0;
+  while i < 8 {
+    let hv = get(ref h, i);
+    out[i * 4] = (hv >> 24) & 255;
+    out[i * 4 + 1] = (hv >> 16) & 255;
+    out[i * 4 + 2] = (hv >> 8) & 255;
+    out[i * 4 + 3] = hv & 255;
+    i = i + 1;
+  }
+  return out;
+}
+
+fn m_sha256(data: bytes) -> bytes {
+  return m_sha256_range(data, 0, len(data));
+}
+
+fn m_put_be32(ref b: bytes, off: int, v: int) {
+  b[off] = (v >> 24) & 255;
+  b[off + 1] = (v >> 16) & 255;
+  b[off + 2] = (v >> 8) & 255;
+  b[off + 3] = v & 255;
+}
+
+fn m_put_be64(ref b: bytes, off: int, v: int) {
+  m_put_be32(ref b, off, v >> 32);
+  m_put_be32(ref b, off + 4, v & 0xffffffff);
+}
+
+fn m_align16(v: int) -> int {
+  return (v + 15) & (0 - 16);
+}
+
+fn m_align_page_up(v: int) -> int {
+  return (v + MACHO_TEXT_ALIGN - 1) & (0 - MACHO_TEXT_ALIGN);
+}
+
+// Ad-hoc code signature: SuperBlob[CodeDirectory, Requirements, BlobWrapper].
+// SHA-256, 16 KiB pages, two special slots (Info.plist absent, Requirements).
+fn m_build_signature(ref img: bytes, code_limit: int, text_size: int,
+                     ident: string) -> bytes {
+  let page_exp = 14;
+  let page = 1 << page_exp;
+  let hash_size = 32;
+  let ncode = (code_limit + page - 1) / page;
+  let nspecial = 2;
+  let ident_len = len(ident) + 1;
+  let cd_hdr = 88;
+  let hash_off = cd_hdr + ident_len + nspecial * hash_size;
+  let cd_len = hash_off + ncode * hash_size;
+  let req_len = 12;
+  let wrap_len = 8;
+  let super_len = 36 + cd_len + req_len + wrap_len;
+  let datasize = m_align16(super_len);
+  let sb = buffer(datasize);
+
+  let req = buffer(req_len);
+  m_put_be32(ref req, 0, 0xfade0c01);
+  m_put_be32(ref req, 4, req_len);
+  m_put_be32(ref req, 8, 0);
+  let special2 = m_sha256(req);
+
+  let cd_off = 36;
+  m_put_be32(ref sb, 0, 0xfade0cc0);
+  m_put_be32(ref sb, 4, super_len);
+  m_put_be32(ref sb, 8, 3);
+  m_put_be32(ref sb, 12, 0);
+  m_put_be32(ref sb, 16, cd_off);
+  m_put_be32(ref sb, 20, 2);
+  m_put_be32(ref sb, 24, cd_off + cd_len);
+  m_put_be32(ref sb, 28, 0x10000);
+  m_put_be32(ref sb, 32, cd_off + cd_len + req_len);
+
+  let c = cd_off;
+  m_put_be32(ref sb, c, 0xfade0c02);
+  m_put_be32(ref sb, c + 4, cd_len);
+  m_put_be32(ref sb, c + 8, 0x20400);
+  m_put_be32(ref sb, c + 12, 0x2);          // CS_ADHOC
+  m_put_be32(ref sb, c + 16, hash_off);
+  m_put_be32(ref sb, c + 20, cd_hdr);
+  m_put_be32(ref sb, c + 24, nspecial);
+  m_put_be32(ref sb, c + 28, ncode);
+  m_put_be32(ref sb, c + 32, code_limit);
+  sb[c + 36] = hash_size;
+  sb[c + 37] = 2;                            // SHA-256
+  sb[c + 38] = 0;                            // platform
+  sb[c + 39] = page_exp;
+  m_put_be32(ref sb, c + 40, 0);             // spare2
+  m_put_be32(ref sb, c + 44, 0);             // scatterOffset
+  m_put_be32(ref sb, c + 48, 0);             // teamOffset
+  m_put_be32(ref sb, c + 52, 0);             // spare3
+  m_put_be64(ref sb, c + 56, 0);             // codeLimit64
+  m_put_be64(ref sb, c + 64, 0);             // execSegBase
+  m_put_be64(ref sb, c + 72, text_size);     // execSegLimit
+  m_put_be64(ref sb, c + 80, 1);             // execSegFlags
+  let ii = 0;
+  while ii < len(ident) {
+    sb[c + cd_hdr + ii] = byte_at(ident, ii);
+    ii = ii + 1;
+  }
+  sb[c + cd_hdr + len(ident)] = 0;
+  let sp2 = c + hash_off - hash_size;       // slot 2: requirements hash
+  let sp1 = sp2 - hash_size;                 // slot 1: Info.plist (absent)
+  ii = 0;
+  while ii < hash_size {
+    sb[sp1 + ii] = special2[ii];
+    sb[sp2 + ii] = 0;
+    ii = ii + 1;
+  }
+  let k = 0;
+  while k < ncode {
+    let start = k * page;
+    let stop = start + page;
+    if stop > code_limit {
+      stop = code_limit;
+    }
+    let hv = m_sha256_range(img, start, stop - start);
+    ii = 0;
+    while ii < hash_size {
+      sb[c + hash_off + k * hash_size + ii] = hv[ii];
+      ii = ii + 1;
+    }
+    k = k + 1;
+  }
+  let r = c + cd_len;
+  ii = 0;
+  while ii < req_len {
+    sb[r + ii] = req[ii];
+    ii = ii + 1;
+  }
+  let wo = r + req_len;
+  m_put_be32(ref sb, wo, 0xfade0b01);
+  m_put_be32(ref sb, wo + 4, wrap_len);
+  return sb;
+}
+
 pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
                         ref fns: List[Fn]) {
   let mi = m_need_main(ref fns);
@@ -3165,7 +3431,8 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
 
   let dylinker_cmd = m_align8(12 + len(macho_dylinker) + 1);
   let dylib_cmd = m_align8(24 + len(macho_libsystem) + 1);
-  let cmds = 72 + 152 + 72 + 72 + 48 + dylinker_cmd + 24 + dylib_cmd + 24 + 24;
+  let cmds = 72 + 152 + 72 + 72 + 48 + dylinker_cmd + 24 + dylib_cmd +
+             24 + 24 + 16;
   let code_off = m_code_off;               // computed before function emission
   let string_base = code_off + code_bytes;
   let bind = Buf();
@@ -3199,7 +3466,14 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   let file_size = string_base + len(sb);
   let text_file_size = m_align_page(file_size);
   let total_file_size = text_file_size + MACHO_HEAP_BYTES;
-  let full_file_size = total_file_size + bind_size;
+  let sig_off = m_align16(total_file_size + bind_size);
+  let sig_page = 1 << 14;
+  let sig_ncode = (sig_off + sig_page - 1) / sig_page;
+  let sig_cd_len = 157 + sig_ncode * 32;
+  let sig_super_len = 36 + sig_cd_len + 20;
+  let sig_datasize = m_align16(sig_super_len);
+  let linkedit_filesize = sig_off - total_file_size + sig_datasize;
+  let full_file_size = sig_off + sig_datasize;
 
   let img = buffer(full_file_size);
 
@@ -3207,7 +3481,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, 4, MACHO_CPU_TYPE_ARM64);
   put32(ref img, 8, 0);
   put32(ref img, 12, MACHO_MH_EXECUTE);
-  put32(ref img, 16, 10);
+  put32(ref img, 16, 11);
   put32(ref img, 20, cmds);
   put32(ref img, 24, MACHO_FLAGS);
   put32(ref img, 28, 0);
@@ -3284,9 +3558,9 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, off + 4, 72);
   m_put_name(ref img, off + 8, "__LINKEDIT");
   m_put64(ref img, off + 24, MACHO_DATA_BASE + MACHO_HEAP_BYTES);
-  m_put64(ref img, off + 32, m_align_page(bind_size));
+  m_put64(ref img, off + 32, m_align_page_up(linkedit_filesize));
   m_put64(ref img, off + 40, total_file_size);
-  m_put64(ref img, off + 48, bind_size);
+  m_put64(ref img, off + 48, linkedit_filesize);
   put32(ref img, off + 56, 1);
   put32(ref img, off + 60, 1);
   put32(ref img, off + 64, 0);
@@ -3338,6 +3612,12 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   put32(ref img, off + 20, 0);
   off = off + 24;
 
+  put32(ref img, off, MACHO_LC_CODE_SIGNATURE);
+  put32(ref img, off + 4, 16);
+  put32(ref img, off + 8, sig_off);
+  put32(ref img, off + 12, sig_datasize);
+  off = off + 16;
+
   if off != 32 + cmds {
     die("seedc: macos-arm64: internal load-command size mismatch");
   }
@@ -3356,6 +3636,13 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   while bi2 < bind_size {
     img[total_file_size + bi2] = bind_bytes[bi2];
     bi2 = bi2 + 1;
+  }
+
+  let sig = m_build_signature(ref img, sig_off, text_file_size, "seed");
+  let gi = 0;
+  while gi < sig_datasize {
+    img[sig_off + gi] = sig[gi];
+    gi = gi + 1;
   }
 
   write_file(out_path, img);
