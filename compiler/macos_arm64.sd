@@ -2058,7 +2058,18 @@ fn ma_group_f7(x: MIns) {
   }
   if x.reg == 4 || x.reg == 5 {
     ma_load(x, MA_T0, 0);
-    ma_mul(0, 0, MA_T0);
+    if x.size == 8 {
+      if x.reg == 4 { ma_e(0x9bc07c00 | (MA_T0 << 16) | (0 << 5) | 2); }
+      else { ma_e(0x9b407c00 | (MA_T0 << 16) | (0 << 5) | 2); } // umulh/smulh x2
+      ma_mul(0, 0, MA_T0);
+    } else if x.size == 4 {
+      if x.reg == 4 { ma_e(0x9ba07c00 | (MA_T0 << 16) | (0 << 5) | 2); }
+      else { ma_e(0x9b207c00 | (MA_T0 << 16) | (0 << 5) | 2); } // umull/smull x2
+      ma_ubfx(0, 2, 0, 32);      // eax = low 32
+      ma_ubfx(2, 2, 32, 32);     // edx = high 32
+    } else {
+      ma_mul(0, 0, MA_T0);
+    }
     ma_kill_rax();
     return;
   }
@@ -3026,13 +3037,25 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
     put8(ref g_ma_data_out, i, img[data_file + i]);
     i = i + 1;
   }
+  // Known pointer slots are rebased at their exact offsets. They are not
+  // always 8-aligned (a string literal can precede one), so walk the slot
+  // list rather than the aligned word grid.
+  let si = 0;
+  while si < len(data_slots) {
+    let off = get(ref data_slots, si);
+    if off >= 0 && off + 8 <= data_filesz {
+      let sw = ma_get64(ref img, data_file + off);
+      ma_put64(ref g_ma_data_out, off, MA_DATA_BASE + (sw - data_vaddr));
+      push(ref g_ma_reloc_offsets, off);
+    }
+    si = si + 1;
+  }
+  // Code addresses in the data image (function tables) are still found by
+  // scanning aligned words.
   i = 0;
   while i + 8 <= data_filesz {
     let w = ma_get64(ref img, data_file + i);
-    if ma_slot_has(i, ref data_slots) == 1 {
-      ma_put64(ref g_ma_data_out, i, MA_DATA_BASE + (w - data_vaddr));
-      push(ref g_ma_reloc_offsets, i);
-    } else if ma_is_code(w) == 1 {
+    if ma_is_code(w) == 1 {
       ma_put64(ref g_ma_data_out, i, 0);
       push(ref g_ma_reloc_offsets, i);
       push(ref g_ma_patches, i);
