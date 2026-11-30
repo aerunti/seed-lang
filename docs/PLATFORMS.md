@@ -74,9 +74,13 @@ Current validation (2026-11-29):
   (`text`, `cli`, `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`,
   `ecdsa`, `x509`, `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`,
   `sync`, `channel`, `task`, `markdown`, `template`, `mem`). The gates-fast
-  case list runs natively through `make gates-fast-macos` (292 cases, one
-  recorded stack-overflow-message gap), and `libssl.so.3`/`libcrypto.so.3`
-  map to Homebrew OpenSSL 3 for the TLS adapter. iOS and Android are not validated.
+  case list runs natively through `make gates-fast-macos` (293/293), and
+  `libssl.so.3`/`libcrypto.so.3` map to Homebrew OpenSSL 3 for the TLS
+  adapter, which `tests/macos_arm64_tls.sh` exercises with a real handshake
+  through the `http_tls.sd` client. `make gates-broad-macos` adds the
+  host-agnostic broad checks
+  (`surface_coverage`); the ELF-header and x86-64 self-host targets still need
+  a native port. iOS and Android are not validated.
 - macOS arm64: native M1/M2 core plus the M3 vertical slice.
   `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
   (hello, fib, structs, arrays, strings, control, containers, enums,

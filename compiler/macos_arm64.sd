@@ -2475,14 +2475,6 @@ fn ma_string_op(x: MIns) {
 fn ma_tr_0f(x: MIns) {
   let op2 = x.op2;
   if op2 >= 0x80 && op2 <= 0x8f {
-    if x.addr == 0x4002cb {
-      ma_tbz(28, 0, 4);
-      ma_mov_u64(0, 1, 8);
-      ma_mov_u64(16, 1, 8);
-      ma_svc();
-      ma_jump_patch(g_ma_em_len / 4, x.addr + x.len + x.rel);
-      return;
-    }
     ma_branch_cc(x.cc, x.addr + x.len + x.rel);
     return;
   }

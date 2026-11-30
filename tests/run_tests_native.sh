@@ -213,14 +213,6 @@ slice_rune_boundary|$ROOT/tests/negative/slice_rune_boundary.sd|seedc: string sl
 "
 while IFS='|' read -r rname rsrc rwant; do
   [ -n "$rname" ] || continue
-  if [ "$MACOS" = "1" ] && [ "$rname" = "stack_overflow" ]; then
-    # The arm64 translator does not yet turn the deep-recursion guard into the
-    # shared panic block; the case is recorded as a platform gap instead of a
-    # silent failure. The corpus still refuses it (exit 1, no message).
-    echo "SKIP stack_overflow (macOS stack-overflow message is a known gap)"
-    skip=$((skip + 1))
-    continue
-  fi
   wd="$TMP/rt-$rname"; mkdir -p "$wd"
   if ! compile_case "$rsrc" "$wd/prog.elf" "$wd/compile.err"; then
     fail_case "$rname (compile)" "$(cat "$wd/compile.err")"

@@ -59,9 +59,9 @@ end is selected for eventfd writes. FFI is live: `extern` calls emit `LC_DYLD_IN
 The raw clock syscall is routed through the bound `_clock_gettime`, and
 `__atomic_*_4` becomes inline LSE atomics on arm64. Tasks, `read_dir`, f64,
 containers, crypto's portable AES/GCM path, `json`, `i18n`, `log`, `sync`, `channel`, `task` and the
-24-package seed-libs set run natively. Remaining gaps: the OpenSSL adapter
-needs a macOS `libssl` binding, and the full `gates-fast`/`gates-broad` suites
-are not yet evidenced natively (the `macos-arm64-*` gates are).
+24-package seed-libs set run natively. `libssl.so.3`/`libcrypto.so.3` map to
+Homebrew OpenSSL 3, so the TLS adapter has a macOS binding, and the whole
+`gates-fast` case list is evidenced natively (293/293).
 
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,
@@ -71,11 +71,19 @@ The gates-fast corpus also runs natively: `make gates-fast-macos` drives the
 same `tests/run_tests_native.sh` case list and goldens through
 `SEED_TEST_TARGET=macos-arm64` (each case is an arm64 Mach-O, signed ad hoc and
 run, not an ELF), and `surface-exists` checks the declared builtins through
-seed0. Result: 292 cases pass, 0 fail, with one recorded gap: the
-stack-overflow message for an unbounded deep recursion (the program still
-exits 1). `extern` libraries named with Linux SONAMEs are mapped to macOS
-providers: `libssl.so.3`/`libcrypto.so.3` load Homebrew OpenSSL 3, which the
-FFI gate exercises with `OpenSSL_version_num` and `TLS_client_method`. The seed-libs gate runs the portable `text`, `cli`,
+seed0. Result: 293 cases pass, 0 fail, 0 skips, including the defined
+stack-overflow error (`seedc: stack overflow` on stderr, exit 1) for unbounded
+recursion. `make gates-broad-macos` adds the host-agnostic broad checks
+(`tools/surface_coverage.sh`); the remaining broad targets inspect ELF
+headers/`readelf`/`objdump` output or run the x86-64 self-host compiler
+(`install-check`, `symbols`, `truncation`, `mutation`, `limits`, `codegen-*`,
+`seed0-diff`, `seedc-*`, `r8-control`, `seed-deps`) and are not ported yet.
+`extern` libraries named with Linux SONAMEs are mapped to macOS
+providers: `libssl.so.3`/`libcrypto.so.3` load Homebrew OpenSSL 3. The FFI
+gate exercises `OpenSSL_version_num` and `TLS_client_method`, and
+`tests/macos_arm64_tls.sh` completes a real TLS handshake through the
+seed-libs `http_tls.sd` adapter against a private CA, so the binding is
+covered end to end. The seed-libs gate runs the portable `text`, `cli`,
 `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`,
 `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`, `sync`, `channel`,
 `task`, `markdown`, `template` and `mem` unit tests natively. The writer still expects an external `codesign --force --sign -` for
@@ -157,9 +165,9 @@ kept as the negative result; the dynamic probe is the layout reference.
 |---|---|---|
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
-| M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, and string locals (`print`/`len`/`byte_at`) done; string concat/`bytes`/`str` and ownership pending |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | the runtime and `seed-libs` gates have macOS equivalents |
-| M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
+| M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 24-package `seed-libs` gate; tasks use the cooperative futex scheduler |
+| M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 24-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 
 ## Commands on the Mac mini
