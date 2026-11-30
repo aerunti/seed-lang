@@ -4,8 +4,9 @@
 # Requires macOS. On Apple Silicon the binaries run through Rosetta 2; on an
 # Intel Mac they run natively. The slice is hello, ints, control, calls,
 # structs, fixed arrays, buffers, mem_live, strings, file I/O, TCP loopback
-# sockets, libSystem FFI through the dyld bind table and arm64+x86-64 universal
-# binaries. Tasks, read_dir, UDP and args() are refused by the target.
+# sockets, libSystem FFI through the dyld bind table, pthread-backed tasks that
+# return int, and arm64+x86-64 universal binaries. Bytes-returning tasks,
+# parallel for, read_dir, UDP and args() are refused by the target.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -82,6 +83,35 @@ run_example 03_structs
 run_example 04_memory_scope
 run_example 08_arrays
 run_example 09_strings
+# pthread-backed tasks: explicit join, implicit scope join, several handles and
+# the task-lexical scope rule. Bytes results are refused below.
+run_example 25_spawn
+run_example 27_join_implicit
+run_example 35_task_lexical_scope
+
+# ---- spawn + FFI: a task body calls a libSystem function through the bind
+# table while another task does pure int math.
+cat >"$TMP/taskffi.sd" <<'EOF'
+extern fn abs(x: int) -> int from "libc.so.6";
+fn soma(t: int) -> int {
+  return t * (t - 1) / 2;
+}
+fn neg(n: int) -> int {
+  unsafe { return abs(0 - n); }
+}
+fn main() {
+  let a = spawn soma(100);
+  let b = spawn neg(5);
+  print(join(a));
+  print(join(b));
+}
+EOF
+compile_signed "$TMP/taskffi.sd" "$TMP/m5_taskffi"
+"$TMP/m5_taskffi" >"$TMP/taskffi.out" 2>"$TMP/run.err" \
+  || fail "spawn+FFI program did not run"
+printf '4950\n5\n' >"$TMP/taskffi.expected"
+cmp -s "$TMP/taskffi.expected" "$TMP/taskffi.out" \
+  || fail "spawn+FFI output differs"
 
 # ---- file I/O: open/write/close through write_file, open/fstat/read/close
 # through read_file. Runs in its own directory so the relative path is local.
@@ -224,6 +254,13 @@ if [ "$(uname -m)" = "arm64" ] && command -v lipo >/dev/null 2>&1; then
   cmp -s examples/01_hello.out "$TMP/fat.out" \
     || fail "universal hello output differs"
 
+  cp examples/25_spawn.sd "$TMP/spawn.sd"
+  make_fat spawn
+  "$TMP/spawn_fat" >"$TMP/uspawn.out" 2>"$TMP/run.err" \
+    || fail "universal spawn program did not run"
+  cmp -s examples/25_spawn.out "$TMP/uspawn.out" \
+    || fail "universal spawn output differs"
+
   cat >"$TMP/ufile.sd" <<'EOF'
 fn main() {
   write_file("uni.txt", "universal file\n");
@@ -278,7 +315,7 @@ EOF
   printf 'ping\n' >"$TMP/uloop.expected"
   cmp -s "$TMP/uloop.expected" "$TMP/uloop.out" \
     || fail "universal loopback socket output differs"
-  UNIVERSAL="universal hello+file+socket"
+  UNIVERSAL="universal hello+spawn+file+socket"
 else
   UNIVERSAL="universal binaries skipped (needs arm64 + lipo)"
 fi
@@ -312,19 +349,39 @@ fi
 grep -q 'not available' "$TMP/refuse_udp.log" \
   || fail "the UDP refusal message is missing"
 
-cat >"$TMP/refuse_spawn.sd" <<'EOF'
-fn work() -> int { return 1; }
+cat >"$TMP/refuse_spawn_bytes.sd" <<'EOF'
+fn work() -> bytes {
+  let b = buffer(4);
+  return b;
+}
 fn main() {
   let t = spawn work();
-  print(join(t));
+  let b = join(t);
+  print(b);
 }
 EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_spawn.sd" "$TMP/refuse_spawn" macos-x86-64 \
-   >"$TMP/refuse_spawn.log" 2>&1; then
-  fail "spawn() was accepted on macos-x86-64"
+if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_spawn_bytes.sd" "$TMP/refuse_spawn_bytes" macos-x86-64 \
+   >"$TMP/refuse_spawn_bytes.log" 2>&1; then
+  fail "a bytes-returning task was accepted on macos-x86-64"
 fi
-grep -q 'spawn' "$TMP/refuse_spawn.log" \
-  || fail "the task refusal message is missing"
+grep -q 'cannot return bytes from a task' "$TMP/refuse_spawn_bytes.log" \
+  || fail "the bytes-task refusal message is missing"
+
+cat >"$TMP/refuse_parfor.sd" <<'EOF'
+fn main() {
+  let a: [4]int = [0, 0, 0, 0];
+  parallel for i in 0..4 {
+    a[i] = i;
+  }
+  print(a[3]);
+}
+EOF
+if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_parfor.sd" "$TMP/refuse_parfor" macos-x86-64 \
+   >"$TMP/refuse_parfor.log" 2>&1; then
+  fail "parallel for was accepted on macos-x86-64"
+fi
+grep -q 'parallel for' "$TMP/refuse_parfor.log" \
+  || fail "the parallel-for refusal message is missing"
 
 cat >"$TMP/refuse_args.sd" <<'EOF'
 fn main() {
@@ -338,4 +395,4 @@ fi
 grep -q "args" "$TMP/refuse_args.log" \
   || fail "the macOS x86-64 args refusal is missing"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, pthread tasks spawn+join+FFI, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
