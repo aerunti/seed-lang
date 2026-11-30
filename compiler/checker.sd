@@ -4510,7 +4510,7 @@ pub fn compile(src: string, out_path: string) {
   let interp_len = 0;
   let dynamic_off = 0;
   let dynamic_len = 0;
-  if g_windows == 0 && len(g_ext_names) > 0 {
+  if g_windows == 0 && len(g_ext_names) > 0 && g_macos_x64 == 0 {
     ffi_append_dynamic_data(ref data, data_rva, ref interp_off,
                             ref interp_len, ref dynamic_off, ref dynamic_len);
   }

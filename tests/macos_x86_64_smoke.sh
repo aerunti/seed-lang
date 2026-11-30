@@ -3,8 +3,9 @@
 #
 # Requires macOS. On Apple Silicon the binaries run through Rosetta 2; on an
 # Intel Mac they run natively. The slice is hello, ints, control, calls,
-# structs, fixed arrays, buffers, mem_live, strings, file I/O and TCP loopback
-# sockets. Tasks, FFI, read_dir, UDP and args() are refused by the target.
+# structs, fixed arrays, buffers, mem_live, strings, file I/O, TCP loopback
+# sockets, libSystem FFI through the dyld bind table and arm64+x86-64 universal
+# binaries. Tasks, read_dir, UDP and args() are refused by the target.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -105,6 +106,34 @@ cmp -s "$TMP/files.expected" "$TMP/files.out" || {
   fail "file I/O output differs"
 }
 
+# ---- FFI: the Mach-O bind table fills the extern GOT slot from libSystem.
+cat >"$TMP/ffi.sd" <<'EOF'
+extern fn abs(x: int) -> int from "libc.so.6";
+fn main() {
+  unsafe { print(abs(0 - 7)); }
+}
+EOF
+compile_signed "$TMP/ffi.sd" "$TMP/m5_ffi"
+otool -l "$TMP/m5_ffi" | grep -q 'LC_DYLD_INFO_ONLY' \
+  || fail "the FFI program has no LC_DYLD_INFO_ONLY"
+"$TMP/m5_ffi" >"$TMP/ffi.out" 2>"$TMP/run.err" || fail "FFI program did not run"
+printf '7\n' >"$TMP/ffi.expected"
+cmp -s "$TMP/ffi.expected" "$TMP/ffi.out" || fail "FFI output differs"
+
+# A library outside libSystem would need another LC_LOAD_DYLIB and ordinal.
+cat >"$TMP/ffi_refuse.sd" <<'EOF'
+extern fn OpenSSL_version_num() -> int from "libcrypto.so.3";
+fn main() {
+  unsafe { print(OpenSSL_version_num()); }
+}
+EOF
+if "$SEED0" compiler/seedc.sd -- "$TMP/ffi_refuse.sd" "$TMP/ffi_refuse" macos-x86-64 \
+   >"$TMP/ffi_refuse.log" 2>&1; then
+  fail "extern from libcrypto was accepted on macos-x86-64"
+fi
+grep -q 'not supported' "$TMP/ffi_refuse.log" \
+  || fail "the non-libSystem extern refusal is missing"
+
 # ---- TCP loopback: two processes, because tasks are still outside this target.
 # The server listens on 127.0.0.1 and blocks in accept; the client connects,
 # writes four bytes and reads the reply.
@@ -165,29 +194,93 @@ cmp -s "$TMP/srv.expected" "$TMP/srv.out" \
 cmp -s "$TMP/cli.expected" "$TMP/cli.out" \
   || fail "socket client output differs"
 
-# ---- universal binary: arm64 slice from the translator + this x86-64 slice.
+# ---- universal binaries: arm64 slice from the translator + this x86-64 slice.
+# The hello proves the container; the file and socket pairs prove the slices
+# carry the file/socket surfaces as well.
+make_fat() {
+  # make_fat BASE: compile BASE.sd for arm64, compile_signed for x86-64, lipo.
+  base=$1
+  "$SEED0" compiler/seedc.sd -- "$TMP/$base.sd" "$TMP/${base}_arm" macos-arm64 \
+    >"$TMP/arm-compile.log" 2>&1 || fail "$base arm64 slice did not compile"
+  file "$TMP/${base}_arm" | grep -q 'Mach-O 64-bit executable arm64' \
+    || fail "$base arm64 slice is not an arm64 Mach-O"
+  compile_signed "$TMP/$base.sd" "$TMP/${base}_x64"
+  lipo -create -output "$TMP/${base}_fat" "$TMP/${base}_arm" "$TMP/${base}_x64" \
+    >"$TMP/lipo.log" 2>&1 || fail "lipo did not create $base"
+  lipo -info "$TMP/${base}_fat" | grep -q 'x86_64' \
+    || fail "$base universal has no x86_64 slice"
+  lipo -info "$TMP/${base}_fat" | grep -q 'arm64' \
+    || fail "$base universal has no arm64 slice"
+  codesign --force --sign - "$TMP/${base}_fat" >/dev/null 2>&1 \
+    || fail "$base universal could not be signed"
+  chmod +x "$TMP/${base}_fat"
+}
 if [ "$(uname -m)" = "arm64" ] && command -v lipo >/dev/null 2>&1; then
-  "$SEED0" compiler/seedc.sd -- examples/01_hello.sd "$TMP/hello_arm64" macos-arm64 \
-    >"$TMP/arm-compile.log" 2>&1 || fail "arm64 slice did not compile"
-  file "$TMP/hello_arm64" | grep -q 'Mach-O 64-bit executable arm64' \
-    || fail "arm64 slice is not an arm64 Mach-O"
-  compile_signed examples/01_hello.sd "$TMP/hello_x64"
-  lipo -create -output "$TMP/hello_fat" "$TMP/hello_arm64" "$TMP/hello_x64" \
-    >"$TMP/lipo.log" 2>&1 || fail "lipo did not create the universal binary"
-  lipo -info "$TMP/hello_fat" | grep -q 'x86_64' \
-    || fail "universal binary has no x86_64 slice"
-  lipo -info "$TMP/hello_fat" | grep -q 'arm64' \
-    || fail "universal binary has no arm64 slice"
-  codesign --force --sign - "$TMP/hello_fat" >/dev/null 2>&1 \
-    || fail "universal binary could not be signed"
-  chmod +x "$TMP/hello_fat"
+  cp examples/01_hello.sd "$TMP/hello.sd"
+  cp examples/01_hello.out "$TMP/hello.out"
+  make_fat hello
   "$TMP/hello_fat" >"$TMP/fat.out" 2>"$TMP/run.err" \
-    || fail "universal binary did not run"
+    || fail "universal hello did not run"
   cmp -s examples/01_hello.out "$TMP/fat.out" \
-    || fail "universal binary output differs"
-  UNIVERSAL="universal binary"
+    || fail "universal hello output differs"
+
+  cat >"$TMP/ufile.sd" <<'EOF'
+fn main() {
+  write_file("uni.txt", "universal file\n");
+  let s = read_file("uni.txt");
+  print(len(s));
+  print(s);
+}
+EOF
+  make_fat ufile
+  mkdir -p "$TMP/uni" || fail "mkdir unifailed"
+  (cd "$TMP/uni" && "$TMP/ufile_fat" >"$TMP/ufile.out" 2>"$TMP/run.err") \
+    || fail "universal file program did not run"
+  printf '15\nuniversal file\n\n' >"$TMP/ufile.expected"
+  cmp -s "$TMP/ufile.expected" "$TMP/ufile.out" \
+    || fail "universal file output differs"
+
+  # The socket form the arm64 translator gate proves: address bytes, then
+  # listen/connect/accept in one process (the kernel queues the connect). A
+  # second port keeps this run out of the thin pair's TIME_WAIT window.
+  PORT2=$((PORT + 1))
+  cat >"$TMP/uloop.sd" <<EOF
+fn main() {
+  let address = buffer(4);
+  address[0] = 127;
+  address[3] = 1;
+  match net_listen(address, $PORT2) {
+    Result.Ok(listener) => {
+      match net_connect(address, $PORT2) {
+        Result.Ok(client) => {
+          match net_accept(listener) {
+            Result.Ok(server) => {
+              let sent = write(client, "ping");
+              if sent != 4 { die("short write"); }
+              print(net_read(server, 4));
+              close(server);
+            }
+            Result.Err(e) => { die("accept: " + e); }
+          }
+          close(client);
+        }
+        Result.Err(e) => { die("connect: " + e); }
+      }
+      close(listener);
+    }
+    Result.Err(e) => { die("listen: " + e); }
+  }
+}
+EOF
+  make_fat uloop
+  "$TMP/uloop_fat" >"$TMP/uloop.out" 2>"$TMP/uloop.err" \
+    || fail "universal loopback socket program did not run"
+  printf 'ping\n' >"$TMP/uloop.expected"
+  cmp -s "$TMP/uloop.expected" "$TMP/uloop.out" \
+    || fail "universal loopback socket output differs"
+  UNIVERSAL="universal hello+file+socket"
 else
-  UNIVERSAL="universal binary skipped (needs arm64 + lipo)"
+  UNIVERSAL="universal binaries skipped (needs arm64 + lipo)"
 fi
 
 # The checker path and the target's refusals share the front end with the writer.
@@ -245,4 +338,4 @@ fi
 grep -q "args" "$TMP/refuse_args.log" \
   || fail "the macOS x86-64 args refusal is missing"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, TCP loopback, FFI abs/bind table, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"

@@ -18,6 +18,7 @@ const X_LC_UUID = 0x1b;
 const X_LC_MAIN = 0x80000028;
 const X_LC_BUILD_VERSION = 0x32;
 const X_LC_CODE_SIGNATURE = 0x1d;
+const X_LC_DYLD_INFO_ONLY = 0x80000022;
 const X_PLATFORM_MACOS = 1;
 const X_MINOS = 0x000d0000;           // macOS 13.0
 const X_SDK = 0x001a0000;             // macOS 26.0 SDK
@@ -309,6 +310,26 @@ fn x_build_signature(ref img: bytes, code_limit: int, text_size: int,
   return sb;
 }
 
+fn x_uleb(ref b: Buf, v: int) {
+  let x = v;
+  let more = 1;
+  while more == 1 {
+    let part = x % 128;
+    x = x / 128;
+    if x != 0 { append_u8(ref b, part + 128); }
+    else { append_u8(ref b, part); more = 0; }
+  }
+}
+
+fn x_is_libsystem(lib: string) -> int {
+  if lib == "libc.so.6" || lib == "libpthread.so.0" || lib == "libm.so.6" ||
+     lib == "libdl.so.2" || lib == "libSystem.B.dylib" ||
+     lib == "libSystem.dylib" || lib == "/usr/lib/libSystem.B.dylib" {
+    return 1;
+  }
+  return 0;
+}
+
 pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
                          code_len: int, data_off: int, data_len: int,
                          data_vmsize: int, entry_in_code: int) {
@@ -316,13 +337,59 @@ pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
   let libsystem = "/usr/lib/libSystem.B.dylib";
   let text_file = code_off + code_len;
   let text_vmsize = x_align_page(text_file);
-  let sig_off = x_align_page(data_off + data_len);
+
+  // Classic dyld info: one non-lazy bind stream fills each extern GOT slot in
+  // __DATA (segment index 2) from libSystem (dylib ordinal 1). Programs without
+  // extern declarations keep the old layout and command count.
+  let bind = Buf();
+  let nsyms = 0;
+  let ei = 0;
+  while ei < len(g_ext_names) {
+    let lib = get(ref g_ext_libs, ei);
+    if x_is_libsystem(lib) == 0 {
+      die("seedc: macos-x86-64: extern from '" + lib +
+          "' is not supported yet (only libSystem)");
+    }
+    nsyms = nsyms + 1;
+    ei = ei + 1;
+  }
+  if nsyms > 0 {
+    append_u8(ref bind, 0x11);              // SET_DYLIB_ORDINAL_IMM(1)
+    ei = 0;
+    while ei < len(g_ext_names) {
+      let name = get(ref g_ext_names, ei);
+      append_u8(ref bind, 0x11);
+      append_u8(ref bind, 0x40);            // SET_SYMBOL_TRAILING_FLAGS_IMM
+      append_u8(ref bind, 95);              // '_'
+      let q = 0;
+      while q < len(name) {
+        append_u8(ref bind, byte_at(name, q));
+        q = q + 1;
+      }
+      append_u8(ref bind, 0);
+      append_u8(ref bind, 0x51);            // SET_TYPE_IMM(POINTER)
+      append_u8(ref bind, 0x72);            // SET_SEG_AND_OFFSET(__DATA)
+      x_uleb(ref bind, get(ref g_ext_got, name));
+      append_u8(ref bind, 0x90);            // DO_BIND
+      ei = ei + 1;
+    }
+    append_u8(ref bind, 0x00);              // DONE
+  }
+  let bind_bytes = bytes(bind);
+  let bind_len = len(bind_bytes);
+  let bind_cmd = 0;
+  if nsyms > 0 { bind_cmd = 48; }
+
+  let link_off = x_align_page(data_off + data_len);
+  let bind_off = link_off;
+  let sig_off = x_align_page(link_off + bind_len);
   let sig_ncode = (sig_off + X_PAGE - 1) / X_PAGE;
   let sig_cd_len = 157 + sig_ncode * 32;
   let sig_super_len = 36 + sig_cd_len + 20;
   let sig_datasize = x_align16(sig_super_len);
-  let link_vmsize = x_align_page(sig_datasize);
   let total = sig_off + sig_datasize;
+  let link_size = total - link_off;
+  let link_vmsize = x_align_page(link_size);
 
   let out = buffer(total);
   let i = 0;
@@ -331,17 +398,24 @@ pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
     out[i] = img[i];
     i = i + 1;
   }
+  let bi = 0;
+  while bi < bind_len {
+    out[bind_off + bi] = bind_bytes[bi];
+    bi = bi + 1;
+  }
 
   let dylinker_cmd = x_cmd_name_size(12, dylinker);
   let dylib_cmd = x_cmd_name_size(24, libsystem);
   let cmds = 72 + 152 + 72 + 72 + dylinker_cmd + 24 + 24 + dylib_cmd +
-             24 + 16;
+             24 + 16 + bind_cmd;
 
   put32(ref out, 0, X_MH_MAGIC_64);
   put32(ref out, 4, X_CPU_TYPE_X86_64);
   put32(ref out, 8, X_CPU_SUBTYPE_X86_64_ALL);
   put32(ref out, 12, X_MH_EXECUTE);
-  put32(ref out, 16, 10);
+  let ncmds = 10;
+  if nsyms > 0 { ncmds = 11; }
+  put32(ref out, 16, ncmds);
   put32(ref out, 20, cmds);
   put32(ref out, 24, X_FLAGS);
   put32(ref out, 28, 0);
@@ -403,8 +477,8 @@ pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
   x_put_name(ref out, off + 8, "__LINKEDIT");
   x_put64(ref out, off + 24, X_DATA_BASE + data_vmsize);
   x_put64(ref out, off + 32, link_vmsize);
-  x_put64(ref out, off + 40, sig_off);
-  x_put64(ref out, off + 48, sig_datasize);
+  x_put64(ref out, off + 40, link_off);
+  x_put64(ref out, off + 48, link_size);
   put32(ref out, off + 56, 1);
   put32(ref out, off + 60, 1);
   put32(ref out, off + 64, 0);
@@ -448,6 +522,22 @@ pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
   put32(ref out, off + 16, X_SDK);
   put32(ref out, off + 20, 0);
   off = off + 24;
+
+  if nsyms > 0 {
+    put32(ref out, off, X_LC_DYLD_INFO_ONLY);
+    put32(ref out, off + 4, 48);
+    put32(ref out, off + 8, 0);            // rebase_off
+    put32(ref out, off + 12, 0);           // rebase_size
+    put32(ref out, off + 16, bind_off);    // bind_off
+    put32(ref out, off + 20, bind_len);    // bind_size
+    put32(ref out, off + 24, 0);           // weak_bind_off
+    put32(ref out, off + 28, 0);           // weak_bind_size
+    put32(ref out, off + 32, 0);           // lazy_bind_off
+    put32(ref out, off + 36, 0);           // lazy_bind_size
+    put32(ref out, off + 40, 0);           // export_off
+    put32(ref out, off + 44, 0);           // export_size
+    off = off + 48;
+  }
 
   put32(ref out, off, X_LC_CODE_SIGNATURE);
   put32(ref out, off + 4, 16);
