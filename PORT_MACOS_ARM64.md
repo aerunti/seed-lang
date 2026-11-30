@@ -213,6 +213,7 @@ make macos-x86-64-smoke # M5: core, file I/O, TCP, FFI, tasks (int/bytes), unive
 make macos-x86-64-corpus # shared 293-case corpus through the x86-64 Mach-O
 make macos-x86-64-selfhost # seed0 -> gen1 -> gen2 -> gen3 fixed point
 make macos-x86-64-gates  # smoke + corpus + self-host
+make macos-x86-64-intel  # same gate plus host arch/CPU/commit (run on Intel)
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 
@@ -326,6 +327,10 @@ No file or network surface remains refused by the checker on this target.
 runs natively on an Intel Mac and through Rosetta 2 on Apple Silicon; on Apple
 Silicon it also combines the arm64 translator slice and this x86-64 slice with
 `lipo` and runs universal hello, int- and bytes-task, file and socket programs.
+**Intel hardware remains the one open validation step**: run
+`make macos-x86-64-intel` on the Intel MacBook. It prints `host-arch`,
+`host-cpu`, `host-os` and the commit before running the same gate, so the log
+proves the binaries ran natively rather than under Rosetta 2.
 
 The sibling is at `~/seed/seed-libs` (`../seed-libs` from the language tree).
 

@@ -14,6 +14,25 @@ MACOS=0
 if [ "${SEED_SURFACE_HOST:-native}" = "macos" ]; then MACOS=1; fi
 CC="${CC:-cc}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"
+# macOS has no timeout(1). Homebrew coreutils installs it as gtimeout, which is
+# not on a non-interactive PATH; probe the standard prefixes. If neither exists,
+# run the probe unbounded instead of failing it (a missing timeout would
+# otherwise look like "the name exists" and silently pass the control).
+TIMEOUT_BIN=""
+for cand in timeout gtimeout /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
+  found="$(command -v "$cand" 2>/dev/null || true)"
+  if [ -n "$found" ]; then TIMEOUT_BIN="$found"; break; fi
+  if [ -x "$cand" ]; then TIMEOUT_BIN="$cand"; break; fi
+done
+timeout() {
+  secs="$1"
+  shift
+  if [ -n "$TIMEOUT_BIN" ]; then
+    "$TIMEOUT_BIN" "$secs" "$@"
+  else
+    "$@"
+  fi
+}
 if ! TMP="$(mktemp -d)"; then
   echo "surface-exists: cannot create a temporary directory" >&2
   exit 1
