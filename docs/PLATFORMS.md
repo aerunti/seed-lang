@@ -79,14 +79,16 @@ Current validation (2026-11-29):
   `str`.
   `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
   `08_arrays`, `09_strings`, string locals, runtime concat, UTF-8 validation,
-  heap growth, `mem_peak`, the bounds panic, `02_fib`, an arithmetic program, M3
-  `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, generic enum
-  `match`, `try_open`/`write`/`try_close`, `List[int]`, `Buf`,
-  `Map[string,int]`, payload drop (`file`/`List`/`Buf`/`Map`), and the
-  `seed-libs/fs` read, write, ownership, enum-drop, list-drop, bufmap-drop,
-  string and growth consumers. Region reuse, string reclamation, `List` beyond
-  `int`, container/API parity and most of the runtime are pending. The writer
-  reserves the `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
+  heap growth, `mem_peak`, fork-backed int tasks, the bounds panic, `02_fib`, an
+  arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
+  block cleanup, generic enum `match`, `try_open`/`write`/`try_close`,
+  `List[int]`, `Buf`, `Map[string,int]`, payload drop
+  (`file`/`List`/`Buf`/`Map`), and the `seed-libs/fs` read, write, ownership,
+  enum-drop, list-drop, bufmap-drop, string and growth consumers. Region reuse,
+  string reclamation, pthread-backed shared-memory tasks, implicit join, `List`
+  beyond `int`, container/API parity and most of the runtime are pending. The
+  writer reserves the `LC_CODE_SIGNATURE` slot and the test signs with
+  `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2 +
@@ -285,11 +287,12 @@ slice with their tests, not stubbed to make the target look green.
 2. **macOS runtime (M3).** First slices: `write_file`/`read_file`,
    `buffer`/`mem_live` with block cleanup, List/Buf/Map with a bump allocator,
    `mmap` heap growth, `mem_peak`, a 128 KiB `__DATA` base, `Result`/`match`,
-   `try_open`/`write`/`try_close`, container/string payload drop, and the
-   `fs_read_text`, `fs_write_text`, ownership, enum-drop, list-drop,
-   bufmap-drop, string and growth consumers. Region reuse, non-literal buffer
-   sizes, string reclamation, `List` beyond `int`, container/API parity, tasks,
-   FFI and the network subset remain.
+   `try_open`/`write`/`try_close`, container/string payload drop, fork-backed
+   int tasks, and the `fs_read_text`, `fs_write_text`, ownership, enum-drop,
+   list-drop, bufmap-drop, string, growth and task consumers. Region reuse,
+   non-literal buffer sizes, string reclamation, pthread-backed shared-memory
+   tasks, implicit join, `List` beyond `int`, container/API parity, FFI and the
+   network subset remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,
