@@ -44,19 +44,21 @@ The corpus includes `01_hello`, `02_fib`, `03_structs`, `08_arrays`,
 `81_string_slice_copies`, `85_shared_file_handles`, `rune_arith`,
 `result_file_bind` and `try_open_bind`.
 
-M3 is now a working vertical slice: the BSD syscall translation covers
+M3 is a working vertical slice: the BSD syscall translation covers
 write/read/open/close, `fstat64` and `fstatat64` with the Darwin stat layout,
 `getdirentries64` converted to the Linux `dirent64` layout for `read_dir`,
-mmap, poll, nanosleep, the TCP socket calls (`socket`/`connect`/`bind`/
-`listen`/`accept`/`setsockopt`/`getsockopt`/`fcntl`) with `sockaddr_in`
-translation, and `clone`/`futex` through a serial context switch. Tasks,
-`read_dir`, f64 formatting and the container corpus run natively. Remaining
-gaps are FFI/libSystem dynamic bindings, the shared-MMIO packages
-(`sync`/`channel`/`task`), the `crypto` AES/GCM test (the portable fallback is
-selected, but that path still crashes) and the `io`/`http`/`tls` packages, which
-still assume Linux primitives. `log`'s raw `clock_gettime` syscall is now routed through a
-bound `_clock_gettime` symbol (`log_now_ms`/`log_stamp` work), but the full
-`log_test` still crashes in a later file-logging case.
+mmap/munmap, poll, select-based `nanosleep`, the TCP socket calls
+(`socket`/`connect`/`bind`/`listen`/`accept`/`setsockopt`/`getsockopt`/`fcntl`)
+with `sockaddr_in` translation, and `clone`/`futex` through a serial context
+switch. FFI is live: `extern` calls emit `LC_DYLD_INFO_ONLY` bind opcodes plus
+`LC_SYMTAB`/`LC_DYSYMTAB`, bind each `__DATA` GOT slot to libSystem (or an extra
+`LC_LOAD_DYLIB`), and shuffle the x86 argument registers to AAPCS `x0..x5`.
+The raw clock syscall is routed through the bound `_clock_gettime`, and
+`__atomic_*_4` becomes inline LSE atomics on arm64. Tasks, `read_dir`, f64,
+containers, crypto's portable AES/GCM path, `json`, `i18n`, `log` and the
+21-package seed-libs set run natively. Remaining gaps: `sync`/`channel`/`task`
+need a scheduler-aware futex park/wake for the serial task model, and the
+OpenSSL adapter needs a macOS `libssl` binding.
 
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,
