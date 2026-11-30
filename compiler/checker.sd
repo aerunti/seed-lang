@@ -621,6 +621,11 @@ fn ck_spawn_site(node: Node, ref nodes: List[Node],
   if !has(ref g_farity, fname) {
     die("seedc: check: cannot spawn '" + fname + "': not a task function");
   }
+  if g_macos_x64 == 1 && has(ref g_fret_tidx, fname) &&
+     get(ref g_fret_types, get(ref g_fret_tidx, fname)) == "bytes" {
+    die("seedc: check: macOS x86-64 cannot return bytes from a task yet " +
+        "(the task arena lives on the pthread stack) in '" + g_ck_fn + "'");
+  }
   if has(ref g_fref, fname) && get(ref g_fref, fname) != 0 {
     die("seedc: check: cannot spawn function '" + fname +
         "': it takes a 'ref' parameter");
@@ -2798,6 +2803,10 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
   }
   if node.kind == N_FOR {
     if node.ival == 2 || node.ival == 3 {
+      if g_macos_x64 == 1 {
+        die("seedc: check: 'parallel for' is not available on the macOS " +
+            "x86-64 target yet (use spawn) in '" + g_ck_fn + "'");
+      }
       if cap_threads() == 0 {
         if g_macos_x64 == 1 {
           die("seedc: check: 'parallel for' is not available on the macOS " +
