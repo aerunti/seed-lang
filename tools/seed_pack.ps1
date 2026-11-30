@@ -27,7 +27,8 @@ param(
     [string[]]$Libs = @(),
     [string]$Icon = '',
     [switch]$Installer,
-    [string]$Iscc = ''
+    [string]$Iscc = '',
+    [string]$Seedc = ''
 )
 
 Set-StrictMode -Version Latest
@@ -98,6 +99,50 @@ if ($ProjectPath) {
     }
 }
 
+# The packaged app must need exactly the libraries that ship with it. The
+# compiler reads the image's NEEDED/import names and each library's embedded
+# identity (`.seed` soname, LC_ID_DYLIB or PE export name).
+$shippedLibs = @(Get-ChildItem -LiteralPath $Payload -Filter '*.dll' -File -ErrorAction SilentlyContinue)
+$shippedLibs += @(Get-ChildItem -LiteralPath $Payload -Filter '*.so' -File -ErrorAction SilentlyContinue)
+$shippedLibs += @(Get-ChildItem -LiteralPath $Payload -Filter '*.dylib' -File -ErrorAction SilentlyContinue)
+if ($shippedLibs.Count -gt 0) {
+    if ([string]::IsNullOrWhiteSpace($Seedc)) {
+        if ($env:SEEDC_BIN) { $Seedc = $env:SEEDC_BIN }
+        else { $Seedc = Join-Path $Root '.build/seedc.exe' }
+    }
+    if (Test-Path -LiteralPath $Seedc -PathType Leaf) {
+        $checkArgs = @('--lib-check', (Join-Path $Payload $AppLeaf)) + @($shippedLibs | ForEach-Object { $_.FullName })
+        & $Seedc @checkArgs
+        if ($LASTEXITCODE -ne 0) { Fail 'the library ABI check failed' }
+    }
+    else {
+        Write-Warning 'seed pack: seedc not found; the library ABI check was skipped'
+    }
+}
+
+# Record each shipped library's embedded identity in the manifest.
+$libraries = @()
+if ($shippedLibs.Count -gt 0 -and (Test-Path -LiteralPath $Seedc -PathType Leaf)) {
+    foreach ($lib in $shippedLibs) {
+        $infoFile = Join-Path $Out ('.' + $lib.Name + '.libinfo')
+        & $Seedc '--lib-info' $lib.FullName $infoFile
+        if ($LASTEXITCODE -ne 0) { Fail "lib-info failed for $($lib.Name)" }
+        $kv = @{}
+        foreach ($line in Get-Content -LiteralPath $infoFile) {
+            $eq = $line.IndexOf('=')
+            if ($eq -gt 0) { $kv[$line.Substring(0, $eq)] = $line.Substring($eq + 1) }
+        }
+        Remove-Item -LiteralPath $infoFile -Force -ErrorAction SilentlyContinue
+        $libraries += [ordered]@{
+            file = $lib.Name
+            name = $kv['name']
+            version = $kv['version']
+            abi = $kv['abi']
+            target = $kv['target']
+        }
+    }
+}
+
 $files = [ordered]@{}
 Get-ChildItem -LiteralPath $Payload -File | Sort-Object Name | ForEach-Object {
     $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -110,6 +155,7 @@ $manifest = [ordered]@{
     target = 'x86_64-windows'
     abi = 'seed-abi-1'
     files = $files
+    libraries = $libraries
 }
 $manifestPath = Join-Path $Payload 'manifest.json'
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM

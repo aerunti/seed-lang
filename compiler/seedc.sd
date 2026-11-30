@@ -983,6 +983,286 @@ fn lib_info(path: string, out_path: string) {
   print(g_info_text);
 }
 
+// ---- library checks ------------------------------------------------------
+fn meta_lookup(text: string, key: string) -> string {
+  let i = 0;
+  while i + len(key) <= len(text) {
+    let ok = 1;
+    let k = 0;
+    while k < len(key) {
+      if byte_at(text, i + k) != byte_at(key, k) { ok = 0; }
+      k = k + 1;
+    }
+    if ok == 1 && (i == 0 || byte_at(text, i - 1) == 10) {
+      let b = Buf();
+      let j = i + len(key);
+      while j < len(text) && byte_at(text, j) != 10 {
+        append_u8(ref b, byte_at(text, j));
+        j = j + 1;
+      }
+      return str(bytes(b));
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn elf_seed_text(ref b: bytes) -> string {
+  let shoff = info_u64(ref b, 40);
+  let shentsize = info_u16(ref b, 58);
+  let shnum = info_u16(ref b, 60);
+  let shstrndx = info_u16(ref b, 62);
+  if shoff == 0 || shnum == 0 { return ""; }
+  let strh = shoff + shstrndx * shentsize;
+  let stroff = info_u64(ref b, strh + 24);
+  let i = 0;
+  while i < shnum {
+    let h = shoff + i * shentsize;
+    let nm = info_cstr(ref b, stroff + info_u32(ref b, h));
+    if nm == ".seed" {
+      let off = info_u64(ref b, h + 24);
+      let size = info_u64(ref b, h + 32);
+      let out = Buf();
+      let k = 0;
+      while k < size {
+        append_u8(ref out, u8(b[off + k]));
+        k = k + 1;
+      }
+      return str(bytes(out));
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn elf_vaddr_off(ref b: bytes, phoff: int, phentsize: int, phnum: int,
+                 vaddr: int) -> int {
+  let i = 0;
+  while i < phnum {
+    let p = phoff + i * phentsize;
+    if info_u32(ref b, p) == 1 {
+      let off = info_u64(ref b, p + 8);
+      let va = info_u64(ref b, p + 16);
+      let sz = info_u64(ref b, p + 32);
+      if vaddr >= va && vaddr < va + sz { return off + (vaddr - va); }
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn elf_dyn(ref b: bytes, ref needed: List[string], ref soname_out: string) {
+  let phoff = info_u64(ref b, 32);
+  let phentsize = info_u16(ref b, 54);
+  let phnum = info_u16(ref b, 56);
+  let dyn_off = 0;
+  let dyn_size = 0;
+  let i = 0;
+  while i < phnum {
+    let p = phoff + i * phentsize;
+    if info_u32(ref b, p) == 2 {
+      dyn_off = info_u64(ref b, p + 8);
+      dyn_size = info_u64(ref b, p + 32);
+    }
+    i = i + 1;
+  }
+  if dyn_size == 0 { return; }
+  let strtab = 0;
+  let needed_offs = List[int]();
+  let soname_off = 0 - 1;
+  let d = 0;
+  while d + 16 <= dyn_size {
+    let tag = info_u64(ref b, dyn_off + d);
+    let val = info_u64(ref b, dyn_off + d + 8);
+    if tag == 0 { d = dyn_size; }
+    else {
+      if tag == 1 { push(ref needed_offs, val); }
+      else if tag == 14 { soname_off = val; }
+      else if tag == 5 { strtab = val; }
+      d = d + 16;
+    }
+  }
+  let strtab_off = elf_vaddr_off(ref b, phoff, phentsize, phnum, strtab);
+  if strtab_off < 0 { return; }
+  i = 0;
+  while i < len(needed_offs) {
+    push(ref needed, info_cstr(ref b, strtab_off + get(ref needed_offs, i)));
+    i = i + 1;
+  }
+  if soname_off >= 0 {
+    soname_out = info_cstr(ref b, strtab_off + soname_off);
+  }
+}
+
+fn macho_dyn(ref b: bytes, ref needed: List[string], ref id_out: string) {
+  let ncmds = info_u32(ref b, 16);
+  let off = 32;
+  let i = 0;
+  while i < ncmds {
+    let cmd = info_u32(ref b, off);
+    let size = info_u32(ref b, off + 4);
+    if cmd == 0x0d {
+      id_out = info_cstr(ref b, off + info_u32(ref b, off + 8));
+    } else if cmd == 0x0c || cmd == 0x80000018 || cmd == 0x8000001f {
+      push(ref needed, info_cstr(ref b, off + info_u32(ref b, off + 8)));
+    }
+    off = off + size;
+    i = i + 1;
+  }
+}
+
+fn pe_rva_off(ref b: bytes, rva: int) -> int {
+  let lfanew = info_u32(ref b, 0x3c);
+  let nsec = info_u16(ref b, lfanew + 6);
+  let optsize = info_u16(ref b, lfanew + 20);
+  let sect = lfanew + 24 + optsize;
+  let i = 0;
+  while i < nsec {
+    let s = sect + i * 40;
+    let va = info_u32(ref b, s + 12);
+    let rawsize = info_u32(ref b, s + 16);
+    let rawptr = info_u32(ref b, s + 20);
+    if rva >= va && rva < va + rawsize { return rawptr + (rva - va); }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn pe_export_name(ref b: bytes) -> string {
+  let lfanew = info_u32(ref b, 0x3c);
+  let opt = lfanew + 24;
+  let exp_rva = info_u32(ref b, opt + 112);
+  if exp_rva == 0 { return ""; }
+  let dir = pe_rva_off(ref b, exp_rva);
+  if dir < 0 { return ""; }
+  let name_rva = info_u32(ref b, dir + 12);
+  let at = pe_rva_off(ref b, name_rva);
+  if at < 0 { return ""; }
+  return info_cstr(ref b, at);
+}
+
+fn pe_imports(ref b: bytes, ref needed: List[string]) {
+  let lfanew = info_u32(ref b, 0x3c);
+  let opt = lfanew + 24;
+  let imp_rva = info_u32(ref b, opt + 120);   // directory 1
+  if imp_rva == 0 { return; }
+  let desc = pe_rva_off(ref b, imp_rva);
+  if desc < 0 { return; }
+  let i = 0;
+  while i < 4096 {
+    let at = desc + i * 20;
+    let name_rva = info_u32(ref b, at + 12);
+    if name_rva == 0 { return; }
+    let np = pe_rva_off(ref b, name_rva);
+    if np < 0 { return; }
+    push(ref needed, info_cstr(ref b, np));
+    i = i + 1;
+  }
+}
+
+fn lib_is_system(n: string) -> int {
+  if len(n) > 0 && byte_at(n, 0) == 47 { return 1; }   // absolute path
+  if n == "libc.so.6" || n == "libm.so.6" || n == "libpthread.so.0" ||
+     n == "libdl.so.2" || n == "ld-linux-x86-64.so.2" ||
+     n == "libgcc_s.so.1" || n == "libstdc++.so.6" { return 1; }
+  if n == "kernel32.dll" || n == "user32.dll" || n == "shell32.dll" ||
+     n == "ucrtbase.dll" || n == "ws2_32.dll" || n == "advapi32.dll" ||
+     n == "bcrypt.dll" || n == "crypt32.dll" || n == "ole32.dll" ||
+     n == "oleaut32.dll" || n == "iphlpapi.dll" || n == "dnsapi.dll" ||
+     n == "libssl-3-x64.dll" || n == "libcrypto-3-x64.dll" { return 1; }
+  return 0;
+}
+
+fn lib_identity(path: string) -> string {
+  let b = bytes(read_file(path));
+  if len(b) >= 4 && u8(b[0]) == 0x7f && u8(b[1]) == 0x45 {
+    let meta = elf_seed_text(ref b);
+    let soname = meta_lookup(meta, "soname=");
+    if soname != "" { return soname; }
+    let needed = List[string]();
+    let so = "";
+    elf_dyn(ref b, ref needed, ref so);
+    return so;
+  }
+  if len(b) >= 4 && u8(b[0]) == 0xcf && u8(b[1]) == 0xfa {
+    let needed = List[string]();
+    let id = "";
+    macho_dyn(ref b, ref needed, ref id);
+    return id;
+  }
+  if len(b) >= 2 && u8(b[0]) == 77 && u8(b[1]) == 90 {
+    return pe_export_name(ref b);
+  }
+  return "";
+}
+
+fn lib_check(image: string, ref libs: List[string]) {
+  let b = bytes(read_file(image));
+  let needed = List[string]();
+  if len(b) >= 4 && u8(b[0]) == 0x7f && u8(b[1]) == 0x45 {
+    let so = "";
+    elf_dyn(ref b, ref needed, ref so);
+  } else if len(b) >= 4 && u8(b[0]) == 0xcf && u8(b[1]) == 0xfa {
+    let id = "";
+    macho_dyn(ref b, ref needed, ref id);
+  } else if len(b) >= 2 && u8(b[0]) == 77 && u8(b[1]) == 90 {
+    pe_imports(ref b, ref needed);
+  } else {
+    die("seedc: lib-check: unknown image format");
+  }
+  let ids = List[string]();
+  let paths = List[string]();
+  let i = 0;
+  while i < len(libs) {
+    let p = get(ref libs, i);
+    push(ref ids, lib_identity(p));
+    push(ref paths, p);
+    i = i + 1;
+  }
+  // Every provided library must be required by the image; otherwise the app
+  // was built against a different ABI than the one being shipped.
+  i = 0;
+  while i < len(ids) {
+    let id = get(ref ids, i);
+    let found = 0;
+    let k = 0;
+    while k < len(needed) {
+      if get(ref needed, k) == id { found = 1; }
+      k = k + 1;
+    }
+    if found == 0 {
+      die("seedc: lib-check: " + get(ref paths, i) + " identifies as '" + id +
+          "' but " + image + " does not need it");
+    }
+    i = i + 1;
+  }
+  // Every non-system dependency must be covered by a provided library.
+  let missing = 0;
+  let msg = "";
+  i = 0;
+  while i < len(needed) {
+    let n = get(ref needed, i);
+    if lib_is_system(n) == 0 {
+      let found = 0;
+      let k = 0;
+      while k < len(ids) {
+        if get(ref ids, k) == n { found = 1; }
+        k = k + 1;
+      }
+      if found == 0 {
+        missing = missing + 1;
+        msg = msg + " " + n;
+      }
+    }
+    i = i + 1;
+  }
+  if missing > 0 {
+    die("seedc: lib-check: " + image + " needs" + msg +
+        " but no matching library was provided");
+  }
+  print("lib-check: ok (" + str(len(needed)) + " dependencies)");
+}
+
 fn main() {
   let a = args();
   if len(a) == 2 && get(ref a, 0) == "--boot" {
@@ -1001,8 +1281,18 @@ fn main() {
     lib_info(get(ref a, 1), out);
     return;
   }
+  if len(a) >= 2 && get(ref a, 0) == "--lib-check" {
+    let libs = List[string]();
+    let li = 2;
+    while li < len(a) {
+      push(ref libs, get(ref a, li));
+      li = li + 1;
+    }
+    lib_check(get(ref a, 1), ref libs);
+    return;
+  }
   if len(a) < 2 || len(a) > 8 {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [libver=X.Y.Z] [libname=NAME] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out]");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [libver=X.Y.Z] [libname=NAME] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...]");
   }
   let wmode = 2;
   while wmode < len(a) {

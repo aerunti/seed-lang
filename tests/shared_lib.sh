@@ -129,6 +129,36 @@ out="$(cd "$TMP" && LD_LIBRARY_PATH=. ./app-versioned)" \
 [ "$out" = "$(printf '5\n20')" ] \
   || fail "unexpected versioned output: [$out]"
 
+# --lib-check ties the app's NEEDED names to the provided libraries.
+lc="$("$NAT" --lib-check "$TMP/app-versioned" "$TMP/libmath.so.1")" \
+  || fail "lib-check rejected the matching library"
+case "$lc" in
+  *"lib-check: ok"*) ;;
+  *) fail "lib-check did not report ok: [$lc]" ;;
+esac
+if "$NAT" --lib-check "$TMP/app-versioned" >"$TMP/lc-missing.log" 2>&1; then
+  fail "lib-check accepted a missing provider"
+fi
+grep -q 'needs libmath.so.1' "$TMP/lc-missing.log" \
+  || fail "lib-check did not name the missing dependency"
+
+# An app built against a different major is refused at check time.
+cat >"$TMP/app-wrongabi.sd" <<'EOF'
+extern fn seed_add(a: int, b: int) -> int from "libmath.so.2";
+
+fn main() {
+  unsafe { print(seed_add(2, 3)); }
+}
+EOF
+(cd "$TMP" && "$NAT" app-wrongabi.sd app-wrongabi) \
+  || fail "the mismatched executable did not build"
+if "$NAT" --lib-check "$TMP/app-wrongabi" "$TMP/libmath.so.1" \
+    >"$TMP/lc-wrong.log" 2>&1; then
+  fail "lib-check accepted a mismatched major"
+fi
+grep -q 'does not need it' "$TMP/lc-wrong.log" \
+  || fail "lib-check did not explain the mismatch"
+
 # An invalid version is refused instead of producing a wrong identity.
 if (cd "$TMP" && "$NAT" libmath.sd bad.so libver=1.x.3 libname=math) \
     >"$TMP/badver.log" 2>&1; then

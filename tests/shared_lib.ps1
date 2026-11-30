@@ -133,6 +133,12 @@ fn main() {
         $app = [System.IO.File]::ReadAllBytes((Join-Path $Work 'app.exe'))
         if (-not (Test-Contains-Text $app 'libmath.dll')) { Fail 'the executable does not import libmath.dll' }
 
+        $lc = (& $Seedc '--lib-check' (Join-Path $Work 'app.exe') (Join-Path $Work 'libmath.dll')) -join "`n"
+        if ($LASTEXITCODE -ne 0) { Fail "lib-check rejected the matching DLL: [$lc]" }
+        if ($lc -notmatch 'lib-check: ok') { Fail "lib-check did not report ok: [$lc]" }
+        & $Seedc '--lib-check' (Join-Path $Work 'app.exe') (Join-Path $Work 'libmath-versioned.dll') *> $null
+        if ($LASTEXITCODE -eq 0) { Fail 'lib-check accepted a DLL the app does not import' }
+
         $output = & (Join-Path $Work 'app.exe')
         if ($LASTEXITCODE -ne 0) { Fail "the executable did not run (exit $LASTEXITCODE)" }
         $joined = ($output -join "`n")

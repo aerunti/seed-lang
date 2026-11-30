@@ -141,4 +141,17 @@ out="$(cd "$TMP" && DYLD_LIBRARY_PATH=. ./app-versioned)" \
 [ "$out" = "$(printf '5\n20')" ] \
   || fail "unexpected versioned output: [$out]"
 
+lc="$("$SEED0" "$ROOT/compiler/seedc.sd" -- --lib-check "$TMP/app-versioned" "$TMP/libmath.1.dylib")" \
+  || fail "lib-check rejected the matching dylib"
+case "$lc" in
+  *"lib-check: ok"*) ;;
+  *) fail "lib-check did not report ok: [$lc]" ;;
+esac
+if "$SEED0" "$ROOT/compiler/seedc.sd" -- --lib-check "$TMP/app-versioned" \
+    "$TMP/libmath.dylib" >"$TMP/lc-wrong.log" 2>&1; then
+  fail "lib-check accepted the unversioned dylib for a versioned app"
+fi
+grep -q 'does not need it' "$TMP/lc-wrong.log" \
+  || fail "lib-check did not explain the dylib mismatch"
+
 echo "shared-lib-macos: ok"

@@ -71,7 +71,7 @@ fn main() {
 '@
     Push-Location $Work
     try {
-        & $Seedc 'libmath.sd' 'libmath.dll' windows
+        & $Seedc 'libmath.sd' 'libmath.dll' windows libver=1.2.3 libname=math
         if ($LASTEXITCODE -ne 0) { Fail 'the DLL did not build' }
         & $Seedc 'app.sd' 'app.exe' windows
         if ($LASTEXITCODE -ne 0) { Fail 'the app did not build' }
@@ -83,7 +83,7 @@ fn main() {
     $dist = Join-Path $Work 'dist'
     & (Join-Path $Root 'tools/seed_pack.ps1') -Exe (Join-Path $Work 'app.exe') `
         -Libs (Join-Path $Work 'libmath.dll') -Name 'SeedPackDemo' -Version '1.0.0' `
-        -Publisher 'Seed' -Out $dist -Installer -Iscc $Iscc
+        -Publisher 'Seed' -Out $dist -Installer -Iscc $Iscc -Seedc $Seedc
     if ($LASTEXITCODE -ne 0) { Fail 'seed pack failed' }
 
     $setup = Join-Path $dist 'SeedPackDemo-1.0.0-setup.exe'
@@ -103,6 +103,20 @@ fn main() {
         $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($entry.Value -ne "sha256:$hash") { Fail "manifest hash mismatch for $($entry.Name)" }
     }
+    if ($doc.libraries.Count -ne 1) { Fail 'the manifest does not record the shipped library' }
+    if ($doc.libraries[0].name -ne 'libmath.dll') { Fail "manifest library name: [$($doc.libraries[0].name)]" }
+    if ($doc.libraries[0].version -ne '1.2') { Fail "manifest library version: [$($doc.libraries[0].version)]" }
+
+    # Shipping a library the app does not import is an ABI error.
+    Set-Content -LiteralPath (Join-Path $Work 'libother.sd') -Value @'
+pub fn seed_add(a: int, b: int) -> int { return a + b; }
+'@
+    & $Seedc (Join-Path $Work 'libother.sd') (Join-Path $Work 'libother.dll') windows
+    if ($LASTEXITCODE -ne 0) { Fail 'the unrelated DLL did not build' }
+    & (Join-Path $Root 'tools/seed_pack.ps1') -Exe (Join-Path $Work 'app.exe') `
+        -Libs (Join-Path $Work 'libother.dll') -Name 'SeedPackWrong' -Version '1.0.0' `
+        -Out (Join-Path $Work 'dist-wrong') -Seedc $Seedc *> $null
+    if ($LASTEXITCODE -eq 0) { Fail 'seed pack accepted an unrelated library' }
 
     $script = Get-Content -LiteralPath $iss -Raw
     foreach ($needle in @('DefaultDirName={autopf}\SeedPackDemo',
