@@ -71,9 +71,9 @@ Current validation (2026-11-29):
   0 gaps, 0 breaks and 0 skips.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters. macOS arm64 has a native gate for 11 portable packages
-  (`text`, `cli`, `scan`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`, `fs`,
-  `guard`, `net`, `markdown`, `template`, `mem`); the shared-MMIO, `crypto`
-  AES/GCM and `io`/`http`/`tls` packages still need macOS backends. iOS and Android are not validated.
+  (`text`, `cli`, `scan`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`, `crypto`,
+  `fs`, `guard`, `net`, `markdown`, `template`, `mem`); the shared-MMIO,
+  JSON/i18n object and `io`/`http`/`tls` packages still need macOS backends. iOS and Android are not validated.
 - macOS arm64: native M1/M2 core plus the M3 vertical slice.
   `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
   (hello, fib, structs, arrays, strings, control, containers, enums,
@@ -85,8 +85,9 @@ Current validation (2026-11-29):
   calls with `sockaddr_in` conversion, clone/futex through a serial context
   switch, and FFI through `LC_DYLD_INFO_ONLY` binds plus `LC_SYMTAB`/
   `LC_DYSYMTAB`; the raw clock syscall is routed through the same bound
-  `_clock_gettime`. Remaining gaps: the `seed-libs` shared-MMIO, crypto AES/GCM
-  and io/http/tls packages, and one later `log_test` file case. The writer reserves the
+  `_clock_gettime`, and the portable AES path passes. Remaining gaps: the
+  `seed-libs` shared-MMIO/libatomic, JSON/i18n object and io/http/tls packages,
+  and one later `log_test` file case. The writer reserves the
   `LC_CODE_SIGNATURE` slot and the gates sign with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be

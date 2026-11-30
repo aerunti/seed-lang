@@ -114,7 +114,7 @@ let g_ma_last_flag = 0;
 let g_ma_clone_helper_off = 0;
 let g_ma_syscall_next = 0;
 let g_ma_rax_val = 0;
-let g_ma_clock_slot = 0;   // __DATA offset of the bound clock_gettime pointer
+let g_ma_clock_slot = 0;
 let g_ma_text_base = 0;
 let g_ma_data_vaddr = 0;
 let g_ma_entry = 0;
@@ -700,6 +700,9 @@ fn ma_decode_one() -> MIns {
     } else if op2 == 0x1e {
       ma_u8();
     } else if op2 == 0xa2 || op2 == 0x77 {
+    } else if op2 >= 0xc8 && op2 <= 0xcf {
+      // bswap r32/r64: the register is encoded in op2, with no ModRM byte.
+      if (rex & 1) != 0 { x.r = (op2 & 7) + 8; } else { x.r = op2 & 7; }
     } else {
       g_ma_pos = g_ma_pos + 1;
     }
