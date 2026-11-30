@@ -79,12 +79,13 @@ Current validation (2026-11-29):
   (hello, fib, structs, arrays, strings, control, containers, enums,
   Result/Option, lists/maps, f64, tasks and the portable file slice), a
   filesystem gate (write/read/read_dir with getdents and fstatat), a loopback
-  socket gate and a 14-package `seed-libs` gate through the compiler-owned
-  Mach-O writer and native execution. The BSD syscall translation covers write/read/open/close,
+  socket gate, a libSystem/user-dylib FFI gate and a 14-package `seed-libs`
+  gate through the compiler-owned Mach-O writer and native execution. The BSD syscall translation covers write/read/open/close,
   fstat64/fstatat64, getdirentries64, mmap, poll, nanosleep, the TCP socket
-  calls with `sockaddr_in` conversion, and clone/futex through a serial
-  context switch. Remaining M3 gaps: FFI/libSystem dynamic bindings and the
-  `seed-libs` io/http/tls/sync packages. The writer reserves the
+  calls with `sockaddr_in` conversion, clone/futex through a serial context
+  switch, and FFI through `LC_DYLD_INFO_ONLY` binds plus `LC_SYMTAB`/
+  `LC_DYSYMTAB`. Remaining gaps: the `seed-libs` shared-MMIO, crypto AES/GCM
+  and io/http/tls packages. The writer reserves the
   `LC_CODE_SIGNATURE` slot and the gates sign with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be

@@ -32,6 +32,9 @@ const MA_LC_LOAD_DYLIB = 0x0c;
 const MA_LC_UUID = 0x1b;
 const MA_LC_MAIN = 0x80000028;
 const MA_LC_BUILD_VERSION = 0x32;
+const MA_LC_SYMTAB = 0x02;
+const MA_LC_DYSYMTAB = 0x0b;
+const MA_LC_DYLD_INFO_ONLY = 0x80000022;
 const MA_PLATFORM_MACOS = 1;
 const MA_MINOS = 0x000d0000;
 const MA_SDK = 0x001a0000;
@@ -1957,7 +1960,32 @@ fn ma_group_ff(x: MIns) {
     ma_store(x, MA_T0, x.size);
     return;
   }
+  if x.reg == 2 && x.kind == 1 {
+    // call [rip+GOT]: the FFI/libSystem path. The x86 argument registers
+    // (rdi,rsi,rdx,rcx,r8,r9) must become the AAPCS x0..x5; x3/x4/x5 alias
+    // rbx/rsp/rbp, so save and restore them on the real stack. libSystem
+    // returns through LR, so the shadow stack is not touched.
+    ma_load(x, MA_T0, 0);
+    ma_sub_imm(31, 31, 48, 0);
+    ma_str(3, 31, 0, 8);
+    ma_str(4, 31, 8, 8);
+    ma_str(5, 31, 16, 8);
+    ma_mov_reg(3, 1);              // arg4 = rcx
+    ma_mov_reg(4, 8);              // arg5 = r8
+    ma_mov_reg(5, 9);              // arg6 = r9
+    ma_mov_reg(0, 7);              // arg1 = rdi
+    ma_mov_reg(1, 6);              // arg2 = rsi
+    ma_adr(MA_LR, 8);              // return to the restore block
+    ma_br(MA_T0);
+    ma_ldr(3, 31, 0, 8);
+    ma_ldr(4, 31, 8, 8);
+    ma_ldr(5, 31, 16, 8);
+    ma_add_imm(31, 31, 48, 0);
+    g_ma_rax_known = 0;
+    return;
+  }
   if x.reg == 2 {
+    // call reg: a Seed function pointer through the shadow stack.
     ma_load(x, MA_T0, 0);
     let pc = g_ma_em_len / 4;
     ma_adr(MA_LR, 16);
@@ -2496,13 +2524,77 @@ fn ma_sect(ref img: bytes, off: int, sname: string, segname: string,
   put32(ref img, off + 76, 0);
 }
 
+fn ma_is_libsystem(lib: string) -> int {
+  if lib == "libc.so.6" || lib == "libpthread.so.0" || lib == "libm.so.6" ||
+     lib == "libdl.so.2" || lib == "libSystem.B.dylib" ||
+     lib == "libSystem.dylib" || lib == "/usr/lib/libSystem.B.dylib" {
+    return 1;
+  }
+  return 0;
+}
+
+fn ma_list_has(ref list: List[string], v: string) -> int {
+  let i = 0;
+  while i < len(list) {
+    if get(ref list, i) == v { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn ma_list_index(ref list: List[string], v: string) -> int {
+  let i = 0;
+  while i < len(list) {
+    if get(ref list, i) == v { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn ma_uleb(ref b: Buf, v: int) {
+  let x = v;
+  let more = 1;
+  while more == 1 {
+    let part = x % 128;
+    x = x / 128;
+    if x != 0 { append_u8(ref b, part + 128); }
+    else { append_u8(ref b, part); more = 0; }
+  }
+}
+
+fn ma_put32_buf(ref b: Buf, v: int) {
+  append_u8(ref b, v & 255);
+  append_u8(ref b, (v >> 8) & 255);
+  append_u8(ref b, (v >> 16) & 255);
+  append_u8(ref b, (v >> 24) & 255);
+}
+
 fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
                   ref data: bytes, data_len: int, ref table: bytes, table_len: int) {
   let dylinker = "/usr/lib/dyld";
   let dylib = "/usr/lib/libSystem.B.dylib";
   let dl_cmd = ma_align(12 + len(dylinker) + 1, 8);
   let lib_cmd = ma_align(24 + len(dylib) + 1, 8);
-  let cmds = 72 + 152 + 232 + 72 + 72 + dl_cmd + 24 + lib_cmd + 24 + 24;
+  let ext_n = len(g_ext_names);
+  // Extra shared libraries named by extern declarations, in first-use order.
+  let extra_libs = List[string]();
+  let ei = 0;
+  while ei < ext_n {
+    let lib = get(ref g_ext_libs, ei);
+    if ma_is_libsystem(lib) == 0 && ma_list_has(ref extra_libs, lib) == 0 {
+      push(ref extra_libs, lib);
+    }
+    ei = ei + 1;
+  }
+  let extra_cmds = 0;
+  ei = 0;
+  while ei < len(extra_libs) {
+    extra_cmds = extra_cmds + ma_align(24 + len(get(ref extra_libs, ei)) + 1, 8);
+    ei = ei + 1;
+  }
+  let ffi_cmds = 0;
+  if ext_n > 0 { ffi_cmds = 48 + 24 + 80; }
+  let cmds = 72 + 152 + 232 + 72 + 72 + dl_cmd + 24 + lib_cmd + 24 + 24 + extra_cmds + ffi_cmds;
   let code_off = MA_CODE_OFF;
   let text_vm = ma_align(code_off + code_len, MA_PAGE);
   let text_file = text_vm;
@@ -2513,12 +2605,64 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   let table_file = ma_align(table_len, MA_PAGE);
   let table_vm = table_file;
   let total = table_off + table_file;
-  let img = buffer(total);
+
+  // Dynamic bind metadata: one bind stream that fills each extern GOT slot
+  // in __DATA (segment index 2) from libSystem (ordinal 1) or an extra dylib.
+  let bind = Buf();
+  let symtab = Buf();
+  let strtab = Buf();
+  if ext_n > 0 {
+    append_u8(ref strtab, 0);
+    let k = 0;
+    while k < ext_n {
+      let name = get(ref g_ext_names, k);
+      let lib = get(ref g_ext_libs, k);
+      let ord = 1;
+      if ma_is_libsystem(lib) == 0 {
+        ord = 2 + ma_list_index(ref extra_libs, lib);
+      }
+      append_u8(ref bind, 0x10 + ord);       // SET_DYLIB_ORDINAL_IMM
+      append_u8(ref bind, 0x40);             // SET_SYMBOL_TRAILING_FLAGS_IMM
+      append_u8(ref bind, 95);               // '_'
+      let q = 0;
+      while q < len(name) { append_u8(ref bind, byte_at(name, q)); q = q + 1; }
+      append_u8(ref bind, 0);
+      append_u8(ref bind, 0x51);             // SET_TYPE_IMM(POINTER)
+      append_u8(ref bind, 0x72);             // SET_SEG_AND_OFFSET(__DATA)
+      ma_uleb(ref bind, get(ref g_ext_got, name));
+      append_u8(ref bind, 0x90);             // DO_BIND
+      // Undefined nlist_64.
+      let strx = len(strtab);
+      append_u8(ref strtab, 95);
+      q = 0;
+      while q < len(name) { append_u8(ref strtab, byte_at(name, q)); q = q + 1; }
+      append_u8(ref strtab, 0);
+      ma_put32_buf(ref symtab, strx);
+      append_u8(ref symtab, 1);              // N_UNDF | N_EXT
+      append_u8(ref symtab, 0);
+      append_u8(ref symtab, 0); append_u8(ref symtab, 0); // n_desc
+      let z = 0;
+      while z < 8 { append_u8(ref symtab, 0); z = z + 1; } // n_value
+      k = k + 1;
+    }
+    append_u8(ref bind, 0);
+  }
+  let bind_off = total;
+  let bind_len = len(bind);
+  let symoff = ma_align(total + bind_len, 8);
+  let stroff = symoff + 16 * ext_n;
+  let str_len = len(strtab);
+  let link_end = stroff + str_len;
+  let link_file = link_end - total;
+  let link_vm = ma_align(link_file, MA_PAGE);
+  let img = buffer(link_end);
+  let ncmds = 10 + len(extra_libs);
+  if ext_n > 0 { ncmds = ncmds + 3; }
   put32(ref img, 0, MA_MH_MAGIC);
   put32(ref img, 4, MA_CPU_ARM64);
   put32(ref img, 8, 0);
   put32(ref img, 12, MA_MH_EXECUTE);
-  put32(ref img, 16, 10);
+  put32(ref img, 16, ncmds);
   put32(ref img, 20, cmds);
   put32(ref img, 24, MA_MH_FLAGS);
   put32(ref img, 28, 0);
@@ -2538,8 +2682,8 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   ma_seg(ref img, off, "__DATA_TABLE", MA_TABLE_BASE, table_vm, table_off,
          table_file, 3, 3, 0);
   off = off + 72;
-  ma_seg(ref img, off, "__LINKEDIT", MA_TABLE_BASE + table_vm, 0,
-         total, 0, 1, 1, 0);
+  ma_seg(ref img, off, "__LINKEDIT", MA_TABLE_BASE + table_vm, link_vm,
+         total, link_file, 1, 1, 0);
   off = off + 72;
   put32(ref img, off, MA_LC_LOAD_DYLINKER);
   put32(ref img, off + 4, dl_cmd);
@@ -2561,6 +2705,20 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   put32(ref img, off + 20, 0x00010000);
   ma_emit_string(ref img, off + 24, dylib);
   off = off + lib_cmd;
+  ei = 0;
+  while ei < len(extra_libs) {
+    let lib = get(ref extra_libs, ei);
+    let lc = ma_align(24 + len(lib) + 1, 8);
+    put32(ref img, off, MA_LC_LOAD_DYLIB);
+    put32(ref img, off + 4, lc);
+    put32(ref img, off + 8, 24);
+    put32(ref img, off + 12, 0);
+    put32(ref img, off + 16, 0x00010000);
+    put32(ref img, off + 20, 0x00010000);
+    ma_emit_string(ref img, off + 24, lib);
+    off = off + lc;
+    ei = ei + 1;
+  }
   put32(ref img, off, MA_LC_MAIN);
   put32(ref img, off + 4, 24);
   ma_put64(ref img, off + 8, code_off);
@@ -2573,6 +2731,31 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   put32(ref img, off + 16, MA_SDK);
   put32(ref img, off + 20, 0);
   off = off + 24;
+  if ext_n > 0 {
+    put32(ref img, off, MA_LC_DYLD_INFO_ONLY);
+    put32(ref img, off + 4, 48);
+    put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);      // rebase
+    put32(ref img, off + 16, bind_off); put32(ref img, off + 20, bind_len);
+    put32(ref img, off + 24, 0); put32(ref img, off + 28, 0);     // weak bind
+    put32(ref img, off + 32, 0); put32(ref img, off + 36, 0);     // lazy bind
+    put32(ref img, off + 40, 0); put32(ref img, off + 44, 0);     // export
+    off = off + 48;
+    put32(ref img, off, MA_LC_SYMTAB);
+    put32(ref img, off + 4, 24);
+    put32(ref img, off + 8, symoff);
+    put32(ref img, off + 12, ext_n);
+    put32(ref img, off + 16, stroff);
+    put32(ref img, off + 20, str_len);
+    off = off + 24;
+    put32(ref img, off, MA_LC_DYSYMTAB);
+    put32(ref img, off + 4, 80);
+    put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);     // local
+    put32(ref img, off + 16, 0); put32(ref img, off + 20, 0);    // extdef
+    put32(ref img, off + 24, 0); put32(ref img, off + 28, ext_n);// undef
+    let dz = 32;
+    while dz < 80 { put32(ref img, off + dz, 0); dz = dz + 4; }
+    off = off + 80;
+  }
   if off != 32 + cmds { die("macho cmds off=" + str(off) + " want=" + str(32 + cmds)); }
   let i = 0;
   while i < code_len {
@@ -2588,6 +2771,14 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   while i < table_len {
     put8(ref img, table_off + i, table[i]);
     i = i + 1;
+  }
+  if ext_n > 0 {
+    i = 0;
+    while i < bind_len { put8(ref img, bind_off + i, bind[i]); i = i + 1; }
+    i = 0;
+    while i < 16 * ext_n { put8(ref img, symoff + i, symtab[i]); i = i + 1; }
+    i = 0;
+    while i < str_len { put8(ref img, stroff + i, strtab[i]); i = i + 1; }
   }
   write_file(out_path, img);
 }

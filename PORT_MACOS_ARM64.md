@@ -27,6 +27,7 @@ macos-arm64-smoke: ok (hello, two prints, 03_structs, 08_arrays, strings,
 macos-arm64-corpus: 42 passed, 0 failed
 macos-arm64-fs: ok (write_file, read_file, read_dir sizes and kinds)
 macos-arm64-net: ok (listen, connect, accept, write, read, close)
+macos-arm64-ffi: ok (dyld bind; 0/1/2/6-arg libSystem calls, user dylib)
 macos-arm64-libs: 14 passed, 0 failed
 macos-arm64-gates: ok
 ```
@@ -53,14 +54,13 @@ translation, and `clone`/`futex` through a serial context switch. Tasks,
 gaps are FFI/libSystem dynamic bindings, the shared-MMIO packages
 (`sync`/`channel`/`task`), the `crypto` AES/GCM test (the portable fallback is
 selected, but that path still crashes) and the `io`/`http`/`tls` packages, which
-still assume Linux primitives. `log` needs
-a libSystem `clock_gettime` binding because the raw `gettimeofday` trap is not
-a usable clock on arm64.
+still assume Linux primitives. `log` still calls the raw `clock_gettime` syscall
+directly; an `extern` libSystem binding now exists for programs that declare it.
 
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,
-`tests/macos_arm64_net.sh` and `tests/macos_arm64_libs.sh`; all are independent
-of the x86-64 gate scripts. The seed-libs gate runs the portable `text`, `cli`,
+`tests/macos_arm64_net.sh`, `tests/macos_arm64_ffi.sh` and
+`tests/macos_arm64_libs.sh`; all are independent of the x86-64 gate scripts. The seed-libs gate runs the portable `text`, `cli`,
 `scan`, `asn1`, `bignum`, `rsa`, `ecdsa`, `x509`, `fs`, `guard`, `net`,
 `markdown`, `template` and `mem` unit tests natively. The writer still expects an external `codesign --force --sign -` for
 the ad-hoc signature.
