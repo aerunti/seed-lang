@@ -610,6 +610,10 @@ fn spawn_param_ok(t: string) -> bool {
 fn ck_spawn_site(node: Node, ref nodes: List[Node],
                  ref slots: Map[string, int]) {
   if cap_threads() == 0 {
+    if g_macos_x64 == 1 {
+      die("seedc: check: 'spawn' is not available on the macOS x86-64 target " +
+          "yet (no thread runtime) in '" + g_ck_fn + "'");
+    }
     die("seedc: check: 'spawn' is not available on the Windows target yet " +
         "(CreateThread emission is M3.5) in '" + g_ck_fn + "'");
   }
@@ -1618,14 +1622,32 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         die("seedc: check: 'args' is not available on the macOS x86-64 target " +
             "yet (the LC_MAIN stack shape differs) in '" + g_ck_fn + "'");
       }
+      if g_macos_x64 == 1 && !has(ref g_farity, node.name) &&
+         (node.name == "net_accept_wait" || node.name == "net_accept_wait_signal" ||
+          node.name == "net_udp_exchange" ||
+          node.name == "net_udp_exchange6" ||
+          node.name == "net_udp_exchange_timeout" ||
+          node.name == "net_udp_exchange6_timeout") {
+        die("seedc: check: '" + node.name + "' is not available on the macOS " +
+            "x86-64 target yet (no accept4/recvfrom ABI adapter) in '" +
+            g_ck_fn + "'");
+      }
       // Directory reads and the `beneath` open have target-specific Windows
       // adapters: FindFirstFileW produces the directory records, while final
       // paths from the still-open root and file handles enforce containment.
       if cap_dirent() == 0 && node.name == "read_dir" {
+        if g_macos_x64 == 1 {
+          die("seedc: check: 'read_dir' is not available on the macOS x86-64 " +
+              "target yet (no getdirentries adapter) in '" + g_ck_fn + "'");
+        }
         die("seedc: check: 'read_dir' is not available on the Windows target " +
             "yet (FindFirstFileW emission is M3) in '" + g_ck_fn + "'");
       }
       if cap_beneath() == 0 && node.name == "try_read_file_beneath" {
+        if g_macos_x64 == 1 {
+          die("seedc: check: 'try_read_file_beneath' is not available on the " +
+              "macOS x86-64 target yet in '" + g_ck_fn + "'");
+        }
         die("seedc: check: 'try_read_file_beneath' is not available on the " +
             "Windows target yet (no final-handle containment check) in '" +
             g_ck_fn + "'");
@@ -2777,6 +2799,10 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
   if node.kind == N_FOR {
     if node.ival == 2 || node.ival == 3 {
       if cap_threads() == 0 {
+        if g_macos_x64 == 1 {
+          die("seedc: check: 'parallel for' is not available on the macOS " +
+              "x86-64 target yet (no thread runtime) in '" + g_ck_fn + "'");
+        }
         die("seedc: check: 'parallel for' is not available on the Windows " +
             "target yet (CreateThread emission is M3.5) in '" + g_ck_fn + "'");
       }
@@ -4868,11 +4894,16 @@ pub fn compile(src: string, out_path: string) {
 fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
                      ref labels: List[int]) {
   if g_macos_x64 == 1 {
-    // Darwin x86-64 syscall numbers are Linux numbers | 0x2000000, and the
-    // kernel returns a second value in rdx. The generated code was written for
-    // Linux, where rdx (and the other argument registers) survive, so the
-    // trampoline saves them around the trap.
-    eb(ref em, 0xe9); e32(ref em, 75);       // jmp entry
+    // Darwin x86-64 syscall trampoline. Numbers are the Linux service |
+    // 0x2000000, the kernel returns a second value in rdx, and it does not
+    // preserve the argument registers the Linux-shaped runtime leaves alone,
+    // so rdi/rsi/rdx/r8/r9/r10 are saved around the trap. Beyond read/write/
+    // exit this maps the file calls (open/close/fstat) and the TCP socket
+    // calls, translating the two things Darwin does differently: open() flags,
+    // and sockaddr_in's leading sin_len byte (the runtime builds the Linux
+    // layout). SO_SOCKET option numbers and AF_INET6 also differ.
+    // LC_MAIN points at the entry after this block, so nothing falls into it;
+    // every call arrives from the call sites os_enter emits.
     g_macos_syscall_off = len(em);
     eb(ref em, 0x57);                        // push rdi
     eb(ref em, 0x56);                        // push rsi
@@ -4880,25 +4911,231 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x41); eb(ref em, 0x50);      // push r8
     eb(ref em, 0x41); eb(ref em, 0x51);      // push r9
     eb(ref em, 0x41); eb(ref em, 0x52);      // push r10
-    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x00);   // cmp eax,0
-    eb(ref em, 0x74); eb(ref em, 0x1a);                     // je read
-    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x01);   // cmp eax,1
-    eb(ref em, 0x74); eb(ref em, 0x1e);                     // je write
-    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x3c);   // cmp eax,60
-    eb(ref em, 0x74); eb(ref em, 0x22);                     // je exit
-    eb(ref em, 0x3d); e32(ref em, 231);                     // cmp eax,231
-    eb(ref em, 0x74); eb(ref em, 0x1b);                     // je exit
+
+    let l_restore = nlabel(ref labels);
+    let l_read = nlabel(ref labels);
+    let l_write = nlabel(ref labels);
+    let l_open = nlabel(ref labels);
+    let l_close = nlabel(ref labels);
+    let l_fstat = nlabel(ref labels);
+    let l_poll = nlabel(ref labels);
+    let l_socket = nlabel(ref labels);
+    let l_connect = nlabel(ref labels);
+    let l_accept = nlabel(ref labels);
+    let l_bind = nlabel(ref labels);
+    let l_listen = nlabel(ref labels);
+    let l_setsockopt = nlabel(ref labels);
+    let l_exit = nlabel(ref labels);
+    let l_fcntl = nlabel(ref labels);
+    let l_sendto = nlabel(ref labels);
+    let l_send_flags = nlabel(ref labels);
+    let l_sock_ok = nlabel(ref labels);
+    let l_fam_b = nlabel(ref labels);
+    let l_fam_c = nlabel(ref labels);
+    let l_skip1 = nlabel(ref labels);
+    let l_skip2 = nlabel(ref labels);
+    let l_skip3 = nlabel(ref labels);
+    let l_skip4 = nlabel(ref labels);
+    let l_mode = nlabel(ref labels);
+    let l_lvl = nlabel(ref labels);
+    let l_opt1 = nlabel(ref labels);
+    let l_opt2 = nlabel(ref labels);
+    let l_opt_done = nlabel(ref labels);
+    let l_fc_ok = nlabel(ref labels);
+
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x00);
+    pjcc(ref em, ref patches, 0x84, l_read);       // cmp eax,0; je read
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x01);
+    pjcc(ref em, ref patches, 0x84, l_write);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x02);
+    pjcc(ref em, ref patches, 0x84, l_open);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x03);
+    pjcc(ref em, ref patches, 0x84, l_close);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x05);
+    pjcc(ref em, ref patches, 0x84, l_fstat);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x07);
+    pjcc(ref em, ref patches, 0x84, l_poll);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x29);
+    pjcc(ref em, ref patches, 0x84, l_socket);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x2a);
+    pjcc(ref em, ref patches, 0x84, l_connect);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x2b);
+    pjcc(ref em, ref patches, 0x84, l_accept);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x31);
+    pjcc(ref em, ref patches, 0x84, l_bind);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x32);
+    pjcc(ref em, ref patches, 0x84, l_listen);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x36);
+    pjcc(ref em, ref patches, 0x84, l_setsockopt);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x2c);
+    pjcc(ref em, ref patches, 0x84, l_sendto);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x3c);
+    pjcc(ref em, ref patches, 0x84, l_exit);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x48);
+    pjcc(ref em, ref patches, 0x84, l_fcntl);
+    eb(ref em, 0x3d); e32(ref em, 231);
+    pjcc(ref em, ref patches, 0x84, l_exit);      // cmp eax,231; je exit
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);   // mov rax,-ENOSYS
     e32(ref em, 0xffffffda);
-    eb(ref em, 0xeb); eb(ref em, 0x19);                     // jmp restore
-    eb(ref em, 0xb8); e32(ref em, 0x02000003);              // read:
-    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
-    eb(ref em, 0xeb); eb(ref em, 0x10);                     // jmp restore
-    eb(ref em, 0xb8); e32(ref em, 0x02000004);              // write:
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_read);
+    eb(ref em, 0xb8); e32(ref em, 0x02000003);              // read(2) -> 3
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    eb(ref em, 0xeb); eb(ref em, 0x07);                     // jmp restore
-    eb(ref em, 0xb8); e32(ref em, 0x02000001);              // exit:
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_write);
+    eb(ref em, 0xb8); e32(ref em, 0x02000004);              // write(2) -> 4
     eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_close);
+    eb(ref em, 0xb8); e32(ref em, 0x02000006);              // close(2) -> 6
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_poll);
+    eb(ref em, 0xb8); e32(ref em, 0x020000e6);              // poll(2) -> 230
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_open);
+    // Linux flags in esi -> Darwin flags. The runtime emits 0, 577
+    // (O_WRONLY|O_CREAT|O_TRUNC) and 1089 (+O_APPEND); translate the bits.
+    eb(ref em, 0x31); eb(ref em, 0xc9);                     // xor ecx,ecx
+    eb(ref em, 0x89); eb(ref em, 0xf0);                     // mov eax,esi
+    eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 0x03);   // and eax,3
+    eb(ref em, 0x09); eb(ref em, 0xc1);                     // or ecx,eax
+    eb(ref em, 0xf7); eb(ref em, 0xc6); e32(ref em, 0x40);  // test esi,O_CREAT
+    pjcc(ref em, ref patches, 0x84, l_skip1);
+    eb(ref em, 0x81); eb(ref em, 0xc9); e32(ref em, 0x200); // or ecx,0x200
+    bindl(ref em, ref labels, l_skip1);
+    eb(ref em, 0xf7); eb(ref em, 0xc6); e32(ref em, 0x80);
+    pjcc(ref em, ref patches, 0x84, l_skip2);
+    eb(ref em, 0x81); eb(ref em, 0xc9); e32(ref em, 0x800);
+    bindl(ref em, ref labels, l_skip2);
+    eb(ref em, 0xf7); eb(ref em, 0xc6); e32(ref em, 0x200);
+    pjcc(ref em, ref patches, 0x84, l_skip3);
+    eb(ref em, 0x81); eb(ref em, 0xc9); e32(ref em, 0x400);
+    bindl(ref em, ref labels, l_skip3);
+    eb(ref em, 0xf7); eb(ref em, 0xc6); e32(ref em, 0x400);
+    pjcc(ref em, ref patches, 0x84, l_skip4);
+    eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x08);   // or ecx,0x8
+    bindl(ref em, ref labels, l_skip4);
+    eb(ref em, 0x89); eb(ref em, 0xce);                     // mov esi,ecx
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xd2);   // test rdx,rdx
+    pjcc(ref em, ref patches, 0x85, l_mode);
+    eb(ref em, 0xba); e32(ref em, 0x1a4);                   // mov edx,0644
+    bindl(ref em, ref labels, l_mode);
+    eb(ref em, 0xb8); e32(ref em, 0x02000005);              // open(2) -> 5
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_fstat);
+    eb(ref em, 0xb8); e32(ref em, 0x020000bd);              // fstat(2) -> 189
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);   // test rax,rax
+    pjcc(ref em, ref patches, 0x88, l_restore);
+    // Darwin struct stat keeps st_size at +96; the runtime reads +48.
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4e); eb(ref em, 0x60);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4e); eb(ref em, 0x30);
+    eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_socket);
+    eb(ref em, 0x83); eb(ref em, 0xff); eb(ref em, 0x0a);   // cmp edi,AF_INET6
+    pjcc(ref em, ref patches, 0x85, l_sock_ok);
+    eb(ref em, 0xbf); e32(ref em, 30);                      // mov edi,30
+    bindl(ref em, ref labels, l_sock_ok);
+    eb(ref em, 0xb8); e32(ref em, 0x02000061);              // socket(2) -> 97
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_accept);
+    eb(ref em, 0xb8); e32(ref em, 0x0200001e);              // accept(2) -> 30
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_listen);
+    eb(ref em, 0xb8); e32(ref em, 0x0200006a);              // listen(2) -> 106
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    // bind/connect: rsi = sockaddr, rdx = len. Linux and Darwin agree from
+    // sin_port on; the first two bytes become sin_len and sin_family. AF_INET6
+    // is 10 on Linux and 30 on Darwin in the sockaddr as well.
+    bindl(ref em, ref labels, l_bind);
+    eb(ref em, 0x8a); eb(ref em, 0x06);                     // mov al,[rsi]
+    eb(ref em, 0x3c); eb(ref em, 0x0a);                     // cmp al,10
+    pjcc(ref em, ref patches, 0x85, l_fam_b);
+    eb(ref em, 0xb0); eb(ref em, 0x1e);                     // mov al,30
+    bindl(ref em, ref labels, l_fam_b);
+    eb(ref em, 0x88); eb(ref em, 0x46); eb(ref em, 0x01);   // mov [rsi+1],al
+    eb(ref em, 0x88); eb(ref em, 0x16);                     // mov [rsi],dl
+    eb(ref em, 0xb8); e32(ref em, 0x02000068);              // bind(2) -> 104
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_connect);
+    eb(ref em, 0x8a); eb(ref em, 0x06);                     // mov al,[rsi]
+    eb(ref em, 0x3c); eb(ref em, 0x0a);                     // cmp al,10
+    pjcc(ref em, ref patches, 0x85, l_fam_c);
+    eb(ref em, 0xb0); eb(ref em, 0x1e);                     // mov al,30
+    bindl(ref em, ref labels, l_fam_c);
+    eb(ref em, 0x88); eb(ref em, 0x46); eb(ref em, 0x01);   // mov [rsi+1],al
+    eb(ref em, 0x88); eb(ref em, 0x16);                     // mov [rsi],dl
+    eb(ref em, 0xb8); e32(ref em, 0x02000062);              // connect(2) -> 98
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_sendto);
+    // net_try_write sends MSG_NOSIGNAL; Darwin spells it 0x80000.
+    eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xfa); e32(ref em, 16384);
+    pjcc(ref em, ref patches, 0x85, l_send_flags);
+    eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 0x80000);
+    bindl(ref em, ref labels, l_send_flags);
+    eb(ref em, 0xb8); e32(ref em, 0x02000085);              // sendto(2) -> 133
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_setsockopt);
+    eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 0x01);   // cmp esi,SOL_SOCKET
+    pjcc(ref em, ref patches, 0x85, l_lvl);
+    eb(ref em, 0xbe); e32(ref em, 0xffff);                  // mov esi,0xffff
+    bindl(ref em, ref labels, l_lvl);
+    eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x02);   // cmp edx,SO_REUSEADDR
+    pjcc(ref em, ref patches, 0x85, l_opt1);
+    eb(ref em, 0xba); e32(ref em, 4);                       // mov edx,4
+    pjmp(ref em, ref patches, l_opt_done);
+    bindl(ref em, ref labels, l_opt1);
+    eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x15);   // SO_SNDTIMEO
+    pjcc(ref em, ref patches, 0x85, l_opt2);
+    eb(ref em, 0xba); e32(ref em, 0x1005);
+    pjmp(ref em, ref patches, l_opt_done);
+    bindl(ref em, ref labels, l_opt2);
+    eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x14);   // SO_RCVTIMEO
+    pjcc(ref em, ref patches, 0x85, l_opt_done);
+    eb(ref em, 0xba); e32(ref em, 0x1006);
+    bindl(ref em, ref labels, l_opt_done);
+    eb(ref em, 0xb8); e32(ref em, 0x02000069);              // setsockopt -> 105
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_fcntl);
+    eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 1030);  // F_DUPFD_CLOEXEC
+    pjcc(ref em, ref patches, 0x85, l_fc_ok);
+    eb(ref em, 0xbe); e32(ref em, 67);                      // Darwin value
+    bindl(ref em, ref labels, l_fc_ok);
+    eb(ref em, 0xb8); e32(ref em, 0x0200005c);              // fcntl(2) -> 92
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_exit);
+    eb(ref em, 0xb8); e32(ref em, 0x02000001);              // exit(2) -> 1
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_restore);
     eb(ref em, 0x41); eb(ref em, 0x5a);      // pop r10
     eb(ref em, 0x41); eb(ref em, 0x59);      // pop r9
     eb(ref em, 0x41); eb(ref em, 0x58);      // pop r8

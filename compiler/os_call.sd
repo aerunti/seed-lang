@@ -107,7 +107,9 @@ pub fn cap_syscall() -> int {
 // independent net_random_u16 helper has its own BCrypt mapping and does not
 // enable this socket capability.
 pub fn cap_net() -> int {
-  if g_macos_x64 == 1 { return 0; }
+  // M5: the BSD socket calls are mapped by the syscall trampoline. The
+  // remaining unmatched names (accept4/UDP) are refused by the checker.
+  if g_macos_x64 == 1 { return 1; }
   return 1 - g_windows;
 }
 
@@ -120,7 +122,8 @@ pub fn cap_net() -> int {
 // and SYS_CLOSE with CloseHandle plus the handle slot it frees. Two names in
 // the same group are *not* covered and refuse on their own capability below.
 pub fn cap_files() -> int {
-  if g_macos_x64 == 1 { return 0; }
+  // M5 maps open/close/read/write/fstat through the Darwin trampoline,
+  // including the open flag bits and the struct stat size field.
   return 1;
 }
 
