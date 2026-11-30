@@ -37,8 +37,9 @@ The corpus includes `01_hello`, `02_fib`, `03_structs`, `08_arrays`,
 `result_file_bind` and `try_open_bind`.
 
 M3 is partial: the BSD syscall translation covers write/read/open/close,
-`fstat64` with the Darwin stat layout, mmap, poll and nanosleep; file
-read/write works. Tasks, clone/futex, sockets/sockaddr translation,
+`fstat64` with the Darwin stat layout, mmap, poll and nanosleep; `open`,
+`write`, `close` and `fstat` are wired, while `read_file` still hits an
+allocation/read gap. Tasks, clone/futex, sockets/sockaddr translation,
 `getdents`, f64 formatting and one `Buf`-after-`Map` container path are still
 gaps. The task and network examples are therefore not part of the green gate.
 
