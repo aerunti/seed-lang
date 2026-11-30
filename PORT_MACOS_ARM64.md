@@ -50,7 +50,7 @@ M3 has its first vertical slice:
 - the front end now accepts `Buf` and `Map[string,int]` as enum payloads;
 - reachability-based function emission, so a consumer importing `fs.sd` emits
   only the functions it uses;
-- eleven `seed-libs/fs` consumers:
+- twelve `seed-libs/fs` consumers:
   `fs/tests/macos_arm64_smoke.sd` calling `fs_read_text`,
   `fs/tests/macos_arm64_write_smoke.sd` calling `fs_write_text` then
   `fs_read_text`, `fs/tests/macos_arm64_ownership_smoke.sd` exercising
@@ -69,7 +69,9 @@ M3 has its first vertical slice:
   and `fs/tests/macos_arm64_task_bytes_smoke.sd` joining two concurrent
   `bytes` task results from the shared address space, and
   `fs/tests/macos_arm64_atomic_smoke.sd` incrementing one int global from two
-  pthreads with `atomic_add` and reading it with `atomic_load`;
+  pthreads with `atomic_add` and reading it with `atomic_load`, and
+  `fs/tests/macos_arm64_globals_smoke.sd` initializing and mutating a global
+  string, `List[int]`, `Buf` and `Map[string,int]` and reading them back;
 - two `seed-libs/net` consumers: `net/tests/macos_arm64_loopback_smoke.sd`,
   where a spawned client connects to a 127.0.0.1 listener and exchanges
   `ping`/`pong`, and `net/tests/macos_arm64_ipv6_loopback_smoke.sd`, where
@@ -273,7 +275,7 @@ the first slice: `spawn` uses libSystem `pthread_create`, tasks return `int`
 or `bytes`, arguments are scalar `int`/`bool`, and joins happen explicitly or
 at block/function exit. Threads share the process address space. `int` globals
 carry their initial value, and `atomic_load`/`atomic_store`/`atomic_add` are the
-sanctioned shared-state path inside a task; other global types, mutexes,
+sanctioned shared-state path inside a task; `string`, `List[int]`, `Buf` and\n`Map[string,int]` globals are initialized and dropped at program exit; mutexes,
 condition variables and channels are not implemented yet. The network slice is
 IPv4/IPv6 loopback: `net_listen(port)`, `net_listen(address, port)`,
 `net_listen6(address, port)`, the matching `net_connect` forms, `net_accept`,
@@ -326,7 +328,7 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
    recursion, struct locals/fields/copy, fixed arrays with
    `a[i]`/`len`/bounds panic, and strings with local literals,
    runtime concat, `print`/`len`/`byte_at`, `bytes`, UTF-8-validating `str`,
-   initial `List[int]`, `Buf` and `Map[string,int]`, int globals and the
+   initial `List[int]`, `Buf` and `Map[string,int]`, int and non-int globals and the
    `atomic_load`/`atomic_store`/`atomic_add` primitives; generic enum `match`,
    file/List/Buf/Map payload drop, and pthread-backed int/bytes tasks with
    implicit join are also covered. The full backend still needs string
@@ -343,7 +345,7 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 3. **macOS runtime and ABI.** `write_file`/`read_file`, `buffer`/`mem_live`,
    block-scope buffer release, `List[int]`, `Buf`, `Map[string,int]`,
    `try_open`/`write`/`try_close`, mmap heap growth, `mem_peak`, payload drop,
-   pthread tasks, int globals, atomics, IPv4/IPv6 loopback sockets, the eleven
+   pthread tasks, int/non-int globals, atomics, IPv4/IPv6 loopback sockets, the twelve
    `seed-libs/fs` consumers and the two `seed-libs/net` consumers work, but
    non-literal buffer sizes, mmap-region reuse, string reclamation, `List`
    beyond `int`, container copy/parity, mutex/condvar synchronization, signals,
@@ -352,9 +354,9 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
    `03_structs`, `04_memory_scope`, `08_arrays`, `50_result_list`, `09_strings`,
    string locals, runtime concat, UTF-8 validation, heap growth, `mem_peak`,
-   int globals, atomics, tasks, IPv4/IPv6 net loopback and the address forms,
+   int/non-int globals, atomics, tasks, IPv4/IPv6 net loopback and the address forms,
    general enum match, the bounds panic, `02_fib`, arithmetic, M3 file I/O and
-   all eleven `seed-libs/fs` consumers. The full native corpus still needs arm64
+   all twelve `seed-libs/fs` consumers. The full native corpus still needs arm64
    Mach-O goldens and portable gate scripts;
    macOS has BSD `stat`, `otool`/`nm`, and no `flock` by default.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
@@ -384,7 +386,7 @@ result; the dynamic probe is the layout reference.
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, containers, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, strings/`bytes` with runtime concat and UTF-8 validation, `List[int]`, `Buf`, `Map[string,int]`, generic enum `match`, and enum file/List/Buf/Map-payload drop done; string reclamation and container/API parity pending |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, List/Buf/Map/string bump allocation, mmap heap growth, `mem_peak`, block cleanup, 128 KiB `__DATA` base, `Result`/`match`, `try_open`/`write`/`try_close`, payload drop, int globals, atomic load/store/add, pthread-backed int/bytes tasks with implicit join, IPv4/IPv6 loopback sockets (port and address forms) and the eleven `fs` plus two `net` consumers are green; region reuse/mutex/condvar/DNS/TLS/FFI/container parity remain |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, List/Buf/Map/string bump allocation, mmap heap growth, `mem_peak`, block cleanup, 128 KiB `__DATA` base, `Result`/`match`, `try_open`/`write`/`try_close`, payload drop, int/non-int globals, atomic load/store/add, pthread-backed int/bytes tasks with implicit join, IPv4/IPv6 loopback sockets (port and address forms) and the twelve `fs` plus two `net` consumers are green; region reuse/mutex/condvar/DNS/TLS/FFI/container parity remain |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 

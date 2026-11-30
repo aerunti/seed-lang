@@ -79,7 +79,7 @@ Current validation (2026-11-29):
   `str`.
   `make macos-arm64-smoke` covers hello, two prints, `03_structs`,
   `08_arrays`, `09_strings`, string locals, runtime concat, UTF-8 validation,
-  heap growth, `mem_peak`, int globals, atomic load/store/add, pthread
+  heap growth, `mem_peak`, int/non-int globals, atomic load/store/add, pthread
   int/bytes tasks, the IPv4/IPv6 loopback socket gate, the bounds panic,
   `02_fib`, an
   arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
@@ -289,7 +289,7 @@ slice with their tests, not stubbed to make the target look green.
 2. **macOS runtime (M3).** First slices: `write_file`/`read_file`,
    `buffer`/`mem_live` with block cleanup, List/Buf/Map with a bump allocator,
    `mmap` heap growth, `mem_peak`, a 128 KiB `__DATA` base, `Result`/`match`,
-   `try_open`/`write`/`try_close`, container/string payload drop, int globals,
+   `try_open`/`write`/`try_close`, container/string payload drop, int/non-int globals,
    atomic load/store/add, pthread int/bytes tasks, and the `fs_read_text`,
    `fs_write_text`, ownership, enum-drop, list-drop, bufmap-drop, string,
    growth, task, bytes-task and atomic consumers, plus the IPv4/IPv6 loopback

@@ -27,7 +27,7 @@ UTF-8-validating `str`; `02_fib`, `03_structs`, `08_arrays` and `09_strings`
 run natively. The M3 slice
 adds `write_file`/`read_file`, `buffer`/`mem_live` with block cleanup, a
 128 KiB `__DATA` base plus `mmap` heap growth, `mem_peak` and pthread
-int/bytes tasks, int globals and atomic load/store/add, IPv4/IPv6 loopback
+int/bytes tasks, int/non-int globals and atomic load/store/add, IPv4/IPv6 loopback
 sockets (`net_listen`/`net_connect`/`net_accept`/`net_read`/`net_try_write`),
 generic enum `match`, `try_open`/`write`/`try_close`,
 direct `file`/`resource` drop, enum `file`/`List`/`Buf`/`Map` payload drop,
@@ -118,7 +118,7 @@ records its current status in `../seed-libs/README.md`.
   `make macos-arm64-smoke` runs
   `01_hello`, `03_structs`, `08_arrays`, `09_strings`, `04_memory_scope`, string
   locals, runtime concat, UTF-8 validation, heap growth, `mem_peak`, int
-  globals, atomic load/store/add, tasks, the IPv4/IPv6 loopback socket consumer,
+  globals, atomic load/store/add, tasks, the globals and IPv4/IPv6 loopback consumers,
   general enum `match`, the bounds panic, `02_fib`, an arithmetic program, M3
   file I/O, `try_open`/`write`/`try_close`, container payload drop, and the
   `seed-libs/fs` read/write/ownership/enum-drop/list-drop/bufmap-drop/string/

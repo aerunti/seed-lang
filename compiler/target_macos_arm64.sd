@@ -126,6 +126,11 @@ let m_task_drops = List[int]();      // task record slots owned by this function
 let m_task_stub = Map[string, int](); // spawned function -> pthread start stub label
 let m_task_stub_names = List[string](); // deterministic stub emission order
 let m_global_slot = Map[string, int](); // int global -> aligned __DATA slot
+let m_global_tag = Map[string, int]();  // global -> tag
+let m_global_bytes = 0;                 // bytes reserved after the heap
+let m_gstr_off = Map[string, int]();    // global string literal -> text offset
+let m_gstr_lit_len = Map[string, int]();// global string literal length
+let m_map_name = "";                    // current Map builtin target
 let m_cond_tags = List[int]();       // enum tag slots for conditional payload drops
 let m_cond_vars = List[int]();       // variant index that owns the payload
 let m_cond_slots = List[int]();      // payload slot
@@ -826,6 +831,9 @@ fn m_expr_type(ref nodes: List[Node], id: int,
   if n.kind == N_VAR && has(ref ltypes, n.name) {
     return get(ref ltypes, n.name);
   }
+  if n.kind == N_VAR && has(ref m_global_tag, n.name) {
+    return get(ref m_global_tag, n.name);
+  }
   return 0;
 }
 
@@ -884,8 +892,21 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
   }
   if n.kind == N_VAR {
     if !has(ref ltypes, n.name) && has(ref g_gvar, n.name) {
-      m_global_addr(n.name, 0);
-      m_emit(0xF9400000);               // ldr x0,[x0]
+      let gtag = 0;
+      if has(ref m_global_tag, n.name) {
+        gtag = get(ref m_global_tag, n.name);
+      }
+      if gtag == MACHO_STR_TAG {
+        m_word_load(1, n.name, 0, ref locals, ref ltypes);
+        m_word_load(2, n.name, 1, ref locals, ref ltypes);
+        return;
+      }
+      if gtag == MACHO_LIST_TAG || gtag == MACHO_BUF_TAG ||
+         gtag == MACHO_MAP_TAG {
+        m_word_load(0, n.name, 1, ref locals, ref ltypes);
+        return;
+      }
+      m_word_load(0, n.name, 0, ref locals, ref ltypes);
       return;
     }
     let tag = 0;
@@ -1084,8 +1105,7 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     }
     if n.name == "set" && len(args) == 3 {
       let a = m_node_at(ref nodes, ref args, 0);
-      if a.kind == N_VAR && has(ref ltypes, a.name) &&
-         get(ref ltypes, a.name) == MACHO_MAP_TAG {
+      if a.kind == N_VAR && m_name_tag(a.name, ref ltypes) == MACHO_MAP_TAG {
         m_map_set(ref nodes, get(ref args, 0), get(ref args, 1),
                   get(ref args, 2), ref locals, ref ltypes);
         return;
@@ -1094,8 +1114,7 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     }
     if n.name == "get" && len(args) == 2 {
       let a = m_node_at(ref nodes, ref args, 0);
-      if a.kind == N_VAR && has(ref ltypes, a.name) &&
-         get(ref ltypes, a.name) == MACHO_MAP_TAG {
+      if a.kind == N_VAR && m_name_tag(a.name, ref ltypes) == MACHO_MAP_TAG {
         m_map_get(ref nodes, get(ref args, 0), get(ref args, 1),
                   ref locals, ref ltypes);
       } else {
@@ -1115,8 +1134,7 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
     if n.name == "len" && len(args) == 1 {
       let a = m_node_at(ref nodes, ref args, 0);
       if a.kind == N_VAR && has(ref ltypes, a.name) {
-        let at = get(ref ltypes, a.name);
-        if at == MACHO_STR_TAG {
+        let at = get(ref ltypes, a.name);        if at == MACHO_STR_TAG {
           m_load_slot(0, m_slot(ref locals, a.name) + 1);
           return;
         }
@@ -1131,6 +1149,19 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
         }
         if at < 0 {
           m_emit_imm(0 - at);
+          return;
+        }
+      }
+      if a.kind == N_VAR && !has(ref ltypes, a.name) &&
+         has(ref m_global_tag, a.name) {
+        let gt = get(ref m_global_tag, a.name);
+        if gt == MACHO_STR_TAG {
+          m_word_load(0, a.name, 1, ref locals, ref ltypes);
+          return;
+        }
+        if gt == MACHO_LIST_TAG || gt == MACHO_BUF_TAG ||
+           gt == MACHO_MAP_TAG {
+          m_word_load(0, a.name, 0, ref locals, ref ltypes);
           return;
         }
       }
@@ -1282,15 +1313,13 @@ fn m_list_push(ref nodes: List[Node], list_id: int, value_id: int,
                ref locals: Map[string, int],
                ref ltypes: Map[string, int]) {
   let a = get(ref nodes, list_id);
-  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
-     get(ref ltypes, a.name) != MACHO_LIST_TAG {
-    die("seedc: macos-arm64: push needs a List[int] local");
+  if a.kind != N_VAR || m_name_tag(a.name, ref ltypes) != MACHO_LIST_TAG {
+    die("seedc: macos-arm64: push needs a List[int] local or global");
   }
-  let base = m_slot(ref locals, a.name);
   m_expr(ref nodes, value_id, ref locals, ref ltypes);
   m_emit(0xAA0003EF);                 // mov x15,x0 (value)
-  m_load_slot(12, base);              // old length
-  m_load_slot(13, base + 1);          // old data
+  m_word_load(12, a.name, 0, ref locals, ref ltypes);  // old length
+  m_word_load(13, a.name, 1, ref locals, ref ltypes);  // old data
   m_emit(0xAA0C03E0);                 // mov x0,x12
   m_emit(0x91000400);                 // add x0,x0,#1
   m_emit(0xD37DF000);                 // lsl x0,x0,#3
@@ -1309,8 +1338,8 @@ fn m_list_push(ref nodes: List[Node], list_id: int, value_id: int,
   m_bind(done);
   m_emit(0xF900014F);                 // str x15,[x10]
   m_emit(0x91000580);                 // add x0,x12,#1
-  m_store_slot(0, base);
-  m_store_slot(9, base + 1);
+  m_word_store(0, a.name, 0, ref locals, ref ltypes);
+  m_word_store(9, a.name, 1, ref locals, ref ltypes);
   m_mem_add(8);
 }
 
@@ -1318,18 +1347,16 @@ fn m_list_get(ref nodes: List[Node], list_id: int, index_id: int,
               ref locals: Map[string, int],
               ref ltypes: Map[string, int]) {
   let a = get(ref nodes, list_id);
-  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
-     get(ref ltypes, a.name) != MACHO_LIST_TAG {
-    die("seedc: macos-arm64: get needs a List[int] local");
+  if a.kind != N_VAR || m_name_tag(a.name, ref ltypes) != MACHO_LIST_TAG {
+    die("seedc: macos-arm64: get needs a List[int] local or global");
   }
-  let base = m_slot(ref locals, a.name);
   m_expr(ref nodes, index_id, ref locals, ref ltypes);
   m_push_x0();
-  m_load_slot(2, base);
+  m_word_load(2, a.name, 0, ref locals, ref ltypes);
   m_pop_to(0);
   m_emit(0xEB02001F);                 // cmp x0,x2
   m_bcond(2, m_panic_label);          // b.hs panic
-  m_load_slot(1, base + 1);
+  m_word_load(1, a.name, 1, ref locals, ref ltypes);
   m_emit(0x8B000C20);                 // add x0,x1,x0,lsl#3
   m_emit(0xF9400000);                 // ldr x0,[x0]
 }
@@ -1338,15 +1365,13 @@ fn m_buf_append_u8(ref nodes: List[Node], buf_id: int, value_id: int,
                    ref locals: Map[string, int],
                    ref ltypes: Map[string, int]) {
   let a = get(ref nodes, buf_id);
-  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
-     get(ref ltypes, a.name) != MACHO_BUF_TAG {
-    die("seedc: macos-arm64: append_u8 needs a Buf local");
+  if a.kind != N_VAR || m_name_tag(a.name, ref ltypes) != MACHO_BUF_TAG {
+    die("seedc: macos-arm64: append_u8 needs a Buf local or global");
   }
-  let base = m_slot(ref locals, a.name);
   m_expr(ref nodes, value_id, ref locals, ref ltypes);
   m_emit(0xAA0003EF);                 // mov x15,x0 (byte)
-  m_load_slot(12, base);              // old length
-  m_load_slot(13, base + 1);          // old data
+  m_word_load(12, a.name, 0, ref locals, ref ltypes);  // old length
+  m_word_load(13, a.name, 1, ref locals, ref ltypes);  // old data
   m_emit(0xAA0C03E0);                 // mov x0,x12
   m_emit(0x91000400);                 // add x0,x0,#1
   m_bl(m_heap_alloc_label);
@@ -1364,8 +1389,8 @@ fn m_buf_append_u8(ref nodes: List[Node], buf_id: int, value_id: int,
   m_bind(done);
   m_emit(0x3900014F);                 // strb w15,[x10]
   m_emit(0x91000580);                 // add x0,x12,#1
-  m_store_slot(0, base);
-  m_store_slot(9, base + 1);
+  m_word_store(0, a.name, 0, ref locals, ref ltypes);
+  m_word_store(9, a.name, 1, ref locals, ref ltypes);
   m_mem_add(1);
 }
 
@@ -1373,16 +1398,14 @@ fn m_buf_append_bytes(ref nodes: List[Node], buf_id: int, text_id: int,
                       ref locals: Map[string, int],
                       ref ltypes: Map[string, int]) {
   let a = get(ref nodes, buf_id);
-  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
-     get(ref ltypes, a.name) != MACHO_BUF_TAG {
-    die("seedc: macos-arm64: append_bytes needs a Buf local");
+  if a.kind != N_VAR || m_name_tag(a.name, ref ltypes) != MACHO_BUF_TAG {
+    die("seedc: macos-arm64: append_bytes needs a Buf local or global");
   }
-  let base = m_slot(ref locals, a.name);
   m_eval_string(ref nodes, text_id, ref locals, ref ltypes);
   m_emit(0xAA0103EE);                 // mov x14,x1 (source)
   m_emit(0xAA0203EF);                 // mov x15,x2 (source len)
-  m_load_slot(12, base);
-  m_load_slot(13, base + 1);
+  m_word_load(12, a.name, 0, ref locals, ref ltypes);
+  m_word_load(13, a.name, 1, ref locals, ref ltypes);
   m_emit(0xAA0C03E0);                 // mov x0,x12
   m_emit(0x8B0F0000);                 // add x0,x0,x15
   m_bl(m_heap_alloc_label);
@@ -1410,8 +1433,8 @@ fn m_buf_append_bytes(ref nodes: List[Node], buf_id: int, text_id: int,
   m_b(top2);
   m_bind(done2);
   m_emit(0x8B0F0180);                 // add x0,x12,x15
-  m_store_slot(0, base);
-  m_store_slot(9, base + 1);
+  m_word_store(0, a.name, 0, ref locals, ref ltypes);
+  m_word_store(9, a.name, 1, ref locals, ref ltypes);
   m_mem_add_reg(15);
 }
 
@@ -1419,26 +1442,25 @@ fn m_map_lookup_base(ref nodes: List[Node], map_id: int, key_id: int,
                      ref locals: Map[string, int],
                      ref ltypes: Map[string, int]) -> int {
   let a = get(ref nodes, map_id);
-  if a.kind != N_VAR || !has(ref ltypes, a.name) ||
-     get(ref ltypes, a.name) != MACHO_MAP_TAG {
-    die("seedc: macos-arm64: Map operation needs a Map[string,int] local");
+  if a.kind != N_VAR || m_name_tag(a.name, ref ltypes) != MACHO_MAP_TAG {
+    die("seedc: macos-arm64: Map operation needs a Map[string,int] local or global");
   }
-  let base = m_slot(ref locals, a.name);
+  m_map_name = a.name;
   m_eval_string(ref nodes, key_id, ref locals, ref ltypes);
   m_emit(0xAA0103EE);                 // mov x14,x1 (key)
   m_emit(0xAA0203EF);                 // mov x15,x2 (key len)
-  return base;
+  return 0;
 }
 
 fn m_map_set(ref nodes: List[Node], map_id: int, key_id: int, value_id: int,
              ref locals: Map[string, int],
              ref ltypes: Map[string, int]) {
-  let base = m_map_lookup_base(ref nodes, map_id, key_id,
-                               ref locals, ref ltypes);
+  m_map_lookup_base(ref nodes, map_id, key_id, ref locals, ref ltypes);
+  let mname = m_map_name;
   m_expr(ref nodes, value_id, ref locals, ref ltypes);
   m_emit(0xAA0003F0);                 // mov x16,x0 (value)
-  m_load_slot(12, base);              // entry count
-  m_load_slot(13, base + 1);          // entries
+  m_word_load(12, mname, 0, ref locals, ref ltypes);  // entry count
+  m_word_load(13, mname, 1, ref locals, ref ltypes);  // entries
   m_emit(0xD2800011);                 // movz x17,#0
   let lookup = m_new_label();
   let next = m_new_label();
@@ -1499,8 +1521,8 @@ fn m_map_set(ref nodes: List[Node], map_id: int, key_id: int, value_id: int,
   m_emit(0xF9000950);                 // str x16,[x10,#16]
   m_emit(0xF9000D56);                 // str x22,[x10,#24] (padding)
   m_emit(0x91000580);                 // add x0,x12,#1
-  m_store_slot(0, base);
-  m_store_slot(9, base + 1);
+  m_word_store(0, mname, 0, ref locals, ref ltypes);
+  m_word_store(9, mname, 1, ref locals, ref ltypes);
   m_mem_add(32);
   m_bind(done);
 }
@@ -1508,10 +1530,10 @@ fn m_map_set(ref nodes: List[Node], map_id: int, key_id: int, value_id: int,
 fn m_map_get(ref nodes: List[Node], map_id: int, key_id: int,
              ref locals: Map[string, int],
              ref ltypes: Map[string, int]) {
-  let base = m_map_lookup_base(ref nodes, map_id, key_id,
-                               ref locals, ref ltypes);
-  m_load_slot(12, base);
-  m_load_slot(13, base + 1);
+  m_map_lookup_base(ref nodes, map_id, key_id, ref locals, ref ltypes);
+  let mname = m_map_name;
+  m_word_load(12, mname, 0, ref locals, ref ltypes);
+  m_word_load(13, mname, 1, ref locals, ref ltypes);
   m_emit(0xD2800011);                 // movz x17,#0
   let lookup = m_new_label();
   let next = m_new_label();
@@ -1879,6 +1901,11 @@ fn m_eval_string(ref nodes: List[Node], id: int,
     return;
   }
   if n.kind == N_VAR {
+    if !has(ref ltypes, n.name) && has(ref g_gvar, n.name) {
+      m_word_load(1, n.name, 0, ref locals, ref ltypes);
+      m_word_load(2, n.name, 1, ref locals, ref ltypes);
+      return;
+    }
     let base = m_slot(ref locals, n.name);
     m_load_slot(1, base);
     m_load_slot(2, base + 1);
@@ -2653,17 +2680,44 @@ fn m_stmt(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       die("seedc: macos-arm64 M2: assignment target must be a local or field");
     }
     if !has(ref ltypes, t.name) && has(ref g_gvar, t.name) {
+      let gtag = 0;
+      if has(ref m_global_tag, t.name) {
+        gtag = get(ref m_global_tag, t.name);
+      }
+      if gtag == MACHO_STR_TAG {
+        let vks = ks;
+        m_eval_string(ref nodes, get(ref vks, 1), ref locals, ref ltypes);
+        m_word_store(1, t.name, 0, ref locals, ref ltypes);
+        m_word_store(2, t.name, 1, ref locals, ref ltypes);
+        return;
+      }
+      if gtag == MACHO_LIST_TAG || gtag == MACHO_BUF_TAG ||
+         gtag == MACHO_MAP_TAG {
+        let v = m_node_at(ref nodes, ref ks, 1);
+        if v.kind == N_VAR {
+          m_word_load(1, v.name, 0, ref locals, ref ltypes);
+          m_word_store(1, t.name, 0, ref locals, ref ltypes);
+          m_word_load(2, v.name, 1, ref locals, ref ltypes);
+          m_word_store(2, t.name, 1, ref locals, ref ltypes);
+          return;
+        }
+        if v.kind == N_LISTNEW || v.kind == N_BUFNEW || v.kind == N_MAPNEW {
+          m_emit_imm_reg(0, 1);
+          m_word_store(1, t.name, 0, ref locals, ref ltypes);
+          m_word_store(1, t.name, 1, ref locals, ref ltypes);
+          return;
+        }
+        die("seedc: macos-arm64: container global assignment needs a local or constructor");
+      }
       m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
-      m_global_addr(t.name, 1);
-      m_emit(0xF9000020);                              // str x0,[x1]
+      m_word_store(0, t.name, 0, ref locals, ref ltypes);
       return;
     }
     m_expr_at(ref nodes, ref ks, 1, ref locals, ref ltypes);
     m_store_slot(0, m_slot(ref locals, t.name));
     return;
   }
-  if n.kind == N_IF {
-    let ks = n.kids;
+  if n.kind == N_IF {    let ks = n.kids;
     m_expr_at(ref nodes, ref ks, 0, ref locals, ref ltypes);
     m_emit(0xF100001F);                              // cmp x0,#0
     let otherwise = m_new_label();
@@ -3711,34 +3765,112 @@ fn m_net_try_write(ref nodes: List[Node], n: Node,
 
 fn m_prepare_globals() {
   m_global_slot = Map[string, int]();
+  m_global_tag = Map[string, int]();
+  m_global_bytes = 0;
   let i = 0;
-  let slot = 0;
   while i < len(g_gsym) {
     let name = get(ref g_gsym, i);
     let tag = 0;
     if has(ref g_gtag, name) {
       tag = get(ref g_gtag, name);
     }
-    if tag != 0 {
-      die("seedc: macos-arm64: only int globals are supported ('" + name + "')");
+    let size = 8;
+    let mtag = 0;
+    if tag == TAG_STR || tag == TAG_LIST || tag == TAG_BUF ||
+       tag == TAG_MAP {
+      if tag == TAG_LIST && has(ref g_ltag, name) &&
+         get(ref g_ltag, name) != 0 {
+        die("seedc: macos-arm64: only List[int] globals are supported ('" +
+            name + "')");
+      }
+      size = 16;
+      if tag == TAG_STR {
+        mtag = MACHO_STR_TAG;
+      } else if tag == TAG_LIST {
+        mtag = MACHO_LIST_TAG;
+      } else if tag == TAG_BUF {
+        mtag = MACHO_BUF_TAG;
+      } else {
+        mtag = MACHO_MAP_TAG;
+      }
+    } else if tag != 0 {
+      die("seedc: macos-arm64: unsupported global type for '" + name + "'");
     }
-    set(ref m_global_slot, name, slot);
-    slot = slot + 8;
+    set(ref m_global_tag, name, mtag);
+    set(ref m_global_slot, name, m_global_bytes);
+    m_global_bytes = m_global_bytes + size;
+    i = i + 1;
+  }
+}
+
+fn m_prepare_gstr() {
+  m_gstr_off = Map[string, int]();
+  m_gstr_lit_len = Map[string, int]();
+  let i = 0;
+  while i < len(g_gstr_name) {
+    let name = get(ref g_gstr_name, i);
+    let off = len(m_text_bytes);
+    let l = m_append_text(get(ref g_gstr_val, i));
+    set(ref m_gstr_off, name, off);
+    set(ref m_gstr_lit_len, name, l);
     i = i + 1;
   }
 }
 
 fn m_global_span() -> int {
-  return (len(g_gsym) * 8 + 15) & (0 - 16);
+  return (m_global_bytes + 15) & (0 - 16);
 }
 
-fn m_emit_globals(ref img: bytes, data_file_off: int) {
+fn m_emit_globals(ref img: bytes, data_file_off: int, string_base: int) {
   let i = 0;
   while i < len(g_gsym) {
     let name = get(ref g_gsym, i);
     let slot = get(ref m_global_slot, name);
-    m_put64(ref img, data_file_off + MACHO_GLOBAL_OFF + slot,
-            m_global_init(name));
+    let tag = get(ref m_global_tag, name);
+    let at = data_file_off + MACHO_GLOBAL_OFF + slot;
+    if tag == 0 {
+      m_put64(ref img, at, m_global_init(name));
+    } else if tag == MACHO_STR_TAG {
+      let off = get(ref m_gstr_off, name);
+      let l = get(ref m_gstr_lit_len, name);
+      m_put64(ref img, at, MACHO_TEXT_BASE + string_base + off);
+      m_put64(ref img, at + 8, l);
+    } else {
+      m_put64(ref img, at, 0);
+      m_put64(ref img, at + 8, 0);
+    }
+    i = i + 1;
+  }
+}
+
+fn m_drop_globals() {
+  let i = 0;
+  while i < len(g_gsym) {
+    let name = get(ref g_gsym, i);
+    let tag = get(ref m_global_tag, name);
+    if tag == MACHO_LIST_TAG || tag == MACHO_BUF_TAG ||
+       tag == MACHO_MAP_TAG {
+      m_global_addr(name, 16);
+      m_emit(0xF9400200);               // ldr x0,[x16] (count/len)
+      m_emit(0xF100001F);               // cmp x0,#0
+      let skip = m_new_label();
+      m_bcond(0, skip);                 // b.eq skip
+      if tag == MACHO_LIST_TAG {
+        m_emit(0xD37DF001);             // lsl x1,x0,#3
+      } else if tag == MACHO_MAP_TAG {
+        m_emit(0xD37BE801);             // lsl x1,x0,#5
+      } else {
+        m_emit(0xAA0003E1);             // mov x1,x0
+      }
+      m_emit_data_addr(MACHO_MEM_LIVE_ADDR, 2);
+      m_emit(0xF9400043);               // ldr x3,[x2]
+      m_emit(0xCB010063);               // sub x3,x3,x1
+      m_emit(0xF9000043);               // str x3,[x2]
+      m_emit_imm_reg(0, 1);
+      m_emit(0xF9000201);               // str x1,[x16]
+      m_emit(0xF9000601);               // str x1,[x16,#8]
+      m_bind(skip);
+    }
     i = i + 1;
   }
 }
@@ -3746,6 +3878,44 @@ fn m_emit_globals(ref img: bytes, data_file_off: int) {
 fn m_global_addr(name: string, reg: int) {
   m_emit_data_addr(MACHO_DATA_BASE + MACHO_GLOBAL_OFF +
                    get(ref m_global_slot, name), reg);
+}
+
+fn m_name_tag(name: string, ref ltypes: Map[string, int]) -> int {
+  if has(ref ltypes, name) {
+    return get(ref ltypes, name);
+  }
+  if has(ref m_global_tag, name) {
+    return get(ref m_global_tag, name);
+  }
+  return 0;
+}
+
+fn m_word_load(reg: int, name: string, idx: int,
+               ref locals: Map[string, int],
+               ref ltypes: Map[string, int]) {
+  if has(ref ltypes, name) {
+    m_load_slot(reg, m_slot(ref locals, name) + idx);
+    return;
+  }
+  m_global_addr(name, 11);
+  if idx != 0 {
+    m_emit(0x9100216B);                 // add x11,x11,#8
+  }
+  m_emit(0xF9400160 | reg);             // ldr xreg,[x11]
+}
+
+fn m_word_store(reg: int, name: string, idx: int,
+                ref locals: Map[string, int],
+                ref ltypes: Map[string, int]) {
+  if has(ref ltypes, name) {
+    m_store_slot(reg, m_slot(ref locals, name) + idx);
+    return;
+  }
+  m_global_addr(name, 11);
+  if idx != 0 {
+    m_emit(0x9100216B);                 // add x11,x11,#8
+  }
+  m_emit(0xF9000160 | reg);             // str xreg,[x11]
 }
 
 // Ad-hoc code signature: SuperBlob[CodeDirectory, Requirements, BlobWrapper].
@@ -3891,6 +4061,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_emit_data_addr(MACHO_LIST_HEAP_END, 1);
   m_emit(0xF9000001);                 // str x1,[x0]
   m_bl(get(ref m_fn_labels, "main"));
+  m_drop_globals();
   m_emit(0xD2800000);                 // movz x0,#0
   m_emit(0xD2800030);                 // movz x16,#1
   m_emit(0xD4001001);                 // svc #0x80 (exit)
@@ -3949,6 +4120,23 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   append_u8(ref bind, 0x00);               // DONE
   let bind_bytes = bytes(bind);
   let bind_size = len(bind_bytes);
+  let rebase = Buf();
+  append_u8(ref rebase, 0x11);             // REBASE_TYPE_POINTER
+  let rgi = 0;
+  while rgi < len(g_gsym) {
+    let rname = get(ref g_gsym, rgi);
+    if get(ref m_global_tag, rname) == MACHO_STR_TAG {
+      append_u8(ref rebase, 0x22);         // segment 2 (__DATA)
+      m_append_uleb(ref rebase, MACHO_GLOBAL_OFF +
+                    get(ref m_global_slot, rname));
+      append_u8(ref rebase, 0x51);         // DO_REBASE once
+    }
+    rgi = rgi + 1;
+  }
+  append_u8(ref rebase, 0x00);             // DONE
+  let rebase_bytes = bytes(rebase);
+  let rebase_size = len(rebase_bytes);
+  m_prepare_gstr();
   let sb = buffer(len(m_text_bytes));
   let bi = 0;
   while bi < len(m_text_bytes) {
@@ -3959,7 +4147,9 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   let text_file_size = m_align_page(file_size);
   let data_bytes = m_align_page_up(MACHO_HEAP_BYTES + m_global_span());
   let total_file_size = text_file_size + data_bytes;
-  let sig_off = m_align16(total_file_size + bind_size);
+  let rebase_off = total_file_size;
+  let bind_off = total_file_size + rebase_size;
+  let sig_off = m_align16(bind_off + bind_size);
   let sig_page = 1 << 14;
   let sig_ncode = (sig_off + sig_page - 1) / sig_page;
   let sig_cd_len = 157 + sig_ncode * 32;
@@ -4035,9 +4225,9 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   // Classic dyld bind for the two pthread entry points.
   put32(ref img, off, MACHO_LC_DYLD_INFO_ONLY);
   put32(ref img, off + 4, 48);
-  put32(ref img, off + 8, 0);              // rebase_off
-  put32(ref img, off + 12, 0);             // rebase_size
-  put32(ref img, off + 16, total_file_size); // bind_off
+  put32(ref img, off + 8, rebase_off);
+  put32(ref img, off + 12, rebase_size);
+  put32(ref img, off + 16, bind_off);       // bind_off
   put32(ref img, off + 20, bind_size);     // bind_size
   put32(ref img, off + 24, 0);             // weak_bind_off
   put32(ref img, off + 28, 0);
@@ -4125,13 +4315,18 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
     img[string_base + si] = sb[si];
     si = si + 1;
   }
+  let ri = 0;
+  while ri < rebase_size {
+    img[rebase_off + ri] = rebase_bytes[ri];
+    ri = ri + 1;
+  }
   let bi2 = 0;
   while bi2 < bind_size {
-    img[total_file_size + bi2] = bind_bytes[bi2];
+    img[bind_off + bi2] = bind_bytes[bi2];
     bi2 = bi2 + 1;
   }
 
-  m_emit_globals(ref img, text_file_size);
+  m_emit_globals(ref img, text_file_size, string_base);
 
   let sig = m_build_signature(ref img, sig_off, text_file_size, "seed");
   let gi = 0;

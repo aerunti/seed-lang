@@ -1432,6 +1432,8 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         push(ref g_gstr_slot, str_slot);
         push(ref g_gstr_text, text_off);
         push(ref g_gstr_len, len(v));
+        push(ref g_gstr_name, gname);
+        push(ref g_gstr_val, v);
       } else if gkind == TK_IDENT && ttext(ref tokens, pos, src) == "Buf" {
         pos = pos + 1;
         expect_punct(ref tokens, ref pos, src, "(");

@@ -234,6 +234,11 @@ let global = 1;          // mutable global (avoid; use sparingly)
 - `const` is evaluated at compile time and only accepts literals/constant expressions;
   it is useful for limits and values; array size is still a literal in v0.1.
 - `let` at the top level declares a global; it lives until the end of the program.
+  The current implementations accept an `int`, a string literal, `List[int]()`,
+  `Buf()` and `Map[string,int]()` as a global initializer. On macOS arm64 the
+  literal/zero initializers are materialized in the image, globals are usable
+  from any function, container globals are released at program exit, and
+  string globals are recorded as dyld rebases so PIE keeps their pointers valid.
 - Re-declaring the same name in the same scope is an error.
 
 ### 4.3 Structs
