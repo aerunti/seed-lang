@@ -93,4 +93,42 @@ out="$(cd "$TMP" && DYLD_LIBRARY_PATH=. ./app)" \
 otool -hv "$TMP/libmath-explicit.dylib" | grep -q 'DYLIB' \
   || fail "the explicit dylib is not MH_DYLIB"
 
+# Versioned dylib: the install name carries the major ABI, and the version
+# fields carry the package version.
+(cd "$TMP" && "$SEED0" "$ROOT/compiler/seedc.sd" -- libmath.sd libmath.1.2.3.dylib \
+  shared-macos-arm64 libver=1.2.3 libname=math) \
+  >>"$TMP/compile.log" 2>&1 || fail "the versioned dylib did not build"
+otool -l "$TMP/libmath.1.2.3.dylib" | grep -q 'name libmath.1.dylib' \
+  || fail "LC_ID_DYLIB does not name libmath.1.dylib"
+otool -l "$TMP/libmath.1.2.3.dylib" | grep -A1 'current version' | grep -q '1.2.3' \
+  || fail "LC_ID_DYLIB current version is not 1.2.3"
+otool -l "$TMP/libmath.1.2.3.dylib" | grep -A1 'compatibility version' | grep -q '1.0.0' \
+  || fail "LC_ID_DYLIB compatibility version is not 1.0.0"
+codesign -s - -f "$TMP/libmath.1.2.3.dylib" >/dev/null 2>&1 \
+  || fail "ad-hoc signing the versioned dylib failed"
+ln -sfn libmath.1.2.3.dylib "$TMP/libmath.1.dylib"
+
+cat >"$TMP/app-versioned.sd" <<'EOF'
+extern fn seed_add(a: int, b: int) -> int from "libmath.1.dylib";
+extern fn seed_mul(a: int, b: int) -> int from "libmath.1.dylib";
+
+fn main() {
+  unsafe {
+    print(seed_add(2, 3));
+    print(seed_mul(4, 5));
+  }
+}
+EOF
+(cd "$TMP" && "$SEED0" "$ROOT/compiler/seedc.sd" -- app-versioned.sd app-versioned macos-arm64) \
+  >>"$TMP/compile.log" 2>&1 || fail "the versioned executable did not build"
+chmod +x "$TMP/app-versioned"
+otool -L "$TMP/app-versioned" | grep -q 'libmath.1.dylib' \
+  || fail "the versioned executable does not link libmath.1.dylib"
+codesign -s - -f "$TMP/app-versioned" >/dev/null 2>&1 \
+  || fail "ad-hoc signing the versioned executable failed"
+out="$(cd "$TMP" && DYLD_LIBRARY_PATH=. ./app-versioned)" \
+  || fail "the versioned executable did not run"
+[ "$out" = "$(printf '5\n20')" ] \
+  || fail "unexpected versioned output: [$out]"
+
 echo "shared-lib-macos: ok"

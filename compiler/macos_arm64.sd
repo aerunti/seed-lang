@@ -3237,8 +3237,8 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     put32(ref img, off + 4, id_cmd);
     put32(ref img, off + 8, 24);               // name offset
     put32(ref img, off + 12, 0);               // timestamp
-    put32(ref img, off + 16, 0x00010000);      // current version
-    put32(ref img, off + 20, 0x00010000);      // compatibility version
+    put32(ref img, off + 16, lib_macho_current());   // current version
+    put32(ref img, off + 20, lib_macho_compat());    // compatibility version
     ma_emit_string(ref img, off + 24, id_name);
     off = off + id_cmd;
   } else {

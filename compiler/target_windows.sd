@@ -964,6 +964,8 @@ pub fn emit_pe_header(ref img: bytes, code_len: int, data_len: int,
   w_img32(ref img, PE_OPT_HDR + 32, PE_SECTION_ALIGN);
   w_img32(ref img, PE_OPT_HDR + 36, PE_FILE_ALIGN);
   w_img16(ref img, PE_OPT_HDR + 40, PE_OS_VERSION);   // major OS, minor stays 0
+  w_img16(ref img, PE_OPT_HDR + 44, g_lib_major);     // MajorImageVersion
+  w_img16(ref img, PE_OPT_HDR + 46, g_lib_minor);     // MinorImageVersion
   w_img16(ref img, PE_OPT_HDR + 48, PE_OS_VERSION);   // major subsystem
   w_img32(ref img, PE_OPT_HDR + 56,
         ((w_bss_rva(data_rva, data_len) + HEAP + PE_SECTION_ALIGN - 1)

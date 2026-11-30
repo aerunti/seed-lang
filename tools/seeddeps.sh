@@ -178,7 +178,7 @@ ds_files_json() {
 }
 
 build_lock() { # build_lock PROJECT -> LOCK on stdout (canonical, -S indent 2)
-  local project="$1" name version dep_name dep_path rel files lock deps='{}'
+  local project="$1" name version dep_name dep_path dep_version rel files lock deps='{}'
   [ -f "$project/seed.toml" ] \
     || { REFUSE="no seed.toml in $project"; return 1; }
   parse_toml "$project/seed.toml" || return 1
@@ -200,8 +200,17 @@ build_lock() { # build_lock PROJECT -> LOCK on stdout (canonical, -S indent 2)
     no_symlink_chain "$project" "$rel" || return 1
     DS_ALL=0 dep_scan "$project/$rel" || return 1
     files=$(ds_files_json)
-    deps=$(jq -S --arg n "$dep_name" --arg p "$rel" --argjson f "$files" \
-      '. + {($n): {files: $f, path: $p, version: ""}}' <<< "$deps")
+    dep_version=""
+    if [ -f "$project/$rel/seed.toml" ]; then
+      parse_toml "$project/$rel/seed.toml" || return 1
+      dep_version="${TOML_VAL[package|version]:-}"
+      if [ -n "$dep_version" ] && ! [[ "$dep_version" =~ $VER_RE ]]; then
+        REFUSE="invalid dependency version for $dep_name: $dep_version"; return 1
+      fi
+    fi
+    deps=$(jq -S --arg n "$dep_name" --arg p "$rel" --arg v "$dep_version" \
+      --argjson f "$files" \
+      '. + {($n): {files: $f, path: $p, version: $v}}' <<< "$deps")
   done < <(toml_keys dependencies)
   lock=$(jq -S --indent 2 --arg name "$name" --arg version "$version" \
     --argjson deps "$deps" \

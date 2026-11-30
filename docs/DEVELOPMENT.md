@@ -119,7 +119,8 @@ A relative `.dylib` is a Seed library: the arm64 translator keeps the Seed
 convention (x4 is the Seed stack) instead of the libSystem AAPCS shuffle. An
 absolute path or a libSystem/mapped C name keeps the FFI path.
 
-A `[package] kind = "lib"` project publishes `build/lib<name>.so`.
+A `[package] kind = "lib"` project publishes `build/lib<name>.so.<version>`
+with `lib<name>.so.<major>` and `lib<name>.so` symlinks.
 `make shared-lib` is the Linux gate and `gates-fast` includes it;
 `make macos-arm64-shared` is the macOS arm64 gate (skipped elsewhere);
 `tests/shared_lib.ps1` is the Windows gate and `tests/gates.ps1` includes it.
@@ -128,6 +129,29 @@ smoke route. The slices are limited to root-module exports and scalar
 signatures: relocated global string/Buf/List data, the Windows `seed pkg`
 store/packaging path, a stable ABI and the binary store are later phases. See
 [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
+
+### Library versioning
+
+A shared build carries a version identity when the caller supplies it:
+
+```sh
+seedc lib.sd libmath.so libver=1.2.3 libname=math     # ELF
+seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 libver=1.2.3 libname=math
+```
+
+- **ELF**: `DT_SONAME` is `libmath.so.1` (the major). The `kind = "lib"`
+  project writes `build/libmath.so.1.2.3` and creates `libmath.so.1` and
+  `libmath.so` symlinks; an app pins the ABI with
+  `extern fn ... from "libmath.so.1"`.
+- **Mach-O**: `LC_ID_DYLIB` is `libmath.1.dylib`; `current version` is `1.2.3`
+  and `compatibility version` is `1.0.0`.
+- **PE**: DLL names are not versioned yet, but `MajorImageVersion` and
+  `MinorImageVersion` record the package version.
+- Without `libver`, the SONAME/install name is the output basename (never the
+  full path).
+- `seed.lock` records each dependency's `[package].version`.
+- Still pending: an ABI tag embedded in the image, ELF symbol versioning and
+  Windows side-by-side/versioned DLL names.
 
 ## Memory and safety contract
 

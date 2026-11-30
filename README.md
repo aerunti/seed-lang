@@ -51,7 +51,8 @@ A source with no `main` and at least one `pub fn` builds a shared library by
 default: an ELF `.so` on Linux x86-64, an `MH_DYLIB` on macOS arm64 and a PE
 DLL on Windows x86-64 (`shared`, `shared-macos-arm64` and `shared-windows`
 force each shape). `[package] kind = "lib"` projects publish
-`build/lib<name>.so`. This is the first shared-library slice; see the
+`build/lib<name>.so.<version>` with major/unversioned symlinks. This is the
+first shared-library slice; see the
 [shared-library plan](docs/SHARED_LIBS_PLAN.md). Windows project/store
 packaging and a wider exported ABI are still ahead.
 

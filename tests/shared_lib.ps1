@@ -88,6 +88,19 @@ pub fn seed_mul(a: int, b: int) -> int { return a * b; }
             if (-not (Test-Contains-Text $dll $name)) { Fail "the DLL does not contain '$name'" }
         }
 
+        # The versioned build records the package version in the PE image
+        # version fields (MajorImageVersion/MinorImageVersion).
+        & $Seedc 'libmath.sd' 'libmath-versioned.dll' windows libver=1.2.3 libname=math
+        if ($LASTEXITCODE -ne 0) { Fail "the versioned DLL did not build (exit $LASTEXITCODE)" }
+        $ver = [System.IO.File]::ReadAllBytes((Join-Path $Work 'libmath-versioned.dll'))
+        $verOpt = [int](Read-U32 $ver 0x3c) + 24
+        $verMajor = Read-U16 $ver ($verOpt + 44)
+        $verMinor = Read-U16 $ver ($verOpt + 46)
+        if ($verMajor -ne 1 -or $verMinor -ne 2) {
+            Fail "the PE image version is $verMajor.$verMinor, expected 1.2"
+        }
+        if (-not (Test-Contains-Text $ver 'seed_add')) { Fail 'the versioned DLL has no exports' }
+
         # The explicit mode word produces the same shape.
         & $Seedc 'libmath.sd' 'libmath-explicit.dll' shared-windows
         if ($LASTEXITCODE -ne 0) { Fail "the explicit shared-windows build failed (exit $LASTEXITCODE)" }

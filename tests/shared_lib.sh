@@ -76,6 +76,51 @@ out="$(cd "$TMP" && LD_LIBRARY_PATH=. ./app)" \
 readelf -h "$TMP/libmath-explicit.so" 2>/dev/null | grep -q 'Type:.*DYN' \
   || fail "explicit shared output is not ET_DYN"
 
+# The SONAME is the basename, never the output path (a build/ prefix must not
+# leak into the identity).
+mkdir -p "$TMP/build"
+(cd "$TMP" && "$NAT" libmath.sd build/libmath.so) \
+  || fail "subdirectory shared build failed"
+readelf -d "$TMP/build/libmath.so" 2>/dev/null | grep -q 'SONAME.*\[libmath.so\]' \
+  || fail "the SONAME is not the output basename"
+
+# Versioned library: libver=MAJOR.MINOR.PATCH pins the ABI in the SONAME, and
+# libname=NAME supplies the identity when the output file is versioned.
+(cd "$TMP" && "$NAT" libmath.sd libmath.so.1.2.3 libver=1.2.3 libname=math) \
+  || fail "versioned shared build failed"
+readelf -d "$TMP/libmath.so.1.2.3" 2>/dev/null | grep -q 'SONAME.*\[libmath.so.1\]' \
+  || fail "the versioned SONAME is not libmath.so.1"
+# The app pins the major ABI in its extern declaration.
+cat >"$TMP/app-versioned.sd" <<'EOF'
+extern fn seed_add(a: int, b: int) -> int from "libmath.so.1";
+extern fn seed_mul(a: int, b: int) -> int from "libmath.so.1";
+
+fn main() {
+  unsafe {
+    print(seed_add(2, 3));
+    print(seed_mul(4, 5));
+  }
+}
+EOF
+ln -sfn libmath.so.1.2.3 "$TMP/libmath.so.1"
+(cd "$TMP" && "$NAT" app-versioned.sd app-versioned) \
+  || fail "versioned executable build failed"
+chmod +x "$TMP/app-versioned"
+readelf -d "$TMP/app-versioned" 2>/dev/null | grep -q 'NEEDED.*libmath.so.1' \
+  || fail "the versioned executable does not depend on libmath.so.1"
+out="$(cd "$TMP" && LD_LIBRARY_PATH=. ./app-versioned)" \
+  || fail "the versioned executable did not run"
+[ "$out" = "$(printf '5\n20')" ] \
+  || fail "unexpected versioned output: [$out]"
+
+# An invalid version is refused instead of producing a wrong identity.
+if (cd "$TMP" && "$NAT" libmath.sd bad.so libver=1.x.3 libname=math) \
+    >"$TMP/badver.log" 2>&1; then
+  fail "an invalid libver was accepted"
+fi
+grep -q 'invalid libver' "$TMP/badver.log" \
+  || fail "the invalid libver diagnostic is missing"
+
 # A `kind = "lib"` project builds the shared object through the installed
 # project workflow by default.
 PROJ="$TMP/proj"
@@ -97,8 +142,16 @@ cp "$TMP/libmath.sd" "$PROJ/src/math.sd"
    SEED_UNITS_SH="$ROOT/tools/seed_units.sh" \
    SEED_PROJECT_CACHE="$TMP/project-cache" \
    bash "$ROOT/tools/seed_project.sh" build .) \
-  || fail "library project build failed"
+  2>"$TMP/project.log" || fail "library project build failed"
 readelf -h "$PROJ/build/libmath.so" 2>/dev/null | grep -q 'Type:.*DYN' \
   || fail "the library project did not produce an ET_DYN libmath.so"
+[ -e "$PROJ/build/libmath.so.0.1.0" ] \
+  || fail "the library project did not publish libmath.so.0.1.0"
+[ -L "$PROJ/build/libmath.so.0" ] && [ -L "$PROJ/build/libmath.so" ] \
+  || fail "the library project did not create the major/unversioned symlinks"
+readelf -d "$PROJ/build/libmath.so" 2>/dev/null | grep -q 'SONAME.*\[libmath.so.0\]' \
+  || fail "the project SONAME is not libmath.so.0"
+grep -q 'soname libmath.so.0' "$TMP/project.log" \
+  || fail "the project build did not report the soname"
 
 echo "shared-lib: ok"

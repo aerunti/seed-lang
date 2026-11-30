@@ -4291,7 +4291,8 @@ pub fn compile(src: string, out_path: string) {
       // Linux ET_DYN links at 0; the macOS arm64 target keeps VADDR, which is
       // also what the explicit shared-macos-arm64 mode uses.
       if g_macos_arm64 == 0 && g_windows == 0 { g_vaddr = 0; }
-      g_shared_soname = out_path;
+      g_lib_out = out_path;
+      lib_compute_soname();
     }
   }
   // The PE writer now emits a DLL: an export directory in .data, no entry

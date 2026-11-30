@@ -60,11 +60,14 @@ writes `build/NAME`; `seed run` builds and runs it, forwarding arguments after
 in `${XDG_CACHE_HOME:-$HOME/.cache}/seed/projects`.
 
 A project with `kind = "lib"` in `[package]` uses `src/NAME.sd` as its library
-source and publishes `build/libNAME.so`; `seed run` is refused because a
-library has no entry point. The compiler also treats a standalone source with
-no `main` and at least one `pub fn` as a shared library by default: an ELF
-`.so` on Linux x86-64, an `MH_DYLIB` on macOS arm64 and a PE DLL on Windows
-x86-64. The `kind = "lib"` project path (and the content-addressed store) is
+source and publishes `build/libNAME.so.VERSION`, with `libNAME.so.MAJOR` and
+`libNAME.so` symlinks (the SONAME is `libNAME.so.MAJOR`); `seed run` is refused
+because a library has no entry point. The compiler also treats a standalone
+source with no `main` and at least one `pub fn` as a shared library by default:
+an ELF `.so` on Linux x86-64, an `MH_DYLIB` on macOS arm64 and a PE DLL on
+Windows x86-64. Pass `libver=MAJOR.MINOR.PATCH` (and `libname=NAME`) to pin the
+version on a standalone build; the project path reads it from `seed.toml`.
+The `kind = "lib"` project path (and the content-addressed store) is
 still Linux-only: the Windows project tool stages `src/main.sd` executables
 and has no store or `kind = "lib"` packaging yet. See
 [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).

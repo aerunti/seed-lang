@@ -104,6 +104,15 @@ read_package_kind() {
   esac
 }
 
+read_package_version() {
+  local version
+  version="$(sed -n '/^\[package\][[:space:]]*$/,/^\[/ { s/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p; }' "$PROJECT/seed.toml" | head -1)"
+  [ -n "$version" ] || die "seed.toml has no [package].version"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || die "seed.toml has an invalid [package].version: $version (expected MAJOR.MINOR.PATCH)"
+  PACKAGE_VERSION="$version"
+}
+
 project_entry() {
   if [ "$PACKAGE_KIND" = "lib" ]; then
     printf 'src/%s.sd\n' "$PACKAGE_NAME"
@@ -185,9 +194,15 @@ snapshot_key() {
 }
 
 build_entry() {
-  local entry="$1" output="$2" key cached meta artifact_hash
+  local entry="$1" output="$2" key cached meta artifact_hash extra=""
+  shift 2
+  local -a mode_args=("$@")
   make_snapshot "$entry"
   key="$(snapshot_key "$entry")"
+  if [ ${#mode_args[@]} -gt 0 ]; then
+    # The soname/version words change the image, so they belong in the key.
+    key="$(printf '%s\n%s\n' "$key" "${mode_args[*]}" | sha256sum | cut -d' ' -f1)"
+  fi
   mkdir -p -m 700 -- "$BUILD_CACHE" || die "cannot create project build cache"
   [ "$(stat -c '%u' "$BUILD_CACHE")" = "$(id -u)" ] || die "project build cache must belong to this user"
   [ $(( 8#$(stat -c '%a' "$BUILD_CACHE") & 022 )) -eq 0 ] || die "project build cache must not be group/world writable"
@@ -203,7 +218,8 @@ build_entry() {
     printf 'seed: build cache hit (%s)\n' "${key:0:12}" >&2
   else
     artifact="$SNAPSHOT/.seed-artifact"
-    (cd "$SNAPSHOT" && "$SEEDC_BIN" "$entry" .seed-artifact) || die "build failed: $entry"
+    (cd "$SNAPSHOT" && "$SEEDC_BIN" "$entry" .seed-artifact "${mode_args[@]}") \
+      || die "build failed: $entry"
     [ -s "$artifact" ] || die "compiler produced no executable"
     artifact_hash="$(sha256sum -- "$artifact" | cut -d' ' -f1)"
     cp -- "$artifact" "$cached.tmp.$$" && mv -f -- "$cached.tmp.$$" "$cached" \
@@ -254,14 +270,32 @@ project_command() {
     build)
       [ $# -eq 0 ] || usage
       if [ "$PACKAGE_KIND" = "lib" ]; then
-        output="$PROJECT/build/lib$PACKAGE_NAME.so"
+        read_package_version
+        local major real link
+        major="${PACKAGE_VERSION%%.*}"
+        real="lib$PACKAGE_NAME.so.$PACKAGE_VERSION"
+        output="$PROJECT/build/$real"
+        link="$PROJECT/build/lib$PACKAGE_NAME.so"
+        [ ! -L "$PROJECT/build" ] || die "build directory cannot be a symlink"
+        [ ! -L "$output" ] || die "build output cannot be a symlink"
+        [ ! -e "$link" ] || [ -L "$link" ] \
+          || die "refusing to replace non-symlink $link"
+        [ ! -e "$PROJECT/build/lib$PACKAGE_NAME.so.$major" ] \
+          || [ -L "$PROJECT/build/lib$PACKAGE_NAME.so.$major" ] \
+          || die "refusing to replace non-symlink lib$PACKAGE_NAME.so.$major"
+        build_entry "$entry" "$output" "libname=$PACKAGE_NAME" "libver=$PACKAGE_VERSION"
+        ln -sfn "$real" "$PROJECT/build/lib$PACKAGE_NAME.so.$major" \
+          || die "cannot create lib$PACKAGE_NAME.so.$major"
+        ln -sfn "lib$PACKAGE_NAME.so.$major" "$link" \
+          || die "cannot create $link"
+        printf 'seed: built %s (soname lib%s.so.%s)\n' "$output" "$PACKAGE_NAME" "$major" >&2
       else
         output="$PROJECT/build/$PACKAGE_NAME"
+        [ ! -L "$PROJECT/build" ] || die "build directory cannot be a symlink"
+        [ ! -L "$output" ] || die "build output cannot be a symlink"
+        build_entry "$entry" "$output"
+        printf 'seed: built %s\n' "$output" >&2
       fi
-      [ ! -L "$PROJECT/build" ] || die "build directory cannot be a symlink"
-      [ ! -L "$output" ] || die "build output cannot be a symlink"
-      build_entry "$entry" "$output"
-      printf 'seed: built %s\n' "$output" >&2
       ;;
     run)
       [ "$PACKAGE_KIND" != "lib" ] || die "a library project has no main; build it with 'seed build'"

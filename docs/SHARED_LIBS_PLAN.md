@@ -61,6 +61,15 @@ is a release-time wrapper around the same payload; installed apps do not need
 the Seed toolchain. `tests/pack.ps1` covers install, registry entry, run and
 uninstall.
 
+**Versioning (landed).** `libver=MAJOR.MINOR.PATCH` (with `libname=NAME`) gives
+the artifact an ABI identity: the ELF `DT_SONAME` is `libNAME.so.MAJOR`, the
+Mach-O `LC_ID_DYLIB` is `libNAME.MAJOR.dylib` with `current version` from the
+package version and `compatibility version` from the major, and the PE image
+records `MajorImageVersion`/`MinorImageVersion`. A `kind = "lib"` project
+publishes `libNAME.so.VERSION` plus the major/unversioned symlinks, and
+`seed.lock` records each dependency's package version. Without `libver` the
+SONAME/install name is the output basename, never the path.
+
 A custom installer engine (own UI, elevation, rollback and ARP) is **deferred**.
 Inno Setup is a release-time dependency only: it is not shipped with the app and
 does not run on the user's machine after installation. The native path stays
@@ -68,7 +77,10 @@ does not run on the user's machine after installation. The native path stays
 
 Still narrow: root-module exports, scalar signatures, no relocated global
 string/Buf/List data in a library, no Windows `seed pkg` store/packaging path,
-no Authenticode, no stable ABI and no binary store yet. The macOS call path
+no Authenticode, no stable ABI and no binary store yet. Versioning covers the
+artifact/ABI identity (SONAME, install name, PE image version); an ABI tag
+embedded in the image, ELF symbol versioning and Windows side-by-side DLLs are
+still pending. The macOS call path
 classifies an import by library name: a relative `.dylib` is a Seed library and
 keeps the Seed convention, while an absolute path or a libSystem/mapped C name
 keeps the FFI convention. A C library referenced by a relative path must
