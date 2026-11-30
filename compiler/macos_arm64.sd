@@ -1229,6 +1229,10 @@ fn ma_set_rax(v: int) {
 
 fn ma_mov_imm_reg(rd: int, v: int, size: int) {
   if rd == 0 { ma_set_rax(v); }
+  if ma_is_code(v) == 1 || ma_is_data(v) == 1 {
+    ma_mov_addr(rd, v, 8);
+    return;
+  }
   if size == 4 { ma_mov_u64(rd, v & 0xffffffff, 0); }
   else { ma_mov_u64(rd, v, 8); }
 }
@@ -2088,7 +2092,9 @@ fn ma_sse(x: MIns, op2: int) {
     return;
   }
   if op2 == 0x2a {
-    ma_load(x, MA_T0, 1);
+    let o = x;
+    if (x.rex & 8) != 0 { o.size = 8; } else { o.size = 4; }
+    ma_load(o, MA_T0, 1);
     if (x.rex & 8) != 0 { ma_scvtf_d_x(26, MA_T0); }
     else { ma_scvtf_d_w(26, MA_T0); }
     ma_xmm_store(x.reg, 26);

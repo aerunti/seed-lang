@@ -72,7 +72,7 @@ Current validation (2026-11-29):
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
   adapters; macOS, iOS and Android are not validated.
 - macOS arm64: native M1/M2 core. `make macos-arm64-gates` builds and runs the
-  M1 smoke test plus a 30-case corpus (hello, fib, structs, arrays, strings,
+  M1 smoke test plus a 33-case corpus (hello, fib, structs, arrays, strings,
   control, containers, enums, Result/Option, lists/maps and the portable file
   slice) through the compiler-owned Mach-O writer and native execution. M3 is
   partial: BSD syscalls cover write/read/open/close/fstat64/mmap/poll/nanosleep
