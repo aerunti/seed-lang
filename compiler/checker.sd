@@ -1618,12 +1618,7 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         die("seedc: check: '" + node.name + "' is not available on the Windows " +
             "target yet (file services are M3) in '" + g_ck_fn + "'");
       }
-      if g_macos_x64 == 1 && !has(ref g_farity, node.name) &&
-         node.name == "net_accept_wait_signal" {
-        die("seedc: check: 'net_accept_wait_signal' is not available on the " +
-            "macOS x86-64 target (the signal arm needs Linux signalfd) in '" +
-            g_ck_fn + "'");
-      }
+
       // Directory reads and the `beneath` open have target-specific Windows
       // adapters: FindFirstFileW produces the directory records, while final
       // paths from the still-open root and file handles enforce containment.
@@ -5280,6 +5275,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_opt2 = nlabel(ref labels);
     let l_opt_done = nlabel(ref labels);
     let l_fc_ok = nlabel(ref labels);
+    let l_fc_cmd = nlabel(ref labels);
 
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x00);
     pjcc(ref em, ref patches, 0x84, l_read);       // cmp eax,0; je read
@@ -5555,6 +5551,15 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_fcntl);
+    // F_SETFL carries the runtime's O_NONBLOCK bit (Linux 0x800) mixed with the
+    // flags F_GETFL returned (Darwin bits). Move only that bit to Darwin's 0x4.
+    eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 4);    // F_SETFL
+    pjcc(ref em, ref patches, 0x85, l_fc_cmd);
+    eb(ref em, 0xf7); eb(ref em, 0xc2); e32(ref em, 0x800);
+    pjcc(ref em, ref patches, 0x84, l_fc_cmd);
+    eb(ref em, 0x81); eb(ref em, 0xe2); e32(ref em, 0xfffff7ff);
+    eb(ref em, 0x83); eb(ref em, 0xca); eb(ref em, 0x04);   // or edx,0x4
+    bindl(ref em, ref labels, l_fc_cmd);
     eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 1030);  // F_DUPFD_CLOEXEC
     pjcc(ref em, ref patches, 0x85, l_fc_ok);
     eb(ref em, 0xbe); e32(ref em, 67);                      // Darwin value

@@ -268,4 +268,79 @@ printf '4\npong\n' >"$TMP/awc.expected"
 cmp -s "$TMP/aws.expected" "$TMP/aws.out" || fail "accept_wait server output differs"
 cmp -s "$TMP/awc.expected" "$TMP/awc.out" || fail "accept_wait client output differs"
 
-echo "macos-x86-64-corpus: ok (293-case shared corpus, args, syscall, read_dir, beneath, $UDP_EXTRA, accept_wait)"
+# ---- net_accept_wait_signal: the third fd is a readable handle. On Linux it
+# is a signalfd; on Darwin the caller supplies a listener/pipe. Check the
+# accept, shutdown and signal arms in one process.
+SIGP=$((PORT + 20))
+cat >"$TMP/sigwait.sd" <<EOF
+fn main() {
+  match net_listen($SIGP) {
+    Result.Ok(l) => {
+      match net_listen($((SIGP + 1))) {
+        Result.Ok(ctl) => {
+          match net_listen($((SIGP + 2))) {
+            Result.Ok(sig) => {
+              let sfd = 0;
+              unsafe { sfd = file_fd(sig); }
+              match net_connect($SIGP) {
+                Result.Ok(c) => {
+                  match net_try_write(c, "hi") {
+                    Result.Ok(w) => { }
+                    Result.Err(e) => { print(0 - 11); }
+                  }
+                  match net_accept_wait_signal(l, ctl, sfd) {
+                    Result.Ok(conn) => { print(net_read(conn, 16)); close(conn); }
+                    Result.Err(e) => { print(0 - 1); }
+                  }
+                  close(c);
+                }
+                Result.Err(e) => { print(0 - 2); }
+              }
+              match net_connect($((SIGP + 1))) {
+                Result.Ok(c2) => {
+                  match net_accept_wait_signal(l, ctl, sfd) {
+                    Result.Ok(x) => { print(0 - 3); close(x); }
+                    Result.Err(e) => { print(e); }
+                  }
+                  match net_accept(ctl) {
+                    Result.Ok(drain) => { close(drain); }
+                    Result.Err(e) => { print(0 - 12); }
+                  }
+                  close(c2);
+                }
+                Result.Err(e) => { print(0 - 4); }
+              }
+              match net_connect($((SIGP + 2))) {
+                Result.Ok(c3) => {
+                  match net_accept_wait_signal(l, ctl, sfd) {
+                    Result.Ok(x) => { print(0 - 5); close(x); }
+                    Result.Err(e) => { print(e); }
+                  }
+                  close(c3);
+                }
+                Result.Err(e) => { print(0 - 6); }
+              }
+              close(sig);
+            }
+            Result.Err(e) => { print(0 - 7); }
+          }
+          close(ctl);
+        }
+        Result.Err(e) => { print(0 - 8); }
+      }
+      close(l);
+    }
+    Result.Err(e) => { print(0 - 9); }
+  }
+}
+EOF
+"$SEED0" compiler/seedc.sd -- "$TMP/sigwait.sd" "$TMP/sigwait" macos-x86-64 \
+  >"$TMP/compile.log" 2>&1 || fail "net_accept_wait_signal program did not compile"
+chmod +x "$TMP/sigwait"
+"$TMP/sigwait" >"$TMP/sigwait.out" 2>"$TMP/sigwait.err" \
+  || fail "net_accept_wait_signal program did not run"
+printf 'hi\n-1\n-1\n' >"$TMP/sigwait.expected"
+cmp -s "$TMP/sigwait.expected" "$TMP/sigwait.out" \
+  || fail "net_accept_wait_signal output differs"
+
+echo "macos-x86-64-corpus: ok (293-case shared corpus, args, syscall, read_dir, beneath, $UDP_EXTRA, accept_wait, accept_wait_signal)"

@@ -186,7 +186,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
-| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), runs the shared 293-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 293 cases, no skips), grows the arena past 64 MiB through Darwin `mmap`, and self-hosts to a byte-identical fixed point (`make macos-x86-64-selfhost`); raw `syscall()` routes through the same BSD trampoline (unknown services return `-ENOSYS`); `net_accept_wait_signal` is refused |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), runs the shared 293-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 293 cases, no skips), grows the arena past 64 MiB through Darwin `mmap`, and self-hosts to a byte-identical fixed point (`make macos-x86-64-selfhost`); raw `syscall()` routes through the same BSD trampoline (unknown services return `-ENOSYS`), and `net_accept_wait_signal` polls a listener, a control fd and any readable signal handle |
 
 ## Commands on the Mac mini
 
@@ -296,8 +296,11 @@ backend. Three target-specific pieces make it run:
   Seed `sendto` with a destination is `net_udp_exchange`, which connects first,
   and Darwin rejects a destination on a connected UDP socket, so the
   trampoline drops it. `net_accept_wait` uses `accept4` (288), mapped to
-  `accept` (30) plus `fcntl(F_SETFD, FD_CLOEXEC)`; the signalfd variant stays
-  refused.
+  `accept` (30) plus `fcntl(F_SETFD, FD_CLOEXEC)`. `net_accept_wait_signal`
+  uses the same three-fd poll: the third argument is any readable handle (a
+  Linux `signalfd`, or on Darwin a listener, pipe or kqueue fd the caller
+  feeds), and a readable control fd or signal handle returns `Err(-1)`. The
+  trampoline also translates the `F_SETFL` O_NONBLOCK bit (0x800 -> 0x4).
 - **Tasks**: `spawn` uses libSystem `pthread_create` + `pthread_detach` through
   the same bind table. Because Darwin has no user `gs` base, the desk is
   per-thread through a `pthread_key_t`: the entry creates the key, the task
@@ -318,8 +321,7 @@ backend. Three target-specific pieces make it run:
   and the self-hosted compiler emits and runs `01_hello`. No clang, SDK or
   external linker is involved.
 
-Out of scope for this slice and refused by the checker: `net_accept_wait_signal`
-(its signal arm is Linux `signalfd`).
+No file or network surface remains refused by the checker on this target.
 `make macos-x86-64-smoke`
 runs natively on an Intel Mac and through Rosetta 2 on Apple Silicon; on Apple
 Silicon it also combines the arm64 translator slice and this x86-64 slice with

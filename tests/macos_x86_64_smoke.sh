@@ -3,11 +3,10 @@
 #
 # Requires macOS. On Apple Silicon the binaries run through Rosetta 2; on an
 # Intel Mac they run natively. The slice is hello, ints, control, calls,
-# structs, fixed arrays, buffers, mem_live, strings, file I/O, TCP loopback
-# sockets, libSystem FFI through the dyld bind table, pthread-backed tasks that
-# return int, read_dir, args(), and arm64+x86-64 universal binaries.
-# Bytes-returning tasks, parallel for, UDP/accept4 and try_read_file_beneath
-# are refused by the target.
+# structs, fixed arrays, buffers, mem_live, strings, file I/O (including
+# contained reads), UDP/TCP sockets, accept_wait_signal, libSystem FFI through
+# the dyld bind table, pthread-backed tasks (int and bytes, parallel for),
+# read_dir, args(), raw syscall() and arm64+x86-64 universal binaries.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -291,6 +290,79 @@ cmp -s "$TMP/srv.expected" "$TMP/srv.out" \
 cmp -s "$TMP/cli.expected" "$TMP/cli.out" \
   || fail "socket client output differs"
 
+# ---- net_accept_wait_signal: the third argument is any readable fd (on Linux
+# a signalfd; on Darwin a listener/pipe the caller feeds). The wait must win
+# on the listener (accept), the control fd (shutdown) and the signal fd.
+SIGP=$((PORT + 20))
+cat >"$TMP/sigwait.sd" <<EOF
+fn main() {
+  match net_listen($SIGP) {
+    Result.Ok(l) => {
+      match net_listen($((SIGP + 1))) {
+        Result.Ok(ctl) => {
+          match net_listen($((SIGP + 2))) {
+            Result.Ok(sig) => {
+              let sfd = 0;
+              unsafe { sfd = file_fd(sig); }
+              match net_connect($SIGP) {
+                Result.Ok(c) => {
+                  match net_try_write(c, "hi") {
+                    Result.Ok(w) => { }
+                    Result.Err(e) => { print(0 - 11); }
+                  }
+                  match net_accept_wait_signal(l, ctl, sfd) {
+                    Result.Ok(conn) => { print(net_read(conn, 16)); close(conn); }
+                    Result.Err(e) => { print(0 - 1); }
+                  }
+                  close(c);
+                }
+                Result.Err(e) => { print(0 - 2); }
+              }
+              match net_connect($((SIGP + 1))) {
+                Result.Ok(c2) => {
+                  match net_accept_wait_signal(l, ctl, sfd) {
+                    Result.Ok(x) => { print(0 - 3); close(x); }
+                    Result.Err(e) => { print(e); }
+                  }
+                  match net_accept(ctl) {
+                    Result.Ok(drain) => { close(drain); }
+                    Result.Err(e) => { print(0 - 12); }
+                  }
+                  close(c2);
+                }
+                Result.Err(e) => { print(0 - 4); }
+              }
+              match net_connect($((SIGP + 2))) {
+                Result.Ok(c3) => {
+                  match net_accept_wait_signal(l, ctl, sfd) {
+                    Result.Ok(x) => { print(0 - 5); close(x); }
+                    Result.Err(e) => { print(e); }
+                  }
+                  close(c3);
+                }
+                Result.Err(e) => { print(0 - 6); }
+              }
+              close(sig);
+            }
+            Result.Err(e) => { print(0 - 7); }
+          }
+          close(ctl);
+        }
+        Result.Err(e) => { print(0 - 8); }
+      }
+      close(l);
+    }
+    Result.Err(e) => { print(0 - 9); }
+  }
+}
+EOF
+compile_signed "$TMP/sigwait.sd" "$TMP/m5_sigwait"
+"$TMP/m5_sigwait" >"$TMP/sigwait.out" 2>"$TMP/run.err" \
+  || fail "net_accept_wait_signal program did not run"
+printf 'hi\n-1\n-1\n' >"$TMP/sigwait.expected"
+cmp -s "$TMP/sigwait.expected" "$TMP/sigwait.out" \
+  || fail "net_accept_wait_signal output differs"
+
 # ---- universal binaries: arm64 slice from the translator + this x86-64 slice.
 # The hello proves the container; the file and socket pairs prove the slices
 # carry the file/socket surfaces as well.
@@ -446,27 +518,7 @@ cmp -s "$TMP/beneath.expected" "$TMP/beneath.out" || {
   fail "try_read_file_beneath output differs"
 }
 
-cat >"$TMP/refuse_signal.sd" <<'EOF'
-fn main() {
-  match net_listen(41990) {
-    Result.Ok(l) => {
-      match net_listen(41991) {
-        Result.Ok(c) => {
-          let r = net_accept_wait_signal(l, c, 0);
-        }
-        Result.Err(e) => { }
-      }
-    }
-    Result.Err(e) => { }
-  }
-}
-EOF
-if "$SEED0" compiler/seedc.sd -- "$TMP/refuse_signal.sd" "$TMP/refuse_signal" macos-x86-64 \
-   >"$TMP/refuse_signal.log" 2>&1; then
-  fail "net_accept_wait_signal() was accepted on macos-x86-64"
-fi
-grep -q 'signalfd' "$TMP/refuse_signal.log" \
-  || fail "the signalfd refusal message is missing"
+
 
 
 
@@ -487,4 +539,4 @@ printf '2\nalpha\nbeta\n' >"$TMP/args.expected"
 cmp -s "$TMP/args.expected" "$TMP/args.out" \
   || fail "args() output differs"
 
-echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), raw syscall, read_dir, args, beneath, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
+echo "macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), raw syscall, accept_wait_signal, read_dir, args, beneath, $UNIVERSAL, load commands, in-writer signature, checker, out-of-scope refusals)"
