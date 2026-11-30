@@ -4038,6 +4038,9 @@ pub fn compile(src: string, out_path: string) {
     ensure_ffi_import("pthread_key_create", "libc.so.6");
     ensure_ffi_import("pthread_getspecific", "libc.so.6");
     ensure_ffi_import("pthread_setspecific", "libc.so.6");
+    // Darwin has no clock_gettime syscall; the monotonic clock stub reaches the
+    // libSystem function through the trampoline's GOT slot.
+    ensure_ffi_import("clock_gettime", "libc.so.6");
     if len(g_spawn_list) > 0 {
       g_use_pthread_tasks = 1;
       ensure_ffi_import("pthread_create", "libpthread.so.0");
@@ -5002,6 +5005,9 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_sendto = nlabel(ref labels);
     let l_send_flags = nlabel(ref labels);
     let l_futex = nlabel(ref labels);
+    let l_clock = nlabel(ref labels);
+    let l_clock_id = nlabel(ref labels);
+    let l_sysdone = nlabel(ref labels);
     let l_sock_ok = nlabel(ref labels);
     let l_fam_b = nlabel(ref labels);
     let l_fam_c = nlabel(ref labels);
@@ -5048,6 +5054,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_fcntl);
     eb(ref em, 0x3d); e32(ref em, 202);           // cmp eax,202 (futex)
     pjcc(ref em, ref patches, 0x84, l_futex);
+    eb(ref em, 0x3d); e32(ref em, 228);           // cmp eax,228 (clock_gettime)
+    pjcc(ref em, ref patches, 0x84, l_clock);
     eb(ref em, 0x3d); e32(ref em, 231);
     pjcc(ref em, ref patches, 0x84, l_exit);      // cmp eax,231; je exit
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);   // mov rax,-ENOSYS
@@ -5057,22 +5065,22 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_read);
     eb(ref em, 0xb8); e32(ref em, 0x02000003);              // read(2) -> 3
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_write);
     eb(ref em, 0xb8); e32(ref em, 0x02000004);              // write(2) -> 4
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_close);
     eb(ref em, 0xb8); e32(ref em, 0x02000006);              // close(2) -> 6
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_poll);
     eb(ref em, 0xb8); e32(ref em, 0x020000e6);              // poll(2) -> 230
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_open);
     // Linux flags in esi -> Darwin flags. The runtime emits 0, 577
@@ -5104,7 +5112,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_mode);
     eb(ref em, 0xb8); e32(ref em, 0x02000005);              // open(2) -> 5
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_fstat);
     eb(ref em, 0xb8); e32(ref em, 0x020000bd);              // fstat(2) -> 189
@@ -5124,17 +5132,17 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_sock_ok);
     eb(ref em, 0xb8); e32(ref em, 0x02000061);              // socket(2) -> 97
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_accept);
     eb(ref em, 0xb8); e32(ref em, 0x0200001e);              // accept(2) -> 30
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_listen);
     eb(ref em, 0xb8); e32(ref em, 0x0200006a);              // listen(2) -> 106
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     // bind/connect: rsi = sockaddr, rdx = len. Linux and Darwin agree from
     // sin_port on; the first two bytes become sin_len and sin_family. AF_INET6
@@ -5149,7 +5157,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x88); eb(ref em, 0x16);                     // mov [rsi],dl
     eb(ref em, 0xb8); e32(ref em, 0x02000068);              // bind(2) -> 104
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_connect);
     eb(ref em, 0x8a); eb(ref em, 0x06);                     // mov al,[rsi]
@@ -5161,7 +5169,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x88); eb(ref em, 0x16);                     // mov [rsi],dl
     eb(ref em, 0xb8); e32(ref em, 0x02000062);              // connect(2) -> 98
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_sendto);
     // net_try_write sends MSG_NOSIGNAL; Darwin spells it 0x80000.
@@ -5171,7 +5179,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_send_flags);
     eb(ref em, 0xb8); e32(ref em, 0x02000085);              // sendto(2) -> 133
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_setsockopt);
     eb(ref em, 0x83); eb(ref em, 0xfe); eb(ref em, 0x01);   // cmp esi,SOL_SOCKET
@@ -5194,7 +5202,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_opt_done);
     eb(ref em, 0xb8); e32(ref em, 0x02000069);              // setsockopt -> 105
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_fcntl);
     eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 1030);  // F_DUPFD_CLOEXEC
@@ -5203,7 +5211,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_fc_ok);
     eb(ref em, 0xb8); e32(ref em, 0x0200005c);              // fcntl(2) -> 92
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_futex);
     // Join sleeps on a finished-word: FUTEX_WAKE is a no-op, FUTEX_WAIT sleeps
@@ -5223,11 +5231,30 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
     pjmp(ref em, ref patches, l_restore);
 
+    bindl(ref em, ref labels, l_clock);
+    // Linux CLOCK_MONOTONIC (1) is Darwin's 6; Darwin has no syscall for this,
+    // so the libSystem function is called through its GOT slot.
+    eb(ref em, 0x83); eb(ref em, 0xff); eb(ref em, 0x01);   // cmp edi,1
+    pjcc(ref em, ref patches, 0x85, l_clock_id);
+    eb(ref em, 0xbf); e32(ref em, 6);                       // mov edi,6
+    bindl(ref em, ref labels, l_clock_id);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
+    eb(ref em, 0xff); eb(ref em, 0x15);                     // call [rip+clock_gettime]
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "clock_gettime"));
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
+    pjmp(ref em, ref patches, l_restore);
+
     bindl(ref em, ref labels, l_exit);
     eb(ref em, 0xb8); e32(ref em, 0x02000001);              // exit(2) -> 1
     eb(ref em, 0x0f); eb(ref em, 0x05);
-    pjmp(ref em, ref patches, l_restore);
+    pjmp(ref em, ref patches, l_sysdone);
 
+    bindl(ref em, ref labels, l_sysdone);
+    // Darwin signals a failed syscall in CF with a positive errno in rax; the
+    // Linux-shaped runtime tests the sign, so fold it to -errno here.
+    eb(ref em, 0x73); eb(ref em, 0x03);      // jnc over neg
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd8); // neg rax
     bindl(ref em, ref labels, l_restore);
     eb(ref em, 0x41); eb(ref em, 0x5a);      // pop r10
     eb(ref em, 0x41); eb(ref em, 0x59);      // pop r9

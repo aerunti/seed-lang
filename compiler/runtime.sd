@@ -1917,12 +1917,6 @@ pub fn emit_desk_load(ref em: Buf, ref patches: List[int], rex: int, modrm: int)
 // StackLimit from the TEB. One function because the four sites that check it
 // must not each re-decide the form.
 pub fn emit_floor_guard(ref em: Buf, reg: int, ref patches: List[int]) {
-  if g_macos_x64 == 1 {
-    // The floor lives in each thread's desk, and reading it would need a
-    // desk_get call at every function entry. M5 leaves overflow to the OS
-    // guard page instead of a Seed panic; see PORT_MACOS_ARM64.md.
-    return;
-  }
   if g_windows == 1 {
     w_guard_cmp(ref em, reg);
     return;

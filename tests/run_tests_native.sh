@@ -18,11 +18,30 @@ set -u
 set -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# SEED_TEST_TARGET=macos-arm64 builds every case as a native Mach-O instead of
-# an ELF. The case lists, goldens and checks are the same.
+# SEED_TEST_TARGET=macos-arm64 or macos-x86-64 builds every case as a native
+# Mach-O instead of an ELF. The case lists, goldens and checks are the same;
+# the arm64 writer needs an external ad-hoc signature, the x86-64 writer signs
+# in-process, so the x86-64 path deliberately runs the writer's own signature.
 TARGET="${SEED_TEST_TARGET:-native}"
 MACOS=0
-if [ "$TARGET" = "macos-arm64" ]; then MACOS=1; fi
+MACOS_X64=0
+if [ "$TARGET" = "macos-arm64" ] || [ "$TARGET" = "macos-x86-64" ]; then
+  MACOS=1
+fi
+if [ "$TARGET" = "macos-x86-64" ]; then MACOS_X64=1; fi
+# Cases the x86-64 target refuses by design. They are named here so the full
+# shared corpus still runs and the gap is counted instead of hidden.
+X64_SKIP="24_parallel_for 26_spawn_buffer 28_par_matrix 79_parallel_reduce"
+x64_skip_has() {
+  case " $X64_SKIP " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+x64_skip_reason() {
+  case "$1" in
+    26_spawn_buffer) echo "bytes-returning task arena" ;;
+    *) echo "parallel for" ;;
+  esac
+}
 SUBSET="${SEED_TEST_SUBSET:-}"
 CC="${CC:-cc}"
 STAGE0_CFLAGS="${STAGE0_CFLAGS:--std=c11 -O2 -Wall -Wextra}"
@@ -77,7 +96,7 @@ if [ "$MACOS" = "1" ] && [ "$COLD_CHAIN_ONLY" != "1" ]; then
   cp "$ROOT/bootstrap/seed0" "$TMP/seed0"
   chmod +x "$TMP/seed0"
   NAT="$TMP/seed0"
-  echo "test-native: macos-arm64 target via seed0"
+  echo "test-native: $TARGET target via seed0"
 elif [ "$COLD_CHAIN_ONLY" != "1" ] && [ -n "${SEEDC:-}" ] && [ -x "${SEEDC}" ]; then
   NAT="$SEEDC"
   if [ -n "${SEED0:-}" ] && [ -x "${SEED0}" ]; then
@@ -114,8 +133,12 @@ else
 fi
 compile_case() { # src out errfile
   if [ "$MACOS" = "1" ]; then
-    if ! timeout "$COMPILE_TIMEOUT" "$NAT" "$SEEDC_SOURCE" -- "$1" "$2" macos-arm64 2>"$3"; then
+    if ! timeout "$COMPILE_TIMEOUT" "$NAT" "$SEEDC_SOURCE" -- "$1" "$2" "$TARGET" 2>"$3"; then
       return 1
+    fi
+    if [ "$MACOS_X64" = "1" ]; then
+      # The x86-64 writer emits its own ad-hoc signature.
+      return 0
     fi
     if command -v codesign >/dev/null 2>&1; then
       codesign --force --sign - "$2" >/dev/null 2>&1 || return 1
@@ -143,6 +166,11 @@ fi
 POSITIVES="01_hello 02_fib 03_structs 14_control 16_const 21_fizzbuzz 23_swap 34_lexical_scope 35_assignment_order rune_arith 10_ref 09_strings 25_spawn 26_spawn_buffer 27_join_implicit 35_task_lexical_scope 07_import 40_loop_break_resource 41_return_drops 42_result_file 43_try_open 44_container_params 45_try_close 46_io_pair 47_enum_copy 48_list_return 49_try_read_file 50_result_list 51_resource_file 52_resource_move 53_count_lines 54_average 55_vowels 56_result_param 57_result_annotated 58_resource_close 59_resource_nested 60_result_resource 61_try_out 62_try_list 63_try_resource 64_ref_bytes 65_alloc_baseline 66_field_borrow 67_ref_field_borrow 04_memory_scope 05_file_io 08_arrays 11_file_move 12_leak 13_copy 15_return_scope 17_file_scope 18_kernel_ring 19_widths 20_lines 22_loop_cleanup 24_parallel_for 28_par_matrix 29_utf8 30_containers 31_enums 32_result_option 33_ptr 34_ptr_index_once 36_assignment_order_array 36_storage_widths 37_match_resource_branches 38_resource_terminated_branches 39_short_circuit_resource 71_match_ref 72_for_map 73_string_order 74_long_chain 76_f64_abi 77_f64_format 78_view 79_parallel_reduce 80_stored_result 81_string_slice_copies 82_clock_monotonic 83_ghash_window result_file_bind try_open_bind"
 run_positive() { # name
   local name="$1"
+  if [ "$MACOS_X64" = "1" ] && x64_skip_has "$name"; then
+    echo "SKIP $name ($(x64_skip_reason "$name"); see PORT_MACOS_ARM64.md)"
+    skip=$((skip + 1))
+    return
+  fi
   src="$ROOT/examples/$name.sd"
   golden="$ROOT/examples/$name.out"
   wd="$TMP/pos-$name"; mkdir -p "$wd"
