@@ -23,7 +23,7 @@ reference later declarations.
 | `compiler/cg_control.sd` | Branches, loops and statements |
 | `compiler/cg_function.sd` | Function setup and emission |
 | `compiler/target_macos_arm64.sd` | M1/M2 dynamic Mach-O arm64 writer (ints, control, calls, recursion, structs, arrays, string locals, print) |
-| `compiler/target_macos_x86_64.sd` | M5 dynamic Mach-O x86-64 container/writer (core subset + pthread tasks, files/sockets, libSystem FFI bind table, non-PIE low image, self-contained 4 KiB ad-hoc signature) |
+| `compiler/target_macos_x86_64.sd` | M5 dynamic Mach-O x86-64 container/writer (core subset + pthread tasks, files/sockets, libSystem FFI bind table, non-PIE low image, self-contained 4 KiB ad-hoc signature); `make macos-x86-64-gates` runs the smoke and the 293-case corpus |
 | `bootstrap/` | C stage-0 compiler and its fixtures |
 | `tests/` | Native, safety, bootstrap and optimization gates |
 

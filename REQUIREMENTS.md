@@ -139,10 +139,15 @@ records its current status in `../seed-libs/README.md`.
   spawn+FFI task; on Apple Silicon it also builds and runs arm64+x86-64
   `lipo` universal hello, spawn, file and socket programs. It checks the load
   commands and signature and asserts the out-of-scope refusals.
+  `make macos-x86-64-corpus` runs the same 293-case shared corpus through the
+  x86-64 Mach-O: 289 pass and 4 documented skips (bytes-returning tasks and
+  `parallel for`). The gate runs natively on Intel and through Rosetta 2 on
+  Apple Silicon. Failed Darwin syscalls are folded from the carry-flag errno to
+  `-errno`, `clock_monotonic_ms` uses the libSystem function, and the stack
+  guard still catches `stack_overflow`.
   Bytes-returning tasks (the task arena is the pthread stack), `parallel for`,
   `read_dir`, `try_read_file_beneath`, UDP, `syscall()` and `args()` are
-  refused on x86-64 for now. The gate runs natively on Intel and through
-  Rosetta 2 on Apple Silicon.
+  refused on x86-64 for now.
 - **ARM64:** the `macos-arm64` emitter covers the M2 integer/control/calls plus
   struct/array slice; there is no general aarch64 backend or other ARM64 target
   yet.

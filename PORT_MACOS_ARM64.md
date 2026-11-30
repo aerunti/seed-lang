@@ -186,7 +186,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
-| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer and builds arm64+x86-64 universal hello/spawn/file/socket binaries through the same gate. Bytes-returning tasks, `parallel for`, `read_dir`, UDP and `args()` are refused, and the full Intel corpus is pending |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/spawn/file/socket binaries, and runs the shared 293-case corpus (`make macos-x86-64-corpus`: 289 pass, 4 documented skips for bytes-returning tasks and `parallel for`); `read_dir`, UDP and `args()` are refused |
 
 ## Commands on the Mac mini
 
@@ -209,7 +209,9 @@ codesign --force --sign - /tmp/arrays
 /tmp/structs
 /tmp/arrays
 make macos-arm64-smoke  # hello, structs, arrays, 02_fib, arithmetic, checker
-make macos-x86-64-smoke # M5: core, file I/O, TCP, FFI bind table, universal hello/file/socket
+make macos-x86-64-smoke # M5: core, file I/O, TCP, FFI bind table, universal hello/spawn/file/socket
+make macos-x86-64-corpus # shared 293-case corpus through the x86-64 Mach-O
+make macos-x86-64-gates  # smoke + corpus
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
 
@@ -240,6 +242,17 @@ backend. Three target-specific pieces make it run:
   accepted (`libc.so.6`, `libpthread.so.0`, `libm.so.6`, `libdl.so.2`,
   `libSystem*`); anything else is refused at compile time. `_abs` is exercised
   by the gate, and `otool -dyld_info` shows the bind.
+- **Darwin errno**: a failed Darwin syscall reports a positive errno in `rax`
+  with the carry flag set, while the Linux-shaped runtime tests the sign. The
+  trampoline folds every mapped syscall through one `jnc`/`neg rax` epilogue,
+  so `try_open`, `try_read_file` and the Result paths see `-errno`.
+- **Clock**: Darwin has no `clock_gettime` syscall; the trampoline maps the
+  Linux `clock_gettime` service to the libSystem function through its GOT slot
+  and translates `CLOCK_MONOTONIC` 1 -> 6.
+- **Stack floor**: the guard compares against the static desk's floor, which
+  the entry initializes. Task stacks sit above that floor, so `spawn` bodies
+  keep the guard and the `stack_overflow` case still panics with the Seed
+  message.
 - **Tasks**: `spawn` uses libSystem `pthread_create` + `pthread_detach` through
   the same bind table. Because Darwin has no user `gs` base, the desk is
   per-thread through a `pthread_key_t`: the entry creates the key, the task

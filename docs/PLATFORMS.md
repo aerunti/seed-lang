@@ -308,9 +308,10 @@ slice with their tests, not stubbed to make the target look green.
    spawn+FFI task filled by the in-writer `LC_DYLD_INFO_ONLY` bind table,
    natively on Intel or through Rosetta 2, with an in-writer signature; on
    Apple Silicon it also combines both slices into signed `lipo` universal
-   hello, spawn, file and socket programs. Bytes-returning tasks,
-   `parallel for`, `read_dir`, UDP and `args()` remain refused, and the
-   ELF/`otool`/`nm` and x86-64 self-host targets and the full Intel corpus
+   hello, spawn, file and socket programs. The shared 293-case corpus runs
+   through `make macos-x86-64-corpus` (289 pass, 4 documented skips for
+   bytes-returning tasks and `parallel for`). `read_dir`, UDP and `args()`
+   remain refused, and the ELF/`otool`/`nm` and x86-64 self-host targets
    remain.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,
    notarization, asset pipeline.
