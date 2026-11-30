@@ -48,6 +48,14 @@ const MACHO_MAP_TAG = -7000000;      // Map[string,int] local: count + entry poi
 const MACHO_TASK_TAG = -8000000;     // task local: heap record pointer
 const MACHO_GOT_CREATE_OFF = 0x300;  // __DATA offset: _pthread_create
 const MACHO_GOT_JOIN_OFF = 0x308;    // __DATA offset: _pthread_join
+const MACHO_GOT_SOCKET_OFF = 0x310;  // _socket
+const MACHO_GOT_BIND_OFF = 0x318;    // _bind
+const MACHO_GOT_LISTEN_OFF = 0x320;  // _listen
+const MACHO_GOT_ACCEPT_OFF = 0x328;  // _accept
+const MACHO_GOT_CONNECT_OFF = 0x330; // _connect
+const MACHO_GOT_READ_OFF = 0x338;    // _read
+const MACHO_GOT_WRITE_OFF = 0x340;   // _write
+const MACHO_GOT_SETSOCKOPT_OFF = 0x348; // _setsockopt
 const MACHO_LC_DYLD_INFO_ONLY = 0x80000022;
 const MACHO_LIST_CURSOR = 0x101000008; // runtime bump cursor
 const MACHO_LIST_END_ADDR = 0x101000010; // end of the current bump region
@@ -86,6 +94,9 @@ let m_heap_panic_len = 0;
 let m_task_panic_label = 0;
 let m_task_panic_off = 0;
 let m_task_panic_len = 0;
+let m_net_panic_label = 0;
+let m_net_panic_off = 0;
+let m_net_panic_len = 0;
 // Literal-backed string locals: name -> text offset/length in m_text_bytes.
 let m_str_off = Map[string, int]();
 let m_str_len = Map[string, int]();
@@ -778,6 +789,19 @@ fn m_expr_type(ref nodes: List[Node], id: int,
     if n.name == "read_file" {
       return MACHO_STR_TAG;
     }
+    if n.name == "net_read" {
+      return MACHO_STR_TAG;
+    }
+    if n.name == "net_listen" || n.name == "net_accept" ||
+       n.name == "net_connect" {
+      return struct_sidx(std_result("file", "string"));
+    }
+    if n.name == "net_try_read" {
+      return struct_sidx(std_result("string", "string"));
+    }
+    if n.name == "net_try_write" {
+      return struct_sidx(std_result("int", "string"));
+    }
     if n.name == "str" && len(n.kids) == 1 {
       return MACHO_STR_TAG;
     }
@@ -970,6 +994,30 @@ fn m_expr(ref nodes: List[Node], id: int, ref locals: Map[string, int],
       let ga = m_node_at(ref nodes, ref args, 0);
       m_global_addr(ga.name, 1);
       m_emit(0xC8DFFC20);                           // ldar x0,[x1]
+      return;
+    }
+    if n.name == "net_listen" {
+      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 1);
+      return;
+    }
+    if n.name == "net_connect" {
+      m_net_listen_connect(ref nodes, n, ref locals, ref ltypes, 0);
+      return;
+    }
+    if n.name == "net_accept" {
+      m_net_accept(ref nodes, n, ref locals, ref ltypes);
+      return;
+    }
+    if n.name == "net_read" {
+      m_net_read(ref nodes, n, ref locals, ref ltypes, 0);
+      return;
+    }
+    if n.name == "net_try_read" {
+      m_net_read(ref nodes, n, ref locals, ref ltypes, 1);
+      return;
+    }
+    if n.name == "net_try_write" {
+      m_net_try_write(ref nodes, n, ref locals, ref ltypes);
       return;
     }
     if (n.name == "atomic_store" || n.name == "atomic_add") &&
@@ -1635,12 +1683,13 @@ fn m_emit_task_stub(name: string) {
   m_bind(stub);
   m_emit(0xA9BF7BFD);                 // stp x29,x30,[sp,#-16]!
   m_emit(0x910003FD);                 // mov x29,sp
-  m_emit(0xD10143FF);                 // sub sp,sp,#80
+  m_emit(0xD10183FF);                 // sub sp,sp,#96
   m_emit(0xA90053F3);                 // stp x19,x20,[sp,#0]
   m_emit(0xA9015BF5);                 // stp x21,x22,[sp,#16]
   m_emit(0xA90263F7);                 // stp x23,x24,[sp,#32]
   m_emit(0xA9036BF9);                 // stp x25,x26,[sp,#48]
   m_emit(0xA90473FB);                 // stp x27,x28,[sp,#64]
+  m_emit(0xF9002BE0);                 // str x0,[sp,#80] (record)
   m_emit(0xAA0003F3);                 // mov x19,x0 (record)
   let ai = 0;
   while ai < nargs {
@@ -1648,6 +1697,7 @@ fn m_emit_task_stub(name: string) {
     ai = ai + 1;
   }
   m_bl(get(ref m_fn_labels, name));
+  m_emit(0xF9402BF3);                 // ldr x19,[sp,#80] (record)
   m_emit(0xF9000660);                 // str x0,[x19,#8]
   if isbytes == 1 {
     m_emit(0xF9000A61);               // str x1,[x19,#16]
@@ -1657,7 +1707,7 @@ fn m_emit_task_stub(name: string) {
   m_emit(0xA94263F7);                 // ldp x23,x24,[sp,#32]
   m_emit(0xA9436BF9);                 // ldp x25,x26,[sp,#48]
   m_emit(0xA94473FB);                 // ldp x27,x28,[sp,#64]
-  m_emit(0x910143FF);                 // add sp,sp,#80
+  m_emit(0x910183FF);                 // add sp,sp,#96
   m_emit(0xA8C17BFD);                 // ldp x29,x30,[sp],#16
   m_emit(0xD65F03C0);                 // ret
 }
@@ -1830,6 +1880,10 @@ fn m_eval_string(ref nodes: List[Node], id: int,
     m_read_file_builtin(ref nodes, pid, ref locals, ref ltypes);
     return;
   }
+  if n.kind == N_CALL && n.name == "net_read" {
+    m_net_read(ref nodes, n, ref locals, ref ltypes, 0);
+    return;
+  }
   if n.kind == N_CALL && has(ref m_fn_ret, n.name) &&
      get(ref m_fn_ret, n.name) == MACHO_STR_TAG {
     let args = n.kids;
@@ -1925,6 +1979,8 @@ fn m_try_open(ref nodes: List[Node], path_id: int, mode_id: int,
   m_adr_string(m_err_off);
   m_emit_imm(m_err_len);
   m_emit(0xAA0003E2);                      // mov x2,x0
+  m_box_string();
+  m_emit(0xAA0A03E1);                      // mov x1,x10 (descriptor)
   m_emit(0xD2800020);                      // movz x0,#1 (Err)
   m_bind(done);
 }
@@ -1982,8 +2038,8 @@ fn m_store_value_at(ref nodes: List[Node], id: int, dst: int,
   let t = m_expr_type(ref nodes, id, ref ltypes);
   if t == MACHO_STR_TAG {
     m_eval_string(ref nodes, id, ref locals, ref ltypes);
-    m_store_slot(1, dst);
-    m_store_slot(2, dst + 1);
+    m_box_string();
+    m_store_slot(10, dst);
     return;
   }
   if t == MACHO_LIST_TAG || t == MACHO_BUF_TAG || t == MACHO_MAP_TAG {
@@ -2111,6 +2167,12 @@ fn m_eval_result(ref nodes: List[Node], id: int,
     m_try_close(ref nodes, get(ref ks, 0), ref locals, ref ltypes);
     return;
   }
+  if n.kind == N_CALL && (n.name == "net_listen" ||
+      n.name == "net_connect" || n.name == "net_accept" ||
+      n.name == "net_try_read" || n.name == "net_try_write") {
+    m_expr(ref nodes, id, ref locals, ref ltypes);
+    return;
+  }
   if n.kind == N_CALL && has(ref m_fn_ret, n.name) &&
      m_is_enum(get(ref m_fn_ret, n.name)) {
     let args = n.kids;
@@ -2195,6 +2257,26 @@ fn m_match(ref nodes: List[Node], n: Node,
           }
           let bt = get(ref g_epflat_t, tb + start + bi);
           let ltag = m_local_tag(bt);
+          if ltag == MACHO_STR_TAG {
+            // Enum string payloads are one-word descriptors; bind the pair.
+            let bs = m_next_slot;
+            m_next_slot = bs + 2;
+            if m_next_slot > MACHO_MAX_SLOT {
+              die("seedc: macos-arm64 M3: match string binding does not fit");
+            }
+            m_load_slot(0, base + off);
+            m_emit(0xF9400001);                 // ldr x1,[x0]
+            m_emit(0xF9400402);                 // ldr x2,[x0,#8]
+            m_store_slot(1, bs);
+            m_store_slot(2, bs + 1);
+            set(ref locals, bname, bs);
+            set(ref ltypes, bname, ltag);
+            off = off + enum_payload_words(bt);
+            bi = bi + 1;
+            pos = k + 1;
+            an = an + 1;
+            continue;
+          }
           set(ref locals, bname, base + off);
           set(ref ltypes, bname, ltag);
           if ltag == MACHO_FILE_TAG {
@@ -2970,6 +3052,18 @@ fn m_emit_task_panic() {
   m_emit(0xD4001001);                 // svc
 }
 
+fn m_emit_net_panic() {
+  m_bind(m_net_panic_label);
+  m_emit(0xD2800040);                 // movz x0,#2 (stderr)
+  m_adr_string(m_net_panic_off);
+  m_emit(0xD2800002 | (m_net_panic_len << 5));
+  m_emit(0xD2800090);                 // movz x16,#4
+  m_emit(0xD4001001);                 // svc
+  m_emit(0xD2800020);                 // movz x0,#1
+  m_emit(0xD2800030);                 // movz x16,#1
+  m_emit(0xD4001001);                 // svc
+}
+
 fn m_emit_cstr() {
   m_bind(m_cstr_label);
   m_emit(0xD2800003);                 // movz x3,#0
@@ -3300,6 +3394,228 @@ fn m_global_init(name: string) -> int {
   return 0;
 }
 
+fn m_append_uleb(ref b: Buf, v: int) {
+  let x = v;
+  while x >= 0x80 {
+    append_u8(ref b, u8((x & 0x7f) | 0x80));
+    x = x >> 7;
+  }
+  append_u8(ref b, u8(x));
+}
+
+fn m_append_bind(ref b: Buf, name: string, off: int) {
+  append_u8(ref b, 0x11);               // dylib ordinal 1 (libSystem)
+  append_u8(ref b, 0x40);               // SET_SYMBOL_TRAILING_FLAGS_IMM
+  append_bytes(ref b, name);
+  append_u8(ref b, 0);
+  append_u8(ref b, 0x51);               // BIND_TYPE_POINTER
+  append_u8(ref b, 0x72);               // segment 2 (__DATA)
+  m_append_uleb(ref b, off);
+  append_u8(ref b, 0x90);               // DO_BIND
+}
+
+fn m_call_got(off: int) {
+  m_emit_data_addr(MACHO_DATA_BASE + off, 9);
+  m_emit(0xF9400129);                   // ldr x9,[x9]
+  m_emit(0xD63F0120);                   // blr x9
+}
+
+fn m_box_string() {
+  // x1 = ptr, x2 = len -> x10 = descriptor (ptr, len).
+  m_emit(0xAA0103F3);                 // mov x19,x1
+  m_emit(0xAA0203F4);                 // mov x20,x2
+  m_emit_imm_reg(16, 0);
+  m_bl(m_heap_alloc_label);
+  m_emit(0xF9000153);                 // str x19,[x10]
+  m_emit(0xF9000554);                 // str x20,[x10,#8]
+}
+
+fn m_emit_err_text(text: string) {
+  let off = len(m_text_bytes);
+  let l = m_append_text(text);
+  m_adr_string(off);                    // x1 = message
+  m_emit_imm_reg(l, 2);
+  m_box_string();
+  m_emit(0xAA0A03E1);                   // mov x1,x10 (descriptor)
+  m_emit_imm_reg(1, 0);                 // Err tag
+}
+
+fn m_emit_ok_int(reg: int) {
+  if reg != 1 {
+    m_emit(0xAA0003E1 | (reg << 16));   // mov x1,xreg
+  }
+  m_emit_imm_reg(0, 0);                 // Ok tag
+  m_emit_imm_reg(0, 2);
+}
+
+fn m_emit_sockaddr(port_id: int, ref nodes: List[Node],
+                   ref locals: Map[string, int],
+                   ref ltypes: Map[string, int]) {
+  // sockaddr_in on the stack: len=16, family=AF_INET, port BE, 127.0.0.1.
+  m_expr(ref nodes, port_id, ref locals, ref ltypes);
+  m_emit_imm_reg(0x0100007F00000210, 1);
+  m_emit(0x5AC00403);                   // rev16 w3,w0
+  m_emit(0xD370BC63);                   // lsl x3,x3,#16
+  m_emit(0xAA030021);                   // orr x1,x1,x3
+  m_emit(0xD10043FF);                   // sub sp,sp,#16
+  m_emit(0xF90003E1);                   // str x1,[sp]
+  m_emit(0xF90007FF);                   // str xzr,[sp,#8]
+}
+
+fn m_net_listen_connect(ref nodes: List[Node], n: Node,
+                        ref locals: Map[string, int],
+                        ref ltypes: Map[string, int], is_listen: int) {
+  let args = n.kids;
+  if len(args) != 1 {
+    die("seedc: macos-arm64: only net_listen/connect(port) is supported");
+  }
+  m_emit_sockaddr(get(ref args, 0), ref nodes, ref locals, ref ltypes);
+  m_emit_imm_reg(2, 0);                 // AF_INET
+  m_emit_imm_reg(1, 1);                 // SOCK_STREAM
+  m_emit_imm_reg(0, 2);
+  m_call_got(MACHO_GOT_SOCKET_OFF);
+  m_emit(0xF100001F);                   // cmp x0,#0
+  let havefd = m_new_label();
+  let failfd = m_new_label();
+  let failnofd = m_new_label();
+  let done = m_new_label();
+  m_bcond(10, havefd);                  // b.ge havefd
+  m_b(failnofd);
+  m_bind(havefd);
+  m_emit(0xAA0003F3);                   // mov x19,x0 (fd)
+  if is_listen == 1 {
+    m_emit_imm_reg(1, 0);               // x0 = 1
+    m_emit(0xF90007E0);                 // str x0,[sp,#8]
+    m_emit(0xAA1303E0);                 // x0 = fd
+    m_emit_imm_reg(0xffff, 1);          // SOL_SOCKET
+    m_emit_imm_reg(4, 2);               // SO_REUSEADDR
+    m_emit(0x910023E3);                 // x3 = sp+8
+    m_emit_imm_reg(4, 4);               // optlen
+    m_call_got(MACHO_GOT_SETSOCKOPT_OFF);
+  }
+  m_emit(0xAA1303E0);                   // x0 = fd
+  m_emit(0x910003E1);                   // x1 = &sa
+  m_emit_imm_reg(16, 2);                // sizeof(sockaddr_in)
+  if is_listen == 1 {
+    m_call_got(MACHO_GOT_BIND_OFF);
+  } else {
+    m_call_got(MACHO_GOT_CONNECT_OFF);
+  }
+  m_emit(0xF100001F);                   // cmp x0,#0
+  m_bcond(1, failfd);                   // b.ne failfd
+  if is_listen == 1 {
+    m_emit(0xAA1303E0);                 // x0 = fd
+    m_emit_imm_reg(128, 1);             // backlog
+    m_call_got(MACHO_GOT_LISTEN_OFF);
+    m_emit(0xF100001F);
+    m_bcond(1, failfd);
+  }
+  m_emit(0x910043FF);                   // add sp,sp,#16
+  m_emit_imm_reg(0, 0);                 // Ok tag
+  m_emit(0xAA1303E1);                   // mov x1,x19
+  m_emit_imm_reg(0, 2);
+  m_b(done);
+  m_bind(failfd);
+  m_emit(0xAA1303E0);                   // x0 = fd
+  m_emit_imm_reg(6, 16);                // close
+  m_emit(0xD4001001);
+  m_bind(failnofd);
+  m_emit(0x910043FF);                   // add sp,sp,#16
+  if is_listen == 1 {
+    m_emit_err_text("listen failed");
+  } else {
+    m_emit_err_text("connect failed");
+  }
+  m_bind(done);
+}
+
+fn m_net_accept(ref nodes: List[Node], n: Node,
+                ref locals: Map[string, int],
+                ref ltypes: Map[string, int]) {
+  let args = n.kids;
+  m_expr_at(ref nodes, ref args, 0, ref locals, ref ltypes);
+  m_emit_imm_reg(0, 1);                 // addr = NULL
+  m_emit_imm_reg(0, 2);                 // addrlen = NULL
+  m_call_got(MACHO_GOT_ACCEPT_OFF);
+  m_emit(0xF100001F);                   // cmp x0,#0
+  let err = m_new_label();
+  let done = m_new_label();
+  m_bcond(11, err);                     // b.lt err
+  m_emit_ok_int(0);
+  m_b(done);
+  m_bind(err);
+  m_emit_err_text("accept failed");
+  m_bind(done);
+}
+
+fn m_net_read(ref nodes: List[Node], n: Node,
+              ref locals: Map[string, int],
+              ref ltypes: Map[string, int], want_result: int) {
+  let args = n.kids;
+  m_expr_at(ref nodes, ref args, 0, ref locals, ref ltypes);
+  m_emit(0xAA0003F3);                   // x19 = fd
+  m_expr_at(ref nodes, ref args, 1, ref locals, ref ltypes);
+  m_emit(0xAA0003F4);                   // x20 = max
+  m_emit(0xAA1403E0);                   // x0 = max
+  m_bl(m_heap_alloc_label);
+  m_emit(0xAA0A03F5);                   // x21 = buffer
+  m_emit(0xAA1303E0);                   // x0 = fd
+  m_emit(0xAA1503E1);                   // x1 = buffer
+  m_emit(0xAA1403E2);                   // x2 = max
+  m_call_got(MACHO_GOT_READ_OFF);
+  m_emit(0xF100001F);                   // cmp x0,#0
+  let err = m_new_label();
+  let done = m_new_label();
+  m_bcond(11, err);                     // b.lt err
+  m_emit(0xAA0003E2);                   // x2 = n
+  m_emit(0xAA1503E1);                   // x1 = ptr
+  if want_result == 1 {
+    m_box_string();
+    m_emit(0xAA0A03E1);                 // mov x1,x10 (descriptor)
+    m_emit_imm_reg(0, 0);               // Ok tag
+  }
+  m_b(done);
+  m_bind(err);
+  if want_result == 1 {
+    m_emit_err_text("read failed");
+  } else {
+    m_b(m_net_panic_label);
+  }
+  m_bind(done);
+}
+
+fn m_net_try_write(ref nodes: List[Node], n: Node,
+                   ref locals: Map[string, int],
+                   ref ltypes: Map[string, int]) {
+  let args = n.kids;
+  m_expr_at(ref nodes, ref args, 0, ref locals, ref ltypes);
+  m_emit(0xAA0003F3);                   // x19 = fd
+  let d = m_node_at(ref nodes, ref args, 1);
+  if d.kind == N_VAR && has(ref ltypes, d.name) &&
+     get(ref ltypes, d.name) == MACHO_BYTES_TAG {
+    let base = m_slot(ref locals, d.name);
+    m_load_slot(1, base);
+    m_load_slot(2, base + 1);
+  } else {
+    m_eval_string(ref nodes, get(ref args, 1), ref locals, ref ltypes);
+  }
+  m_emit(0xAA0103F4);                   // x20 = ptr
+  m_emit(0xAA0203F5);                   // x21 = len
+  m_emit(0xAA1303E0);                   // x0 = fd
+  m_emit(0xAA1403E1);                   // x1 = ptr
+  m_emit(0xAA1503E2);                   // x2 = len
+  m_call_got(MACHO_GOT_WRITE_OFF);
+  m_emit(0xF100001F);                   // cmp x0,#0
+  let err = m_new_label();
+  let done = m_new_label();
+  m_bcond(11, err);
+  m_emit_ok_int(0);
+  m_b(done);
+  m_bind(err);
+  m_emit_err_text("write failed");
+  m_bind(done);
+}
+
 fn m_prepare_globals() {
   m_global_slot = Map[string, int]();
   let i = 0;
@@ -3471,6 +3787,7 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_heap_alloc_label = m_new_label();
   m_heap_panic_label = m_new_label();
   m_task_panic_label = m_new_label();
+  m_net_panic_label = m_new_label();
   m_cstr_label = m_new_label();
 
   // Entry stub: initialize the List bump cursor, call main, then exit 0.
@@ -3505,10 +3822,13 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   m_heap_panic_len = m_append_text("seedc: out of memory\n");
   m_task_panic_off = len(m_text_bytes);
   m_task_panic_len = m_append_text("seedc: task failed\n");
+  m_net_panic_off = len(m_text_bytes);
+  m_net_panic_len = m_append_text("seedc: network error\n");
   m_emit_panic();
   m_emit_utf8_panic();
   m_emit_heap_panic();
   m_emit_task_panic();
+  m_emit_net_panic();
   m_emit_heap_alloc();
   m_emit_cstr();
   let code_bytes = len(m_words) * 4;
@@ -3522,24 +3842,16 @@ pub fn emit_macho_arm64(out_path: string, ref nodes: List[Node],
   let code_off = m_code_off;               // computed before function emission
   let string_base = code_off + code_bytes;
   let bind = Buf();
-  append_u8(ref bind, 0x11);               // dylib ordinal 1 (libSystem)
-  append_u8(ref bind, 0x40);               // SET_SYMBOL_TRAILING_FLAGS_IMM
-  append_bytes(ref bind, "_pthread_create");
-  append_u8(ref bind, 0);
-  append_u8(ref bind, 0x51);               // BIND_TYPE_POINTER
-  append_u8(ref bind, 0x72);               // segment 2 (__DATA)
-  append_u8(ref bind, 0x80);               // ULEB 0x300
-  append_u8(ref bind, 0x06);
-  append_u8(ref bind, 0x90);               // DO_BIND
-  append_u8(ref bind, 0x11);
-  append_u8(ref bind, 0x40);               // SET_SYMBOL_TRAILING_FLAGS_IMM
-  append_bytes(ref bind, "_pthread_join");
-  append_u8(ref bind, 0);
-  append_u8(ref bind, 0x51);
-  append_u8(ref bind, 0x72);
-  append_u8(ref bind, 0x88);               // ULEB 0x308
-  append_u8(ref bind, 0x06);
-  append_u8(ref bind, 0x90);
+  m_append_bind(ref bind, "_pthread_create", MACHO_GOT_CREATE_OFF);
+  m_append_bind(ref bind, "_pthread_join", MACHO_GOT_JOIN_OFF);
+  m_append_bind(ref bind, "_socket", MACHO_GOT_SOCKET_OFF);
+  m_append_bind(ref bind, "_bind", MACHO_GOT_BIND_OFF);
+  m_append_bind(ref bind, "_listen", MACHO_GOT_LISTEN_OFF);
+  m_append_bind(ref bind, "_accept", MACHO_GOT_ACCEPT_OFF);
+  m_append_bind(ref bind, "_connect", MACHO_GOT_CONNECT_OFF);
+  m_append_bind(ref bind, "_read", MACHO_GOT_READ_OFF);
+  m_append_bind(ref bind, "_write", MACHO_GOT_WRITE_OFF);
+  m_append_bind(ref bind, "_setsockopt", MACHO_GOT_SETSOCKOPT_OFF);
   append_u8(ref bind, 0x00);               // DONE
   let bind_bytes = bytes(bind);
   let bind_size = len(bind_bytes);

@@ -654,6 +654,19 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
       return get(ref g_task_ret, jv2.name);
     }
   }
+  if node.kind == N_CALL && (node.name == "net_listen" ||
+      node.name == "net_accept" || node.name == "net_connect") {
+    return struct_sidx(std_result("file", "string")) + 1;
+  }
+  if node.kind == N_CALL && node.name == "net_try_read" {
+    return struct_sidx(std_result("string", "string")) + 1;
+  }
+  if node.kind == N_CALL && node.name == "net_try_write" {
+    return struct_sidx(std_result("int", "string")) + 1;
+  }
+  if node.kind == N_CALL && node.name == "net_read" {
+    return TAG_STR;
+  }
   if node.kind == N_CALL && has(ref g_fret, node.name) {
     return get(ref g_fret, node.name);
   }

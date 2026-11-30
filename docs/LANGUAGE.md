@@ -960,6 +960,11 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_random_u16()` | `() -> Result[int, string]` | two bytes from Linux `getrandom(2)`; used for unpredictable DNS transaction IDs |
 | `clock_monotonic_ms()` | `() -> int` | Linux `CLOCK_MONOTONIC` in milliseconds from an unspecified origin; `-1` if the syscall fails; safe in tasks |
 
+On macOS arm64 the raw IPv4 loopback subset is implemented for the one-argument
+`net_listen(port)`/`net_connect(port)` forms plus `net_accept`, `net_read` and
+`net_try_write` through libSystem. The two-argument address forms, IPv6, DNS,
+TLS, UDP and non-loopback routing remain Linux-only for now.
+
 ### 7.2 Unsafe
 
 | Builtin | Signature | Note |

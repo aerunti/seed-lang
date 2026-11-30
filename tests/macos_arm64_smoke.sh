@@ -332,6 +332,18 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf '0\n0\n1000\n1\n5\n' >"$TMP/fs_atomic.expected"
   cmp -s "$TMP/fs_atomic.expected" "$TMP/fs_atomic.out" \
     || fail "seed-libs/fs atomic consumer output differs"
+
+  if [ -f "$SEED_LIBS/net/tests/macos_arm64_loopback_smoke.sd" ]; then
+    "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/net/tests/macos_arm64_loopback_smoke.sd" \
+      "$TMP/net_loop_consumer" macos-arm64 >"$TMP/net_loop-compile.log" 2>&1 \
+      || fail "seed-libs/net loopback consumer did not compile"
+    chmod +x "$TMP/net_loop_consumer" || fail "chmod net loopback consumer failed"
+    (cd "$TMP" && ./net_loop_consumer >net_loop.out 2>net_loop.err) \
+      || fail "seed-libs/net loopback consumer did not run"
+    printf 'ping\n4\n4\n' >"$TMP/net_loop.expected"
+    cmp -s "$TMP/net_loop.expected" "$TMP/net_loop.out" \
+      || fail "seed-libs/net loopback consumer output differs"
+  fi
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -406,4 +418,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int globals, atomic load/store/add, pthread tasks, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic consumers, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, runtime concat, UTF-8 validation, heap growth, mem_peak, int globals, atomic load/store/add, pthread tasks, shared-memory bytes task result, implicit join, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop/bufmap-drop/string/growth/task/bytes-task/atomic consumers, libSystem net loopback, in-writer ad-hoc signature, bounds panic, 02_fib, arithmetic, load commands, checker)"
