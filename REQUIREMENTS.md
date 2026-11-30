@@ -10,7 +10,7 @@ tests. The commands for each platform are in [BUILDING.md](BUILDING.md).
 | Linux x86-64 | yes | static x86-64 Linux ELF by default; PE with `windows` | Supported (reference); primary target |
 | Windows x86-64 | yes | PE/COFF x86-64 with `windows` or `windows-gui`; ELF by default | Supported subset (beta); not full parity |
 | macOS arm64 | partial: M2 subset via `seed0`; x86-64 cross `seedc` | Mach-O arm64 M2 subset (int/control/calls/structs/arrays/strings) | M1 + M2 slice; runtime/self-host pending |
-| macOS x86-64 | not validated as a host | no Mach-O backend | Planned after arm64 |
+| macOS x86-64 | not validated as a host | Mach-O x86-64 core subset (int/control/calls/structs/arrays/buffers/strings) | M5 core subset; files/sockets/tasks/FFI pending |
 | Linux or Windows ARM64 | no | no aarch64 backend | Planned |
 | Android | no | no ELF/bionic + JNI target | Planned vertical slice |
 | iOS | no | no Mach-O/iOS target | Planned vertical slice |
@@ -118,6 +118,18 @@ records its current status in `../seed-libs/README.md`.
   [docs/PLATFORMS.md](docs/PLATFORMS.md). The reference Mac mini uses Apple
   clang, GNU make 3.81, Bash 3.2 (the scripts keep 3.2 compatibility), BSD
   `stat`, `sha256sum` and `jq`.
+- **macOS x86-64 (M5 core subset):** `seed0 compiler/seedc.sd -- in.sd out
+  macos-x86-64` reuses the x86-64 walker and wraps its code/data in a dynamic
+  Mach-O. The target adds a BSD syscall trampoline (Darwin numbers are the
+  Linux service | `0x2000000`, with the argument registers saved around the
+  trap), a static desk because Darwin owns `gs`, a non-PIE image at
+  `0x10000000`/`0x20000000` because the walker emits 32-bit absolute data
+  moves, and a self-contained 4 KiB SHA-256 ad-hoc signature.
+  `make macos-x86-64-smoke` runs `01_hello`, `02_fib`, `03_structs`,
+  `04_memory_scope`, `08_arrays` and `09_strings`, checks the load commands and
+  signature, and asserts the out-of-scope refusals. Files, sockets, tasks, FFI,
+  `syscall()` and `args()` are refused on x86-64 for now. The gate runs natively
+  on Intel and through Rosetta 2 on Apple Silicon.
 - **ARM64:** the `macos-arm64` emitter covers the M2 integer/control/calls plus
   struct/array slice; there is no general aarch64 backend or other ARM64 target
   yet.

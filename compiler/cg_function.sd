@@ -168,7 +168,7 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
     // bounded expression stack before saving the callee-saved parameter.
     eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe7);
     eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xef); e32(ref em, 512);
-    emit_floor_guard(ref em, 15);
+    emit_floor_guard(ref em, 15, ref patches);
     let ok = nlabel(ref labels);
     lower_jcond(ref em, ref patches, CC_AE, ok);
     emit_panic(ref em, ref labels, ref patches, g_msg_stack_off, g_msg_stack_len);
@@ -193,7 +193,7 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
   let fguard = len(em) - 4;   // patched with the real frame size after the body
   // N5.2 S3: the floor is gs:[8] (per thread), so the guard needs no register at
   // entry -- r15 is the only one free, and it already holds rsp-FRAME.
-  emit_floor_guard(ref em, 15);
+  emit_floor_guard(ref em, 15, ref patches);
   let sfo = nlabel(ref labels);
   lower_jcond(ref em, ref patches, CC_AE, sfo);              // jae ok
   emit_panic(ref em, ref labels, ref patches, g_msg_stack_off, g_msg_stack_len);

@@ -114,6 +114,9 @@ test-native:
 test-native-macos:
 	SEED_TEST_TARGET=macos-arm64 bash tests/run_tests_native.sh
 
+macos-x86-64-smoke:
+	bash tests/macos_x86_64_smoke.sh
+
 surface-exists:
 	bash tests/surface_exists.sh
 

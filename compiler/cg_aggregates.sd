@@ -911,7 +911,7 @@ pub fn emit_list_copy_helper(ref em: Buf, ref labels: List[int],
   // rax is volatile; do not destroy the caller's r14/r15 to perform the guard.
   lower_mov(ref em, REG_ACC, REG_SP);
   lower_lea(ref em, REG_ACC, REG_ACC, 0 - 256);
-  emit_floor_guard(ref em, 0);            // cmp rax,<floor>
+  emit_floor_guard(ref em, 0, ref patches);            // cmp rax,<floor>
   let safe = nlabel(ref labels);
   lower_jcond(ref em, ref patches, CC_AE, safe);
   emit_panic(ref em, ref labels, ref patches, g_msg_stack_off, g_msg_stack_len);

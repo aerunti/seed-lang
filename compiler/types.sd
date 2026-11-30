@@ -999,6 +999,14 @@ pub fn emit_panic(ref em: Buf, ref labels: List[int],
 // emitters made.
 pub fn panic_over(ref em: Buf, ref labels: List[int], ref patches: List[int],
                   op: int, msg_off: int, msg_len: int) {
+  if g_macos_x64 == 1 {
+    // The same block with the syscall trampoline's call rel32 instead of the
+    // Linux two-byte syscall: 36 + 2*3 = 42.
+    eb(ref em, op);
+    eb(ref em, 42);
+    emit_panic(ref em, ref labels, ref patches, msg_off, msg_len);
+    return;
+  }
   if g_windows == 0 && g_bare == 0 {
     eb(ref em, op);
     eb(ref em, 36);

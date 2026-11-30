@@ -186,7 +186,7 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
-| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **core subset done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers and strings from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon) with an in-writer signature; files/sockets/tasks/FFI on x86-64, `lipo` and the full Intel corpus pending |
 
 ## Commands on the Mac mini
 
@@ -209,8 +209,31 @@ codesign --force --sign - /tmp/arrays
 /tmp/structs
 /tmp/arrays
 make macos-arm64-smoke  # hello, structs, arrays, 02_fib, arithmetic, checker
+make macos-x86-64-smoke # M5 core: 01_hello, 02_fib, 03_structs, 04_memory, 08_arrays, 09_strings
 make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
 ```
+
+### M5: the x86-64 sibling
+
+The x86-64 target reuses the existing x86-64 walker rather than a second
+backend. Three target-specific pieces make it run:
+
+- **BSD syscalls**: Darwin numbers are the Linux service | `0x2000000`. The
+  entry jumps over a trampoline that maps `read`/`write`/`exit`/`exit_group`
+  and saves `rdi`/`rsi`/`rdx`/`r8`/`r9`/`r10` around the trap, because Darwin
+  returns a second value in `rdx` (Linux preserves it). Unknown services return
+  `-ENOSYS`.
+- **Static desk**: Darwin owns `gs`, so `emit_desk_load` uses a RIP-relative
+  `lea` to the desk and the stack-floor guard reads `desk+8`; the task/gs paths
+  are refused.
+- **Low non-PIE image**: the walker emits 32-bit absolute data moves, so the
+  Mach-O loads at `0x10000000`/`0x20000000` with `MH_PIE` clear; all pointers
+  stay below 4 GiB. The in-writer signature uses 4 KiB pages.
+
+Out of scope for this slice and refused by the checker: files, sockets, tasks,
+FFI, `syscall()`, `mmap`-backed growth and `args()` (the `LC_MAIN` stack shape
+is not the Linux `_start` shape). `make macos-x86-64-smoke` runs natively on an
+Intel Mac and through Rosetta 2 on Apple Silicon.
 
 The sibling is at `~/seed/seed-libs` (`../seed-libs` from the language tree).
 

@@ -345,6 +345,11 @@ let g_bare = 0;          // 1 = write a bootable image instead of an ELF        
 let g_windows = 0;       // 1 = PE/COFF + Win32 services (mode word "windows"); sibling of g_bare
 let g_windows_gui = 0;   // 1 = PE GUI subsystem (no automatically-created console)
 let g_macos_arm64 = 0;   // 1 = dynamic Mach-O arm64 (mode word "macos-arm64")
+let g_macos_x64 = 0;     // 1 = dynamic Mach-O x86-64 (mode word "macos-x86-64")
+let g_macos_syscall_off = 0; // Mach-O x86-64: bytes offset of the BSD syscall trampoline
+let g_macos_entry_off = 0;   // Mach-O x86-64: entry point offset inside the code block
+const MACOS_X64_CODE_OFF = 0x1000;   // file offset of the first instruction
+const MACOS_X64_DATA_RVA = 0x10000000; // 0x20000000 - 0x10000000
 let g_opt = 0;             // Pillar B: opt-in optimizer passes (mode word "opt")
 let g_lir_seq = 0;         // %v counter, reset per function
 let g_lir_dseq = 0;        // @dstrdata_ ordinal, per program
@@ -592,6 +597,7 @@ import "runtime.sd";
 // ------------------------------------------------ macOS arm64 Mach-O target
 import "target_macos_arm64.sd";
 import "macos_arm64.sd";
+import "target_macos_x86_64.sd";
 
 // ------------------------------------------------------- lowering calls (L3)
 import "lower.sd";
@@ -649,6 +655,11 @@ fn main() {
       // sibling target module, not a branch inside the x86-64 walker.
       g_macos_arm64 = 1;
       g_vaddr = VADDR;
+    } else if w == "macos-x86-64" {
+      // M5: the x86-64 walker with a BSD syscall trampoline and a Mach-O
+      // container. Core subset only: no files, sockets, tasks or syscall().
+      g_macos_x64 = 1;
+      g_vaddr = 0x10000000;
     } else {
       die("seedc: unknown mode word");
     }

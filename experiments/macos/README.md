@@ -58,3 +58,8 @@ integer/control/calls/struct/array slice: `02_fib`, `03_structs` and
 with an array bounds panic. The next slices add string concat/`bytes`/`str`,
 ownership/runtime, replace direct syscalls with libSystem bindings, and emit
 the ad-hoc signature in the writer itself.
+
+The x86-64 sibling (`compiler/target_macos_x86_64.sd`) keeps the existing
+x86-64 walker and adds a BSD syscall trampoline, a static desk and a non-PIE
+low image; `make macos-x86-64-smoke` runs the same core examples on an Intel
+Mac or through Rosetta 2 on Apple Silicon.

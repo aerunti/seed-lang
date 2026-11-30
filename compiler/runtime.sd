@@ -1890,6 +1890,14 @@ pub fn emit_desk_load(ref em: Buf, ref patches: List[int], rex: int, modrm: int)
     add_patch(ref patches, d, 2, g_desk_ptr_off);
     return;
   }
+  if g_macos_x64 == 1 {
+    // No user gs base on Darwin: the desk has one static address, so the
+    // callee gets its address rather than a pointer loaded from data.
+    eb(ref em, rex); eb(ref em, 0x8d); eb(ref em, modrm);    // lea reg,[rip+d]
+    let d = len(em); e32(ref em, 0);
+    add_patch(ref patches, d, 2, g_desk_off);
+    return;
+  }
   eb(ref em, 0x65); eb(ref em, rex); eb(ref em, 0x8b);       // mov reg,gs:[0]
   eb(ref em, modrm - 1); eb(ref em, 0x25);
   e32(ref em, 0);
@@ -1900,9 +1908,18 @@ pub fn emit_desk_load(ref em: Buf, ref patches: List[int], rex: int, modrm: int)
 // segment register without a base swap; Windows reads the current thread's
 // StackLimit from the TEB. One function because the four sites that check it
 // must not each re-decide the form.
-pub fn emit_floor_guard(ref em: Buf, reg: int) {
+pub fn emit_floor_guard(ref em: Buf, reg: int, ref patches: List[int]) {
   if g_windows == 1 {
     w_guard_cmp(ref em, reg);
+    return;
+  }
+  if g_macos_x64 == 1 {
+    let rex = 0x48;
+    if reg >= 8 { rex = 0x4c; }
+    let modrm = 0x05 | ((reg % 8) * 8);
+    eb(ref em, rex); eb(ref em, 0x3b); eb(ref em, modrm);   // cmp reg,[rip+floor]
+    let d = len(em); e32(ref em, 0);
+    add_patch(ref patches, d, 2, g_desk_off + 8);
     return;
   }
   if reg == 15 {

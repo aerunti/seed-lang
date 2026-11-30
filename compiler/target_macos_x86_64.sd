@@ -1,0 +1,472 @@
+// target_macos_x86_64.sd - Darwin x86-64 Mach-O container for the core subset.
+//
+// The x86-64 walker already emits the program and its runtime; this module only
+// turns the code/data blocks into a dynamic Mach-O with libSystem loaded, an
+// LC_MAIN entry, and the same in-writer ad-hoc signature as the arm64 target.
+// The syscall ABI is handled by the trampoline in checker.sd; the desk is static
+// because Darwin reserves the gs base.
+
+const X_MH_MAGIC_64 = 0xfeedfacf;
+const X_CPU_TYPE_X86_64 = 0x01000007;
+const X_CPU_SUBTYPE_X86_64_ALL = 3;
+const X_MH_EXECUTE = 2;
+const X_FLAGS = 0x15;                 // NOUNDEFS | DYLINK | TWOLEVEL (non-PIE)
+const X_LC_SEGMENT_64 = 0x19;
+const X_LC_LOAD_DYLINKER = 0x0e;
+const X_LC_LOAD_DYLIB = 0x0c;
+const X_LC_UUID = 0x1b;
+const X_LC_MAIN = 0x80000028;
+const X_LC_BUILD_VERSION = 0x32;
+const X_LC_CODE_SIGNATURE = 0x1d;
+const X_PLATFORM_MACOS = 1;
+const X_MINOS = 0x000d0000;           // macOS 13.0
+const X_SDK = 0x001a0000;             // macOS 26.0 SDK
+const X_TEXT_BASE = 0x10000000;
+const X_DATA_BASE = 0x20000000;
+const X_PAGE = 4096;
+
+fn x_align8(v: int) -> int {
+  return (v + 7) & (0 - 8);
+}
+
+fn x_align16(v: int) -> int {
+  return (v + 15) & (0 - 16);
+}
+
+fn x_align_page(v: int) -> int {
+  return (v + X_PAGE - 1) & (0 - X_PAGE);
+}
+
+fn x_put64(ref img: bytes, off: int, v: int) {
+  put32(ref img, off, v & 0xffffffff);
+  put32(ref img, off + 4, v >> 32);
+}
+
+fn x_put_name(ref img: bytes, off: int, name: string) {
+  let i = 0;
+  while i < len(name) {
+    put8(ref img, off + i, byte_at(name, i));
+    i = i + 1;
+  }
+}
+
+fn x_cmd_name_size(cmd: int, name: string) -> int {
+  return x_align8(cmd + len(name) + 1);
+}
+
+fn x_sha256_rotr(x: int, n: int) -> int {
+  return ((x >> n) | (x << (32 - n))) & 0xffffffff;
+}
+
+fn x_sha256_range(data: bytes, off: int, n: int) -> bytes {
+  let total = n;
+  let need = 64 - total % 64;
+  if need < 9 {
+    need = need + 64;
+  }
+  let msg = buffer(total + need);
+  let i = 0;
+  while i < total {
+    msg[i] = data[off + i];
+    i = i + 1;
+  }
+  msg[total] = 0x80;
+  let bitlen = total * 8;
+  i = 0;
+  while i < 8 {
+    msg[total + need - 1 - i] = (bitlen >> (8 * i)) & 255;
+    i = i + 1;
+  }
+  let h = List[int]();
+  push(ref h, 0x6a09e667);
+  push(ref h, 0xbb67ae85);
+  push(ref h, 0x3c6ef372);
+  push(ref h, 0xa54ff53a);
+  push(ref h, 0x510e527f);
+  push(ref h, 0x9b05688c);
+  push(ref h, 0x1f83d9ab);
+  push(ref h, 0x5be0cd19);
+  let kk = List[int]();
+  push(ref kk, 0x428a2f98); push(ref kk, 0x71374491);
+  push(ref kk, 0xb5c0fbcf); push(ref kk, 0xe9b5dba5);
+  push(ref kk, 0x3956c25b); push(ref kk, 0x59f111f1);
+  push(ref kk, 0x923f82a4); push(ref kk, 0xab1c5ed5);
+  push(ref kk, 0xd807aa98); push(ref kk, 0x12835b01);
+  push(ref kk, 0x243185be); push(ref kk, 0x550c7dc3);
+  push(ref kk, 0x72be5d74); push(ref kk, 0x80deb1fe);
+  push(ref kk, 0x9bdc06a7); push(ref kk, 0xc19bf174);
+  push(ref kk, 0xe49b69c1); push(ref kk, 0xefbe4786);
+  push(ref kk, 0x0fc19dc6); push(ref kk, 0x240ca1cc);
+  push(ref kk, 0x2de92c6f); push(ref kk, 0x4a7484aa);
+  push(ref kk, 0x5cb0a9dc); push(ref kk, 0x76f988da);
+  push(ref kk, 0x983e5152); push(ref kk, 0xa831c66d);
+  push(ref kk, 0xb00327c8); push(ref kk, 0xbf597fc7);
+  push(ref kk, 0xc6e00bf3); push(ref kk, 0xd5a79147);
+  push(ref kk, 0x06ca6351); push(ref kk, 0x14292967);
+  push(ref kk, 0x27b70a85); push(ref kk, 0x2e1b2138);
+  push(ref kk, 0x4d2c6dfc); push(ref kk, 0x53380d13);
+  push(ref kk, 0x650a7354); push(ref kk, 0x766a0abb);
+  push(ref kk, 0x81c2c92e); push(ref kk, 0x92722c85);
+  push(ref kk, 0xa2bfe8a1); push(ref kk, 0xa81a664b);
+  push(ref kk, 0xc24b8b70); push(ref kk, 0xc76c51a3);
+  push(ref kk, 0xd192e819); push(ref kk, 0xd6990624);
+  push(ref kk, 0xf40e3585); push(ref kk, 0x106aa070);
+  push(ref kk, 0x19a4c116); push(ref kk, 0x1e376c08);
+  push(ref kk, 0x2748774c); push(ref kk, 0x34b0bcb5);
+  push(ref kk, 0x391c0cb3); push(ref kk, 0x4ed8aa4a);
+  push(ref kk, 0x5b9cca4f); push(ref kk, 0x682e6ff3);
+  push(ref kk, 0x748f82ee); push(ref kk, 0x78a5636f);
+  push(ref kk, 0x84c87814); push(ref kk, 0x8cc70208);
+  push(ref kk, 0x90befffa); push(ref kk, 0xa4506ceb);
+  push(ref kk, 0xbef9a3f7); push(ref kk, 0xc67178f2);
+  let w = List[int]();
+  i = 0;
+  while i < 64 {
+    push(ref w, 0);
+    i = i + 1;
+  }
+  let blocks = (total + need) / 64;
+  let b = 0;
+  while b < blocks {
+    i = 0;
+    while i < 16 {
+      let o = b * 64 + i * 4;
+      set(ref w, i, (msg[o] << 24) | (msg[o + 1] << 16) |
+                    (msg[o + 2] << 8) | msg[o + 3]);
+      i = i + 1;
+    }
+    i = 16;
+    while i < 64 {
+      let x15 = get(ref w, i - 15);
+      let x2 = get(ref w, i - 2);
+      let s0 = x_sha256_rotr(x15, 7) ^ x_sha256_rotr(x15, 18) ^ (x15 >> 3);
+      let s1 = x_sha256_rotr(x2, 17) ^ x_sha256_rotr(x2, 19) ^ (x2 >> 10);
+      set(ref w, i, (get(ref w, i - 16) + s0 + get(ref w, i - 7) + s1) &
+                    0xffffffff);
+      i = i + 1;
+    }
+    let a = get(ref h, 0);
+    let b0 = get(ref h, 1);
+    let c = get(ref h, 2);
+    let d = get(ref h, 3);
+    let e = get(ref h, 4);
+    let f = get(ref h, 5);
+    let g = get(ref h, 6);
+    let hh = get(ref h, 7);
+    i = 0;
+    while i < 64 {
+      let s1 = x_sha256_rotr(e, 6) ^ x_sha256_rotr(e, 11) ^
+               x_sha256_rotr(e, 25);
+      let ch = (e & f) ^ ((e ^ 0xffffffff) & g);
+      let t1 = (hh + s1 + ch + get(ref kk, i) + get(ref w, i)) & 0xffffffff;
+      let s0 = x_sha256_rotr(a, 2) ^ x_sha256_rotr(a, 13) ^
+               x_sha256_rotr(a, 22);
+      let maj = (a & b0) ^ (a & c) ^ (b0 & c);
+      let t2 = (s0 + maj) & 0xffffffff;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + t1) & 0xffffffff;
+      d = c;
+      c = b0;
+      b0 = a;
+      a = (t1 + t2) & 0xffffffff;
+      i = i + 1;
+    }
+    set(ref h, 0, (get(ref h, 0) + a) & 0xffffffff);
+    set(ref h, 1, (get(ref h, 1) + b0) & 0xffffffff);
+    set(ref h, 2, (get(ref h, 2) + c) & 0xffffffff);
+    set(ref h, 3, (get(ref h, 3) + d) & 0xffffffff);
+    set(ref h, 4, (get(ref h, 4) + e) & 0xffffffff);
+    set(ref h, 5, (get(ref h, 5) + f) & 0xffffffff);
+    set(ref h, 6, (get(ref h, 6) + g) & 0xffffffff);
+    set(ref h, 7, (get(ref h, 7) + hh) & 0xffffffff);
+    b = b + 1;
+  }
+  let out = buffer(32);
+  i = 0;
+  while i < 8 {
+    let hv = get(ref h, i);
+    out[i * 4] = (hv >> 24) & 255;
+    out[i * 4 + 1] = (hv >> 16) & 255;
+    out[i * 4 + 2] = (hv >> 8) & 255;
+    out[i * 4 + 3] = hv & 255;
+    i = i + 1;
+  }
+  return out;
+}
+
+fn x_sha256(data: bytes) -> bytes {
+  return x_sha256_range(data, 0, len(data));
+}
+
+fn x_put_be32(ref b: bytes, off: int, v: int) {
+  b[off] = (v >> 24) & 255;
+  b[off + 1] = (v >> 16) & 255;
+  b[off + 2] = (v >> 8) & 255;
+  b[off + 3] = v & 255;
+}
+
+fn x_put_be64(ref b: bytes, off: int, v: int) {
+  x_put_be32(ref b, off, v >> 32);
+  x_put_be32(ref b, off + 4, v & 0xffffffff);
+}
+
+
+fn x_build_signature(ref img: bytes, code_limit: int, text_size: int,
+                     ident: string, page_exp: int) -> bytes {
+  let page = 1 << page_exp;
+  let hash_size = 32;
+  let ncode = (code_limit + page - 1) / page;
+  let nspecial = 2;
+  let ident_len = len(ident) + 1;
+  let cd_hdr = 88;
+  let hash_off = cd_hdr + ident_len + nspecial * hash_size;
+  let cd_len = hash_off + ncode * hash_size;
+  let req_len = 12;
+  let wrap_len = 8;
+  let super_len = 36 + cd_len + req_len + wrap_len;
+  let datasize = x_align16(super_len);
+  let sb = buffer(datasize);
+
+  let req = buffer(req_len);
+  x_put_be32(ref req, 0, 0xfade0c01);
+  x_put_be32(ref req, 4, req_len);
+  x_put_be32(ref req, 8, 0);
+  let special2 = x_sha256(req);
+
+  let cd_off = 36;
+  x_put_be32(ref sb, 0, 0xfade0cc0);
+  x_put_be32(ref sb, 4, super_len);
+  x_put_be32(ref sb, 8, 3);
+  x_put_be32(ref sb, 12, 0);
+  x_put_be32(ref sb, 16, cd_off);
+  x_put_be32(ref sb, 20, 2);
+  x_put_be32(ref sb, 24, cd_off + cd_len);
+  x_put_be32(ref sb, 28, 0x10000);
+  x_put_be32(ref sb, 32, cd_off + cd_len + req_len);
+
+  let c = cd_off;
+  x_put_be32(ref sb, c, 0xfade0c02);
+  x_put_be32(ref sb, c + 4, cd_len);
+  x_put_be32(ref sb, c + 8, 0x20400);
+  x_put_be32(ref sb, c + 12, 0x2);          // CS_ADHOC
+  x_put_be32(ref sb, c + 16, hash_off);
+  x_put_be32(ref sb, c + 20, cd_hdr);
+  x_put_be32(ref sb, c + 24, nspecial);
+  x_put_be32(ref sb, c + 28, ncode);
+  x_put_be32(ref sb, c + 32, code_limit);
+  sb[c + 36] = hash_size;
+  sb[c + 37] = 2;                            // SHA-256
+  sb[c + 38] = 0;                            // platform
+  sb[c + 39] = page_exp;
+  x_put_be32(ref sb, c + 40, 0);             // spare2
+  x_put_be32(ref sb, c + 44, 0);             // scatterOffset
+  x_put_be32(ref sb, c + 48, 0);             // teamOffset
+  x_put_be32(ref sb, c + 52, 0);             // spare3
+  x_put_be64(ref sb, c + 56, 0);             // codeLimit64
+  x_put_be64(ref sb, c + 64, 0);             // execSegBase
+  x_put_be64(ref sb, c + 72, text_size);     // execSegLimit
+  x_put_be64(ref sb, c + 80, 1);             // execSegFlags
+  let ii = 0;
+  while ii < len(ident) {
+    sb[c + cd_hdr + ii] = byte_at(ident, ii);
+    ii = ii + 1;
+  }
+  sb[c + cd_hdr + len(ident)] = 0;
+  let sp2 = c + hash_off - hash_size;       // slot 2: requirements hash
+  let sp1 = sp2 - hash_size;                 // slot 1: Info.plist (absent)
+  ii = 0;
+  while ii < hash_size {
+    sb[sp1 + ii] = special2[ii];
+    sb[sp2 + ii] = 0;
+    ii = ii + 1;
+  }
+  let k = 0;
+  while k < ncode {
+    let start = k * page;
+    let stop = start + page;
+    if stop > code_limit {
+      stop = code_limit;
+    }
+    let hv = x_sha256_range(img, start, stop - start);
+    ii = 0;
+    while ii < hash_size {
+      sb[c + hash_off + k * hash_size + ii] = hv[ii];
+      ii = ii + 1;
+    }
+    k = k + 1;
+  }
+  let r = c + cd_len;
+  ii = 0;
+  while ii < req_len {
+    sb[r + ii] = req[ii];
+    ii = ii + 1;
+  }
+  let wo = r + req_len;
+  x_put_be32(ref sb, wo, 0xfade0b01);
+  x_put_be32(ref sb, wo + 4, wrap_len);
+  return sb;
+}
+
+pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
+                         code_len: int, data_off: int, data_len: int,
+                         data_vmsize: int, entry_in_code: int) {
+  let dylinker = "/usr/lib/dyld";
+  let libsystem = "/usr/lib/libSystem.B.dylib";
+  let text_file = code_off + code_len;
+  let text_vmsize = x_align_page(text_file);
+  let sig_off = x_align_page(data_off + data_len);
+  let sig_ncode = (sig_off + X_PAGE - 1) / X_PAGE;
+  let sig_cd_len = 157 + sig_ncode * 32;
+  let sig_super_len = 36 + sig_cd_len + 20;
+  let sig_datasize = x_align16(sig_super_len);
+  let link_vmsize = x_align_page(sig_datasize);
+  let total = sig_off + sig_datasize;
+
+  let out = buffer(total);
+  let i = 0;
+  let have = data_off + data_len;
+  while i < have {
+    out[i] = img[i];
+    i = i + 1;
+  }
+
+  let dylinker_cmd = x_cmd_name_size(12, dylinker);
+  let dylib_cmd = x_cmd_name_size(24, libsystem);
+  let cmds = 72 + 152 + 72 + 72 + dylinker_cmd + 24 + 24 + dylib_cmd +
+             24 + 16;
+
+  put32(ref out, 0, X_MH_MAGIC_64);
+  put32(ref out, 4, X_CPU_TYPE_X86_64);
+  put32(ref out, 8, X_CPU_SUBTYPE_X86_64_ALL);
+  put32(ref out, 12, X_MH_EXECUTE);
+  put32(ref out, 16, 10);
+  put32(ref out, 20, cmds);
+  put32(ref out, 24, X_FLAGS);
+  put32(ref out, 28, 0);
+
+  let off = 32;
+  put32(ref out, off, X_LC_SEGMENT_64);
+  put32(ref out, off + 4, 72);
+  x_put_name(ref out, off + 8, "__PAGEZERO");
+  x_put64(ref out, off + 24, 0);
+  x_put64(ref out, off + 32, 0x10000000);
+  x_put64(ref out, off + 40, 0);
+  x_put64(ref out, off + 48, 0);
+  put32(ref out, off + 56, 0);
+  put32(ref out, off + 60, 0);
+  put32(ref out, off + 64, 0);
+  put32(ref out, off + 68, 0);
+  off = off + 72;
+
+  put32(ref out, off, X_LC_SEGMENT_64);
+  put32(ref out, off + 4, 152);
+  x_put_name(ref out, off + 8, "__TEXT");
+  x_put64(ref out, off + 24, X_TEXT_BASE);
+  x_put64(ref out, off + 32, text_vmsize);
+  x_put64(ref out, off + 40, 0);
+  x_put64(ref out, off + 48, text_vmsize);
+  put32(ref out, off + 56, 5);
+  put32(ref out, off + 60, 5);
+  put32(ref out, off + 64, 1);           // one section: __text
+  put32(ref out, off + 68, 0);
+  x_put_name(ref out, off + 72, "__text");
+  x_put_name(ref out, off + 88, "__TEXT");
+  x_put64(ref out, off + 104, X_TEXT_BASE + code_off);
+  x_put64(ref out, off + 112, code_len);
+  put32(ref out, off + 120, code_off);
+  put32(ref out, off + 124, 4);          // align 2^4
+  put32(ref out, off + 128, 0);          // reloff
+  put32(ref out, off + 132, 0);          // nreloc
+  put32(ref out, off + 136, 0x80000400); // pure instructions
+  put32(ref out, off + 140, 0);
+  put32(ref out, off + 144, 0);
+  put32(ref out, off + 148, 0);
+  off = off + 152;
+
+  put32(ref out, off, X_LC_SEGMENT_64);
+  put32(ref out, off + 4, 72);
+  x_put_name(ref out, off + 8, "__DATA");
+  x_put64(ref out, off + 24, X_DATA_BASE);
+  x_put64(ref out, off + 32, data_vmsize);
+  x_put64(ref out, off + 40, data_off);
+  x_put64(ref out, off + 48, data_len);
+  put32(ref out, off + 56, 3);
+  put32(ref out, off + 60, 3);
+  put32(ref out, off + 64, 0);
+  put32(ref out, off + 68, 0);
+  off = off + 72;
+
+  put32(ref out, off, X_LC_SEGMENT_64);
+  put32(ref out, off + 4, 72);
+  x_put_name(ref out, off + 8, "__LINKEDIT");
+  x_put64(ref out, off + 24, X_DATA_BASE + data_vmsize);
+  x_put64(ref out, off + 32, link_vmsize);
+  x_put64(ref out, off + 40, sig_off);
+  x_put64(ref out, off + 48, sig_datasize);
+  put32(ref out, off + 56, 1);
+  put32(ref out, off + 60, 1);
+  put32(ref out, off + 64, 0);
+  put32(ref out, off + 68, 0);
+  off = off + 72;
+
+  put32(ref out, off, X_LC_LOAD_DYLINKER);
+  put32(ref out, off + 4, dylinker_cmd);
+  put32(ref out, off + 8, 12);
+  x_put_name(ref out, off + 12, dylinker);
+  off = off + dylinker_cmd;
+
+  put32(ref out, off, X_LC_UUID);
+  put32(ref out, off + 4, 24);
+  let ui = 0;
+  while ui < 16 {
+    put8(ref out, off + 8 + ui, 0x53 + ui);
+    ui = ui + 1;
+  }
+  off = off + 24;
+
+  put32(ref out, off, X_LC_MAIN);
+  put32(ref out, off + 4, 24);
+  x_put64(ref out, off + 8, code_off + entry_in_code);
+  x_put64(ref out, off + 16, 0);
+  off = off + 24;
+
+  put32(ref out, off, X_LC_LOAD_DYLIB);
+  put32(ref out, off + 4, dylib_cmd);
+  put32(ref out, off + 8, 24);
+  put32(ref out, off + 12, 0);
+  put32(ref out, off + 16, 0x00010000);
+  put32(ref out, off + 20, 0x00010000);
+  x_put_name(ref out, off + 24, libsystem);
+  off = off + dylib_cmd;
+
+  put32(ref out, off, X_LC_BUILD_VERSION);
+  put32(ref out, off + 4, 24);
+  put32(ref out, off + 8, X_PLATFORM_MACOS);
+  put32(ref out, off + 12, X_MINOS);
+  put32(ref out, off + 16, X_SDK);
+  put32(ref out, off + 20, 0);
+  off = off + 24;
+
+  put32(ref out, off, X_LC_CODE_SIGNATURE);
+  put32(ref out, off + 4, 16);
+  put32(ref out, off + 8, sig_off);
+  put32(ref out, off + 12, sig_datasize);
+  off = off + 16;
+
+  if off != 32 + cmds {
+    die("seedc: macos-x86-64: load-command size mismatch");
+  }
+  if 32 + cmds > code_off {
+    die("seedc: macos-x86-64: code offset overlaps the load commands");
+  }
+
+  let sig = x_build_signature(ref out, sig_off, text_vmsize, "seed", 12);
+  let si = 0;
+  while si < sig_datasize {
+    out[sig_off + si] = sig[si];
+    si = si + 1;
+  }
+  write_file(out_path, out);
+}

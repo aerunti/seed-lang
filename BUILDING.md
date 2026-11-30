@@ -132,6 +132,7 @@ Build the host and run the native gate:
 ```sh
 make -C bootstrap seed0
 make macos-arm64-smoke
+make macos-x86-64-smoke
 ```
 
 Compile and run programs:

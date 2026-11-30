@@ -41,6 +41,15 @@ pub fn os_enter(ref em: Buf) {
     win_call(ref em, g_os_svc);
     return;
   }
+  if g_macos_x64 == 1 {
+    // Darwin numbers are Linux numbers | 0x2000000, and only a few services
+    // are named by this target. The trampoline was emitted before the entry;
+    // every call site is after it, so the relative displacement is known.
+    let disp = g_macos_syscall_off - (len(em) + 5);
+    eb(ref em, 0xe8);                 // call rel32
+    e32(ref em, disp);
+    return;
+  }
   eb(ref em, 0x0f);
   eb(ref em, 0x05);
 }
@@ -88,7 +97,7 @@ pub fn os_service(num: int) {
 // files and threads are available on every target today, so refusing on them
 // would be a branch nobody reads, and they are not listed.
 pub fn cap_syscall() -> int {
-  if g_bare == 1 || g_windows == 1 {
+  if g_bare == 1 || g_windows == 1 || g_macos_x64 == 1 {
     return 0;
   }
   return 1;
@@ -98,6 +107,7 @@ pub fn cap_syscall() -> int {
 // independent net_random_u16 helper has its own BCrypt mapping and does not
 // enable this socket capability.
 pub fn cap_net() -> int {
+  if g_macos_x64 == 1 { return 0; }
   return 1 - g_windows;
 }
 
@@ -110,6 +120,7 @@ pub fn cap_net() -> int {
 // and SYS_CLOSE with CloseHandle plus the handle slot it frees. Two names in
 // the same group are *not* covered and refuse on their own capability below.
 pub fn cap_files() -> int {
+  if g_macos_x64 == 1 { return 0; }
   return 1;
 }
 
@@ -117,6 +128,7 @@ pub fn cap_files() -> int {
 // FindFirstFileW/FindNextFileW records, including UTF-8 names and the stat
 // fields its formatter reads.
 pub fn cap_dirent() -> int {
+  if g_macos_x64 == 1 { return 0; }
   return 1;
 }
 
@@ -124,12 +136,14 @@ pub fn cap_dirent() -> int {
 // handle against the root handle. A lexical check alone cannot contain
 // reparse points, so this capability remains target-specific.
 pub fn cap_beneath() -> int {
+  if g_macos_x64 == 1 { return 0; }
   return 1;
 }
 
 // Windows tasks use CreateThread with a per-thread TEB desk. FFI task TLS stays
 // a separate capability decision for M4; the compiler refuses Windows FFI.
 pub fn cap_threads() -> int {
+  if g_macos_x64 == 1 { return 0; }
   return 1;
 }
 
@@ -140,5 +154,6 @@ pub fn cap_threads() -> int {
 // the surface refuses at check time instead of emitting a call that would fail
 // at load, and `os_enter` never sees an unresolved service from this path.
 pub fn cap_mmio() -> int {
+  if g_macos_x64 == 1 { return 0; }
   return 1 - g_windows;
 }
