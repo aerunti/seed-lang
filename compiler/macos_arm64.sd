@@ -1312,13 +1312,6 @@ fn ma_syscall_known(n: int) {
     ma_mov_reg(2, 2);
     ma_mov_u64(16, 3, 8);
     ma_svc();
-    ma_str(0, 31, 104, 8);
-    ma_mov_u64(0, 2, 8);
-    ma_add_imm(1, 31, 104, 0);
-    ma_mov_u64(2, 8, 8);
-    ma_mov_u64(16, 4, 8);
-    ma_svc();
-    ma_ldr(0, 31, 104, 8);
   } else if n == 3 {    // close
     ma_mov_reg(0, 7);
     ma_mov_u64(16, 6, 8);
