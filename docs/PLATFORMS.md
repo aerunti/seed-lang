@@ -310,9 +310,10 @@ slice with their tests, not stubbed to make the target look green.
    Apple Silicon it also combines both slices into signed `lipo` universal
    hello, spawn, file and socket programs. The shared 293-case corpus runs
    through `make macos-x86-64-corpus` (289 pass, 4 documented skips for
-   bytes-returning tasks and `parallel for`). `read_dir`, UDP and `args()`
-   remain refused, and the ELF/`otool`/`nm` and x86-64 self-host targets
-   remain.
+   bytes-returning tasks and `parallel for`), plus args(), read_dir(), UDP
+   and accept4 cases. `try_read_file_beneath`, `net_accept_wait_signal` and
+   `syscall()` remain refused, and the ELF/`otool`/`nm` and x86-64 self-host
+   targets remain.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,
    notarization, asset pipeline.
 5. **Android.** arm64/x86-64 ELF, NDK, JNI, APK/AAB, device tests.
