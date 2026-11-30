@@ -80,10 +80,11 @@ Current validation (2026-11-29):
   `08_arrays`, `09_strings`, string locals, the bounds panic, `02_fib`, an
   arithmetic program, M3 `write_file`/`read_file`, `buffer`/`mem_live` with
   block cleanup, generic enum `match`, `try_open`/`write`/`try_close`, direct
-  `file`/`resource`/enum-payload drop, and the `seed-libs/fs` read, write,
-  ownership and enum-drop consumers. General concat, UTF-8 validation,
-  non-file resource payloads and most of the runtime are pending. The writer
-  reserves the `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
+  `file`/`resource`/enum-payload drop (`file` and `List[int]`), `List[int]`,
+  and the `seed-libs/fs` read, write, ownership, enum-drop and list-drop
+  consumers. General concat, UTF-8 validation, `List` types beyond `int`,
+  `Buf`/`Map` payloads and most of the runtime are pending. The writer reserves
+  the `LC_CODE_SIGNATURE` slot and the test signs with `codesign`.
 
 Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
 called **supported subset (beta)**. macOS arm64 is a **native subset (M2 +
@@ -279,11 +280,12 @@ slice with their tests, not stubbed to make the target look green.
    (literal-backed) and generic enum `match` are green; general concat, UTF-8
    validation, non-file resource payloads and the runtime remain.
 2. **macOS runtime (M3).** First slices: `write_file`/`read_file`,
-   `buffer`/`mem_live` with block cleanup, a 128 KiB `__DATA` arena,
-   `Result`/`match`, `try_open`/`write`/`try_close`, file/resource/enum-payload
-   drop, and the `fs_read_text`, `fs_write_text`, ownership and enum-drop
-   consumers. Arena growth, non-literal buffer sizes, non-file payloads, tasks,
-   FFI and the network subset remain.
+   `buffer`/`mem_live` with block cleanup, `List[int]` with a bump allocator, a
+   128 KiB `__DATA` arena, `Result`/`match`, `try_open`/`write`/`try_close`,
+   file/resource/enum-payload drop, and the `fs_read_text`, `fs_write_text`,
+   ownership, enum-drop and list-drop consumers. Arena growth, non-literal
+   buffer sizes, `List` beyond `int`, `Buf`/`Map` payloads, tasks, FFI and the
+   network subset remain.
 3. **macOS gates and x86-64 (M4/M5).** Native goldens, `otool`/`nm` checks,
    universal binaries, Intel MacBook validation.
 4. **Desktop apps and games.** SDL3 + SDL3_GPU, packaging, signing,

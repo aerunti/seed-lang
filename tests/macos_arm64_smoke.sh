@@ -121,6 +121,21 @@ cmp -s examples/08_arrays.out "$TMP/arrays.out" || {
   fail "08_arrays output differs"
 }
 
+"$SEED0" compiler/seedc.sd -- examples/50_result_list.sd "$TMP/result_list" macos-arm64 \
+  >"$TMP/result_list-compile.log" 2>&1 || fail "50_result_list did not compile"
+chmod +x "$TMP/result_list" || fail "chmod result_list failed"
+codesign --force --sign - "$TMP/result_list" >"$TMP/result_list-sign.log" 2>&1 \
+  || fail "codesign result_list failed"
+"$TMP/result_list" >"$TMP/result_list.out" 2>"$TMP/result_list.err" \
+  || fail "50_result_list did not run"
+cmp -s examples/50_result_list.out "$TMP/result_list.out" || {
+  echo "macos-arm64-smoke: expected:" >&2
+  sed 's/^/  /' examples/50_result_list.out >&2
+  echo "macos-arm64-smoke: got:" >&2
+  sed 's/^/  /' "$TMP/result_list.out" >&2
+  fail "50_result_list output differs"
+}
+
 cat >"$TMP/strings.sd" <<'EOF'
 fn main() {
   let s = "hello";
@@ -244,6 +259,20 @@ if [ -f "$SEED_LIBS/fs/tests/macos_arm64_smoke.sd" ]; then
   printf 'x' >"$TMP/fs_enum_drop.match.expected"
   cmp -s "$TMP/fs_enum_drop.match.expected" "$TMP/m3_enum_match_close.txt" \
     || fail "seed-libs/fs enum-drop match file differs"
+
+  printf 'seed\n' >"$TMP/m3_list_input.txt"
+  "$SEED0" compiler/seedc.sd -- "$SEED_LIBS/fs/tests/macos_arm64_list_drop_smoke.sd" \
+    "$TMP/fs_list_drop_consumer" macos-arm64 >"$TMP/fs_list_drop-compile.log" 2>&1 \
+    || fail "seed-libs/fs list-drop consumer did not compile"
+  chmod +x "$TMP/fs_list_drop_consumer" || fail "chmod fs list-drop consumer failed"
+  codesign --force --sign - "$TMP/fs_list_drop_consumer" \
+    >"$TMP/fs_list_drop-sign.log" 2>&1 \
+    || fail "codesign fs list-drop consumer failed"
+  (cd "$TMP" && ./fs_list_drop_consumer >fs_list_drop.out 2>fs_list_drop.err) \
+    || fail "seed-libs/fs list-drop consumer did not run"
+  printf '5\n1\n7\n0\n124750\n0\nseed\n\n' >"$TMP/fs_list_drop.expected"
+  cmp -s "$TMP/fs_list_drop.expected" "$TMP/fs_list_drop.out" \
+    || fail "seed-libs/fs list-drop consumer output differs"
 else
   echo "macos-arm64-smoke: seed-libs/fs consumer skipped (set SEED_LIBS)"
 fi
@@ -326,4 +355,4 @@ cmp -s "$TMP/arith.expected" "$TMP/arith.out" || fail "arithmetic output differs
 "$SEED0" compiler/seedc.sd -- --check examples/01_hello.sd \
   >"$TMP/check.log" 2>&1 || fail "the checker path regressed"
 
-echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership/enum-drop consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"
+echo "macos-arm64-smoke: ok (hello, two prints, 03_structs, 04_memory_scope, 08_arrays, 50_result_list, strings, 09_strings, general enum match, M3 file I/O, fs read/write/ownership/enum-drop/list-drop consumers, bounds panic, 02_fib, arithmetic, load commands, checker)"

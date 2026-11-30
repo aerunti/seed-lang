@@ -28,20 +28,24 @@ M3 has its first vertical slice:
 - `Result`/`Option` and general enums as tag + payload words, `match` by
   variant with typed bindings, the `?` operator and
   `try_open`/`write`/`try_close` for `file`;
+- `List[int]` with a runtime bump allocator, `List[int]()`, `push`, `get`,
+  `len`, and `mem_live` accounting;
 - automatic close of block-scoped `file` locals, `file` fields in `resource`
-  structs, and `file` payloads held by `Result`/`Option`/enums, including on
-  early return; a matching arm moves the payload out and invalidates the
-  source tag; `try_close`/`close` mark the handle consumed so the generated
-  drop cannot close it twice;
+  structs, and `file` or `List[int]` payloads held by `Result`/`Option`/enums,
+  including on early return; a matching arm moves the payload out and
+  invalidates the source tag; `try_close`/`close` mark the handle consumed so
+  the generated drop cannot close it twice;
 - reachability-based function emission, so a consumer importing `fs.sd` emits
   only the functions it uses;
-- four `seed-libs/fs` consumers:
+- five `seed-libs/fs` consumers:
   `fs/tests/macos_arm64_smoke.sd` calling `fs_read_text`,
   `fs/tests/macos_arm64_write_smoke.sd` calling `fs_write_text` then
   `fs_read_text`, `fs/tests/macos_arm64_ownership_smoke.sd` exercising
-  generic `Option`/`match` plus 500 scope-owned resource handles, and
+  generic `Option`/`match` plus 500 scope-owned resource handles,
   `fs/tests/macos_arm64_enum_drop_smoke.sd` storing 500
-  `Result[file,string]` values to prove the enum-payload drop.
+  `Result[file,string]` values, and
+  `fs/tests/macos_arm64_list_drop_smoke.sd` moving/returning
+  `Result[List[int],string]` 500 times while checking `mem_live`.
 
 The core examples now run natively:
 
@@ -76,6 +80,14 @@ $ codesign --force --sign - /tmp/mem && /tmp/mem
 0
 8
 65
+0
+
+$ ./bootstrap/seed0 compiler/seedc.sd -- examples/50_result_list.sd /tmp/rl macos-arm64
+$ codesign --force --sign - /tmp/rl && /tmp/rl
+3
+4
+0
+none
 0
 ```
 
@@ -117,11 +129,27 @@ exhausted and the final write fails.
 2
 ```
 
+The List-drop consumer reads through `fs`, matches a
+`Result[List[int],string]`, then calls a function returning the same enum 500
+times. `mem_live()` is `0` after the match and after the loop, and the final
+`seed` is the file read back through `fs`.
+
+```text
+5
+1
+7
+0
+124750
+0
+seed
+
+```
+
 `make macos-arm64-smoke` covers `01_hello`, a two-`print` program,
-`03_structs`, `04_memory_scope`, `08_arrays`, `09_strings`, string locals, a
-general three-variant enum `match`, the bounds panic, `02_fib`, an
-arithmetic/negative/division/remainder program, M3 file I/O, all four
-`seed-libs/fs` consumers, the Mach-O load commands and the checker path.
+`03_structs`, `04_memory_scope`, `08_arrays`, `50_result_list`, `09_strings`,
+string locals, a general three-variant enum `match`, the bounds panic,
+`02_fib`, an arithmetic/negative/division/remainder program, M3 file I/O, all
+five `seed-libs/fs` consumers, the Mach-O load commands and the checker path.
 
 The host side also works on arm64:
 
@@ -144,10 +172,12 @@ The host side also works on arm64:
 This is **M1/M2 plus an M3 file-I/O/Result/drop/fs slice, not a general native
 macOS port**. The arm64 writer supports the examples above, but still refuses
 tasks and most of the runtime/`seed-libs` surface. `match` is generic over enum
-variants up to three words, and stored `file` payloads in resource-bearing
-enums are closed at block exit and on early return; wider enums and non-file
-resource payloads (for example `List`) still need their own release walks.
-Direct `file` locals and `resource` struct fields are closed too. String
+variants up to three words, and `file` plus `List[int]` payloads in
+resource-bearing enums are released at arm/block exit and on early return;
+wider enums and `List` element types beyond `int` are still outside this slice.
+The front end still rejects `Buf`/`Map` as enum payloads, so those payload
+drops are not reachable yet. Direct `file` locals and `resource` struct fields
+are closed too. String
 concatenation is literal-backed, `bytes(s)` has a 63-byte frame-buffer limit,
 and `str(b)` does not yet perform UTF-8 validation. The M3 arena is a
 materialized 128 KiB `__DATA` segment; `read_file` has a 64 KiB cap. `buffer`
@@ -183,27 +213,27 @@ target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
    arithmetic, comparisons, `if/else`, `while`, `for i in a..b`, calls,
    recursion, struct locals/fields/copy, fixed arrays with
    `a[i]`/`len`/bounds panic, and strings with local literals,
-   literal-backed concat, `print`/`len`/`byte_at`, `bytes` and `str`; generic
-   enum `match` and `file`/`resource` drop, including file payloads held by
-   enums, are also covered. The full backend still needs general (non-literal)
-   string concat, UTF-8 validation, resource payloads wider than a single file,
-   tasks, atomics and the rest of the ABI.
+   literal-backed concat, `print`/`len`/`byte_at`, `bytes`, `str` and initial
+   `List[int]`; generic enum `match` and file/resource/List payload drop are
+   also covered. The full backend still needs general (non-literal) string
+   concat, UTF-8 validation, `List` element types beyond `int`, `Buf`/`Map`
+   payloads, tasks, atomics and the rest of the ABI.
 2. **Mach-O writer/linker.** The writer emits `__PAGEZERO`, `__TEXT`/`__text`,
    a materialized `__DATA`, `__LINKEDIT`, `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB`,
    `LC_UUID`, `LC_MAIN` and `LC_BUILD_VERSION`. The full writer still needs
    symbols, dyld bindings for libSystem calls and in-writer ad-hoc signing.
 3. **macOS runtime and ABI.** `write_file`/`read_file`, `buffer`/`mem_live`,
-   block-scope buffer release, `try_open`/`write`/`try_close`, direct
-   file/resource drop, enum file-payload drop and all four `seed-libs/fs`
-   consumers work, but mmap/arena growth, non-literal buffer sizes, `mem_peak`,
-   non-file resource payloads, process spawn/join, task threads, signals,
+   block-scope buffer release, `List[int]`, `try_open`/`write`/`try_close`,
+   file/resource/enum-payload drop and all five `seed-libs/fs` consumers work,
+   but mmap/arena growth, non-literal buffer sizes, `mem_peak`, `List` beyond
+   `int`, `Buf`/`Map` payloads, process spawn/join, task threads, signals,
    DNS/network and FFI still need the macOS libSystem/POSIX ABI instead of Linux
    syscalls or Win32.
 4. **Test and gate portability.** `make macos-arm64-smoke` covers hello,
-   `03_structs`, `04_memory_scope`, `08_arrays`, `09_strings`, string locals,
-   general enum match, the bounds panic, `02_fib`, arithmetic, M3 file I/O and
-   all four `seed-libs/fs` consumers. The full native corpus still needs arm64
-   Mach-O goldens and portable gate scripts;
+   `03_structs`, `04_memory_scope`, `08_arrays`, `50_result_list`, `09_strings`,
+   string locals, general enum match, the bounds panic, `02_fib`, arithmetic, M3
+   file I/O and all five `seed-libs/fs` consumers. The full native corpus still
+   needs arm64 Mach-O goldens and portable gate scripts;
    macOS has BSD `stat`, `otool`/`nm`, and no `flock` by default.
 5. **`seed-libs` macOS port.** `seed-libs/io` is epoll/Linux-only; the HTTP,
    TLS, DNS and task packages need a macOS backend or a documented subset.
@@ -229,8 +259,8 @@ kept as the negative result; the dynamic probe is the layout reference.
 |---|---|---|
 | M0 host | bootstrap/seed0 on arm64; portable `seedbuild.sh`; cross-compiler builds | **done**: `seed0` checks and compiles the front end; toolchain builds on macOS |
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
-| M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, strings/`bytes`/`str` (literal-backed), generic enum `match` and enum file-payload drop done; general concat, UTF-8 validation and non-file resource payloads pending |
-| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, block cleanup, 128 KiB `__DATA` arena, `Result`/`match`, `try_open`/`write`/`try_close`, file/resource/enum-payload drop and the four `fs` consumers are green; arena growth/tasks/network/FFI/non-file payloads remain |
+| M2 core | arithmetic, control flow, functions, structs, arrays, strings, containers, ownership | **in progress**: int/control/calls/recursion, structs, fixed arrays + bounds panic, strings/`bytes`/`str` (literal-backed), `List[int]`, generic enum `match`, and enum file/List-payload drop done; general concat, UTF-8 validation and other container payloads pending |
+| M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **in progress**: `write_file`/`read_file`, `buffer`/`mem_live`, `List[int]` bump allocation, block cleanup, 128 KiB `__DATA` arena, `Result`/`match`, `try_open`/`write`/`try_close`, payload drop and the five `fs` consumers are green; arena growth/tasks/network/FFI/other payloads remain |
 | M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | `gates-fast`/`gates-broad` run natively on macOS arm64 |
 | M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | a signed universal binary runs on both Apple silicon and Intel |
 

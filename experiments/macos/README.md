@@ -58,8 +58,9 @@ integer/control/calls/struct/array slice: `02_fib`, `03_structs` and
 `09_strings` covers literal-backed concat/`bytes`/`str` with an array bounds
 panic. M3 adds a writable `__DATA` arena, `write_file`/`read_file`,
 `buffer`/`mem_live` with block cleanup, generic enum `match`,
-`try_open`/`write`/`try_close`, automatic `file`/`resource`/enum-payload drop
-and the `seed-libs/fs` read, write, ownership and enum-drop consumers. The next
-slices add general string concat, UTF-8 validation, non-file resource payloads,
+`try_open`/`write`/`try_close`, `List[int]`, automatic
+`file`/`resource`/enum-payload drop and the `seed-libs/fs` read, write,
+ownership, enum-drop and list-drop consumers. The next slices add general
+string concat, UTF-8 validation, `List` beyond `int`, `Buf`/`Map` payloads,
 tasks/network, replace direct syscalls with libSystem bindings, and emit the
 ad-hoc signature in the writer itself.
