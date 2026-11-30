@@ -4023,6 +4023,18 @@ pub fn compile(src: string, out_path: string) {
     ensure_ffi_import("pthread_create", "libpthread.so.0");
     ensure_ffi_import("pthread_detach", "libpthread.so.0");
   }
+  if g_macos_x64 == 1 {
+    // The Darwin target has no user gs base, so the desk is per-thread through
+    // a pthread key. desk_get falls back to the static desk on the main thread.
+    ensure_ffi_import("pthread_key_create", "libc.so.6");
+    ensure_ffi_import("pthread_getspecific", "libc.so.6");
+    ensure_ffi_import("pthread_setspecific", "libc.so.6");
+    if len(g_spawn_list) > 0 {
+      g_use_pthread_tasks = 1;
+      ensure_ffi_import("pthread_create", "libpthread.so.0");
+      ensure_ffi_import("pthread_detach", "libpthread.so.0");
+    }
+  }
   if g_windows == 1 && len(g_ext_names) > 0 && len(g_spawn_list) > 0 {
     g_use_crt_tasks = 1;
     ensure_ffi_import("_beginthreadex", "ucrtbase.dll");
@@ -4031,6 +4043,13 @@ pub fn compile(src: string, out_path: string) {
     // Parse extern declarations first so the PE import table can include all
     // required DLL symbols in one descriptor set.
     w_alloc_data(ref data);
+  }
+  if g_macos_x64 == 1 {
+    // The pthread key the per-thread desk helper reads. pthread_key_create
+    // writes it in the entry stub before any desk access.
+    g_macos_key_off = len(data);
+    let kz = 0;
+    while kz < 8 { append_u8(ref data, 0); kz = kz + 1; }
   }
   let ext_i = 0;
   if g_windows == 0 {
@@ -4894,6 +4913,50 @@ pub fn compile(src: string, out_path: string) {
 fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
                      ref labels: List[int]) {
   if g_macos_x64 == 1 {
+    // desk_get: rax = this thread's desk. Saves every register the
+    // pthread_getspecific call would clobber (including rbx) so a desk load
+    // still changes only the requested register. A thread that has not called
+    // pthread_setspecific (the main thread) gets the static desk.
+    g_macos_desk_get_off = len(em);
+    eb(ref em, 0x55);                                  // push rbp
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe5); // mov rbp,rsp
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe4); eb(ref em, 0xf0);
+    eb(ref em, 0x53);                                  // push rbx
+    eb(ref em, 0x57);                                  // push rdi
+    eb(ref em, 0x56);                                  // push rsi
+    eb(ref em, 0x52);                                  // push rdx
+    eb(ref em, 0x51);                                  // push rcx
+    eb(ref em, 0x41); eb(ref em, 0x50);                // push r8
+    eb(ref em, 0x41); eb(ref em, 0x51);                // push r9
+    eb(ref em, 0x41); eb(ref em, 0x52);                // push r10
+    eb(ref em, 0x41); eb(ref em, 0x53);                // push r11
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
+    eb(ref em, 0x8b); eb(ref em, 0x3d);                // mov edi,[rip+key]
+    let kd = len(em); e32(ref em, 0); add_patch(ref patches, kd, 2, g_macos_key_off);
+    eb(ref em, 0xff); eb(ref em, 0x15);                // call [rip+getspecific]
+    let gd = len(em); e32(ref em, 0);
+    add_patch(ref patches, gd, 2, get(ref g_ext_got, "pthread_getspecific"));
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0); // test rax,rax
+    let have = nlabel(ref labels);
+    pjcc(ref em, ref patches, 0x85, have);             // jnz have
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05); // lea rax,[rip+desk]
+    let dd = len(em); e32(ref em, 0); add_patch(ref patches, dd, 2, g_desk_off);
+    bindl(ref em, ref labels, have);
+    eb(ref em, 0x41); eb(ref em, 0x5b);                // pop r11
+    eb(ref em, 0x41); eb(ref em, 0x5a);                // pop r10
+    eb(ref em, 0x41); eb(ref em, 0x59);                // pop r9
+    eb(ref em, 0x41); eb(ref em, 0x58);                // pop r8
+    eb(ref em, 0x59);                                  // pop rcx
+    eb(ref em, 0x5a);                                  // pop rdx
+    eb(ref em, 0x5e);                                  // pop rsi
+    eb(ref em, 0x5f);                                  // pop rdi
+    eb(ref em, 0x5b);                                  // pop rbx
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xec); // mov rsp,rbp
+    eb(ref em, 0x5d);                                  // pop rbp
+    eb(ref em, 0xc3);                                  // ret
+  }
+  if g_macos_x64 == 1 {
     // Darwin x86-64 syscall trampoline. Numbers are the Linux service |
     // 0x2000000, the kernel returns a second value in rdx, and it does not
     // preserve the argument registers the Linux-shaped runtime leaves alone,
@@ -5144,6 +5207,17 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x5f);                        // pop rdi
     eb(ref em, 0xc3);                        // ret
     g_macos_entry_off = len(em);
+  }
+  if g_macos_x64 == 1 {
+    // pthread_key_create(&key, NULL). LC_MAIN enters here, before main or any
+    // allocation can call desk_get.
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d); // lea rdi,[rip+key]
+    let ks = len(em); e32(ref em, 0);
+    add_patch(ref patches, ks, 2, g_macos_key_off);
+    eb(ref em, 0x31); eb(ref em, 0xf6);      // xor esi,esi
+    eb(ref em, 0xff); eb(ref em, 0x15);      // call [rip+key_create]
+    let kc = len(em); e32(ref em, 0);
+    add_patch(ref patches, kc, 2, get(ref g_ext_got, "pthread_key_create"));
   }
   // STACK_FLOOR = initial rsp - STACK_LIMIT. 7 MiB of the default 8 MiB stack:
   // a frame is a fixed 32 KiB, so the corpus's deepest chain (manyfn, ~199

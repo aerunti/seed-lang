@@ -348,6 +348,8 @@ let g_macos_arm64 = 0;   // 1 = dynamic Mach-O arm64 (mode word "macos-arm64")
 let g_macos_x64 = 0;     // 1 = dynamic Mach-O x86-64 (mode word "macos-x86-64")
 let g_macos_syscall_off = 0; // Mach-O x86-64: bytes offset of the BSD syscall trampoline
 let g_macos_entry_off = 0;   // Mach-O x86-64: entry point offset inside the code block
+let g_macos_desk_get_off = 0; // Mach-O x86-64: bytes offset of the per-thread desk helper
+let g_macos_key_off = 0;      // Mach-O x86-64: data offset of the pthread_key_t word
 const MACOS_X64_CODE_OFF = 0x1000;   // file offset of the first instruction
 const MACOS_X64_DATA_RVA = 0x10000000; // 0x20000000 - 0x10000000
 let g_opt = 0;             // Pillar B: opt-in optimizer passes (mode word "opt")

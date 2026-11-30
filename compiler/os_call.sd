@@ -146,7 +146,7 @@ pub fn cap_beneath() -> int {
 // Windows tasks use CreateThread with a per-thread TEB desk. FFI task TLS stays
 // a separate capability decision for M4; the compiler refuses Windows FFI.
 pub fn cap_threads() -> int {
-  if g_macos_x64 == 1 { return 0; }
+  // M5 runs tasks as pthreads; the per-thread desk comes from a pthread key.
   return 1;
 }
 
