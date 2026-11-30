@@ -23,24 +23,34 @@ artifact reusable across projects and machines.
 
 ### Implementation status (2026-11-30)
 
-The first Linux x86-64 slice is landed:
+Two slices are landed:
 
-- a source with no `main` and at least one `pub fn` builds an **ET_DYN** `.so`
-  by default; `seedc ... shared` forces the mode;
-- the writer exports the root module's `pub fn` symbols through `.dynsym`, a
-  SysV hash and `DT_SONAME`, and supports imported `extern fn` symbols through
-  `DT_NEEDED` + GLOB_DAT;
-- an executable can call the library through the existing
-  `extern fn ... from "libNAME.so"` path;
-- `[package] kind = "lib"` project builds publish `build/libNAME.so` by
-  default;
-- `make shared-lib` (and `gates-fast`) proves the library, the dynamic
-  dependency, the SONAME, the exported hash and the runtime output.
+**Linux x86-64** — a source with no `main` and at least one `pub fn` builds
+an **ET_DYN** `.so` by default (`seedc ... shared` forces the mode). The writer
+exports the root module's `pub fn` symbols through `.dynsym`, a SysV hash and
+`DT_SONAME`, and imports `extern fn` symbols through `DT_NEEDED` + GLOB_DAT. An
+executable links it through `extern fn ... from "libNAME.so"`. A
+`[package] kind = "lib"` project publishes `build/libNAME.so`. `make shared-lib`
+(and `gates-fast`) proves the library, the dynamic dependency, the SONAME, the
+exported hash and the runtime output.
 
-The slice is intentionally narrow: x86-64 ELF, root-module exports, scalar
-signatures, and no relocated global string/Buf/List data yet. Windows PE
-`.dll`, macOS Mach-O `.dylib`, a stable ABI and the binary store remain the
-next phases.
+**macOS arm64** — the same no-`main`/`pub fn` policy builds an **MH_DYLIB**
+(`shared-macos-arm64` forces it), with `LC_ID_DYLIB`, a dyld export trie and
+bind information, and ad-hoc signing by the caller. An executable links it
+through `extern fn ... from "libNAME.dylib"`; the translator classifies a
+relative `.dylib` as a Seed library and keeps the Seed calling convention
+(x4 is the Seed stack), while libSystem/FFI imports keep the AAPCS shuffle.
+`make macos-arm64-shared` builds, signs, links and runs the pair on a Mac.
+The macOS image is produced through `seed0`; the native `seedc` Mach-O route
+is not a supported build path (this predates the slice).
+
+Still narrow: root-module exports, scalar signatures, no relocated global
+string/Buf/List data in a library, and no Windows PE `.dll` writer, stable ABI
+or binary store yet. The macOS call path classifies an import by library name:
+a relative `.dylib` is a Seed library and keeps the Seed convention, while an
+absolute path or a libSystem/mapped C name keeps the FFI convention. A C
+library referenced by a relative path must therefore be given as an absolute
+path until the import ABI is explicit in the declaration.
 
 ## 2. Why this is a language decision, not only a package-manager decision
 
@@ -265,7 +275,7 @@ store remains the fallback.
 |---|---|---|---|
 | Linux x86-64 | ELF `.so` | PIC, `.dynsym`, `SONAME`, version script, `RPATH`/`RUNPATH`, `RELRO` | **First slice landed** (ET_DYN, pub exports, GLOB_DAT imports, project kind=lib, gate) |
 | Windows x86-64 | PE `.dll` | export table, import library, relocations, DLL search order, Authenticode | Second |
-| macOS arm64 | Mach-O `.dylib` | `LC_ID_DYLIB`, export trie, dyld bind, `install_name`, `@rpath`, codesign, notarization, hardened runtime | Third |
+| macOS arm64 | Mach-O `.dylib` | `LC_ID_DYLIB`, export trie, dyld bind, `install_name`, `@rpath`, codesign, notarization, hardened runtime | **Second slice landed** (MH_DYLIB, export trie, bind, Seed-call ABI, ad-hoc signing, gate); install_name/rpath/notarization pending |
 | macOS x86-64 | Mach-O `.dylib` | same, plus PIC/PIE work and Intel validation | With macOS arm64 |
 | Linux arm64 | ELF `.so` | aarch64 backend and PIC first | After arm64 backend |
 | Windows arm64 | PE `.dll` | aarch64 backend and PE relocations | After arm64 backend |

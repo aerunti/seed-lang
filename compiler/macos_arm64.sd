@@ -2313,6 +2313,22 @@ fn ma_group_ff(x: MIns) {
     return;
   }
   if x.reg == 2 && x.kind == 1 {
+    // call [rip+GOT]. A Seed dylib expects the Seed convention: keep x4 (the
+    // Seed stack) and the x86-mapped argument registers, and push the Seed
+    // return address. A C library (libSystem/FFI) instead gets the AAPCS
+    // argument shuffle below and returns through LR.
+    let target_lib = ma_lib_at_got(x.rip);
+    if ma_is_seed_lib(target_lib) == 1 {
+      ma_load(x, MA_T0, 0);
+      let pc = g_ma_em_len / 4;
+      ma_adr(MA_LR, 16);
+      ma_sub_imm(4, 4, 8, 0);
+      ma_str(MA_LR, 4, 0, 8);
+      ma_br(MA_T0);
+      g_ma_rax_known = 0;
+      g_ma_last_flag = 0;
+      return;
+    }
     // call [rip+GOT]: the FFI/libSystem path. The x86 argument registers
     // (rdi,rsi,rdx,rcx,r8,r9) must become the AAPCS x0..x5; x3/x4/x5 alias
     // rbx/rsp/rbp, so save and restore them on the real stack. libSystem
@@ -2815,6 +2831,74 @@ fn ma_resolve() {
 // ---- ELF -> Mach-O -------------------------------------------------------
 let g_ma_data_out = buffer(1);
 let g_ma_reloc_offsets = List[int]();
+let g_ma_export_trie = buffer(1);
+let g_ma_export_len = 0;
+
+fn ma_uleb5(ref b: Buf, v: int) {
+  append_u8(ref b, ((v >> 0) & 0x7f) | 0x80);
+  append_u8(ref b, ((v >> 7) & 0x7f) | 0x80);
+  append_u8(ref b, ((v >> 14) & 0x7f) | 0x80);
+  append_u8(ref b, ((v >> 21) & 0x7f) | 0x80);
+  append_u8(ref b, (v >> 28) & 0x7f);
+}
+
+fn ma_uleb_len(v: int) -> int {
+  let n = 1;
+  let x = v;
+  while x >= 128 { x = x / 128; n = n + 1; }
+  return n;
+}
+
+// Build a flat dyld export trie: the root has one child per exported symbol and
+// each edge is the full Mach-O name (underscore included). Offsets use a fixed
+// five-byte ULEB so the root length does not depend on the offset values.
+fn ma_build_export_trie() {
+  let names = List[string]();
+  let addrs = List[int]();
+  let i = 0;
+  while i < len(g_shared_export_names) {
+    let key = str(get(ref g_shared_export_x86, i));
+    if has(ref g_ma_labels, key) {
+      push(ref names, "_" + get(ref g_shared_export_names, i));
+      push(ref addrs, MA_CODE_OFF + get(ref g_ma_labels, key) * 4);
+    }
+    i = i + 1;
+  }
+  let n = len(names);
+  let child_lens = List[int]();
+  let root = 1 + ma_uleb_len(n);
+  i = 0;
+  while i < n {
+    let term = 1 + ma_uleb_len(get(ref addrs, i));
+    let clen = ma_uleb_len(term) + term + 1;
+    push(ref child_lens, clen);
+    root = root + len(get(ref names, i)) + 1 + 5;
+    i = i + 1;
+  }
+  let trie = Buf();
+  append_u8(ref trie, 0);       // root terminal size
+  ma_uleb(ref trie, n);         // root child count
+  let off = root;
+  i = 0;
+  while i < n {
+    append_bytes(ref trie, get(ref names, i));
+    append_u8(ref trie, 0);
+    ma_uleb5(ref trie, off);
+    off = off + get(ref child_lens, i);
+    i = i + 1;
+  }
+  i = 0;
+  while i < n {
+    let term = 1 + ma_uleb_len(get(ref addrs, i));
+    ma_uleb(ref trie, term);
+    append_u8(ref trie, 0);     // flags
+    ma_uleb(ref trie, get(ref addrs, i));
+    append_u8(ref trie, 0);     // no children
+    i = i + 1;
+  }
+  g_ma_export_trie = bytes(trie);
+  g_ma_export_len = len(trie);
+}
 
 fn ma_emit_string(ref img: bytes, off: int, s: string) {
   let i = 0;
@@ -2888,6 +2972,39 @@ fn ma_is_libsystem(lib: string) -> int {
   return 0;
 }
 
+// A Seed library is a relative Mach-O dylib. Its functions follow the Seed
+// calling convention (x4 is the Seed stack, arguments stay in the x86-mapped
+// registers), unlike a C library reached through libSystem/the FFI path.
+fn ma_is_seed_lib(lib: string) -> int {
+  let n = len(lib);
+  if n < 6 { return 0; }
+  if byte_at(lib, 0) == 47 { return 0; }        // absolute path: a C library
+  if ma_is_libsystem(lib) == 1 { return 0; }
+  if byte_at(lib, n - 6) != 46 { return 0; }    // .
+  if byte_at(lib, n - 5) != 100 { return 0; }   // d
+  if byte_at(lib, n - 4) != 121 { return 0; }   // y
+  if byte_at(lib, n - 3) != 108 { return 0; }   // l
+  if byte_at(lib, n - 2) != 105 { return 0; }   // i
+  if byte_at(lib, n - 1) != 98 { return 0; }    // b
+  return 1;
+}
+
+// The library that owns the GOT slot at `addr`, or "" when the slot is not an
+// extern import. g_ext_got stores offsets relative to the image data base.
+fn ma_lib_at_got(addr: int) -> string {
+  let i = 0;
+  while i < len(g_ext_names) {
+    let name = get(ref g_ext_names, i);
+    if has(ref g_ext_got, name) {
+      if g_ma_data_base + get(ref g_ext_got, name) == addr {
+        return get(ref g_ext_libs, i);
+      }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
 fn ma_is_macos_atomic(name: string) -> int {
   if name == "__atomic_fetch_add_4" || name == "__atomic_exchange_4" ||
      name == "__atomic_compare_exchange_4" {
@@ -2952,6 +3069,12 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   let dylib = "/usr/lib/libSystem.B.dylib";
   let dl_cmd = ma_align(12 + len(dylinker) + 1, 8);
   let lib_cmd = ma_align(24 + len(dylib) + 1, 8);
+  let is_dylib = 0;
+  if g_shared == 1 { is_dylib = 1; }
+  let id_name = g_shared_soname;
+  if len(id_name) == 0 { id_name = "libseed.dylib"; }
+  let id_cmd = ma_align(24 + len(id_name) + 1, 8);
+  let export_len = g_ma_export_len;
   let ext_n = len(g_ext_names);
   let clk_bind = 0;
   if g_ma_clock_slot > 0 { clk_bind = 1; }
@@ -2982,7 +3105,10 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   }
   let ffi_cmds = 0;
   if nsyms > 0 { ffi_cmds = 48 + 24 + 80; }
-  let cmds = 72 + 152 + 232 + 72 + 72 + dl_cmd + 24 + lib_cmd + 24 + 24 + extra_cmds + ffi_cmds;
+  else if export_len > 0 { ffi_cmds = 48; }
+  let cmds = 72 + 152 + 232 + 72 + 72 + 24 + lib_cmd + 24 + extra_cmds + ffi_cmds;
+  if is_dylib == 1 { cmds = cmds + id_cmd; }
+  else { cmds = cmds + dl_cmd + 24; }
   let code_off = MA_CODE_OFF;
   let text_vm = ma_align(code_off + code_len, MA_PAGE);
   let text_file = text_vm;
@@ -3063,7 +3189,8 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   }
   let bind_off = total;
   let bind_len = len(bind);
-  let symoff = ma_align(total + bind_len, 8);
+  let export_off = total + bind_len;
+  let symoff = ma_align(export_off + export_len, 8);
   let stroff = symoff + 16 * nsyms;
   let str_len = len(strtab);
   let link_end = stroff + str_len;
@@ -3071,14 +3198,20 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   let link_vm = ma_align(link_file, MA_PAGE);
   let img = buffer(link_end);
   let ncmds = 10 + len(extra_libs);
+  if is_dylib == 1 { ncmds = 9 + len(extra_libs); }
   if nsyms > 0 { ncmds = ncmds + 3; }
+  else if export_len > 0 { ncmds = ncmds + 1; }
+  let filetype = 2;
+  if is_dylib == 1 { filetype = 6; }
+  let flags = MA_MH_FLAGS;
+  if is_dylib == 1 { flags = 0x85; }
   put32(ref img, 0, MA_MH_MAGIC);
   put32(ref img, 4, MA_CPU_ARM64);
   put32(ref img, 8, 0);
-  put32(ref img, 12, MA_MH_EXECUTE);
+  put32(ref img, 12, filetype);
   put32(ref img, 16, ncmds);
   put32(ref img, 20, cmds);
-  put32(ref img, 24, MA_MH_FLAGS);
+  put32(ref img, 24, flags);
   put32(ref img, 28, 0);
   let off = 32;
   ma_seg(ref img, off, "__PAGEZERO", 0, MA_TEX_BASE, 0, 0, 0, 0, 0);
@@ -3099,11 +3232,22 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   ma_seg(ref img, off, "__LINKEDIT", MA_TABLE_BASE + table_vm, link_vm,
          total, link_file, 1, 1, 0);
   off = off + 72;
-  put32(ref img, off, MA_LC_LOAD_DYLINKER);
-  put32(ref img, off + 4, dl_cmd);
-  put32(ref img, off + 8, 12);
-  ma_emit_string(ref img, off + 12, dylinker);
-  off = off + dl_cmd;
+  if is_dylib == 1 {
+    put32(ref img, off, 0x0d);                 // LC_ID_DYLIB
+    put32(ref img, off + 4, id_cmd);
+    put32(ref img, off + 8, 24);               // name offset
+    put32(ref img, off + 12, 0);               // timestamp
+    put32(ref img, off + 16, 0x00010000);      // current version
+    put32(ref img, off + 20, 0x00010000);      // compatibility version
+    ma_emit_string(ref img, off + 24, id_name);
+    off = off + id_cmd;
+  } else {
+    put32(ref img, off, MA_LC_LOAD_DYLINKER);
+    put32(ref img, off + 4, dl_cmd);
+    put32(ref img, off + 8, 12);
+    ma_emit_string(ref img, off + 12, dylinker);
+    off = off + dl_cmd;
+  }
   put32(ref img, off, MA_LC_UUID);
   put32(ref img, off + 4, 24);
   put32(ref img, off + 8, 0x53454544);
@@ -3133,11 +3277,13 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     off = off + lc;
     ei = ei + 1;
   }
-  put32(ref img, off, MA_LC_MAIN);
-  put32(ref img, off + 4, 24);
-  ma_put64(ref img, off + 8, code_off);
-  ma_put64(ref img, off + 16, 0);
-  off = off + 24;
+  if is_dylib == 0 {
+    put32(ref img, off, MA_LC_MAIN);
+    put32(ref img, off + 4, 24);
+    ma_put64(ref img, off + 8, code_off);
+    ma_put64(ref img, off + 16, 0);
+    off = off + 24;
+  }
   put32(ref img, off, MA_LC_BUILD_VERSION);
   put32(ref img, off + 4, 24);
   put32(ref img, off + 8, MA_PLATFORM_MACOS);
@@ -3145,30 +3291,32 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   put32(ref img, off + 16, MA_SDK);
   put32(ref img, off + 20, 0);
   off = off + 24;
-  if nsyms > 0 {
+  if nsyms > 0 || export_len > 0 {
     put32(ref img, off, MA_LC_DYLD_INFO_ONLY);
     put32(ref img, off + 4, 48);
     put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);      // rebase
     put32(ref img, off + 16, bind_off); put32(ref img, off + 20, bind_len);
     put32(ref img, off + 24, 0); put32(ref img, off + 28, 0);     // weak bind
     put32(ref img, off + 32, 0); put32(ref img, off + 36, 0);     // lazy bind
-    put32(ref img, off + 40, 0); put32(ref img, off + 44, 0);     // export
+    put32(ref img, off + 40, export_off); put32(ref img, off + 44, export_len);
     off = off + 48;
-    put32(ref img, off, MA_LC_SYMTAB);
-    put32(ref img, off + 4, 24);
-    put32(ref img, off + 8, symoff);
-    put32(ref img, off + 12, nsyms);
-    put32(ref img, off + 16, stroff);
-    put32(ref img, off + 20, str_len);
-    off = off + 24;
-    put32(ref img, off, MA_LC_DYSYMTAB);
-    put32(ref img, off + 4, 80);
-    put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);     // local
-    put32(ref img, off + 16, 0); put32(ref img, off + 20, 0);    // extdef
-    put32(ref img, off + 24, 0); put32(ref img, off + 28, nsyms);// undef
-    let dz = 32;
-    while dz < 80 { put32(ref img, off + dz, 0); dz = dz + 4; }
-    off = off + 80;
+    if nsyms > 0 {
+      put32(ref img, off, MA_LC_SYMTAB);
+      put32(ref img, off + 4, 24);
+      put32(ref img, off + 8, symoff);
+      put32(ref img, off + 12, nsyms);
+      put32(ref img, off + 16, stroff);
+      put32(ref img, off + 20, str_len);
+      off = off + 24;
+      put32(ref img, off, MA_LC_DYSYMTAB);
+      put32(ref img, off + 4, 80);
+      put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);     // local
+      put32(ref img, off + 16, 0); put32(ref img, off + 20, 0);    // extdef
+      put32(ref img, off + 24, 0); put32(ref img, off + 28, nsyms);// undef
+      let dz = 32;
+      while dz < 80 { put32(ref img, off + dz, 0); dz = dz + 4; }
+      off = off + 80;
+    }
   }
   if off != 32 + cmds { die("macho cmds off=" + str(off) + " want=" + str(32 + cmds)); }
   let i = 0;
@@ -3186,9 +3334,15 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     put8(ref img, table_off + i, table[i]);
     i = i + 1;
   }
-  if nsyms > 0 {
+  if bind_len > 0 {
     i = 0;
     while i < bind_len { put8(ref img, bind_off + i, bind[i]); i = i + 1; }
+  }
+  if export_len > 0 {
+    i = 0;
+    while i < export_len { put8(ref img, export_off + i, g_ma_export_trie[i]); i = i + 1; }
+  }
+  if nsyms > 0 {
     i = 0;
     while i < 16 * nsyms { put8(ref img, symoff + i, symtab[i]); i = i + 1; }
     i = 0;
@@ -3420,12 +3574,13 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   }
   g_ma_code_base = entry;
   g_ma_code_len = clen;
-  g_ma_code = buffer(clen);
+  let code_buf = Buf();
   let ck = 0;
   while ck < clen {
-    g_ma_code[ck] = img[coff + ck];
+    append_u8(ref code_buf, u8(img[coff + ck]));
     ck = ck + 1;
   }
+  g_ma_code = bytes(code_buf);
   g_ma_data_base = data_vaddr;
   g_ma_data_len = data_filesz;
   g_ma_data_vaddr = MA_DATA_BASE;
@@ -3437,25 +3592,28 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   g_ma_reloc_offsets = List[int]();
   g_ma_rax_known = 0;
   // Relocate the ELF data words and remember every pointer for the startup
-  // slide pass.
+  // slide pass. g_ma_data_out is published before ma_resolve because the kind-7
+  // data patches write into it.
   g_ma_data_out = buffer(data_filesz);
   i = 0;
   while i < data_filesz {
-    put8(ref g_ma_data_out, i, img[data_file + i]);
+    put8(ref g_ma_data_out, i, u8(img[data_file + i]));
     i = i + 1;
   }
   // Known pointer slots are rebased at their exact offsets. They are not
   // always 8-aligned (a string literal can precede one), so walk the slot
   // list rather than the aligned word grid.
-  let si = 0;
-  while si < len(data_slots) {
-    let off = get(ref data_slots, si);
-    if off >= 0 && off + 8 <= data_filesz {
-      let sw = ma_get64(ref img, data_file + off);
-      ma_put64(ref g_ma_data_out, off, MA_DATA_BASE + (sw - data_vaddr));
-      push(ref g_ma_reloc_offsets, off);
+  if g_shared == 0 {
+    let si = 0;
+    while si < len(data_slots) {
+      let off = get(ref data_slots, si);
+      if off >= 0 && off + 8 <= data_filesz {
+        let sw = ma_get64(ref img, data_file + off);
+        ma_put64(ref g_ma_data_out, off, MA_DATA_BASE + (sw - data_vaddr));
+        push(ref g_ma_reloc_offsets, off);
+      }
+      si = si + 1;
     }
-    si = si + 1;
   }
   // Code addresses in the data image (function tables) are still found by
   // scanning aligned words.
@@ -3481,6 +3639,12 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
     j = j + 1;
   }
   ma_resolve();
+  if g_shared == 1 {
+    ma_build_export_trie();
+  } else {
+    g_ma_export_trie = buffer(1);
+    g_ma_export_len = 0;
+  }
   let table = buffer(8 * len(g_ma_reloc_offsets) + 8);
   i = 0;
   while i < len(g_ma_reloc_offsets) {

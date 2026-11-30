@@ -1819,12 +1819,12 @@ pub fn emit_header(ref img: bytes, rx_len: int, rw_off: int,
   put32(ref img, NOTE_OFF + 16, entry);                     // physical entry 32-bit
 }
 
-// ET_DYN shared object. The image is based at 0; p_offset == p_vaddr for both
-// loads, so every internal RIP-relative reference and every dynamic table
-// address stays valid at whatever base the loader chooses. There is no
+// ET_DYN shared object. g_vaddr is the link-time image base: zero for the
+// Linux loader, non-zero for the macOS translator. p_offset stays congruent
+// with p_vaddr modulo PAGE, so the loader can slide the image. There is no
 // PT_INTERP: a shared object is mapped, not executed.
 pub fn emit_shared_header(ref img: bytes, rx_len: int, rw_off: int,
-                          rw_filesz: int, data_rva: int,
+                          rw_filesz: int, code_rva: int, data_rva: int,
                           dynamic_off: int, dynamic_len: int) {
   put8(ref img, 0, 0x7f); put8(ref img, 1, 0x45);
   put8(ref img, 2, 0x4c); put8(ref img, 3, 0x46);
@@ -1832,23 +1832,25 @@ pub fn emit_shared_header(ref img: bytes, rx_len: int, rw_off: int,
   put8(ref img, 6, ELF_VERSION);
   put8(ref img, 16, 3);                       // ET_DYN
   put8(ref img, 18, ELF_MACHINE_X86_64); put8(ref img, 20, ELF_VERSION);
-  put64(ref img, 24, 0);                      // e_entry: none
+  // ET_DYN ignores e_entry at load, but the macOS arm64 translator uses it to
+  // find where the code starts inside the image.
+  put64(ref img, 24, g_vaddr + code_rva);
   put64(ref img, 32, 64);                     // e_phoff
   put8(ref img, 52, 64); put8(ref img, 54, 56); put8(ref img, 56, 4);
   // PT_LOAD RX: headers, note gap and code.
   put32(ref img, 64, PT_LOAD); put32(ref img, 68, PF_RX);
-  put64(ref img, 72, 0); put64(ref img, 80, 0); put64(ref img, 88, 0);
-  put64(ref img, 96, rx_len); put64(ref img, 104, rx_len);
-  put64(ref img, 112, PAGE);
+  put64(ref img, 72, 0); put64(ref img, 80, g_vaddr);
+  put64(ref img, 88, g_vaddr); put64(ref img, 96, rx_len);
+  put64(ref img, 104, rx_len); put64(ref img, 112, PAGE);
   // PT_LOAD RW: language data, GOT and the dynamic tables.
   put32(ref img, 120, PT_LOAD); put32(ref img, 124, PF_RW);
-  put64(ref img, 128, rw_off); put64(ref img, 136, data_rva);
-  put64(ref img, 144, data_rva); put64(ref img, 152, rw_filesz);
+  put64(ref img, 128, rw_off); put64(ref img, 136, g_vaddr + data_rva);
+  put64(ref img, 144, g_vaddr + data_rva); put64(ref img, 152, rw_filesz);
   put64(ref img, 160, rw_filesz); put64(ref img, 168, PAGE);
   // PT_DYNAMIC
   put32(ref img, 176, 2); put32(ref img, 180, PF_RW);
-  put64(ref img, 184, dynamic_off); put64(ref img, 192, dynamic_off);
-  put64(ref img, 200, dynamic_off); put64(ref img, 208, dynamic_len);
+  put64(ref img, 184, dynamic_off); put64(ref img, 192, g_vaddr + dynamic_off);
+  put64(ref img, 200, g_vaddr + dynamic_off); put64(ref img, 208, dynamic_len);
   put64(ref img, 216, dynamic_len); put64(ref img, 224, 8);
   // PT_GNU_STACK: non-executable stack.
   put32(ref img, 232, 0x6474e551); put32(ref img, 236, PF_RW);

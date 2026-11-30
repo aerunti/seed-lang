@@ -3623,6 +3623,8 @@ fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
                               ref dynamic_off: int, ref dynamic_len: int) {
   let export_names = List[string]();
   let export_values = List[int]();
+  while len(g_shared_export_names) > 0 { pop(ref g_shared_export_names); }
+  while len(g_shared_export_x86) > 0 { pop(ref g_shared_export_x86); }
   let i = 0;
   while i < len(fns) {
     let f = get(ref fns, i);
@@ -3630,8 +3632,11 @@ fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
        get(ref g_fnpub, f.name) == 1 && has(ref flabels, f.name) &&
        has(ref g_fnmod, f.name) && get(ref g_fnmod, f.name) == 0 {
       push(ref export_names, f.name);
-      push(ref export_values, g_vaddr + code_rva +
-           get(ref labels, get(ref flabels, f.name)));
+      let xaddr = g_vaddr + code_rva +
+                  get(ref labels, get(ref flabels, f.name));
+      push(ref export_values, xaddr);
+      push(ref g_shared_export_names, f.name);
+      push(ref g_shared_export_x86, xaddr);
     }
     i = i + 1;
   }
@@ -4286,9 +4291,11 @@ pub fn compile(src: string, out_path: string) {
       }
       pi = pi + 1;
     }
-    if has_pub == 1 {
+    if has_pub == 1 && g_macos_x64 == 0 {
       g_shared = 1;
-      g_vaddr = 0;
+      // Linux ET_DYN links at 0; the macOS arm64 target keeps VADDR, which is
+      // also what the explicit shared-macos-arm64 mode uses.
+      if g_macos_arm64 == 0 { g_vaddr = 0; }
       g_shared_soname = out_path;
     }
   }
@@ -4298,15 +4305,17 @@ pub fn compile(src: string, out_path: string) {
   } else if g_shared == 1 {
     // A shared library has no entry point. The runtime stub still needs a label
     // to call after startup; it is never executed, so the first real function
-    // is enough.
+    // is enough. Label 0 is a valid label, so presence is tracked separately.
     let fi = 0;
-    while fi < len(fns) && entry_main == 0 {
+    let found = 0;
+    while fi < len(fns) && found == 0 {
       if !has(ref g_fextern, get(ref fns, fi).name) {
         entry_main = get(ref flabels, get(ref fns, fi).name);
+        found = 1;
       }
       fi = fi + 1;
     }
-    if entry_main == 0 {
+    if found == 0 {
       die("seedc: shared library has no function");
     }
   } else {
@@ -4820,7 +4829,7 @@ pub fn compile(src: string, out_path: string) {
                    data_foff, code_rva, reloc_rva, reloc_len);
   } else if g_shared == 1 {
     emit_shared_header(ref img, data_foff, data_foff, data_len,
-                       data_rva, dynamic_off, dynamic_len);
+                       code_rva, data_rva, dynamic_off, dynamic_len);
   } else if g_windows == 0 && len(g_ext_names) > 0 && g_macos_x64 == 0 {
     emit_dynamic_header(ref img, data_foff, data_foff, data_len,
                         g_vaddr + code_rva, interp_off, interp_len,
@@ -5110,7 +5119,7 @@ pub fn compile(src: string, out_path: string) {
     return;
   }
   if g_macos_arm64 == 1 {
-    let image_bytes = bytes(img);
+    let image_bytes = img;
     let slots = List[int]();
     push(ref slots, g_cursor_off);
     push(ref slots, g_heap_end_off);

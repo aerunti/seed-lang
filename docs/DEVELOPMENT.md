@@ -94,25 +94,35 @@ Use the narrowest gate while iterating, then `make gates` before treating a
 compiler change as complete. `make docs` validates the language surface against
 `spec/grammar.ebnf`, `spec/budget.json`, `spec/surface.txt` and test fixtures.
 
-## Shared libraries (first slice)
+## Shared libraries (first slices)
 
-A source with no `main` and at least one `pub fn` builds an x86-64 **ET_DYN**
-shared object by default. The explicit `shared` mode word forces the same
-shape. The writer exports the root module's `pub fn` symbols through `.dynsym`,
-a SysV hash and a `DT_SONAME`; imported `extern fn` symbols use `DT_NEEDED`
-plus GLOB_DAT relocations. An executable calls the library through the existing
-FFI path:
+A source with no `main` and at least one `pub fn` builds a shared library by
+default: an x86-64 **ET_DYN** `.so` on Linux and an **MH_DYLIB** on macOS arm64
+(`shared-macos-arm64` forces the latter). The explicit `shared` mode word
+forces the ELF shape.
+
+The ELF writer exports the root module's `pub fn` symbols through `.dynsym`, a
+SysV hash and a `DT_SONAME`; imported `extern fn` symbols use `DT_NEEDED` plus
+GLOB_DAT relocations. The Mach-O writer emits `LC_ID_DYLIB`, an export trie and
+dyld bind information, and the caller signs ad hoc. An executable calls either
+library through the existing FFI path:
 
 ```sd
-extern fn seed_add(a: int, b: int) -> int from "libmath.so";
+extern fn seed_add(a: int, b: int) -> int from "libmath.so";   // or libmath.dylib
 fn main() { unsafe { print(seed_add(2, 3)); } }
 ```
 
+A relative `.dylib` is a Seed library: the arm64 translator keeps the Seed
+convention (x4 is the Seed stack) instead of the libSystem AAPCS shuffle. An
+absolute path or a libSystem/mapped C name keeps the FFI path.
+
 A `[package] kind = "lib"` project publishes `build/lib<name>.so`.
-`make shared-lib` is the gate, and `gates-fast` includes it. The slice is
-limited to x86-64 ELF and scalar signatures: relocated global string/Buf/List
-data, the PE DLL and Mach-O dylib writers, a stable ABI and the binary store
-are later phases. See [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
+`make shared-lib` is the Linux gate and `gates-fast` includes it;
+`make macos-arm64-shared` is the macOS arm64 gate (skipped elsewhere). The
+macOS image is built through `seed0`, which is also the existing arm64 smoke
+route. The slices are limited to root-module exports and scalar signatures:
+relocated global string/Buf/List data, the PE DLL writer, a stable ABI and the
+binary store are later phases. See [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 
 ## Memory and safety contract
 

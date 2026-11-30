@@ -47,12 +47,12 @@ pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
 .\hello.exe
 ```
 
-A source with no `main` and at least one `pub fn` builds an x86-64 shared
-object by default; `[package] kind = "lib"` projects publish
-`build/lib<name>.so`. The explicit `shared` mode word forces the same shape.
-This is the first slice of the
-[shared-library plan](docs/SHARED_LIBS_PLAN.md); Linux x86-64 is the current
-platform, with the PE and Mach-O writers still ahead.
+A source with no `main` and at least one `pub fn` builds a shared library by
+default: an x86-64 ELF `.so` on Linux and an `MH_DYLIB` on macOS arm64
+(`shared-macos-arm64` forces the latter). `[package] kind = "lib"` projects
+publish `build/lib<name>.so`. This is the first shared-library slice; see the
+[shared-library plan](docs/SHARED_LIBS_PLAN.md). The PE `.dll` writer and a
+wider exported ABI are still ahead.
 
 For installation, use `bash tools/seed_install.sh PREFIX` on Linux/macOS and
 `pwsh -NoProfile -File .\tools\seed_install.ps1 PREFIX` on Windows. For a guided

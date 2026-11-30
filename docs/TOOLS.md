@@ -62,8 +62,9 @@ in `${XDG_CACHE_HOME:-$HOME/.cache}/seed/projects`.
 A project with `kind = "lib"` in `[package]` uses `src/NAME.sd` as its library
 source and publishes `build/libNAME.so`; `seed run` is refused because a
 library has no entry point. The compiler also treats a standalone source with
-no `main` and at least one `pub fn` as a shared library by default. This first
-slice is x86-64 ELF only; see
+no `main` and at least one `pub fn` as a shared library by default: an ELF
+`.so` on Linux x86-64 and an `MH_DYLIB` on macOS arm64. The project build path
+and PE `.dll` packaging are still Linux-only; see
 [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 
 ## Local dependencies
