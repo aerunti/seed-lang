@@ -44,6 +44,19 @@ served.
 A preview can be served from `/var/www/seed-lang-preview` on
 `127.0.0.1:8092` without touching the production vhost.
 
+## Generated data
+
+The build runs, in order:
+
+- `site/scripts/sync_docs.ps1` — canonical Markdown → `/docs/`;
+- `site/scripts/generate_libs.ps1 -SeedLibs <checkout>` — catalog and
+  compatibility matrix from `seed-libs/catalog.json` + `*/seed.toml`;
+- `site/scripts/generate_llms.ps1` — `llms.txt` and `llms-full.txt`;
+- `site/scripts/check_links.ps1` — internal link gate.
+
+`data/libs.json`, the generated docs and the llms files are ignored by git; the
+site workflow regenerates them.
+
 ## Docs
 
 Canonical documentation stays in `seed-lang/docs/` and the root Markdown. The

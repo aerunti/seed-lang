@@ -52,6 +52,13 @@ not.
   The site workflow builds it, rejects template leakage and uploads the output;
   a preview is served from `/var/www/seed-lang-preview` on `127.0.0.1:8092`.
   Production cutover is still pending; `site/caddy.conf` is ready.
+- **Phase 3 follow-up:** `/privacy/` (English and Portuguese),
+  `llms.txt`/`llms-full.txt` generated from the 17 canonical docs, and the
+  Portuguese landing, install, releases, libraries, community, signing, privacy
+  and Windows pages are live. The seed-libs catalog and compatibility matrix
+  are generated from `catalog.json` plus each package's `seed.toml` (25 Linux /
+  25 macOS / 16 Windows packages). The site build has 37 pages and no broken
+  internal links.
 - **Phase 4:** `seed-libs` links the language/site and documents project
   vendoring; the stale `../libs` paths are gone.
 
