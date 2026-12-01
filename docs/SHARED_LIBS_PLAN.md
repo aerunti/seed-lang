@@ -66,9 +66,13 @@ the artifact an ABI identity: the ELF `DT_SONAME` is `libNAME.so.MAJOR`, the
 Mach-O `LC_ID_DYLIB` is `libNAME.MAJOR.dylib` with `current version` from the
 package version and `compatibility version` from the major, and a Windows
 library project publishes `libNAME-MAJOR.dll` with a VERSIONINFO resource
-(`FileVersion`/`ProductVersion` `MAJOR.MINOR.PATCH`, `ProductName`). ELF
-executables and libraries embed `abi=seed-abi-N` in `.seed`, so `--lib-check`
-refuses a library from another ABI. A `kind = "lib"` project publishes `libNAME.so.VERSION` plus the
+(`FileVersion`/`ProductVersion` `MAJOR.MINOR.PATCH`, `ProductName`) and an
+assembly manifest (`assemblyIdentity` plus a dependency on each versioned Seed
+DLL, with a `Seed.libNAME-MAJOR.dll.manifest` private assembly written by
+`seed pack`). ELF executables and libraries embed `abi=seed-abi-N` in `.seed`,
+so `--lib-check` refuses a library from another ABI. ELF libraries also carry
+GNU symbol versions (`DT_VERSYM`/`DT_VERDEF`, base SONAME node plus a
+`seed-abi-N` node). A `kind = "lib"` project publishes `libNAME.so.VERSION` plus the
 major/unversioned symlinks, and `seed.lock` records each dependency's package
 version. Without `libver` the SONAME/install name is the output basename, never
 the path. `--lib-info` reads the identity back; `--lib-check` refuses a library
@@ -83,13 +87,11 @@ does not run on the user's machine after installation. The native path stays
 Still narrow: root-module exports, scalar signatures, no relocated global
 string/Buf/List data in a library, no Windows `seed pkg` store/packaging path,
 no Authenticode and no stable C ABI. Versioning covers the artifact/ABI
-identity (SONAME, install name, PE image version, `.seed` ABI tag), the
-`--lib-info`/`--lib-check` tooling and the versioned binary-store key. GNU
-symbol versioning is deliberately not used: Seed exports whole functions and
-pins the ABI in the SONAME major plus the `.seed` tag, so a `.gnu.version`
-table would add a C-linking contract the language does not have. Windows
-side-by-side packaging (assembly manifest/icon) remains pending. The macOS call
-path
+identity (SONAME, install name, PE VERSIONINFO and assembly manifest, `.seed`
+ABI tag, GNU symbol versions), the `--lib-info`/`--lib-check` tooling and the
+versioned binary-store key. Still pending: Windows assembly icons/per-user
+activation contexts beyond the private-assembly manifest and Authenticode. The
+macOS call path
 classifies an import by library name: a relative `.dylib` is a Seed library and
 keeps the Seed convention, while an absolute path or a libSystem/mapped C name
 keeps the FFI convention. A C library referenced by a relative path must

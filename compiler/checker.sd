@@ -3568,8 +3568,12 @@ fn hex_into(ref b: Buf, all: string) {
   }
 }
 
-fn ffi_append_u32(ref b: Buf, value: int) {
-  append_u8(ref b, u8(value)); append_u8(ref b, u8(value >> 8));
+fn ffi_append_u16(ref b: Buf, value: int) {
+  append_u8(ref b, u8(value));
+  append_u8(ref b, u8(value >> 8));
+}
+
+fn ffi_append_u32(ref b: Buf, value: int) {  append_u8(ref b, u8(value)); append_u8(ref b, u8(value >> 8));
   append_u8(ref b, u8(value >> 16)); append_u8(ref b, u8(value >> 24));
 }
 
@@ -3656,6 +3660,12 @@ fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
     append_bytes(ref dynstr, g_shared_soname);
     append_u8(ref dynstr, 0);
   }
+  let abi_off = 0;
+  if len(g_abi) > 0 {
+    abi_off = len(dynstr);
+    append_bytes(ref dynstr, g_abi);
+    append_u8(ref dynstr, 0);
+  }
   let needed_name_offsets = List[int]();
   i = 0;
   while i < len(needed) {
@@ -3713,6 +3723,48 @@ fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
   ffi_append_buffer(ref data, bytes(dynsym));
 
   let nsyms = 1 + len(export_names) + len(g_ext_names);
+  // GNU symbol versioning: exports belong to the seed-abi-N node (index 2);
+  // imports are unversioned (index 1). The base node (index 1) is the SONAME.
+  ffi_align_data(ref data, 2);
+  let versym_off = image_data_off + len(data);
+  append_u8(ref data, 0);
+  append_u8(ref data, 0);
+  i = 0;
+  while i < len(export_names) {
+    append_u8(ref data, 2);
+    append_u8(ref data, 0);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(g_ext_names) {
+    append_u8(ref data, 1);
+    append_u8(ref data, 0);
+    i = i + 1;
+  }
+  ffi_align_data(ref data, 4);
+  let verdef_off = image_data_off + len(data);
+  let vd = Buf();
+  // Base definition: the SONAME, no symbols.
+  ffi_append_u16(ref vd, 1);          // vd_version
+  ffi_append_u16(ref vd, 1);          // VER_FLG_BASE
+  ffi_append_u16(ref vd, 1);          // vd_ndx
+  ffi_append_u16(ref vd, 1);          // vd_cnt
+  ffi_append_u32(ref vd, elf_hash(g_shared_soname));
+  ffi_append_u32(ref vd, 20);         // vd_aux
+  ffi_append_u32(ref vd, 28);         // vd_next
+  ffi_append_u32(ref vd, soname_off); // vda_name
+  ffi_append_u32(ref vd, 0);          // vda_next
+  // ABI definition: every exported symbol.
+  ffi_append_u16(ref vd, 1);
+  ffi_append_u16(ref vd, 0);
+  ffi_append_u16(ref vd, 2);
+  ffi_append_u16(ref vd, 1);
+  ffi_append_u32(ref vd, elf_hash(g_abi));
+  ffi_append_u32(ref vd, 20);
+  ffi_append_u32(ref vd, 0);
+  ffi_append_u32(ref vd, abi_off);
+  ffi_append_u32(ref vd, 0);
+  ffi_append_buffer(ref data, bytes(vd));
   ffi_align_data(ref data, 8);
   let hash_off = image_data_off + len(data);
   let hash = Buf();
@@ -3764,6 +3816,15 @@ fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
     ffi_append_u64(ref dyn, soname_off);
     entries = entries + 1;
   }
+  ffi_append_u64(ref dyn, 0x6ffffff0); // DT_VERSYM
+  ffi_append_u64(ref dyn, g_vaddr + versym_off);
+  entries = entries + 1;
+  ffi_append_u64(ref dyn, 0x6ffffffc); // DT_VERDEF
+  ffi_append_u64(ref dyn, g_vaddr + verdef_off);
+  entries = entries + 1;
+  ffi_append_u64(ref dyn, 0x6ffffffd); // DT_VERDEFNUM
+  ffi_append_u64(ref dyn, 2);
+  entries = entries + 1;
   ffi_append_u64(ref dyn, 4); ffi_append_u64(ref dyn, g_vaddr + hash_off);
   entries = entries + 1;
   ffi_append_u64(ref dyn, 5); ffi_append_u64(ref dyn, g_vaddr + dynstr_off);
@@ -4786,7 +4847,17 @@ pub fn compile(src: string, out_path: string) {
     }
     let vdll = 0;
     if g_pe_dll == 1 { vdll = 1; }
-    w_append_version_resource(ref data, data_rva, vname, vmaj, vmin, vpat, vdll);
+    let sx_deps = List[string]();
+    i = 0;
+    while i < len(g_ext_libs) {
+      let lib = get(ref g_ext_libs, i);
+      if w_sx_major(lib) >= 0 && w_list_has(ref sx_deps, lib) == 0 {
+        push(ref sx_deps, lib);
+      }
+      i = i + 1;
+    }
+    w_append_version_resource(ref data, data_rva, vname, vmaj, vmin, vpat, vdll,
+                              ref sx_deps);
   }
   let data_bytes = bytes(data);
   if g_windows == 1 {

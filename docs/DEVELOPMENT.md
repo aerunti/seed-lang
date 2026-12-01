@@ -147,12 +147,17 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
   and `compatibility version` is `1.0.0`.
 - **PE**: DLL projects publish `build/libNAME-MAJOR.dll` (the file name is the
   ABI; an app pins `from "libNAME-MAJOR.dll"`). Every PE image carries a
-  VERSIONINFO resource: `FileVersion`/`ProductVersion` are
-  `MAJOR.MINOR.PATCH` (0.0.0 for plain executables), with `ProductName`,
-  `FileDescription`, `OriginalFilename` and `CompanyName = Seed`.
+  VERSIONINFO resource (`FileVersion`/`ProductVersion`, `ProductName`,
+  `CompanyName = Seed`) and an assembly manifest: `assemblyIdentity` plus a
+  `dependency` on each versioned Seed DLL. `seed pack` writes the matching
+  private-assembly manifest (`Seed.libNAME-MAJOR.dll.manifest`) next to the
+  DLL, so the loader resolves it side by side.
 - Executables carry the same `.seed` ABI tag as libraries on Linux, so
   `--lib-check` compares the application ABI with each library before the
   loader sees the pair.
+- ELF symbol versioning is implemented: `DT_VERSYM`/`DT_VERDEF` with a base
+  node (the SONAME) and a `seed-abi-N` node for every exported symbol;
+  `dlvsym` can select the ABI node, and an unknown node is not found.
 - `lib=NAME@MAJOR.MINOR.PATCH` combines the name and version in one mode word
   (the runtime exposes at most four arguments; the older `libver=`/`libname=`
   words remain for callers that have room). Without it, the SONAME/install
@@ -168,13 +173,11 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
   the set.
 - `seed.lock` records each dependency's `[package].version`; the binary store
   keys artifacts as `bin/<name>-<version>-<target>-<abi>-<digest>`.
-- GNU symbol versioning is not used: Seed exports whole functions and pins the
-  ABI in the SONAME major plus the `.seed` `abi` tag. A per-symbol
-  `.gnu.version` table would add a C-linking contract the language does not
-  have; revisit if a C ABI shim ships.
-- Still pending: Windows side-by-side packaging (assembly manifest/icon and
-  per-user activation contexts); the VERSIONINFO resource and app-local DLLs
-  cover the current Windows slice.
+- GNU symbol versioning is implemented for ELF libraries (`DT_VERSYM`,
+  `DT_VERDEF`, a base SONAME node and a `seed-abi-N` node carrying the
+  exports); a lookup for an unknown node fails.
+- Still pending: Windows assembly icons and per-user activation contexts
+  beyond the private-assembly manifest that `seed pack` installs.
 
 ## Memory and safety contract
 

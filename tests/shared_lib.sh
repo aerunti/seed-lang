@@ -106,6 +106,31 @@ case "$info" in
   *"abi=seed-abi-1"*) ;;
   *) fail "lib-info did not report abi=seed-abi-1: [$info]" ;;
 esac
+# GNU symbol versioning: the exported symbols belong to seed-abi-1 and the
+# loader can select that node by name.
+readelf -d "$TMP/libmath.so.1.2.3" 2>/dev/null | grep -q 'VERSYM' \
+  || fail "the versioned library has no DT_VERSYM"
+readelf -d "$TMP/libmath.so.1.2.3" 2>/dev/null | grep -q 'VERDEFNUM.*2' \
+  || fail "the versioned library has no DT_VERDEFNUM 2"
+cat >"$TMP/dv.c" <<'EOF'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+int main(int argc, char **argv) {
+  void *h = dlopen(argv[1], RTLD_NOW);
+  if (!h) { printf("dlopen: %s\n", dlerror()); return 1; }
+  void *f = dlvsym(h, argv[2], argv[3]);
+  printf("%s\n", f ? "found" : "not-found");
+  return f ? 0 : 2;
+}
+EOF
+"$CC" -o "$TMP/dv" "$TMP/dv.c" -ldl 2>"$TMP/dv.err" \
+  || fail "the dlvsym probe did not compile"
+ln -sfn libmath.so.1.2.3 "$TMP/libmath.so.1"
+[ "$("$TMP/dv" "$TMP/libmath.so.1" seed_add seed-abi-1)" = "found" ] \
+  || fail "dlvsym did not find seed_add at seed-abi-1"
+[ "$("$TMP/dv" "$TMP/libmath.so.1" seed_add seed-abi-2)" = "not-found" ] \
+  || fail "dlvsym found seed_add at seed-abi-2"
 # The app pins the major ABI in its extern declaration.
 cat >"$TMP/app-versioned.sd" <<'EOF'
 extern fn seed_add(a: int, b: int) -> int from "libmath.so.1";

@@ -108,6 +108,14 @@ fn main() {
     if ($doc.libraries[0].version -ne '1.2') { Fail "manifest library version: [$($doc.libraries[0].version)]" }
     $packVi = (Get-Item -LiteralPath (Join-Path $Work 'libmath-1.dll')).VersionInfo
     if ($packVi.FileVersion -ne '1.2.3') { Fail "packaged DLL FileVersion: [$($packVi.FileVersion)]" }
+    $appBytes = [System.IO.File]::ReadAllBytes((Join-Path $Work 'app.exe'))
+    $appText = [System.Text.Encoding]::UTF8.GetString($appBytes)
+    if ($appText -notmatch 'name="Seed\.libmath-1\.dll"') { Fail 'the executable manifest has no library dependency' }
+    $asmManifest = Join-Path $dist 'SeedPackDemo-1.0.0-x86_64-windows/Seed.libmath-1.dll.manifest'
+    if (-not (Test-Path -LiteralPath $asmManifest -PathType Leaf)) { Fail 'seed pack did not write the assembly manifest' }
+    $asmText = Get-Content -LiteralPath $asmManifest -Raw
+    if ($asmText -notmatch 'name="Seed\.libmath-1\.dll"') { Fail 'the assembly manifest identity is wrong' }
+    if ($asmText -notmatch '<file name="libmath-1\.dll"/>') { Fail 'the assembly manifest does not list the DLL' }
 
     # Shipping a library the app does not import is an ABI error.
     Set-Content -LiteralPath (Join-Path $Work 'libother.sd') -Value @'
@@ -167,6 +175,9 @@ pub fn winlib_add(a: int, b: int) -> int { return a + b; }
     if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { Fail 'the installer did not place the app' }
     if (-not (Test-Path -LiteralPath (Join-Path $installDir 'libmath-1.dll') -PathType Leaf)) {
         Fail 'the installer did not place the DLL'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'Seed.libmath-1.dll.manifest') -PathType Leaf)) {
+        Fail 'the installer did not place the assembly manifest'
     }
 
     $output = & $app

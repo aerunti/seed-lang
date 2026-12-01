@@ -113,6 +113,9 @@ pub fn seed_mul(a: int, b: int) -> int { return a * b; }
         if ($vi.ProductVersion -ne '1.2.3') { Fail "VERSIONINFO ProductVersion: [$($vi.ProductVersion)]" }
         if ($vi.ProductName -ne 'libmath-1.dll') { Fail "VERSIONINFO ProductName: [$($vi.ProductName)]" }
         if ($vi.CompanyName -ne 'Seed') { Fail "VERSIONINFO CompanyName: [$($vi.CompanyName)]" }
+        $verText = [System.Text.Encoding]::UTF8.GetString($ver)
+        if ($verText -notmatch 'name="Seed\.libmath-1\.dll"') { Fail 'the DLL manifest has no assemblyIdentity' }
+        if ($verText -notmatch 'requestedExecutionLevel level="asInvoker"') { Fail 'the DLL manifest has no trustInfo' }
 
         # The explicit mode word produces the same shape.
         & $Seedc 'libmath.sd' 'libmath-explicit.dll' shared-windows

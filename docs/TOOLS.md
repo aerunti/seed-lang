@@ -101,7 +101,9 @@ The installer gives the usual Windows experience:
 The packaging step runs `seedc --lib-check` over the payload and refuses a
 library the app does not import (an ABI mismatch); each shipped library's
 `name`, `version`, `abi` and `target` are recorded under `libraries` in
-`manifest.json`.
+`manifest.json`. For each versioned DLL it also writes the private-assembly
+manifest `Seed.libNAME-MAJOR.dll.manifest`, which the application manifest's
+`dependency` element resolves side by side.
 Inno Setup is a **release-time** tool (`-Iscc PATH`, or the default per-user
 install); installed apps need no Seed toolchain. `tests/pack.ps1` covers
 build → pack → per-user install → Programs and Features → run → uninstall.

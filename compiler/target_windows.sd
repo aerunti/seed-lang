@@ -950,12 +950,77 @@ fn w_ver_fixed(ref out: Buf, major: int, minor: int, patch: int,
   w_put32(ref out, 0);                // date LS
 }
 
-// Append a RT_VERSION resource tree to .data. The loader accepts a resource
-// directory anywhere in the image; keeping it in .data avoids a fourth section
-// and the header geometry that comes with it.
+pub fn w_list_has(ref l: List[string], v: string) -> int {
+  let i = 0;
+  while i < len(l) {
+    if get(ref l, i) == v { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// A versioned Seed DLL is libNAME-MAJOR.dll; return MAJOR, or -1.
+pub fn w_sx_major(lib: string) -> int {
+  let n = len(lib);
+  if n < 8 { return 0 - 1; }
+  if byte_at(lib, n - 4) != 46 { return 0 - 1; }   // .
+  if byte_at(lib, n - 3) != 100 { return 0 - 1; }  // d
+  if byte_at(lib, n - 2) != 108 { return 0 - 1; }  // l
+  if byte_at(lib, n - 1) != 108 { return 0 - 1; }  // l
+  let dash = 0 - 1;
+  let i = 0;
+  while i < n {
+    if byte_at(lib, i) == 45 { dash = i; }
+    i = i + 1;
+  }
+  if dash < 0 { return 0 - 1; }
+  let mj = 0;
+  let any = 0;
+  let k = dash + 1;
+  while k < n - 4 {
+    let c = byte_at(lib, k);
+    if c < 48 || c > 57 { return 0 - 1; }
+    mj = mj * 10 + (c - 48);
+    any = 1;
+    k = k + 1;
+  }
+  if any == 0 { return 0 - 1; }
+  return mj;
+}
+
+fn w_manifest_xml(name: string, major: int, ref deps: List[string]) -> string {
+  let b = Buf();
+  append_bytes(ref b, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
+  append_bytes(ref b, "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n");
+  append_bytes(ref b, "  <assemblyIdentity type=\"win32\" name=\"Seed.");
+  append_bytes(ref b, name);
+  append_bytes(ref b, "\" version=\"");
+  append_bytes(ref b, str(major) + ".0.0.0");
+  append_bytes(ref b, "\" processorArchitecture=\"amd64\"/>\n");
+  let i = 0;
+  while i < len(deps) {
+    let lib = get(ref deps, i);
+    let mj = w_sx_major(lib);
+    append_bytes(ref b, "  <dependency><dependentAssembly><assemblyIdentity type=\"win32\" name=\"Seed.");
+    append_bytes(ref b, lib);
+    append_bytes(ref b, "\" version=\"");
+    append_bytes(ref b, str(mj) + ".0.0.0");
+    append_bytes(ref b, "\" processorArchitecture=\"amd64\"/></dependentAssembly></dependency>\n");
+    i = i + 1;
+  }
+  append_bytes(ref b, "  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo>\n");
+  append_bytes(ref b, "</assembly>\n");
+  return str(bytes(b));
+}
+
+// Append RT_VERSION and RT_MANIFEST resources to .data. The loader accepts a
+// resource directory anywhere in the image; keeping it in .data avoids a
+// fourth section and the header geometry that comes with it.
 pub fn w_append_version_resource(ref data: Buf, data_rva: int, name: string,
                                  major: int, minor: int, patch: int,
-                                 is_dll: int) {
+                                 is_dll: int, ref deps: List[string]) {
+  let idmaj = major;
+  if idmaj == 0 { idmaj = 1; }
   let version = str(major) + "." + str(minor) + "." + str(patch);
   let vs = Buf();
   let pairs = List[int]();
@@ -965,40 +1030,67 @@ pub fn w_append_version_resource(ref data: Buf, data_rva: int, name: string,
   w_ver_sfi(ref vs, ref pairs, name, version);
   w_ver_var(ref vs, ref pairs);
   w_ver_end(ref vs, ref pairs, vs_at);
-  // Patch every recorded wLength from the local view.
   let view = bytes(vs);
   let pi = 0;
   while pi + 1 < len(pairs) {
     w_img16(ref view, get(ref pairs, pi), get(ref pairs, pi + 1) - get(ref pairs, pi));
     pi = pi + 2;
   }
+  let manifest = w_manifest_xml(name, idmaj, ref deps);
+  let man_len = len(manifest);
   while len(data) % 4 != 0 { append_u8(ref data, 0); }
   let base = len(data);
-  // Root directory: one ID entry (RT_VERSION) at 24.
+  // Layout (offsets relative to base):
+  //   root 0..32, RT_VERSION dirs 32/56/80, VS at 96,
+  //   RT_MANIFEST dirs after the VS block, manifest after its data entry.
+  let dir24 = (((96 + len(view)) + 3) / 4) * 4;
+  let lang24 = dir24 + 24;
+  let data24 = lang24 + 24;
+  let man_off = data24 + 16;
+  // Root: two ID entries (RT_VERSION, RT_MANIFEST), sorted.
   w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
-  w_put16b(ref data, 0); w_put16b(ref data, 1);
+  w_put16b(ref data, 0); w_put16b(ref data, 2);
   w_put32(ref data, RT_VERSION);
-  w_put32(ref data, 0x80000000 | 24);
-  // Name directory (ID 1) at 24 -> language directory at 48.
+  w_put32(ref data, 0x80000000 | 32);
+  w_put32(ref data, 24);
+  w_put32(ref data, 0x80000000 | dir24);
+  // RT_VERSION: name dir 32 -> lang 56 -> data 80 -> VS 96.
   w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
   w_put16b(ref data, 0); w_put16b(ref data, 1);
   w_put32(ref data, 1);
-  w_put32(ref data, 0x80000000 | 48);
-  // Language directory (0x0409) at 48 -> data entry at 72.
+  w_put32(ref data, 0x80000000 | 56);
   w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
   w_put16b(ref data, 0); w_put16b(ref data, 1);
   w_put32(ref data, 0x409);
-  w_put32(ref data, 72);
-  // Data entry at 72 -> the VS_VERSIONINFO block at 88.
-  w_put32(ref data, data_rva + base + 88);
+  w_put32(ref data, 80);
+  w_put32(ref data, data_rva + base + 96);
   w_put32(ref data, len(view));
   w_put32(ref data, 0);
   w_put32(ref data, 0);
   w_ver_append(ref data, view);
+  while len(data) - base < dir24 { append_u8(ref data, 0); }
+  // RT_MANIFEST: name dir -> lang -> data entry -> XML.
+  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
+  w_put16b(ref data, 0); w_put16b(ref data, 1);
+  w_put32(ref data, 1);
+  w_put32(ref data, 0x80000000 | lang24);
+  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
+  w_put16b(ref data, 0); w_put16b(ref data, 1);
+  w_put32(ref data, 0x409);
+  w_put32(ref data, data24);
+  w_put32(ref data, data_rva + base + man_off);
+  w_put32(ref data, man_len);
+  w_put32(ref data, 0);
+  w_put32(ref data, 0);
+  while len(data) - base < man_off { append_u8(ref data, 0); }
+  let mi = 0;
+  while mi < man_len {
+    append_u8(ref data, byte_at(manifest, mi));
+    mi = mi + 1;
+  }
   g_pe_rsrc_rva = data_rva + base;
   g_pe_rsrc_len = len(data) - base;
 }
-
 pub fn w_append_exports(ref data: Buf, data_rva: int, code_rva: int,
                         ref flabels: Map[string, int], ref labels: List[int],
                         ref fns: List[Fn]) {

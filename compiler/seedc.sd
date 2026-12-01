@@ -844,6 +844,20 @@ pub fn lib_seed_meta() -> string {
   return str(bytes(b));
 }
 
+pub fn elf_hash(s: string) -> int {
+  let h = 0;
+  let i = 0;
+  while i < len(s) {
+    h = ((h << 4) + byte_at(s, i)) & 0xFFFFFFFF;
+    let g = h & 0xF0000000;
+    if g != 0 {
+      h = (h ^ (g >> 24)) & 0x0FFFFFFF;
+    }
+    i = i + 1;
+  }
+  return h;
+}
+
 // Executables carry the ABI tag so --lib-check can compare it with each
 // library before the loader sees the pair.
 pub fn seed_exec_meta() -> string {

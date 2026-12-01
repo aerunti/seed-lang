@@ -123,6 +123,24 @@ if ($shippedLibs.Count -gt 0) {
     }
 }
 
+# A versioned DLL is a private side-by-side assembly: the application manifest
+# declares a dependency on Seed.libNAME-MAJOR.dll, and this is the assembly
+# manifest the loader resolves in the application directory.
+foreach ($lib in $shippedLibs) {
+    if ($lib.Name -match '^(.+)-(\d+)\.dll$') {
+        $asm = "Seed.$($lib.Name)"
+        $ver = "$($Matches[2]).0.0.0"
+        $assemblyManifest = @"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="$asm" version="$ver" processorArchitecture="amd64"/>
+  <file name="$($lib.Name)"/>
+</assembly>
+"@
+        [System.IO.File]::WriteAllText((Join-Path $Payload "$asm.manifest"), $assemblyManifest)
+    }
+}
+
 # Record each shipped library's embedded identity in the manifest.
 $libraries = @()
 if ($shippedLibs.Count -gt 0 -and (Test-Path -LiteralPath $Seedc -PathType Leaf)) {
