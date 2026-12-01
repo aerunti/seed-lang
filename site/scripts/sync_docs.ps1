@@ -138,6 +138,7 @@ function Run-Sync {
             "title: `"$titleYaml`"`n" +
             "description: `"$description`"`n" +
             "weight: $($doc.Weight)`n" +
+            "generated: true`n" +
             "---`n`n" +
             $banner + $text.TrimEnd() + "`n"
         $outPath = Join-Path $DocsDir ($doc.Slug + '.md')

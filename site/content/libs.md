@@ -7,9 +7,9 @@ weight: 30
 The libraries live in a separate MIT repository,
 [`seed-libs`](https://github.com/aerunti/seed-libs). They are ordinary Seed
 source: one self-contained file per package, every function prefixed, with
-tests and a platform contract. The current tree has 25 packages, including
-`text`, `cli`, `fs`, `json`, `http`, `tls`, `crypto`, `x509`, `markdown` and
-`task`.
+tests and a platform contract.
+
+{{< libs-catalog >}}
 
 ## Use a package in a single file
 

@@ -1,7 +1,7 @@
 {{ define "main" }}
 <section class="page">
   <div class="wrap">
-    <p class="badge">Seed {{ site.Params.version }}</p>
+    <p class="badge">{{ i18n "seed_version" }} {{ site.Params.version }}</p>
     <h1>{{ .Title }}</h1>
     {{ with .Description }}<p class="lede">{{ . }}</p>{{ end }}
     {{ .Content }}

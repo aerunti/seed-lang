@@ -1,7 +1,7 @@
 baseURL = "https://seed-lang.com/"
 title = "Seed"
-locale = "en"
 defaultContentLanguage = "en"
+defaultContentLanguageInSubdir = false
 enableRobotsTXT = true
 disableKinds = ["taxonomy", "term"]
 summaryLength = 30
@@ -14,27 +14,15 @@ summaryLength = 30
   version = "0.1.3-alpha"
   license = "MIT"
 
-[menu]
-  [[menu.main]]
-    name = "Install"
-    pageRef = "/install"
-    weight = 10
-  [[menu.main]]
-    name = "Docs"
-    pageRef = "/docs"
-    weight = 20
-  [[menu.main]]
-    name = "Libraries"
-    pageRef = "/libs"
-    weight = 30
-  [[menu.main]]
-    name = "Releases"
-    pageRef = "/releases"
-    weight = 40
-  [[menu.main]]
-    name = "Community"
-    pageRef = "/community"
-    weight = 50
+[languages]
+  [languages.en]
+    label = "English"
+    locale = "en-US"
+    weight = 1
+  [languages.pt-br]
+    label = "Português (BR)"
+    locale = "pt-BR"
+    weight = 2
 
 [markup.goldmark.renderer]
   unsafe = true

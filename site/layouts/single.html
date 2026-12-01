@@ -1,15 +1,15 @@
 {{ define "main" }}
 <section class="page">
   <div class="wrap">
-    <p class="badge">Seed {{ site.Params.version }}</p>
+    <p class="badge">{{ i18n "seed_version" }} {{ site.Params.version }}</p>
     <h1>{{ .Title }}</h1>
     {{ with .Description }}<p class="lede">{{ . }}</p>{{ end }}
     <article class="prose">
       {{ .Content }}
     </article>
-    {{ if .File }}
+    {{ if and .File (not .Params.generated) }}
       <p class="edit-link">
-        <a href="{{ site.Params.github }}/blob/main/site/content/{{ .File.Path }}">Edit this page on GitHub</a>
+        <a href="{{ site.Params.github }}/blob/main/site/content/{{ .File.Path }}">{{ i18n "edit_page" }}</a>
       </p>
     {{ end }}
   </div>

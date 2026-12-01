@@ -2,18 +2,17 @@
   <div class="wrap">
     <div>
       <strong>Seed</strong> {{ site.Params.version }} · {{ site.Params.license }} ·
-      <a href="{{ site.Params.github }}">source</a>
+      <a href="{{ site.Params.github }}">{{ i18n "footer_source" }}</a>
     </div>
     <div class="footer-links">
-      <a href="{{ site.Params.releases }}">Releases</a>
-      <a href="{{ site.Params.libs }}">seed-libs</a>
-      <a href="/signing/">Code signing</a>
-      <a href="{{ site.Params.github }}/blob/main/SECURITY.md">Security</a>
+      <a href="{{ site.Params.releases }}">{{ i18n "footer_releases" }}</a>
+      <a href="{{ site.Params.libs }}">{{ i18n "footer_libs" }}</a>
+      <a href="{{ "signing/" | relLangURL }}">{{ i18n "footer_signing" }}</a>
+      <a href="{{ "privacy/" | relLangURL }}">{{ i18n "footer_privacy" }}</a>
+      <a href="{{ site.Params.github }}/blob/main/SECURITY.md">{{ i18n "footer_security" }}</a>
     </div>
     <p class="footer-note">
-      Seed is an alpha. The compiler, standard libraries and platform support
-      are still evolving; see the <a href="/docs/">documentation</a> for the
-      tested subset.
+      {{ i18n "footer_note" }} <a href="{{ "docs/" | relLangURL }}">{{ i18n "docs_word" }}</a>.
     </p>
   </div>
 </footer>

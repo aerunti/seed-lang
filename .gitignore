@@ -38,7 +38,7 @@ bootstrap/seed0.exe
 
 # package and toolchain outputs are never source
 /target/
-/dist/
+/dist*/
 *.exe
 *.dll
 *.pdb

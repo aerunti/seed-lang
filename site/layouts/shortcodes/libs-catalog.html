@@ -1,0 +1,50 @@
+{{ $libs := hugo.Data.libs }}
+{{ with $libs }}
+<p>
+  <strong>seed-libs {{ .library_version }}</strong> ·
+  compiler <strong>{{ .compiler_version }}</strong> ·
+  {{ len .packages }} packages ·
+  starter {{ .status_counts.starter }},
+  specialized {{ .status_counts.specialized }},
+  experimental {{ .status_counts.experimental }}
+</p>
+<table>
+  <thead>
+    <tr><th>Package</th><th>What it gives you</th><th>Status</th><th>Platforms</th><th>Version</th></tr>
+  </thead>
+  <tbody>
+  {{ range .packages }}
+    <tr>
+      <td><a href="{{ .url }}"><code>{{ .name }}</code></a></td>
+      <td>{{ .summary }}{{ with .notes }} <span class="note">{{ . }}</span>{{ end }}</td>
+      <td>{{ .status }}</td>
+      <td>{{ delimit .platforms ", " }}</td>
+      <td>{{ .version }}</td>
+    </tr>
+  {{ end }}
+  </tbody>
+</table>
+
+<h3>Compatibility matrix</h3>
+<table>
+  <thead><tr><th>Platform</th><th>Packages</th><th>Names</th></tr></thead>
+  <tbody>
+  {{ range $platform, $names := .matrix }}
+    <tr>
+      <td>{{ index $libs.platform_labels $platform | default $platform }}</td>
+      <td>{{ len $names }}</td>
+      <td>{{ delimit $names ", " }}</td>
+    </tr>
+  {{ end }}
+  </tbody>
+</table>
+<p class="note">
+  The matrix comes from <code>seed-libs/catalog.json</code> and each package's
+  <code>seed.toml</code>. A platform is listed only when the package is part of
+  the tested suite there; the Windows opt-in and Linux-only notes are shown in
+  the table.
+</p>
+{{ else }}
+<p>The library catalog has not been generated; run
+<code>site/scripts/generate_libs.ps1</code> before Hugo.</p>
+{{ end }}

@@ -3,3 +3,8 @@ resources/
 .hugo_build.lock
 content/docs/*.md
 !content/docs/_index.md
+!content/docs/_index.pt-br.md
+!content/docs/*.pt-br.md
+data/libs.json
+static/llms.txt
+static/llms-full.txt

@@ -1,14 +1,22 @@
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Seed home">
+    <a class="brand" href="{{ "/" | relLangURL }}" aria-label="{{ i18n "nav_home" }}">
       <span class="brand-mark" aria-hidden="true">◍</span>
       <span>Seed</span>
     </a>
     <nav aria-label="Main">
-      {{ range .Site.Menus.main }}
-        <a href="{{ .URL }}" {{ if $.IsMenuCurrent "main" . }}aria-current="page"{{ end }}>{{ .Name }}</a>
+      <a href="{{ "install/" | relLangURL }}">{{ i18n "nav_install" }}</a>
+      <a href="{{ "docs/" | relLangURL }}">{{ i18n "nav_docs" }}</a>
+      <a href="{{ "libs/" | relLangURL }}">{{ i18n "nav_libs" }}</a>
+      <a href="{{ "releases/" | relLangURL }}">{{ i18n "nav_releases" }}</a>
+      <a href="{{ "community/" | relLangURL }}">{{ i18n "nav_community" }}</a>
+      <a href="{{ "privacy/" | relLangURL }}">{{ i18n "nav_privacy" }}</a>
+      <a class="nav-github" href="{{ site.Params.github }}">{{ i18n "nav_github" }}</a>
+      {{ if eq .Language.Lang "en" }}
+        <a class="nav-lang" href="/pt-br/" hreflang="pt-BR">PT</a>
+      {{ else }}
+        <a class="nav-lang" href="/" hreflang="en">EN</a>
       {{ end }}
-      <a class="nav-github" href="{{ site.Params.github }}">GitHub</a>
     </nav>
   </div>
 </header>
