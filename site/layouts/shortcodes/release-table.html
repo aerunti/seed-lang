@@ -8,14 +8,14 @@
 </p>
 <table>
   <thead>
-    <tr><th>Target</th><th>Artifact</th><th>SHA-256</th><th>Bytes</th></tr>
+    <tr><th>Target</th><th>Artifact</th><th>Verify</th><th>Bytes</th></tr>
   </thead>
   <tbody>
   {{ range .artifacts }}
     <tr>
       <td>{{ .target }}</td>
       <td><a href="https://github.com/aerunti/seed-lang/releases/download/v{{ $rel.version }}/{{ .archive }}">{{ .archive }}</a></td>
-      <td><code>{{ .sha256 }}</code></td>
+      <td><a href="https://github.com/aerunti/seed-lang/releases/download/v{{ $rel.version }}/SHA256SUMS">SHA256SUMS</a></td>
       <td>{{ .bytes }}</td>
     </tr>
   {{ end }}

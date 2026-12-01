@@ -25,6 +25,11 @@ jobs:
         with:
           hugo-version: '0.171.0'
           extended: true
+      - name: Fetch release manifest
+        run: |
+          version=$(cat VERSION)
+          curl -fsSL "https://github.com/aerunti/seed-lang/releases/download/v${version}/release.json" \
+            -o site/data/releases.json || echo "release not published; keeping committed data"
       - name: Build
         run: hugo -s site --minify --destination ../public
       - name: Reject template leakage
