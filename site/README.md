@@ -24,11 +24,16 @@ by the release job).
 
 The production target is the existing `seed-lang.com` Caddy vhost on `evolua`:
 
-1. build `site/public/`;
+1. build `site/public/` (`sync_docs.ps1`, Hugo, `check_links.ps1`);
 2. copy it to `/var/www/seed-lang.com/releases/<git-sha>/`;
 3. switch `/var/www/seed-lang.com/current` atomically;
 4. keep the previous release for rollback;
-5. smoke `GET /`, `/docs/`, `/install/`, `/releases/` and the old-URL redirects.
+5. smoke `GET /`, `/docs/`, `/install/`, `/releases/`, `/downloads/latest/` and the old-URL redirects.
+
+The releases are mirrored under `/var/www/seed-lang.com/downloads/<version>/` and
+served by the `handle /downloads/*` block; `latest` is a symlink. Caddy runs
+with `admin off`, so `caddy reload` cannot reach the admin API: validate the
+Caddyfile and use `systemctl restart caddy` (the restart is the cutover).
 
 The Caddy block changes from `reverse_proxy localhost:8090` (the old
 `seed-site` app) to `root * <current>` + `file_server`. HAProxy, TLS and
