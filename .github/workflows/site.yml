@@ -26,7 +26,7 @@ jobs:
           hugo-version: '0.171.0'
           extended: true
       - name: Build
-        run: hugo -s site --minify --destination public
+        run: hugo -s site --minify --destination ../public
       - name: Reject template leakage
         run: |
           if grep -R '{{' public --include='*.html'; then
