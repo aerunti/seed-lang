@@ -178,8 +178,10 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
   `DT_VERDEF`, a base SONAME node and a `seed-abi-N` node carrying the
   exports); a lookup for an unknown node fails.
 - Still pending: a production Authenticode certificate (the pipeline and a
-  self-signed gate are in place) and explicit per-thread activation contexts
-  for plugins; private per-user assemblies already cover ordinary apps.
+  self-signed gate are in place; the free open-source route and its application
+  checklist are in [CODE_SIGNING.md](CODE_SIGNING.md)) and explicit per-thread
+  activation contexts for plugins; private per-user assemblies already cover
+  ordinary apps.
 - The Windows release job (`tools/release_windows.ps1`) packs, signs, verifies,
   installs, runs and uninstalls an app and records `release.json`;
   `tests/sxs_majors.ps1` covers two major versions side by side.

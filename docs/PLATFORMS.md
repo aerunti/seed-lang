@@ -219,7 +219,7 @@ Rules:
 | Platform | Development | Distribution |
 |---|---|---|
 | macOS | Ad-hoc signature emitted by the writer/linker | Developer ID Application, hardened runtime, `notarytool`, `stapler`, `spctl` |
-| Windows | Unsigned build | Authenticode, preferably Azure Trusted Signing or an EV certificate |
+| Windows | Unsigned build | Authenticode: free OSS via SignPath Foundation (publisher "SignPath Foundation"), or Azure Trusted Signing / EV for the project's own identity |
 | Linux | Checksums | GPG signatures and repository metadata |
 | Android | Debug keystore | Upload key, Play App Signing, `apksigner`/`zipalign` |
 | iOS | Development certificate | Apple Distribution certificate, provisioning profile, TestFlight/App Store |
@@ -228,6 +228,10 @@ Notarization is an Apple service and requires an Apple Developer account. The
 standard toolchain is macOS. A third-party tool such as `rcodesign` can submit
 from Linux, but the supported release path in this project uses the Mac mini,
 `notarytool`, `stapler` and `spctl`.
+
+For the Windows certificate, including the free open-source route through
+SignPath Foundation and its eligibility/applications checklist, see
+[CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## Applications, games and mobile
 

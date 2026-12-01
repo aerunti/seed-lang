@@ -114,7 +114,9 @@ payload executables/DLLs and the setup with `Set-AuthenticodeSignature`; pass
 `-CertificateThumbprint` (default: the first code-signing certificate in
 `Cert:\CurrentUser\My`) and `-TimestampServer` for a production release. The
 manifest records the signed bytes. `tests/pack.ps1` uses a self-signed test
-certificate and asserts that a tampered copy fails verification.
+certificate and asserts that a tampered copy fails verification. How to obtain
+a production certificate — including the free SignPath Foundation route for
+open source — is in [CODE_SIGNING.md](CODE_SIGNING.md).
 
 For a complete release, use the job:
 
