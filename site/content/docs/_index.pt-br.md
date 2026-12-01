@@ -26,6 +26,8 @@ aponta para elas e para os guias traduzidos.
 - [Bibliotecas compartilhadas](/docs/shared-libs/): `.so`/dylib/DLL
   versionados, o store e a exceção estática.
 - [Construção](/docs/building/): bootstrap, gates e medições de referência.
+- [Benchmarks](/pt-br/docs/benchmarks/): a execução atual contra C, Rust, Go e
+  Zig, com medianas, razões, tamanho do binário e tempo de compilação.
 - [Especificação](https://github.com/aerunti/seed-lang/tree/main/spec):
   gramática, superfície e orçamento.
 

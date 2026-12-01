@@ -202,9 +202,11 @@ task and mutation controls as well as a runtime measurement.
 
 ## Benchmark records
 
-The comparative and broad harnesses were retired on 2026-11-25. Their
-historical records remain in [BENCHMARKS.md](BENCHMARKS.md); they are not
-reproducible from this tree.
+The comparative and broad harnesses were retired from the tree on 2026-11-25.
+The comparative harness was recovered from workspace history and re-run out of
+tree on 2026-12-01; [BENCHMARKS.md](BENCHMARKS.md) has that record, the previous
+records and the reproduction steps. The in-tree `make bench-*` targets remain
+removed, so a new record requires restoring the harness first.
 
 ## Contribution rules
 

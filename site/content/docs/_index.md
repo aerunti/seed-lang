@@ -12,6 +12,8 @@ Edit the source file, not the generated copy; the site build runs
 Start with [Start here](/docs/start/) for the first hour, the
 [Windows quickstart](/docs/windows/) for a release install, or the
 [language guide](/docs/language/) for the reference. The
+[benchmark record](/docs/benchmarks/) has the current measurements against C,
+Rust, Go and Zig. The
 [specification](https://github.com/aerunti/seed-lang/tree/main/spec) stays in
 the repository.
 
