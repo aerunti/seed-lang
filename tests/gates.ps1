@@ -15,7 +15,8 @@ param(
     [switch]$SkipDiff,
     [switch]$SkipCorpus,
     [switch]$SkipHttpSignal,
-    [switch]$NoInstructions
+    [switch]$NoInstructions,
+    [switch]$NoMachineElevate
 )
 
 Set-StrictMode -Version Latest
@@ -120,7 +121,7 @@ Invoke-Gate -Name 'Windows release job' -Action {
 }
 
 Invoke-Gate -Name 'Windows installer preflight (machine)' -Action {
-    & (Join-Path $Root 'tests/machine.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+    & (Join-Path $Root 'tests/machine.ps1') -Seedc (Join-Path $Root '.build/seedc.exe') -NoElevate:$NoMachineElevate
 }
 
 if ($failures.Count -gt 0) {

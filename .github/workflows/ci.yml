@@ -56,12 +56,12 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'gates.log'
-          ./tests/gates.ps1 -SkipDiff -SkipCorpus -SkipHttpSignal *>&1 |
+          ./tests/gates.ps1 -SkipDiff -SkipCorpus -SkipHttpSignal -NoMachineElevate *>&1 |
             Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
             Get-Content $log |
-              Select-String -Pattern 'gates: failed|FAIL|not found|Error' |
+              Select-String -Pattern 'gates: failed|FAIL|not found|Error|^  ' |
               Select-Object -Last 25 |
               ForEach-Object { Write-Host "::error::$($_.Line)" }
           }

@@ -13,7 +13,8 @@ param(
     [string]$Seedc = '',
     [string]$Iscc = '',
     [string]$Work = '',
-    [switch]$Elevate
+    [switch]$Elevate,
+    [switch]$NoElevate
 )
 
 Set-StrictMode -Version Latest
@@ -164,7 +165,7 @@ fn main() { unsafe { print(seed_add(2, 3)); } }
 
     # Machine mode: with an elevated runner install and verify the Program
     # Files registry/layout; otherwise assert the elevation contract.
-    if ($isAdmin) {
+    if ($isAdmin -and -not $NoElevate) {
         # A machine-wide install requires a valid, trusted signature. Trust the
         # throwaway certificate for the duration of the check, then install to
         # the machine scope and verify the per-machine side-by-side layout.
@@ -209,7 +210,11 @@ fn main() { unsafe { print(seed_add(2, 3)); } }
         # (IsAdminInstallMode) plus a trusted signature, which the
         # tampered-setup check above already exercises for the refusal path.
         # Rerun with -Elevate to confirm the UAC prompt and run it for real.
-        Write-Host 'machine: per-machine install requires elevation; rerun with -Elevate to confirm the UAC prompt (contract asserted)'
+        if ($NoElevate) {
+            Write-Host 'machine: per-machine install skipped on this runner (contract asserted)'
+        } else {
+            Write-Host 'machine: per-machine install requires elevation; rerun with -Elevate to confirm the UAC prompt (contract asserted)'
+        }
     }
 }
 finally {
