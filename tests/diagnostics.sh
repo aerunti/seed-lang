@@ -158,7 +158,59 @@ fn main() {
 }
 EOF
 
-# 10. the control: a message that does NOT name a fix must fail this gate
+# 10. diagnostics carry line and column
+loc_must() {
+  name="$1"; want1="$2"; want2="$3"
+  cat >"$TMP/$name.sd"
+  if "$TMP/seedc" "$TMP/$name.sd" "$TMP/$name.elf" >"$TMP/$name.out" 2>&1; then
+    echo "diagnostics: FAIL - $name compiled; the case is meant to be refused" >&2
+    return 1
+  fi
+  msg="$(cat "$TMP/$name.out")"
+  case "$msg" in
+    *"line "*", column "*"$want1"*) ;;
+    *) echo "diagnostics: FAIL - $name: message lacks a line/column and [$want1]" >&2
+       echo "  got: $msg" >&2; return 1 ;;
+  esac
+  case "$msg" in
+    *"$want2"*) ;;
+    *) echo "diagnostics: FAIL - $name: message lacks [$want2]" >&2
+       echo "  got: $msg" >&2; return 1 ;;
+  esac
+  echo "diagnostics: $name carries a line/column and names the rule"
+  return 0
+}
+
+loc_must syntax_location "expected expression" "expected expression" <<'EOF'
+fn main() {
+  let y = ;
+}
+EOF
+[ $? -eq 0 ] || status=1
+
+loc_must type_location "let int requires int" "let int requires int" <<'EOF'
+fn main() {
+  let x: int = "s";
+}
+EOF
+[ $? -eq 0 ] || status=1
+
+# 11. a UTF-8 BOM is skipped, not reported as 'expected fn'
+printf '\357\273\277fn main() { print("bom ok"); }\n' >"$TMP/bom.sd"
+if ! "$TMP/seedc" "$TMP/bom.sd" "$TMP/bom.elf" >/dev/null 2>&1; then
+  echo "diagnostics: FAIL - a UTF-8 BOM was not skipped" >&2
+  status=1
+else
+  chmod +x "$TMP/bom.elf" 2>/dev/null || true
+  if [ "$("$TMP/bom.elf" 2>/dev/null)" = "bom ok" ]; then
+    echo "diagnostics: BOM is skipped and the program runs"
+  else
+    echo "diagnostics: FAIL - the BOM program did not print 'bom ok'" >&2
+    status=1
+  fi
+fi
+
+# 12. the control: a message that does NOT name a fix must fail this gate
 cat >"$TMP/nofix.sd" <<'EOF'
 fn main() {
   print(1);

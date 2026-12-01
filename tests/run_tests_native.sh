@@ -238,7 +238,9 @@ for name in $NAT_NEGATIVES; do
     fail_case "$name" "expected refusal, but the checker accepted it"
     continue
   fi
-  if ! grep -F -q "$(cat "$expected")" "$wd/stderr.txt"; then
+  got_msg=$(sed -E 's/line [0-9]+, column [0-9]+: //; s/line [0-9]+: //' "$wd/stderr.txt")
+  want_msg=$(sed -E 's/line [0-9]+, column [0-9]+: //; s/line [0-9]+: //' "$expected")
+  if ! printf '%s\n' "$got_msg" | grep -F -q "$want_msg"; then
     fail_case "$name (diagnostic)" "expected substring: $(cat "$expected")" "got: $(cat "$wd/stderr.txt")"
     continue
   fi
