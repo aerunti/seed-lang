@@ -49,6 +49,36 @@ SignPath also requires "a certain verifiable reputation". A brand-new
 repository with no releases or users may be deferred until the project has a
 public release history.
 
+### Roles and MFA
+
+SignPath asks for a named team with three responsibilities. One person may
+hold more than one role, but the policy must say who does what:
+
+| Role | Responsibility | In a small Seed team |
+|---|---|---|
+| **Authors** | write access to the repository; may change source without an additional review | the maintainer(s) with push rights |
+| **Reviewers** | review every change proposed by someone without commit access (pull requests) | the same maintainers, or a second reviewer |
+| **Approvers** | approve each signing request and take responsibility for that release | the owner; stronger with a second maintainer |
+
+MFA is mandatory for every team member on **both** SignPath and the source
+repository (GitHub). The reason is account takeover: an attacker who controls
+a maintainer account could otherwise submit and approve a malicious build
+under the foundation's certificate.
+
+- GitHub: enable 2FA in *Settings → Password and authentication* (TOTP app,
+  passkey or security key), store the recovery codes, and enforce 2FA in the
+  organization if one is used.
+- SignPath: enable MFA on each account and invite only the team members who
+  need a role.
+- Per release, an approver signs in to SignPath, checks the source revision and
+  the artifact hashes of the request, and approves it. CI cannot approve a
+  request automatically; that manual step is deliberate.
+
+With a single maintainer, all three roles can point to the same account, but
+separation of duties is only real with a second approver. People who only open
+pull requests without write access do not need a role, but their changes still
+need review.
+
 ### Application checklist for this repository
 
 1. **Publish a release** on GitHub (installer + portable ZIP), unsigned or
