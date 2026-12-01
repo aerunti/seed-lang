@@ -4,7 +4,7 @@ description: "Como os artefatos Windows do Seed são assinados e como verificá-
 weight: 60
 ---
 
-Os artefatos Windows do `0.1.3-alpha` são **não assinados**. O Windows mostra
+Os artefatos Windows do `0.1.4-alpha` são **não assinados**. O Windows mostra
 um publicador desconhecido e o SmartScreen pode avisar. O instalador também
 recusa uma instalação para toda a máquina (`/ALLUSERS`) até que o setup tenha
 uma assinatura Authenticode válida e confiável; uma instalação por usuário é
@@ -14,7 +14,7 @@ Esse é o estado alpha deliberado, não uma etapa de verificação ausente no
 download. Cada release publica um SHA-256 para cada arquivo:
 
 ```powershell
-Get-FileHash .\seed-0.1.3-alpha-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\seed-0.1.4-alpha-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Compare com o `SHA256SUMS` do mesmo release.
@@ -22,8 +22,8 @@ Compare com o `SHA256SUMS` do mesmo release.
 ## Verificação quando houver release assinado
 
 ```powershell
-Get-AuthenticodeSignature .\seed-0.1.3-alpha-windows-x86_64\lib\seed\seedc.exe
-signtool verify /pa /all .\seed-0.1.3-alpha-setup.exe
+Get-AuthenticodeSignature .\seed-0.1.4-alpha-windows-x86_64\lib\seed\seedc.exe
+signtool verify /pa /all .\seed-0.1.4-alpha-setup.exe
 ```
 
 Uma assinatura confiável reporta `Status = Valid`; um arquivo adulterado reporta

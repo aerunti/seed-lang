@@ -3,6 +3,26 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [0.1.4-alpha] - 2026-12-01
+
+### Added
+
+- Target-specific FFI library mappings for the database clients:
+  `libsqlite3.so.0` resolves to `winsqlite3.dll` on Windows and
+  `/usr/lib/libsqlite3.dylib` on macOS arm64; `libpq.so.5` resolves to
+  `libpq.dll` on Windows and Homebrew's `libpq.5.dylib` on macOS. One
+  `seed-libs` source can now load the SQLite and optional PostgreSQL FFI
+  drivers on all three targets.
+- The `seed-libs` catalog and site now describe 30 packages, including the
+  native `mysql` and `postgres` protocol clients, `sqlite`, the shared `db`
+  package and the optional `postgres_ffi` fallback. The matrix is 30 Linux /
+  30 macOS / 21 Windows packages.
+
+### Changed
+
+- The Windows and macOS library mappings are part of the compiler rather than
+  a per-platform copy of each driver; no language surface or builtin changed.
+
 ## [0.1.3-alpha] - 2026-12-01
 
 ### Added

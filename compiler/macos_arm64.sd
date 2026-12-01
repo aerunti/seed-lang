@@ -3033,6 +3033,10 @@ fn ma_macos_lib(lib: string) -> string {
   }
   if lib == "libssl.so" { return "/opt/homebrew/opt/openssl@3/lib/libssl.dylib"; }
   if lib == "libcrypto.so" { return "/opt/homebrew/opt/openssl@3/lib/libcrypto.dylib"; }
+  // SQLite is part of macOS. libpq is keg-only in Homebrew, so the absolute
+  // path keeps a normal `brew install libpq` usable without DYLD_LIBRARY_PATH.
+  if lib == "libsqlite3.so.0" { return "/usr/lib/libsqlite3.dylib"; }
+  if lib == "libpq.so.5" { return "/opt/homebrew/opt/libpq/lib/libpq.5.dylib"; }
   return lib;
 }
 

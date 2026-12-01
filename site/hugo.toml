@@ -11,7 +11,7 @@ summaryLength = 30
   github = "https://github.com/aerunti/seed-lang"
   libs = "https://github.com/aerunti/seed-libs"
   releases = "https://github.com/aerunti/seed-lang/releases"
-  version = "0.1.3-alpha"
+  version = "0.1.4-alpha"
   license = "MIT"
 
 [languages]

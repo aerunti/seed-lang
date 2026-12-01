@@ -10,7 +10,7 @@ weight: 40
 
 Cada arquivo contém o wrapper `seed`, `lib/seed/seedc` (ou `seedc.exe`), o
 interpretador de estágio-0, `share/seed/docs`, `share/seed/examples` e
-`share/seed/spec`. O compilador reporta `seed 0.1.3-alpha`; o registro do
+`share/seed/spec`. O compilador reporta `seed 0.1.4-alpha`; o registro do
 release guarda o commit e o resultado do smoke `hello, world`.
 
 ## Verificar
@@ -20,7 +20,7 @@ sha256sum -c SHA256SUMS
 ```
 
 ```powershell
-Get-FileHash .\seed-0.1.3-alpha-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\seed-0.1.4-alpha-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Os artefatos são **não assinados** no alpha. O SmartScreen do Windows pode

@@ -64,8 +64,9 @@ for the current rules.
 
 ## Platform status
 
-Most packages are tested on Linux x86-64; the Windows runner reports 17
-passing packages plus `sortfield`, with `tls`, `rsa`, `ecdsa` and `log` opt-in
-because of current compiler/runtime gaps. The library tree does not claim more
-than the compiler it runs on. The exact matrix and test commands are in the
+Most packages are tested on Linux x86-64; the Windows runner reports 21
+passing tests (twenty packages plus `sortfield`), with `tls`, `rsa`, `ecdsa`
+and `log` opt-in because of current compiler/runtime gaps, and `postgres_ffi`
+opt-in because it needs `libpq.dll` on `PATH`. The library tree does not claim
+more than the compiler it runs on. The exact matrix and test commands are in the
 [`seed-libs` README](https://github.com/aerunti/seed-libs#readme).

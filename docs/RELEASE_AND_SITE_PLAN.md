@@ -1,6 +1,6 @@
 # Release and site plan
 
-Status: implemented, 2026-12-01. The `v0.1.3-alpha` GitHub Release is public, `seed-lang.com` serves the new static site over HTTPS, the 17 docs pages are generated from canonical Markdown, downloads and SHA-256 match the release, and the old URLs redirect. The compiler now skips a UTF-8 BOM and reports line/column diagnostics. Remaining external work: GitHub description/topics and the production Authenticode certificate. Scope: public release distribution, the
+Status: implemented, 2026-12-01. The `v0.1.4-alpha` GitHub Release is public, `seed-lang.com` serves the new static site over HTTPS, the 17 docs pages are generated from canonical Markdown, downloads and SHA-256 match the release, and the old URLs redirect. The compiler now maps the SQLite and libpq FFI libraries per target, and `seed-libs` includes the native and FFI database clients. Remaining external work: GitHub description/topics and the production Authenticode certificate. Scope: public release distribution, the
 onboarding fixes from the first-contact review, the `seed-lang.com` rebuild and
 the cross-links between the repositories and the site.
 
@@ -10,7 +10,8 @@ the cross-links between the repositories and the site.
   `0.1.2-alpha`; no tags, no GitHub Release, no workflow, no downloadable
   artifact, no changelog. The GitHub page has no description, topics or
   homepage and is classified as `Shell`.
-- `github.com/aerunti/seed-libs`: public, MIT, 25 packages, tested from a
+- `github.com/aerunti/seed-libs`: public, MIT, 30 packages (29 in the default
+  unit list; `postgres_ffi` is opt-in because it needs libpq), tested from a
   sibling checkout; no releases, no per-package versions, no registry.
 - `seed-lang.com`: served by Caddy on `127.0.0.1:8443` (TLS/ACME), behind the
   HAProxy `:443` SNI pass-through, reverse-proxying `localhost:8090`
@@ -56,15 +57,16 @@ not.
   `llms.txt`/`llms-full.txt` generated from the 17 canonical docs, and the
   Portuguese landing, install, releases, libraries, community, signing, privacy
   and Windows pages are live. The seed-libs catalog and compatibility matrix
-  are generated from `catalog.json` plus each package's `seed.toml` (25 Linux /
-  25 macOS / 16 Windows packages). The site build has 37 pages and no broken
+  are generated from `catalog.json` plus each package's `seed.toml` (30 Linux /
+  30 macOS / 21 Windows packages). The site build has 37 pages and no broken
   internal links.
 - **Phase 4:** `seed-libs` links the language/site and documents project
   vendoring; the stale `../libs` paths are gone.
 
 The draft was published and the cutover applied on 2026-12-01: the public
-release is `v0.1.3-alpha` (diagnostics included); `v0.1.2-alpha` remains
-available, `seed-lang.com` serves the new site (Caddy
+release is `v0.1.4-alpha` (FFI target mappings and the database clients);
+`v0.1.3-alpha` and `v0.1.2-alpha` remain available, `seed-lang.com` serves the
+new site (Caddy
 `file_server`), `/downloads/latest/` matches the release `SHA256SUMS`, the 17
 documentation pages are generated, and the old paths return 301. The old
 `seed-site` and `seed-site-dev` services are disabled; the source and data

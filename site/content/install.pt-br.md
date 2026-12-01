@@ -9,17 +9,17 @@ Windows x86-64. O arquivo contém o compilador, o wrapper `seed`, o interpretado
 de estágio-0, a documentação, os exemplos e a especificação. **Não é preciso um
 compilador C para usar um release.**
 
-O release atual é **0.1.3-alpha**. Downloads e checksums estão na
+O release atual é **0.1.4-alpha**. Downloads e checksums estão na
 [página de releases](/pt-br/releases/) e no
 [GitHub](https://github.com/aerunti/seed-lang/releases).
 
 ## Linux x86-64
 
 ```sh
-curl -LO https://seed-lang.com/downloads/latest/seed-0.1.3-alpha-linux-x86_64.tar.gz
+curl -LO https://seed-lang.com/downloads/latest/seed-0.1.4-alpha-linux-x86_64.tar.gz
 curl -LO https://seed-lang.com/downloads/latest/SHA256SUMS
 sha256sum -c SHA256SUMS
-tar xzf seed-0.1.3-alpha-linux-x86_64.tar.gz
+tar xzf seed-0.1.4-alpha-linux-x86_64.tar.gz
 export PATH="$PWD/bin:$PATH"
 seed --version
 ```
@@ -42,7 +42,7 @@ seed hello.sd -o hello
 Use **PowerShell 7**. O release não precisa de MinGW nem Git Bash.
 
 ```powershell
-$zip = "seed-0.1.3-alpha-windows-x86_64.zip"
+$zip = "seed-0.1.4-alpha-windows-x86_64.zip"
 Invoke-WebRequest "https://seed-lang.com/downloads/latest/$zip" -OutFile $zip
 Expand-Archive $zip -DestinationPath "$env:LOCALAPPDATA\Programs\Seed"
 $env:PATH = "$env:LOCALAPPDATA\Programs\Seed\bin;$env:PATH"
@@ -92,7 +92,7 @@ sha256sum -c SHA256SUMS
 ```
 
 ```powershell
-Get-FileHash .\seed-0.1.3-alpha-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\seed-0.1.4-alpha-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Os artefatos alpha são **não assinados**; o SmartScreen do Windows pode avisar e
