@@ -16,6 +16,7 @@ param(
     [switch]$SkipCorpus,
     [switch]$SkipHttpSignal,
     [switch]$NoInstructions,
+    [switch]$SkipInstaller,
     [switch]$NoMachineElevate
 )
 
@@ -108,20 +109,22 @@ Invoke-Gate -Name 'shared library (PE DLL)' -Action {
     & (Join-Path $Root 'tests/shared_lib.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
 }
 
-Invoke-Gate -Name 'Windows packaging (install/uninstall)' -Action {
-    & (Join-Path $Root 'tests/pack.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
-}
-
 Invoke-Gate -Name 'Windows sxs majors' -Action {
     & (Join-Path $Root 'tests/sxs_majors.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
 }
 
-Invoke-Gate -Name 'Windows release job' -Action {
-    & (Join-Path $Root 'tests/release.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
-}
+if (-not $SkipInstaller) {
+    Invoke-Gate -Name 'Windows packaging (install/uninstall)' -Action {
+        & (Join-Path $Root 'tests/pack.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+    }
 
-Invoke-Gate -Name 'Windows installer preflight (machine)' -Action {
-    & (Join-Path $Root 'tests/machine.ps1') -Seedc (Join-Path $Root '.build/seedc.exe') -NoElevate:$NoMachineElevate
+    Invoke-Gate -Name 'Windows release job' -Action {
+        & (Join-Path $Root 'tests/release.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+    }
+
+    Invoke-Gate -Name 'Windows installer preflight (machine)' -Action {
+        & (Join-Path $Root 'tests/machine.ps1') -Seedc (Join-Path $Root '.build/seedc.exe') -NoElevate:$NoMachineElevate
+    }
 }
 
 if ($failures.Count -gt 0) {

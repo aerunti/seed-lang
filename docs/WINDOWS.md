@@ -153,4 +153,7 @@ pwsh -NoProfile -File .\tests\gates.ps1 -SkipDiff -SkipCorpus -SkipHttpSignal
 ```
 
 The corpus uses `gcc` for three C fixtures and the staged path for the
-Unix-style absolute-path cases; see [BUILDING.md](../BUILDING.md).
+Unix-style absolute-path cases; see [BUILDING.md](../BUILDING.md). The full
+run also covers the Inno installer, the release job and the machine preflight;
+they need Inno Setup and an interactive desktop. Hosted CI uses
+`-SkipInstaller` and keeps the compiler, shared-library and side-by-side gates.
