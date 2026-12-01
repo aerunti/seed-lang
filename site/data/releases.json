@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "version": "0.1.4-alpha",
-  "commit": "573ad2aff4a83ecdf67d63f66fc28a7a124bd32d",
-  "built_at": "2026-12-01T23:53:02Z",
+  "commit": "8c1556607e70df1764cc6035c260596bd35b8975",
+  "built_at": "2026-12-01T23:56:28Z",
   "signing": "unsigned",
   "artifacts": [
     {
       "target": "linux-x86_64",
       "archive": "seed-0.1.4-alpha-linux-x86_64.tar.gz",
-      "sha256": "a7bd9da94d3fe033c3f618b21e2da975e2e5c72443d8f72acc8c264e0bff5162",
-      "bytes": 690817,
+      "sha256": "b08b4778ed7ae74c8e2f273a45fd382919e491cff6a514ab9f844f2b8eee8ffd",
+      "bytes": 661266,
       "compiler_version": "seed 0.1.4-alpha",
       "smoke": "hello, world",
       "signing": "unsigned"
@@ -17,8 +17,8 @@
     {
       "target": "windows-x86_64",
       "archive": "seed-0.1.4-alpha-windows-x86_64.zip",
-      "sha256": "a41d8d67cfb2228e077ee5870d9d1c0f62061a05ddc718a62c5c95968a8ff608",
-      "bytes": 821160,
+      "sha256": "88f8d76d9c870d86c174e581e8098d99db29bdbca62ece8285a7d532bf65098f",
+      "bytes": 818947,
       "compiler_version": "seed 0.1.4-alpha",
       "smoke": "hello, world",
       "signing": "unsigned"
