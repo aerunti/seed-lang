@@ -61,8 +61,20 @@ if ([string]::IsNullOrWhiteSpace($Seed0)) {
     $Seed0 = Join-Path $Root 'bootstrap/seed0.exe'
 }
 if (-not (Test-Path -LiteralPath $Seed0 -PathType Leaf)) {
-    [Console]::Error.WriteLine("gates: seed0 not found: $Seed0")
-    exit 1
+    $gcc = Get-Command gcc.exe -ErrorAction SilentlyContinue
+    if ($null -eq $gcc) {
+        [Console]::Error.WriteLine('gates: seed0 not found and gcc is not on PATH; see docs/WINDOWS.md')
+        exit 1
+    }
+    Write-Host 'gates: building the stage-0 interpreter'
+    $bootstrap = Join-Path $Root 'bootstrap'
+    $sources = @(Get-ChildItem -LiteralPath $bootstrap -Filter '*.c' -File |
+        ForEach-Object { $_.FullName })
+    & $gcc.Source '-std=c11' '-O2' '-Wall' '-Wextra' '-I' $bootstrap '-o' $Seed0 @sources
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Seed0 -PathType Leaf)) {
+        [Console]::Error.WriteLine('gates: the stage-0 build failed')
+        exit 1
+    }
 }
 
 if (-not $SkipDiff) {

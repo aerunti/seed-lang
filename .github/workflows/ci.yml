@@ -54,10 +54,24 @@ jobs:
           gcc --version
       - name: Windows gates
         shell: pwsh
-        run: ./tests/gates.ps1 -SkipDiff -SkipCorpus -SkipHttpSignal
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'gates.log'
+          ./tests/gates.ps1 -SkipDiff -SkipCorpus -SkipHttpSignal *>&1 |
+            Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content $log |
+              Select-String -Pattern 'gates: failed|FAIL|not found|Error' |
+              Select-Object -Last 25 |
+              ForEach-Object { Write-Host "::error::$($_.Line)" }
+          }
+          exit $code
 
   macos:
     name: macOS arm64 shared/smoke
+    # The Mac mini is the primary macOS gate (docs/PLATFORMS.md). Set the
+    # ENABLE_MACOS_CI repository variable to also run it on GitHub-hosted macOS.
+    if: ${{ vars.ENABLE_MACOS_CI == 'true' }}
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
