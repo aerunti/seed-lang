@@ -1,6 +1,6 @@
 # Release and site plan
 
-Status: implemented, 2026-12-01. The `v0.1.2-alpha` GitHub Release is public, `seed-lang.com` serves the new static site over HTTPS, the 17 docs pages are generated from canonical Markdown, downloads and SHA-256 match the release, and the old URLs redirect. Remaining external work: GitHub description/topics, the production Authenticode certificate and compiler diagnostics. Scope: public release distribution, the
+Status: implemented, 2026-12-01. The `v0.1.3-alpha` GitHub Release is public, `seed-lang.com` serves the new static site over HTTPS, the 17 docs pages are generated from canonical Markdown, downloads and SHA-256 match the release, and the old URLs redirect. The compiler now skips a UTF-8 BOM and reports line/column diagnostics. Remaining external work: GitHub description/topics and the production Authenticode certificate. Scope: public release distribution, the
 onboarding fixes from the first-contact review, the `seed-lang.com` rebuild and
 the cross-links between the repositories and the site.
 
@@ -56,12 +56,13 @@ not.
   vendoring; the stale `../libs` paths are gone.
 
 The draft was published and the cutover applied on 2026-12-01: the public
-release is `v0.1.2-alpha`, `seed-lang.com` serves the new site (Caddy
+release is `v0.1.3-alpha` (diagnostics included); `v0.1.2-alpha` remains
+available, `seed-lang.com` serves the new site (Caddy
 `file_server`), `/downloads/latest/` matches the release `SHA256SUMS`, the 17
 documentation pages are generated, and the old paths return 301. The old
 `seed-site` and `seed-site-dev` services are disabled; the source and data
-backups remain. Remaining external work: GitHub description/homepage/topics,
-the production Authenticode certificate and compiler diagnostics.
+backups remain. Remaining external work: GitHub description/homepage/topics and the
+production Authenticode certificate.
 ## 2. Decisions
 
 1. **Static site, not the old Seed web app.** Build `seed-lang.com` as static
