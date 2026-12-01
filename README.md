@@ -82,6 +82,8 @@ documented in [docs/TOOLS.md](docs/TOOLS.md).
 - [Code of conduct](CODE_OF_CONDUCT.md) and [security policy](SECURITY.md).
 - [Shared libraries plan](docs/SHARED_LIBS_PLAN.md): proposal for shared Seed
   libraries, versioned stores and the static exception.
+- [Release and site plan](docs/RELEASE_AND_SITE_PLAN.md): public releases,
+  onboarding fixes, the `seed-lang.com` rebuild and cross-repository links.
 
 The formal grammar and counted surface are in `spec/grammar.ebnf`,
 `spec/budget.json` and `spec/surface.txt`. `make docs` checks their agreement
