@@ -128,17 +128,83 @@ No private key ever enters the repository or a build artifact.
 
 ## Alternatives
 
-| Route | Cost | Publisher | Notes |
-|---|---|---|---|
-| SignPath Foundation | free | SignPath Foundation | Best fit for MIT OSS; shared certificate; manual approval per release |
-| Certum Open Source Code Signing | ~EUR 25/year + card/reader (or cloud) | the developer | Cheap but not free; public non-commercial project, identity documents |
-| Azure Trusted Signing | ~USD 10/month | your verified identity | Microsoft-managed key/HSM; good CI integration; eligibility varies by region |
-| OV/EV certificate | ~USD 200+/year | your organization | Full control; key on FIPS token/HSM; EV usually builds SmartScreen reputation faster |
-| Microsoft Store (MSIX) | developer account | Microsoft Store | Store re-signs the package; different distribution channel |
-| Internal enterprise CA | free inside the org | your organization | Only machines that trust the internal CA; not for public distribution |
+Approximate list prices checked in December 2026, before taxes, exchange and
+shipping. A company certificate is issued to the legal entity and shows its
+name as the publisher.
 
-Since 2023 the CA/Browser Forum requires code-signing private keys in hardware
-or a cloud HSM, so most CAs no longer hand out a bare `.pfx`.
+| Route | Cost (approx.) | Publisher | Notes |
+|---|---|---|---|
+| SignPath Foundation | free | SignPath Foundation | MIT OSS only; shared certificate; manual approval per release; reputation may delay acceptance |
+| Certum Open Source Code Signing | ~EUR 25 + card/reader | the developer | Open-source project, not a company certificate |
+| Azure Artifact Signing (formerly Trusted Signing) | USD 9.99/month Basic (5,000 signatures) or 99.99 Premium | the validated organization | Paid Azure subscription required; Public Trust only for entities in the US, Canada, EU, UK, Australia, New Zealand, Japan, South Korea, Singapore, Switzerland, Norway and Israel |
+| SSL.com OV | USD 129/year | the organization | Cheapest OV list price; key storage extra (YubiKey USD 379 or eSigner cloud) |
+| Sectigo OV (reseller) | ~USD 345/year | the organization | FIPS token usually included |
+| DigiCert OV | USD 438–696/year | the organization | Token/KeyLocker extra (~USD 120) |
+| Certum Cloud Standard | EUR 209/year | the organization | Cloud signing included (SimplySign), no token shipping |
+| SSL.com EV | USD 349/year | the organization | Key storage extra; no instant SmartScreen advantage since 2024 |
+| DigiCert EV | ~USD 617/year | the organization | Token/KeyLocker extra |
+| Microsoft Store (MSIX) | developer account | Microsoft Store | Store re-signs the package; different distribution channel |
+| Internal enterprise CA | free inside the org | the organization | Only machines that trust the internal CA; not for public distribution |
+
+Since June 2023 the CA/Browser Forum requires code-signing private keys in a
+FIPS 140-2 Level 2 (or Common Criteria EAL4+) hardware module or cloud HSM, so
+most CAs no longer hand out a bare `.pfx`. Since February/March 2026 a publicly
+trusted code-signing certificate is valid for at most about 459 days; multi-year
+plans issue a new certificate and often a new token each year.
+
+### Aerun: recommendation, cost and process
+
+For desktop applications (not kernel-mode drivers), **OV is enough**. EV is
+required for Windows driver/WHQL submissions and sometimes requested in
+enterprise procurement, but since 2024 it no longer bypasses SmartScreen; OV
+and EV build reputation the same way.
+
+Realistic first-year budget:
+
+- **Cloud, cheapest practical:** Certum Cloud Standard ~EUR 209/year with the
+  key in SimplySign, or SSL.com OV USD 129/year plus an eSigner subscription
+  (or a USD 379 YubiKey).
+- **USB token:** Sectigo OV ~USD 345/year with the FIPS token included;
+  DigiCert OV USD 438–696/year plus ~USD 120 for the token.
+- **Azure Artifact Signing:** USD 120/year is the cheapest, but it is not
+  available to a Brazilian legal entity today. Aerun would need a legal entity
+  in one of the supported countries.
+- Add taxes, IOF/exchange spread, and shipping/import duties for a token.
+
+So the practical range is roughly **EUR 210–500 per year (cloud)** or
+**USD 350–800 in the first year (token)**, depending on the CA and key storage.
+
+Process for an OV certificate issued to Aerun:
+
+1. Choose a CA or reseller that accepts a Brazilian CNPJ and offers the key
+   storage you want (shipped token or cloud HSM).
+2. Order "Code Signing" (OV). Provide the exact legal name, CNPJ, registered
+   address, a monitored email on the company domain, a verified phone number
+   and the representative's ID. Expect to upload the contrato social/estatuto,
+   a CNPJ card and a recent proof of address; some CAs ask for translated or
+   notarized documents.
+3. Validation checks the legal existence of the company, control of the
+   domain/email, a phone callback and the authority of the requester. Standard
+   OV usually takes 3–10 business days; EV takes longer.
+4. Choose key storage: a FIPS USB token shipped by the CA, or a cloud HSM
+   (SSL.com eSigner, DigiCert KeyLocker, Certum SimplySign, Azure Artifact
+   Signing). The private key is generated in the hardware and never exported.
+5. Install the token/cloud client on the signing machine. With a token or a
+   CSP-exposed HSM the certificate appears in `Cert:\CurrentUser\My`, so the
+   current `seed_pack.ps1 -Sign -CertificateThumbprint` path works.
+6. Sign every `.exe`/`.dll` and the installer with SHA-256 and an RFC 3161
+   timestamp (`http://timestamp.digicert.com` or the CA's server). The
+   timestamp keeps existing releases valid after the certificate expires.
+7. Verify with `signtool verify /pa /all` or `Get-AuthenticodeSignature`
+   before publishing, and keep the hash list with the release.
+8. Renew before the ~459-day expiry; the CA reissues (and may ship a new
+   token). Signing is post-build: never sign and then modify the PE.
+
+If Aerun picks a cloud HSM, add a `signtool` backend to `tools/seed_pack.ps1`:
+the providers sign through their own client/API, not through
+`Set-AuthenticodeSignature`. The local `-Sign` path stays for the self-signed
+gates. Azure Artifact Signing uses `signtool` with its dlib and a metadata
+file, so it needs the same kind of adapter.
 
 ## Current behavior without a production certificate
 
