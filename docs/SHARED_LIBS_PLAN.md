@@ -91,8 +91,11 @@ identity (SONAME, install name, PE VERSIONINFO and assembly manifest, `.seed`
 ABI tag, GNU symbol versions), the `--lib-info`/`--lib-check` tooling and the
 versioned binary-store key. Windows images also embed an icon when one is
 supplied, and `seed pack -Sign` signs the payload and setup (a self-signed
-certificate covers the gate). Still pending: a production Authenticode
-certificate and explicit per-thread activation contexts for plugins. The
+certificate covers the gate). `tools/release_windows.ps1` runs the whole
+release (pack → sign → verify → install → run → uninstall) and records
+`release.json`; `tests/sxs_majors.ps1` proves two major versions coexist side
+by side. Still pending: a production Authenticode certificate and explicit
+per-thread activation contexts for plugins. The
 macOS call path
 classifies an import by library name: a relative `.dylib` is a Seed library and
 keeps the Seed convention, while an absolute path or a libSystem/mapped C name

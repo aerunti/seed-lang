@@ -99,6 +99,14 @@ Invoke-Gate -Name 'Windows packaging (install/uninstall)' -Action {
     & (Join-Path $Root 'tests/pack.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
 }
 
+Invoke-Gate -Name 'Windows sxs majors' -Action {
+    & (Join-Path $Root 'tests/sxs_majors.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+}
+
+Invoke-Gate -Name 'Windows release job' -Action {
+    & (Join-Path $Root 'tests/release.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "gates: failed ($($failures.Count))"
     foreach ($failure in $failures) { Write-Host "  $failure" }

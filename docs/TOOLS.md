@@ -116,6 +116,20 @@ payload executables/DLLs and the setup with `Set-AuthenticodeSignature`; pass
 manifest records the signed bytes. `tests/pack.ps1` uses a self-signed test
 certificate and asserts that a tampered copy fails verification.
 
+For a complete release, use the job:
+
+```powershell
+pwsh tools/release_windows.ps1 -Exe build/app.exe -Libs build/libname-1.dll `
+  -Name App -Version 1.0.0 -Out release `
+  -CertificateThumbprint <thumb> -TimestampServer <url> -ExpectedOutput "ok"
+```
+
+It runs pack → sign → verify → silent per-user install → run → uninstall and
+writes `release/release.json` with each artifact's SHA-256, signer thumbprint
+and verification status. `-SelfSigned` creates a throwaway certificate for
+gates (`tests/release.ps1`). `tests/sxs_majors.ps1` proves two major versions
+(`libname-1.dll`, `libname-2.dll`) coexist in one directory with two apps.
+
 ## Local dependencies
 
 Dependencies are local source directories. Declare them in `seed.toml` and
