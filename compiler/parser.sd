@@ -4,14 +4,14 @@
 
 
 fn n0(kind: int) -> Node {
-  return Node { kind: kind, ival: 0, op: 0, name: "",
+  return Node { kind: kind, line: 0, col: 0, ival: 0, op: 0, name: "",
                 kids: List[int](), fields: List[string]() };
 }
 
 fn n1(kind: int, a: int) -> Node {
   let kids = List[int]();
   push(ref kids, a);
-  return Node { kind: kind, ival: 0, op: 0, name: "", kids: kids,
+  return Node { kind: kind, line: 0, col: 0, ival: 0, op: 0, name: "", kids: kids,
                 fields: List[string]() };
 }
 
@@ -19,7 +19,7 @@ fn n2(kind: int, a: int, b: int) -> Node {
   let kids = List[int]();
   push(ref kids, a);
   push(ref kids, b);
-  return Node { kind: kind, ival: 0, op: 0, name: "", kids: kids,
+  return Node { kind: kind, line: 0, col: 0, ival: 0, op: 0, name: "", kids: kids,
                 fields: List[string]() };
 }
 
@@ -85,7 +85,7 @@ fn n_var(name: string) -> Node {
 }
 
 fn n_call(name: string, args: List[int]) -> Node {
-  return Node { kind: N_CALL, ival: 0, op: 0, name: name, kids: args,
+  return Node { kind: N_CALL, line: 0, col: 0, ival: 0, op: 0, name: name, kids: args,
                 fields: List[string]() };
 }
 
@@ -104,6 +104,19 @@ fn add_node(ref nodes: List[Node], node: Node) -> int {
 
 fn parse_primary(src: string, ref tokens: List[Token], ref pos: int,
                  ref data: Buf, ref nodes: List[Node]) -> int {
+  let t = tok(ref tokens, pos);
+  let id = parse_primary_inner(src, ref tokens, ref pos, ref data, ref nodes);
+  let n = get(ref nodes, id);
+  if n.line == 0 {
+    n.line = t.line;
+    n.col = t.col;
+    set(ref nodes, id, n);
+  }
+  return id;
+}
+
+fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
+                       ref data: Buf, ref nodes: List[Node]) -> int {
   let t = tok(ref tokens, pos);
   if t.kind == TK_INT {
     let v = tonum(ttext(ref tokens, pos, src));
@@ -310,7 +323,7 @@ fn parse_primary(src: string, ref tokens: List[Token], ref pos: int,
         }
       }
       expect_punct(ref tokens, ref pos, src, "}");
-      let lit = Node { kind: N_STRUCTLIT, ival: 0, op: 0, name: name,
+      let lit = Node { kind: N_STRUCTLIT, line: 0, col: 0, ival: 0, op: 0, name: name,
                        kids: kids, fields: fnames };
       return add_node(ref nodes, lit);
     }
@@ -327,7 +340,7 @@ fn parse_primary(src: string, ref tokens: List[Token], ref pos: int,
       }
     }
     expect_punct(ref tokens, ref pos, src, "]");
-    let an = Node { kind: N_ARRAYLIT, ival: 0, op: 0, name: "",
+    let an = Node { kind: N_ARRAYLIT, line: 0, col: 0, ival: 0, op: 0, name: "",
                     kids: akids, fields: List[string]() };
     return add_node(ref nodes, an);
   }
@@ -381,7 +394,7 @@ fn parse_unary(src: string, ref tokens: List[Token], ref pos: int,
       push(ref kids, base);
       push(ref kids, start);
       push(ref kids, stop);
-      let n = Node { kind: N_SLICE, ival: 0, op: 0, name: "",
+      let n = Node { kind: N_SLICE, line: 0, col: 0, ival: 0, op: 0, name: "",
                      kids: kids, fields: List[string]() };
       base = add_node(ref nodes, n);
     }
@@ -446,7 +459,7 @@ fn parse_unary(src: string, ref tokens: List[Token], ref pos: int,
         // Store the resolved instantiation, not the bare base: a later
         // `try_open` may register a second `Result`, and the checker/codegen
         // must not become ambiguous after parsing.
-        let vn = Node { kind: N_VARIANT, ival: vi, op: 0,
+        let vn = Node { kind: N_VARIANT, line: 0, col: 0, ival: vi, op: 0,
                         name: struct_def(esidx).name,
                         kids: vkids, fields: List[string]() };
         base = add_node(ref nodes, vn);
@@ -604,6 +617,19 @@ fn parse_or(src: string, ref tokens: List[Token], ref pos: int,
 
 fn parse_expr(src: string, ref tokens: List[Token], ref pos: int,
               ref data: Buf, ref nodes: List[Node]) -> int {
+  let t = tok(ref tokens, pos);
+  let id = parse_expr_inner(src, ref tokens, ref pos, ref data, ref nodes);
+  let n = get(ref nodes, id);
+  if n.line == 0 {
+    n.line = t.line;
+    n.col = t.col;
+    set(ref nodes, id, n);
+  }
+  return id;
+}
+
+fn parse_expr_inner(src: string, ref tokens: List[Token], ref pos: int,
+                    ref data: Buf, ref nodes: List[Node]) -> int {
   let left = parse_or(src, ref tokens, ref pos, ref data, ref nodes);
   while punct2(ref tokens, pos, src, "&", "&") {
     pos = pos + 2;
@@ -624,7 +650,7 @@ fn parse_block(src: string, ref tokens: List[Token], ref pos: int,
     push(ref stmts, parse_stmt(src, ref tokens, ref pos, ref data, ref nodes));
   }
   pos = pos + 1;
-  let block = Node { kind: N_BLOCK, ival: 0, op: 0, name: "",
+  let block = Node { kind: N_BLOCK, line: 0, col: 0, ival: 0, op: 0, name: "",
                      kids: stmts, fields: List[string]() };
   return add_node(ref nodes, block);
 }
@@ -646,7 +672,7 @@ fn parse_if(src: string, ref tokens: List[Token], ref pos: int,
                                  ref nodes));
     }
   }
-  let n = Node { kind: N_IF, ival: 0, op: 0, name: "", kids: kids,
+  let n = Node { kind: N_IF, line: 0, col: 0, ival: 0, op: 0, name: "", kids: kids,
                  fields: List[string]() };
   return add_node(ref nodes, n);
 }
@@ -705,13 +731,26 @@ fn parse_for(src: string, ref tokens: List[Token], ref pos: int,
     // form 3 and skipped it entirely.
     mark_tasks_used();
   }
-  let n = Node { kind: N_FOR, ival: form, op: 0, name: var, kids: kids,
+  let n = Node { kind: N_FOR, line: 0, col: 0, ival: form, op: 0, name: var, kids: kids,
                  fields: List[string]() };
   return add_node(ref nodes, n);
 }
 
 fn parse_stmt(src: string, ref tokens: List[Token], ref pos: int,
               ref data: Buf, ref nodes: List[Node]) -> int {
+  let t = tok(ref tokens, pos);
+  let id = parse_stmt_inner(src, ref tokens, ref pos, ref data, ref nodes);
+  let n = get(ref nodes, id);
+  if n.line == 0 {
+    n.line = t.line;
+    n.col = t.col;
+    set(ref nodes, id, n);
+  }
+  return id;
+}
+
+fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
+                    ref data: Buf, ref nodes: List[Node]) -> int {
   let t = tok(ref tokens, pos);
   if t.kind == TK_PUNCT && is_punct(ref tokens, pos, src, "{") {
     return parse_block(src, ref tokens, ref pos, ref data, ref nodes);
@@ -844,7 +883,7 @@ fn parse_stmt(src: string, ref tokens: List[Token], ref pos: int,
       push(ref arms, enc);
     }
     expect_punct(ref tokens, ref pos, src, "}");
-    let n = Node { kind: N_MATCH, ival: len(arms), op: 0, name: "",
+    let n = Node { kind: N_MATCH, line: 0, col: 0, ival: len(arms), op: 0, name: "",
                    kids: kids, fields: arms };
     return add_node(ref nodes, n);
   }
@@ -892,7 +931,7 @@ fn parse_stmt(src: string, ref tokens: List[Token], ref pos: int,
         ci = ci + 1;
       }
       push(ref kids, value);
-      let n = Node { kind: N_INDEXSET, ival: len(chain), op: 0, name: vname,
+      let n = Node { kind: N_INDEXSET, line: 0, col: 0, ival: len(chain), op: 0, name: vname,
                      kids: kids, fields: List[string]() };
       return add_node(ref nodes, n);
     }

@@ -10,6 +10,8 @@
 
 let g_check_mode = 0;
 let g_ck_fn = "";
+let g_ck_line = 0;
+let g_ck_col = 0;
 let g_ck_loops = 0;
 let g_par_depth = 0;
 let g_par_var = "";
@@ -464,8 +466,46 @@ fn ck_defined(name: string, ref slots: Map[string, int]) -> bool {
     has(ref g_const, name);
 }
 
+fn ck_node_line(id: int, ref nodes: List[Node]) -> int {
+  if id < 0 || id >= len(nodes) {
+    return 0;
+  }
+  let n = get(ref nodes, id);
+  if n.line > 0 {
+    return n.line;
+  }
+  let kids = n.kids;
+  if len(kids) > 0 {
+    return ck_node_line(get(ref kids, 0), ref nodes);
+  }
+  return 0;
+}
+
+fn ck_node_col(id: int, ref nodes: List[Node]) -> int {
+  if id < 0 || id >= len(nodes) {
+    return 0;
+  }
+  let n = get(ref nodes, id);
+  if n.line > 0 {
+    return n.col;
+  }
+  let kids = n.kids;
+  if len(kids) > 0 {
+    return ck_node_col(get(ref kids, 0), ref nodes);
+  }
+  return 0;
+}
+
+fn ck_loc() -> string {
+  if g_ck_line > 0 {
+    return " line " + str(g_ck_line) + ", column " + str(g_ck_col) + ":";
+  }
+  return "";
+}
+
 fn ck_undef(name: string) {
-  die("seedc: check: undefined variable '" + name + "' in '" + g_ck_fn + "'");
+  die("seedc: check:" + ck_loc() + " undefined variable '" + name +
+      "' in '" + g_ck_fn + "'");
 }
 
 fn par_outer(name: string) -> bool {
@@ -840,7 +880,7 @@ fn ck_structlit(node: Node, ref nodes: List[Node],
   while i < k {
     let j = literal_field_index(node, get(ref fields, i));
     if j < 0 {
-      die("seedc: check: unknown field '" + get(ref fields, i) + "'");
+      die("seedc: check:" + ck_loc() + " unknown field '" + get(ref fields, i) + "'");
     }
     let vid = get(ref kids, j);
     let t = get(ref ftypes, i);
@@ -998,6 +1038,11 @@ fn ck_view_stored(id: int, ref nodes: List[Node],
 
 fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
   let node = get(ref nodes, id);
+  let pos_l = ck_node_line(id, ref nodes);
+  if pos_l > 0 {
+    g_ck_line = pos_l;
+    g_ck_col = ck_node_col(id, ref nodes);
+  }
   let kids = node.kids;
   if node.kind == N_LISTNEW && is_user_resource(node.name) {
     die("seedc: check: a user resource cannot be stored in a List in '" +
@@ -1720,17 +1765,17 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         die("seedc: check: '" + node.name + "' is a variant, not a function: " +
             "write 'Option." + node.name + "(...)' in '" + g_ck_fn + "'");
       }
-      die("seedc: check: call to undefined function '" + node.name +
-          "' in '" + g_ck_fn + "'");
+      die("seedc: check:" + ck_loc() + " call to undefined function '" +
+          node.name + "' in '" + g_ck_fn + "'");
     }
     if has(ref g_funsafe, node.name) &&
        get(ref g_funsafe, node.name) == 1 && g_ck_unsafe == 0 {
-      die("seedc: check: calling unsafe function '" + node.name +
-          "' requires an unsafe block");
+      die("seedc: check:" + ck_loc() + " calling unsafe function '" +
+          node.name + "' requires an unsafe block");
     }
     if k != get(ref g_farity, node.name) {
-      die("seedc: check: wrong number of arguments to '" + node.name +
-          "' in '" + g_ck_fn + "'");
+      die("seedc: check:" + ck_loc() + " wrong number of arguments to '" +
+          node.name + "' in '" + g_ck_fn + "'");
     }
     if has(ref g_fextern, node.name) {
       let ei = 0;
@@ -1943,7 +1988,7 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
   }
   if node.kind == N_STRUCTLIT {
     if !has(ref g_sindex, node.name) {
-      die("seedc: check: unknown struct '" + node.name + "'");
+      die("seedc: check:" + ck_loc() + " unknown struct '" + node.name + "'");
     }
     ck_structlit(node, ref nodes, ref slots);
   }
@@ -1985,21 +2030,21 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     let rtag = expr_tag(get(ref kids, 1), ref nodes, ref slots);
     if (node.op == OP_AND || node.op == OP_OR) &&
        (ltag != 1 || rtag != 1) {
-      die("seedc: check: logical operators require bool");
+      die("seedc: check:" + ck_loc() + " logical operators require bool");
     }
     if ltag == 1 || rtag == 1 {
       if node.op == OP_EQ || node.op == OP_NE {
         if ltag != 1 || rtag != 1 {
-          die("seedc: check: bool comparison requires two bool values");
+          die("seedc: check:" + ck_loc() + " bool comparison requires two bool values");
         }
       } else if node.op != OP_AND && node.op != OP_OR {
-        die("seedc: check: numeric operation does not accept bool");
+        die("seedc: check:" + ck_loc() + " numeric operation does not accept bool");
       }
     }
     if ltag == TAG_STR || rtag == TAG_STR {
       if !(ltag == TAG_STR && rtag == TAG_STR &&
            (node.op == OP_ADD || (node.op >= OP_EQ && node.op <= OP_GE))) {
-        die("seedc: check: operation incompatible with string");
+        die("seedc: check:" + ck_loc() + " operation incompatible with string");
       }
     }
     if ltag == TAG_BYTES || rtag == TAG_BYTES {
@@ -2018,11 +2063,11 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     }
     if ltag == TAG_F64 || rtag == TAG_F64 {
       if ltag != TAG_F64 || rtag != TAG_F64 {
-        die("seedc: check: int and f64 do not mix; convert explicitly");
+        die("seedc: check:" + ck_loc() + " int and f64 do not mix; convert explicitly");
       }
       if node.op == OP_MOD || node.op == OP_BOR || node.op == OP_BXOR ||
          node.op == OP_BAND || node.op == OP_SHL || node.op == OP_SHR {
-        die("seedc: check: this operator does not accept f64");
+        die("seedc: check:" + ck_loc() + " this operator does not accept f64");
       }
     }
   }
@@ -2156,6 +2201,11 @@ fn ck_array_res_lits(id: int, ref nodes: List[Node],
 
 fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
   let node = get(ref nodes, id);
+  let pos_l = ck_node_line(id, ref nodes);
+  if pos_l > 0 {
+    g_ck_line = pos_l;
+    g_ck_col = ck_node_col(id, ref nodes);
+  }
   let kids = node.kids;
   let k = len(kids);
   let i = 0;
@@ -2241,21 +2291,21 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         }
       }
       if ann == "int" && vt != 0 {
-        die("seedc: check: let int requires int in '" + g_ck_fn + "'");
+        die("seedc: check:" + ck_loc() + " let int requires int in '" + g_ck_fn + "'");
       }
       if ann == "string" && vt != TAG_STR {
-        die("seedc: check: let string requires string in '" + g_ck_fn + "'");
+        die("seedc: check:" + ck_loc() + " let string requires string in '" + g_ck_fn + "'");
       }
       if ann == "bool" && vt != 1 {
-        die("seedc: check: let bool requires bool in '" + g_ck_fn + "'");
+        die("seedc: check:" + ck_loc() + " let bool requires bool in '" + g_ck_fn + "'");
       }
       if ann == "rune" && vt != TAG_RUNE {
-        die("seedc: check: let rune requires rune in '" + g_ck_fn + "'");
+        die("seedc: check:" + ck_loc() + " let rune requires rune in '" + g_ck_fn + "'");
       }
       if ann == "f64" {
         if vt != TAG_F64 && !int_literal_node(value, ref nodes) {
-          die("seedc: check: f64 requires f64 or integer literal in '" +
-              g_ck_fn + "'");
+          die("seedc: check:" + ck_loc() +
+              " f64 requires f64 or integer literal in '" + g_ck_fn + "'");
         }
         vt = TAG_F64;
       }
@@ -2630,8 +2680,8 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       if byte_at(aenc, 0) != 42 {
         vi = variant_index(esidx, aenc[0..semi]);
         if vi < 0 {
-          die("seedc: check: unknown variant '" + aenc[0..semi] +
-              "' in '" + g_ck_fn + "'");
+          die("seedc: check:" + ck_loc() + " unknown variant '" +
+              aenc[0..semi] + "' in '" + g_ck_fn + "'");
         }
       }
       let btxt = aenc[semi + 1..len(aenc)];

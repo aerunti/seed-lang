@@ -197,10 +197,13 @@ struct Token {
   start: int;
   len: int;
   line: int;
+  col: int;
 }
 
 struct Node {
   kind: int;
+  line: int;
+  col: int;
   ival: int;
   op: int;
   name: string;

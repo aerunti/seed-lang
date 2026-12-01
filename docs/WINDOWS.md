@@ -135,8 +135,9 @@ registry or `seed pkg add` yet; see [TOOLS.md](TOOLS.md#dependencies).
 - **`seed` opens a script or fails with an execution-policy error** in Windows
   PowerShell 5.1: use `seed.cmd` (it invokes PowerShell 7 with `Bypass`), not
   bare `seed`. The supported shell is PowerShell 7.
-- **`seedc: line 1: expected 'fn'`**: the file starts with a UTF-8 BOM. Save it
-  as UTF-8 **without BOM** (`Set-Content -Encoding utf8NoBOM` in PowerShell 7).
+- **`seedc: line 1: expected 'fn'`**: only older compiler builds reject a
+  UTF-8 BOM; current builds skip it. Check that the file really starts with Seed
+  source (`fn ...`) and is not empty.
 - **`gcc` not found when building from source**: run `where.exe gcc`; add the
   directory reported by the winget package to `PATH` as shown above.
 - **A machine-wide install is refused**: the installer requires a trusted

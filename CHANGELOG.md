@@ -3,6 +3,19 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [Unreleased]
+
+### Added
+
+- A UTF-8 BOM at the start of a source file is skipped by both the self-hosted
+  lexer and the C stage-0 lexer, so Windows editors that write a BOM no longer
+  produce a misleading `line 1: expected 'fn'`.
+- Syntax and checker diagnostics carry a line and column. Examples:
+  `seedc: line 3, column 11: expected expression` and
+  `seedc: check: line 2, column 16: let int requires int in 'main'`.
+  The checker covers undefined variables, let/type mismatches, string/operator
+  mismatches, undefined calls, argument counts, unknown struct/field/variant
+  and unsafe-call errors.
 ## [0.1.2-alpha] - 2026-12-01
 
 ### Added

@@ -222,6 +222,9 @@ bool lex_source(const char *src, int len, const char *path,
                 Token **out_tokens, int *out_count) {
     Lex L = { .s = (const unsigned char *)src, .n = len, .path = path,
               .line = 1, .col = 1 };
+    /* A UTF-8 BOM at the start of the file is not source text. */
+    if (L.n >= 3 && L.s[0] == 0xEF && L.s[1] == 0xBB && L.s[2] == 0xBF)
+        L.i = 3;
     while (L.i < L.n) {
         unsigned char c = peek(&L, 0);
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { advance(&L); continue; }

@@ -5,7 +5,7 @@
 
 pub fn tok(ref tokens: List[Token], pos: int) -> Token {
   if pos >= len(tokens) {
-    return Token { kind: TK_EOF, start: 0, len: 0, line: 0 };
+    return Token { kind: TK_EOF, start: 0, len: 0, line: 0, col: 0 };
   }
   return get(ref tokens, pos);
 }
@@ -43,7 +43,7 @@ pub fn rune_value(ref tokens: List[Token], pos: int, src: string) -> int {
     if c == 92 {
       return 92;
     }
-    die("seedc: line " + str(t.line) + ": unknown rune escape");
+    die("seedc: line " + str(t.line) + ", column " + str(t.col) + ": unknown rune escape");
   }
   let b0 = byte_at(src, st);
   if t.len == 1 && b0 < 128 {
@@ -63,7 +63,7 @@ pub fn rune_value(ref tokens: List[Token], pos: int, src: string) -> int {
            ((byte_at(src, st + 2) - 128) * 64) +
            (byte_at(src, st + 3) - 128);
   }
-  die("seedc: line " + str(t.line) +
+  die("seedc: line " + str(t.line) + ", column " + str(t.col) +
       ": rune literal must hold exactly one rune");
 }
 
@@ -84,7 +84,7 @@ fn token_text_eq(t: Token, src: string, expected: string) -> bool {
 
 pub fn fail_at(ref tokens: List[Token], pos: int, msg: string) {
   let t = tok(ref tokens, pos);
-  die("seedc: line " + str(t.line) + ": " + msg);
+  die("seedc: line " + str(t.line) + ", column " + str(t.col) + ": " + msg);
 }
 
 pub fn is_punct(ref tokens: List[Token], pos: int, src: string,
