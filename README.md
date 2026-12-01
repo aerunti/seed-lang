@@ -34,7 +34,7 @@ chmod +x /tmp/hello
 
 ```sd
 fn main() {
-  print("hello world");
+  print("hello, world");
 }
 ```
 
@@ -46,6 +46,9 @@ pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
 .\.build\seedc.exe .\examples\01_hello.sd .\hello.exe windows
 .\hello.exe
 ```
+
+See [docs/WINDOWS.md](docs/WINDOWS.md) for the release install (no C compiler
+needed), the from-source build, projects, libraries and troubleshooting.
 
 A source with no `main` and at least one `pub fn` builds a shared library by
 default: an ELF `.so` on Linux x86-64, an `MH_DYLIB` on macOS arm64 and a PE

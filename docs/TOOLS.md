@@ -2,12 +2,15 @@
 
 This guide describes the installed `seed` command for creating, checking,
 building, running and testing small projects. The project workflow is an alpha
-and currently targets x86-64 Linux executables. Builds are static by default;
+and targets the host platform (Linux ELF or Windows PE); pass an explicit
+target for cross-compilation. Builds are static by default;
 programs with `extern fn` imports use the system dynamic loader and their
 declared shared libraries.
 
 ## Install
 
+The recommended path for end users is a release artifact: see
+[WINDOWS.md](WINDOWS.md) for Windows and the release page for Linux/macOS.
 From a checkout, install into a prefix and add its `bin` directory to `PATH`.
 
 Linux and macOS:

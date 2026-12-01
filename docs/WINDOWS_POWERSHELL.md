@@ -24,7 +24,7 @@ with a PowerShell 7 tab.
 pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
-seed .\examples\01_hello.sd
+seed .\examples\01_hello.sd -o .\hello.exe
 .\hello.exe
 ```
 

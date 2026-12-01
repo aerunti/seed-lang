@@ -1,0 +1,74 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows x86-64 artifact
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        shell: pwsh
+        run: |
+          choco install mingw --no-progress -y
+          $dirs = @('C:\tools\mingw64\bin', 'C:\ProgramData\chocolatey\bin') |
+            Where-Object { Test-Path (Join-Path $_ 'gcc.exe') }
+          if ($dirs.Count -eq 0) { throw 'MinGW-w64 gcc.exe was not installed' }
+          $env:PATH = (($dirs -join ';') + ';' + $env:PATH)
+          $dirs | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+      - name: Build artifact
+        shell: pwsh
+        run: ./tools/release_toolchain.ps1 -Target windows-x86_64 -Out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux x86-64 artifact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build artifact
+        run: bash tools/release_toolchain.sh linux-x86_64 dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+
+  manifest:
+    name: Manifest and draft release
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Assemble release.json and SHA256SUMS
+        shell: pwsh
+        run: ./tools/release_manifest.ps1 -Dist dist
+      - name: Show manifest
+        run: cat dist/release.json dist/SHA256SUMS
+      - name: Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Seed ${{ github.ref_name }}
+          draft: true
+          prerelease: true
+          body_path: CHANGELOG.md
+          append_body: |
+            **This alpha build is unsigned.** Windows SmartScreen may warn. A
+            machine-wide install requires a trusted Authenticode signature; see
+            docs/CODE_SIGNING.md.
+          files: dist/*

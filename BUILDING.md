@@ -56,6 +56,8 @@ HTTPS/TLS gates also need OpenSSL 3, and library-dependent gates need the siblin
 **PowerShell 7 only**; it does not require Git Bash, MSYS2, GNU make or the
 POSIX shell tools. You need PowerShell 7 and either a prebuilt
 `bootstrap\seed0.exe` or a C11 compiler (MinGW-w64 GCC) to build it. The
+single Windows quickstart, including the release path and the exact MinGW
+install, is [docs/WINDOWS.md](docs/WINDOWS.md). The
 documented gaps are in [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md); the
 support-level definitions are in
 [docs/PLATFORMS.md](docs/PLATFORMS.md#support-levels).
@@ -66,7 +68,7 @@ support-level definitions are in
 pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
-seed .\examples\01_hello.sd
+seed .\examples\01_hello.sd -o .\hello.exe
 .\hello.exe
 ```
 

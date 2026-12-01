@@ -25,11 +25,11 @@ You need a C compiler, bash 5+, awk, jq and coreutils. No Python, no network.
 cc -std=c11 -O2 -o /tmp/seed0 bootstrap/*.c    # the stage-0 interpreter
 bash tools/seed_install.sh /tmp/seed-prefix    # builds seedc, then installs it
 export PATH=/tmp/seed-prefix/bin:$PATH
-seed --version                                 # seed 0.1.0-alpha
+seed --version                                 # seed 0.1.2-alpha
 ```
 
 `tools/seed_install.sh` puts the compiler at `PREFIX/lib/seed/seedc` and a
-`seed` wrapper at `PREFIX/bin/seed`. The bootstrap chain is `cc → seed0 → S1`:
+`seed` wrapper at `PREFIX/bin/seed`. The bootstrap chain is `cc -> seed0 -> S1`:
 the C stage-0 interpreter (`bootstrap/`, also `make -C bootstrap seed0`) builds
 the compiler, and the compiler is written in Seed
 ([`compiler/seedc.sd`](../compiler/seedc.sd)).
@@ -104,9 +104,9 @@ Three notes a beginner needs and the grammar does not say loudly enough:
   separator is not — write `struct Point { x: int; }`.
 
 The concept budget is deliberately small, and it is a measured table rather than
-a feeling: **23 keywords, 12 type names, 27 safe builtins and 4 unsafe ones in
-use today, against limits of 28 and 5** ([`spec/budget.json`](../spec/budget.json),
-§10 of [LANGUAGE.md](LANGUAGE.md), and `make budget` prints both columns). The
+a feeling: **23 keywords, 12 type names, 25 safe builtins and 7 unsafe ones in
+use today** ([`spec/budget.json`](../spec/budget.json), section 10 of
+[LANGUAGE.md](LANGUAGE.md), and `make budget` prints both columns). The
 number is a contract, and raising a limit requires a named consumer and a
 measurement.
 
@@ -185,7 +185,7 @@ So read a byte with `byte_at(s, i)`, walk characters with `for r in s`, or take 
 differing byte decides, a prefix is less — that is what `sortfield` sorts on).
 To go from text to a number, `int(s)` accepts digits with an optional leading
 `-` and nothing else — no spaces, no `+`, and `int("")` is a defined error rather
-than 0. For anything with whitespace or a fallback, use `text_to_int` in §7.
+than 0. For anything with whitespace or a fallback, use `text_to_int` in section 7.
 
 ---
 
@@ -417,23 +417,42 @@ a `Result` and let the caller decide.
 
 ## 7. The libraries that already exist
 
-Text and file work that would need builtins is instead in `../seed-libs`, one
-self-contained file per package, every function prefixed:
+Text and file work that would need builtins is instead in
+[`seed-libs`](https://github.com/aerunti/seed-libs), one self-contained file
+per package, every function prefixed:
 
 | Package | What it gives you |
 |---|---|
-| `text` | `text_lines`, `text_split_once`, `text_split_all`, `text_join`, `text_trim`, `text_to_int` (→ `Option[int]`), `text_starts_with`, `text_ends_with`, `text_contains`, `text_find`, `text_cmp` |
+| `text` | `text_lines`, `text_split_once`, `text_split_all`, `text_join`, `text_trim`, `text_to_int` (`-> Option[int]`), `text_starts_with`, `text_ends_with`, `text_contains`, `text_find`, `text_cmp` |
 | `cli` | `cli_has`, `cli_value`, `cli_int_value`, `cli_positionals`, `cli_require`, `cli_usage` over `args()` |
 | `fs` | `fs_read_text`, `fs_try_read_text`, `fs_read_lines`, `fs_try_read_lines`, `fs_write_text`, `fs_append_text`, `fs_write_lines`, `fs_copy_text`, and `FsOut`, a `resource` whose drop closes the file |
 | `scan` | `scan_count_lines`, `scan_column_sum` over a borrowed `bytes`, and `scan_column_sum_copying` as the copying twin to compare against |
 
-Import is textual and takes a path, resolved **relative to the file that
-imports it** — not relative to the directory you run the compiler from. So a
-project that sits next to `seed-libs/` writes:
+Imports are textual and resolved **relative to the file that imports them**. A
+single-file build (`seed file.sd`) can import a sibling checkout directly:
 
 ```sd
 import "../seed-libs/text/src/text.sd";
-import "../seed-libs/fs/src/fs.sd";
+```
+
+A **project** build (`seed build`) keeps imports inside the project. Vendor the
+package under `src/deps` and declare it in `seed.toml`:
+
+```sh
+mkdir -p src/deps
+cp -R ../seed-libs/text src/deps/text
+cp -R ../seed-libs/fs src/deps/fs
+```
+
+```toml
+[dependencies]
+text = "src/deps/text"
+fs = "src/deps/fs"
+```
+
+```sd
+import "deps/text/src/text.sd";
+import "deps/fs/src/fs.sd";
 
 fn main() {
   write_file("in.txt", "one\ntwo\nthree\n");
@@ -453,23 +472,6 @@ fn main() {
 one|two|three
 two
 ```
-
-`text_to_int` exists because `int()` does not tolerate surrounding spaces, and it
-returns `Option[int]` so a bad field is a value rather than a dead program. That
-is the shape the libraries are for: they are the *consumer* that decides what the
-compiler must do next. If something cannot be written against this subset, the
-missing feature is the next compiler slice, not a workaround to hide.
-
-Two things this example already tells you, because the compiler insisted:
-
-- `fs_write_text` returns a `Result`, and you are **not allowed to ignore it** —
-  the first version of this page called it as a statement and was refused. Either
-  `match` it or use a fatal builtin (`write_file`) when giving up is correct.
-- `?` only works in a function that *returns* a `Result`. `expr?;` inside `fn
-  main()` with no return type is refused with a message that names both types
-  (§8). This is rule 2 of §6 biting on the smallest possible program.
-
----
 
 ## 8. When the compiler says no
 
@@ -498,22 +500,22 @@ currently verified compiler subset; report a mismatch with a reproducer.
 
 ## 9. Where to go next
 
-1. **Work through the examples** — `54_average.sd`, `55_vowels.sd` and
+1. **Work through the examples** -- `54_average.sd`, `55_vowels.sd` and
    `53_count_lines.sd` cover simple computation, text iteration and file I/O.
-2. **Read [LANGUAGE.md](LANGUAGE.md)** — the norm: syntax, types, the builtin
+2. **Read [LANGUAGE.md](LANGUAGE.md)** -- the norm: syntax, types, the builtin
    table, the modules rules.
-3. **Read [LANGUAGE.md §8](LANGUAGE.md#8-memory-semantics-in-one-page)** when a
-   copy, move or `ref` surprises you.
-4. **Skim [examples/](../examples/)** — 86 programs, 83 of them numbered, each
+3. **Read [LANGUAGE.md section 8](LANGUAGE.md#8-memory-semantics-in-one-page)**
+   when a copy, move or `ref` surprises you.
+4. **Skim [examples/](../examples/)** -- 90 programs, 87 of them numbered, each
    with a golden output file next to it and the great majority in the
-   `make test-native` positive list. `04_memory_scope` and `13_copy` for §3,
-   `29_utf8` for §4, `08_arrays` and `30_containers` for §5, `32_result_option`
-   and `49_try_read_file` for §6, `72_for_map` and `73_string_order` for the two
-   container facts §5 states, `78_view` for the one borrowed-`bytes` slice that
-   does not copy.
-5. **Check [LANGUAGE.md §12](LANGUAGE.md#12-not-in-the-core)** before assuming
-   another language's features are available. The core intentionally omits
-   generics, closures and async; raw pointers require `unsafe`.
+   `make test-native` positive list. `04_memory_scope` and `13_copy` for
+   section 3, `29_utf8` for section 4, `08_arrays` and `30_containers` for
+   section 5, `32_result_option` and `49_try_read_file` for section 6,
+   `72_for_map` and `73_string_order` for the two container facts section 5
+   states, `78_view` for the one borrowed-`bytes` slice that does not copy.
+5. **Check [LANGUAGE.md section 12](LANGUAGE.md#12-not-in-the-core)** before
+   assuming another language's features are available. The core intentionally
+   omits generics, closures and async; raw pointers require `unsafe`.
 
 To check the whole toolchain instead of trusting this page:
 
