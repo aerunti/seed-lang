@@ -16,9 +16,13 @@ jobs:
       - name: Install MinGW-w64
         shell: pwsh
         run: |
-          choco install mingw --no-progress -y
-          $dirs = @('C:\tools\mingw64\bin', 'C:\ProgramData\chocolatey\bin') |
+          $dirs = @('C:\mingw64\bin', 'C:\tools\mingw64\bin', 'C:\ProgramData\chocolatey\bin') |
             Where-Object { Test-Path (Join-Path $_ 'gcc.exe') }
+          if ($dirs.Count -eq 0) {
+            choco install mingw --no-progress -y
+            $dirs = @('C:\tools\mingw64\bin', 'C:\ProgramData\chocolatey\bin') |
+              Where-Object { Test-Path (Join-Path $_ 'gcc.exe') }
+          }
           if ($dirs.Count -eq 0) { throw 'MinGW-w64 gcc.exe was not installed' }
           $env:PATH = (($dirs -join ';') + ';' + $env:PATH)
           $dirs | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
