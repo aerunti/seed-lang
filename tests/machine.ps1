@@ -4,14 +4,16 @@
 # The generated installer verifies its own Authenticode signature before
 # copying anything: a tampered setup is refused for every scope, and a
 # machine-wide install additionally requires a trusted signature. This gate
-# exercises the refusal path and, when the runner is elevated, a real
-# per-machine install; otherwise it asserts the generated contract.
+# exercises the refusal path and the per-user install; with -Elevate it
+# relaunches itself through the Windows UAC prompt and performs a real
+# per-machine install, otherwise it asserts the generated contract.
 
 [CmdletBinding()]
 param(
     [string]$Seedc = '',
     [string]$Iscc = '',
-    [string]$Work = ''
+    [string]$Work = '',
+    [switch]$Elevate
 )
 
 Set-StrictMode -Version Latest
@@ -39,16 +41,47 @@ if ([string]::IsNullOrWhiteSpace($Iscc) -or -not (Test-Path -LiteralPath $Iscc -
     exit 0
 }
 
+function Fail([string]$message) {
+    [Console]::Error.WriteLine("machine: FAIL - $message")
+    exit 1
+}
+
+# The per-machine branch needs an elevated process. A normal Inno install shows
+# the usual UAC consent dialog when the user picks "all users"; this gate does
+# the same thing on request: -Elevate relaunches the script through UAC, the
+# user confirms the prompt, and the elevated child runs the full check.
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdmin = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin -and $Elevate) {
+    function QuoteArg([string]$value) {
+        if ($value -match '\s') { return '"' + $value + '"' }
+        return $value
+    }
+    $pwsh = (Get-Process -Id $PID).Path
+    $childArgs = @('-NoProfile', '-File', (QuoteArg $PSCommandPath), '-Elevate',
+                   '-Seedc', (QuoteArg $Seedc), '-Iscc', (QuoteArg $Iscc))
+    if ($PSBoundParameters.ContainsKey('Work')) {
+        $childArgs += @('-Work', (QuoteArg $Work))
+    }
+    Write-Host 'machine: requesting administrator approval (confirm the Windows UAC prompt)'
+    try {
+        $child = Start-Process -FilePath $pwsh -Verb RunAs -ArgumentList $childArgs -Wait -PassThru
+    }
+    catch {
+        Fail "elevation was not granted: $($_.Exception.Message)"
+    }
+    if ($child.ExitCode -ne 0) { Fail "the elevated gate failed (exit $($child.ExitCode))" }
+    Write-Host 'machine: ok (elevated run)'
+    exit 0
+}
+
 $cleanup = $false
 if ([string]::IsNullOrWhiteSpace($Work)) {
     $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("seed-machine-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $Work | Out-Null
     $cleanup = $true
-}
-
-function Fail([string]$message) {
-    [Console]::Error.WriteLine("machine: FAIL - $message")
-    exit 1
 }
 
 $cert = $null
@@ -130,10 +163,7 @@ fn main() { unsafe { print(seed_add(2, 3)); } }
     }
 
     # Machine mode: with an elevated runner install and verify the Program
-    # Files registry/layout; otherwise assert that the elevation path refuses.
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $isAdmin = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole(
-        [Security.Principal.WindowsBuiltInRole]::Administrator)
+    # Files registry/layout; otherwise assert the elevation contract.
     if ($isAdmin) {
         # A machine-wide install requires a valid, trusted signature. Trust the
         # throwaway certificate for the duration of the check, then install to
@@ -175,10 +205,11 @@ fn main() { unsafe { print(seed_add(2, 3)); } }
     }
     else {
         # Not elevated: a machine-scope install cannot run here without a UAC
-        # prompt. The generated script must gate it on admin mode (IsAdminInstallMode)
-        # plus a trusted signature, which the tampered-setup check above already
-        # exercises for the refusal path.
-        Write-Host 'machine: per-machine install requires an elevated runner; contract asserted'
+        # prompt. The generated script gates it on admin mode
+        # (IsAdminInstallMode) plus a trusted signature, which the
+        # tampered-setup check above already exercises for the refusal path.
+        # Rerun with -Elevate to confirm the UAC prompt and run it for real.
+        Write-Host 'machine: per-machine install requires elevation; rerun with -Elevate to confirm the UAC prompt (contract asserted)'
     }
 }
 finally {

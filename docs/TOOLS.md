@@ -150,7 +150,9 @@ session. `tests/machine.ps1` covers the signed per-user install, the tampered
 refusal (no files copied) and the machine contract; on an elevated runner it
 imports the throwaway certificate into `LocalMachine\Root`, performs a real
 `/ALLUSERS` install, runs the app and checks the per-machine SxS layout and
-uninstall entry.
+uninstall entry. `tests/machine.ps1 -Elevate` requests that elevation through
+the normal Windows UAC consent window (one confirmation) and then runs the
+elevated check; without it the gate asserts the contract only.
 
 ## Local dependencies
 
