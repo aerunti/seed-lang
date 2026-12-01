@@ -32,7 +32,12 @@ The production target is the existing `seed-lang.com` Caddy vhost on `evolua`:
 
 The Caddy block changes from `reverse_proxy localhost:8090` (the old
 `seed-site` app) to `root * <current>` + `file_server`. HAProxy, TLS and
-`git.seed-lang.com` are unchanged. The old site is archived, not served.
+`git.seed-lang.com` are unchanged. The ready-to-apply vhost, including the old
+URL redirects, is [`caddy.conf`](caddy.conf). The old site is archived, not
+served.
+
+A preview can be served from `/var/www/seed-lang-preview` on
+`127.0.0.1:8092` without touching the production vhost.
 
 ## Docs
 

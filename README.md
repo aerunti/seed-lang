@@ -5,6 +5,10 @@ runtime, specification and the target `std` modules. The project prioritizes a
 small language surface, predictable costs, and automatic cleanup of resources.
 It is an alpha; the implementation and its tested subset are still evolving.
 
+Website: <https://seed-lang.com> · Releases:
+<https://github.com/aerunti/seed-lang/releases> · Libraries:
+<https://github.com/aerunti/seed-libs>
+
 The language and the target ABI are counted separately. The language surface is
 [`spec/surface.txt`](spec/surface.txt) (23 keywords, 12 type names, 25 safe
 builtins); the names the compiler implements for one target or instruction set
