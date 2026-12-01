@@ -16,8 +16,8 @@ on the [releases page](/releases/) and on
 ## Linux x86-64
 
 ```sh
-curl -LO https://github.com/aerunti/seed-lang/releases/download/v0.1.2-alpha/seed-0.1.2-alpha-linux-x86_64.tar.gz
-curl -LO https://github.com/aerunti/seed-lang/releases/download/v0.1.2-alpha/SHA256SUMS
+curl -LO https://seed-lang.com/downloads/latest/seed-0.1.2-alpha-linux-x86_64.tar.gz
+curl -LO https://seed-lang.com/downloads/latest/SHA256SUMS
 sha256sum -c SHA256SUMS
 tar xzf seed-0.1.2-alpha-linux-x86_64.tar.gz
 export PATH="$PWD/bin:$PATH"
@@ -43,7 +43,7 @@ Use **PowerShell 7**. The release does not need MinGW or Git Bash.
 
 ```powershell
 $zip = "seed-0.1.2-alpha-windows-x86_64.zip"
-Invoke-WebRequest "https://github.com/aerunti/seed-lang/releases/download/v0.1.2-alpha/$zip" -OutFile $zip
+Invoke-WebRequest "https://seed-lang.com/downloads/latest/$zip" -OutFile $zip
 Expand-Archive $zip -DestinationPath "$env:LOCALAPPDATA\Programs\Seed"
 $env:PATH = "$env:LOCALAPPDATA\Programs\Seed\bin;$env:PATH"
 seed --version

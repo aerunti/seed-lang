@@ -41,9 +41,11 @@ A preview can be served from `/var/www/seed-lang-preview` on
 
 ## Docs
 
-Canonical documentation stays in `seed-lang/docs/`; the site links to the same
-files. The next step is generating the docs pages from those Markdown files
-(with link rewriting) instead of linking to GitHub.
+Canonical documentation stays in `seed-lang/docs/` and the root Markdown. The
+site build runs `site/scripts/sync_docs.ps1`, which copies the selected files,
+adds front matter, strips the leading H1 and rewrites relative links to
+`/docs/<slug>/` or GitHub. Generated pages are ignored by git; edit the
+canonical source, then rebuild. `_index.md` is hand-written.
 
 ## Redirects
 

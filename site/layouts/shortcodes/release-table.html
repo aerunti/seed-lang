@@ -14,16 +14,17 @@
   {{ range .artifacts }}
     <tr>
       <td>{{ .target }}</td>
-      <td><a href="https://github.com/aerunti/seed-lang/releases/download/v{{ $rel.version }}/{{ .archive }}">{{ .archive }}</a></td>
-      <td><a href="https://github.com/aerunti/seed-lang/releases/download/v{{ $rel.version }}/SHA256SUMS">SHA256SUMS</a></td>
+      <td><a href="/downloads/latest/{{ .archive }}">{{ .archive }}</a></td>
+      <td><a href="/downloads/latest/SHA256SUMS">SHA256SUMS</a></td>
       <td>{{ .bytes }}</td>
     </tr>
   {{ end }}
   </tbody>
 </table>
+<p>The site serves these files directly; <code>SHA256SUMS</code> matches them.</p>
 <p>
-  <a href="https://github.com/aerunti/seed-lang/releases/download/v{{ .version }}/SHA256SUMS">SHA256SUMS</a> ·
-  <a href="https://github.com/aerunti/seed-lang/releases/download/v{{ .version }}/release.json">release.json</a> ·
+  <a href="/downloads/latest/SHA256SUMS">SHA256SUMS</a> ·
+  <a href="/downloads/latest/release.json">release.json</a> ·
   <a href="https://github.com/aerunti/seed-lang/releases/tag/v{{ .version }}">GitHub release</a>
 </p>
 {{ else }}
