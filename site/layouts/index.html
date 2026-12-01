@@ -1,0 +1,132 @@
+{{ define "main" }}
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="badge">Alpha · MIT · Linux x86-64 reference</p>
+      <h1>A small systems language you can hold in your head.</h1>
+      <p class="lede">
+        Seed keeps the surface compact: 23 keywords, explicit ownership,
+        deterministic cleanup and no garbage collector. The compiler is written
+        in Seed and bootstraps from a small C stage-0. Shared libraries are the
+        default; a static binary is an explicit choice.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="/install/">Install Seed</a>
+        <a class="btn" href="{{ site.Params.github }}">Source on GitHub</a>
+        <a class="btn" href="/docs/">Read the docs</a>
+      </div>
+      <p class="hero-note">
+        Current release: <strong>{{ site.Params.version }}</strong> ·
+        <a href="/releases/">checksums and notes</a> ·
+        <a href="/docs/windows/">Windows quickstart</a>
+      </p>
+    </div>
+    <div class="code-card" aria-label="Hello world in Seed">
+      <div class="code-title">hello.sd</div>
+      <pre><code>fn main() {
+  print("hello, world");
+}</code></pre>
+      <div class="code-foot">No runtime, no GC; a static Linux ELF by default.</div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Why another systems language?</h2>
+    <div class="cards">
+      <article class="card">
+        <h3>Small by contract</h3>
+        <p>23 keywords, 12 type names and a measured builtin budget. No traits,
+        generics, closures or inheritance. A feature needs a real consumer and
+        a measurement.</p>
+      </article>
+      <article class="card">
+        <h3>Cleanup you can see</h3>
+        <p>Values copy, resources move, <code>ref</code> borrows for a call and
+        the scope destroys. No GC and no manual <code>free</code>; raw memory
+        and FFI require <code>unsafe</code>.</p>
+      </article>
+      <article class="card">
+        <h3>One library copy</h3>
+        <p>Shared libraries are the default on Linux and Windows. Versioned
+        files, an ABI tag and a lock file keep multiple applications on the same
+        installed copy.</p>
+      </article>
+      <article class="card">
+        <h3>Fast feedback</h3>
+        <p>The compiler is self-hosted and small. A Windows PE hello compiles in
+        tens of milliseconds; the repo ships examples, goldens and gates for
+        every target it claims.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="band muted">
+  <div class="wrap two-col">
+    <div>
+      <h2>Start in a minute</h2>
+      <p>Download the release and run the compiler. The Windows archive
+      includes the toolchain, so a C compiler is only needed when building
+      Seed from source.</p>
+      <p><a class="btn primary" href="/install/">Installation guide</a></p>
+    </div>
+    <div class="code-card">
+      <div class="code-title">Linux / macOS</div>
+      <pre><code>tar xzf seed-{{ site.Params.version }}-linux-x86_64.tar.gz
+export PATH="$PWD/bin:$PATH"
+seed hello.sd -o hello
+./hello</code></pre>
+      <div class="code-title">Windows (PowerShell 7)</div>
+      <pre><code>Expand-Archive seed-{{ site.Params.version }}-windows-x86_64.zip .
+$env:PATH = "$PWD\bin;$env:PATH"
+seed .\hello.sd -o .\hello.exe
+.\hello.exe</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>What is in the box</h2>
+    <div class="link-grid">
+      <a class="link-card" href="/docs/">
+        <h3>Documentation</h3>
+        <p>Start Here, the language guide, tools, platforms and the shared
+        library plan.</p>
+      </a>
+      <a class="link-card" href="/libs/">
+        <h3>Libraries</h3>
+        <p><code>seed-libs</code>: 25 focused packages, one file per package,
+        vendored into a project.</p>
+      </a>
+      <a class="link-card" href="/releases/">
+        <h3>Releases</h3>
+        <p>Linux and Windows artifacts, SHA-256 checksums, the release manifest
+        and the changelog.</p>
+      </a>
+      <a class="link-card" href="/community/">
+        <h3>Community</h3>
+        <p>MIT license, DCO contributions, code of conduct, security policy and
+        the roadmap.</p>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="band status">
+  <div class="wrap">
+    <h2>Status, honestly</h2>
+    <p>
+      Seed is an <strong>alpha</strong>. Linux x86-64 is the reference target;
+      Windows x86-64 is a supported subset (beta); macOS arm64 is a tested
+      slice. The package registry, production code signing and the general
+      arm64 backend are not done. Read the
+      <a href="/docs/">documentation</a> and the
+      <a href="{{ site.Params.github }}/blob/main/ROADMAP.md">roadmap</a>
+      before adopting it for a product.
+    </p>
+  </div>
+</section>
+{{ end }}

@@ -1,0 +1,106 @@
+---
+title: "Install Seed"
+description: "Download the current alpha release or build the compiler from source."
+weight: 10
+---
+
+Seed is distributed as a portable toolchain archive for Linux x86-64 and
+Windows x86-64. The archive contains the compiler, the `seed` wrapper, the
+stage-0 interpreter, docs, examples and the spec. **No C compiler is needed to
+use a release.**
+
+The current release is **{{< param "version" >}}**. Downloads and checksums are
+on the [releases page](/releases/) and on
+[GitHub]({{< param "releases" >}}).
+
+## Linux x86-64
+
+```sh
+curl -LO https://github.com/aerunti/seed-lang/releases/download/v0.1.2-alpha/seed-0.1.2-alpha-linux-x86_64.tar.gz
+curl -LO https://github.com/aerunti/seed-lang/releases/download/v0.1.2-alpha/SHA256SUMS
+sha256sum -c SHA256SUMS
+tar xzf seed-0.1.2-alpha-linux-x86_64.tar.gz
+export PATH="$PWD/bin:$PATH"
+seed --version
+```
+
+Create `hello.sd`:
+
+```sd
+fn main() {
+  print("hello, world");
+}
+```
+
+```sh
+seed hello.sd -o hello
+./hello
+```
+
+## Windows x86-64
+
+Use **PowerShell 7**. The release does not need MinGW or Git Bash.
+
+```powershell
+$zip = "seed-0.1.2-alpha-windows-x86_64.zip"
+Invoke-WebRequest "https://github.com/aerunti/seed-lang/releases/download/v0.1.2-alpha/$zip" -OutFile $zip
+Expand-Archive $zip -DestinationPath "$env:LOCALAPPDATA\Programs\Seed"
+$env:PATH = "$env:LOCALAPPDATA\Programs\Seed\bin;$env:PATH"
+seed --version
+```
+
+```powershell
+seed .\hello.sd -o .\hello.exe
+.\hello.exe
+```
+
+See the [Windows quickstart](/docs/windows/) for troubleshooting, the
+from-source MinGW path, projects and library vendoring.
+
+## Build from source
+
+Linux and macOS:
+
+```sh
+make -C bootstrap seed0
+bash tools/seed_install.sh "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+seed --version
+```
+
+Windows (PowerShell 7):
+
+```powershell
+winget install --id BrechtSanders.WinLibs.POSIX.UCRT --exact
+# add the mingw64\bin directory reported by winget to PATH
+pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
+$env:PATH = "$PWD\prefix\bin;$env:PATH"
+seed --version
+```
+
+The full Windows instructions are in the
+[repository](https://github.com/aerunti/seed-lang/blob/main/docs/WINDOWS.md).
+
+## Verify a download
+
+Every release records a SHA-256 for each archive in `SHA256SUMS` and
+`release.json`. Verify before running:
+
+```sh
+sha256sum -c SHA256SUMS
+```
+
+```powershell
+Get-FileHash .\seed-0.1.2-alpha-windows-x86_64.zip -Algorithm SHA256
+```
+
+The alpha artifacts are **unsigned**; Windows SmartScreen may warn and a
+machine-wide install is refused until a trusted certificate is configured.
+See [code signing](/signing/).
+
+## Upgrade and uninstall
+
+Replace the extracted directory with the new archive; the toolchain is
+self-contained and does not write outside its prefix and the project
+directories. To uninstall, remove the extracted directory and its `bin` entry
+from `PATH`. Projects keep their own `seed.toml`, `seed.lock` and build output.

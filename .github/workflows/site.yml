@@ -1,0 +1,46 @@
+name: site
+
+on:
+  push:
+    branches: [main, main-integration]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build seed-lang.com
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hugo
+        uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.171.0'
+          extended: true
+      - name: Build
+        run: hugo -s site --minify --destination public
+      - name: Reject template leakage
+        run: |
+          if grep -R '{{' public --include='*.html'; then
+            echo 'site: template syntax leaked into the output' >&2
+            exit 1
+          fi
+      - name: Smoke pages
+        run: |
+          test -f public/index.html
+          test -f public/install/index.html
+          test -f public/releases/index.html
+          test -f public/sitemap.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-public
+          path: public
+          if-no-files-found: error

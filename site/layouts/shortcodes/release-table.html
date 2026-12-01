@@ -1,0 +1,31 @@
+{{ $rel := hugo.Data.releases }}
+{{ with $rel }}
+<p>
+  Latest: <strong>{{ .version }}</strong> ·
+  commit <code>{{ substr .commit 0 12 }}</code> ·
+  built {{ .built_at }} ·
+  signing: <strong>{{ .signing }}</strong>
+</p>
+<table>
+  <thead>
+    <tr><th>Target</th><th>Artifact</th><th>SHA-256</th><th>Bytes</th></tr>
+  </thead>
+  <tbody>
+  {{ range .artifacts }}
+    <tr>
+      <td>{{ .target }}</td>
+      <td><a href="https://github.com/aerunti/seed-lang/releases/download/v{{ $rel.version }}/{{ .archive }}">{{ .archive }}</a></td>
+      <td><code>{{ .sha256 }}</code></td>
+      <td>{{ .bytes }}</td>
+    </tr>
+  {{ end }}
+  </tbody>
+</table>
+<p>
+  <a href="https://github.com/aerunti/seed-lang/releases/download/v{{ .version }}/SHA256SUMS">SHA256SUMS</a> ·
+  <a href="https://github.com/aerunti/seed-lang/releases/download/v{{ .version }}/release.json">release.json</a> ·
+  <a href="https://github.com/aerunti/seed-lang/releases/tag/v{{ .version }}">GitHub release</a>
+</p>
+{{ else }}
+<p>The release manifest is not generated yet.</p>
+{{ end }}

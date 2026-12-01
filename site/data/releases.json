@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "version": "0.1.2-alpha",
+  "commit": "420bc0b670287b4202145eb05e1f291d88997193",
+  "built_at": "2026-12-01T15:45:45Z",
+  "signing": "unsigned",
+  "artifacts": [
+    {
+      "target": "linux-x86_64",
+      "archive": "seed-0.1.2-alpha-linux-x86_64.tar.gz",
+      "sha256": "b3528a54ffd4cc7ab556d620f0d17c7a5da4f3909bec0858467485e05ec35d0d",
+      "bytes": 645990,
+      "compiler_version": "seed 0.1.2-alpha",
+      "smoke": "hello, world",
+      "signing": "unsigned"
+    },
+    {
+      "target": "windows-x86_64",
+      "archive": "seed-0.1.2-alpha-windows-x86_64.zip",
+      "sha256": "7b9e2a2835fc5be59fa02fa19afe0516d96287f36065e930d6976f94e50c443e",
+      "bytes": 809818,
+      "compiler_version": "seed 0.1.2-alpha",
+      "smoke": "hello, world",
+      "signing": "unsigned"
+    }
+  ]
+}

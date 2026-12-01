@@ -1,0 +1,47 @@
+# seed-lang.com
+
+Static Hugo site for Seed. This replaces the old Seed web application from the
+previous language variant; the site content is written for the current
+`seed-lang` repository.
+
+## Build
+
+Hugo **0.171.0 extended** (pinned in CI):
+
+```powershell
+hugo -s site --minify
+```
+
+```sh
+hugo -s site --minify
+```
+
+The output is `site/public/`. The page content is in `site/content/`; the
+release table reads `site/data/releases.json` (generated from `dist/release.json`
+by the release job).
+
+## Deploy
+
+The production target is the existing `seed-lang.com` Caddy vhost on `evolua`:
+
+1. build `site/public/`;
+2. copy it to `/var/www/seed-lang.com/releases/<git-sha>/`;
+3. switch `/var/www/seed-lang.com/current` atomically;
+4. keep the previous release for rollback;
+5. smoke `GET /`, `/docs/`, `/install/`, `/releases/` and the old-URL redirects.
+
+The Caddy block changes from `reverse_proxy localhost:8090` (the old
+`seed-site` app) to `root * <current>` + `file_server`. HAProxy, TLS and
+`git.seed-lang.com` are unchanged. The old site is archived, not served.
+
+## Docs
+
+Canonical documentation stays in `seed-lang/docs/`; the site links to the same
+files. The next step is generating the docs pages from those Markdown files
+(with link rewriting) instead of linking to GitHub.
+
+## Redirects
+
+`redirects.txt` lists the old paths and their replacements (301). The old
+site's sitemap had 225 URLs, mostly `/docs`, `/docs/ridge*` and the
+`/es`, `/fr`, `/it` locales.

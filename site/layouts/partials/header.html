@@ -1,0 +1,14 @@
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Seed home">
+      <span class="brand-mark" aria-hidden="true">◍</span>
+      <span>Seed</span>
+    </a>
+    <nav aria-label="Main">
+      {{ range .Site.Menus.main }}
+        <a href="{{ .URL }}" {{ if $.IsMenuCurrent "main" . }}aria-current="page"{{ end }}>{{ .Name }}</a>
+      {{ end }}
+      <a class="nav-github" href="{{ site.Params.github }}">GitHub</a>
+    </nav>
+  </div>
+</header>
