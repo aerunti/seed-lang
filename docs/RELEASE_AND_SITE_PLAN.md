@@ -1,6 +1,6 @@
 # Release and site plan
 
-Status: proposed, 2026-12-02. Scope: public release distribution, the
+Status: in progress, 2026-12-01. Implemented: release artifacts and manifest, tag `v0.1.2-alpha` with a draft GitHub Release, Windows/onboarding quickstart fixes, static site MVP and preview build, `seed-libs` links. Remaining: publish the draft, production Caddy cutover, docs generation from Markdown, and the production signing certificate. Scope: public release distribution, the
 onboarding fixes from the first-contact review, the `seed-lang.com` rebuild and
 the cross-links between the repositories and the site.
 
@@ -31,6 +31,34 @@ current compiler; it must be rewritten. The domain, TLS, deployment host and
 SEO history are worth keeping; the old application, prose and data model are
 not.
 
+## 1.1 Progress (2026-12-01)
+
+- **Phase 0:** the old `seed-site` application is backed up at
+  `/root/backups/seed-site-20261201T152035Z` (git bundle, source tar, sitemap,
+  Caddy/systemd units).
+- **Phase 1:** `tools/release_toolchain.ps1` and `.sh` build the Linux and
+  Windows artifacts; `tools/release_manifest.ps1` emits `release.json` and
+  `SHA256SUMS`. The `v0.1.2-alpha` tag points at `420bc0b`; the release
+  workflow built both artifacts and the manifest and created a **draft**
+  GitHub Release. Linux and Windows artifacts report `seed 0.1.2-alpha` and
+  smoke `hello, world`; the Windows zip was re-extracted and ran a fresh
+  program.
+- **Phase 2:** `docs/WINDOWS.md`, the corrected quickstarts, `CHANGELOG.md`,
+  the README entry point, `START_HERE` facts and the library vendoring recipe
+  are in. `make docs` and `gates-fast` pass on Linux; the Windows gates pass
+  locally with and without Inno Setup.
+- **Phase 3:** `site/` is a static Hugo 0.171.0 site for the current language
+  (landing, install, releases, libs, community, signing, docs and Windows).
+  The site workflow builds it, rejects template leakage and uploads the output;
+  a preview is served from `/var/www/seed-lang-preview` on `127.0.0.1:8092`.
+  Production cutover is still pending; `site/caddy.conf` is ready.
+- **Phase 4:** `seed-libs` links the language/site and documents project
+  vendoring; the stale `../libs` paths are gone.
+
+Remaining for the plan: publish the draft release (the
+`publish-release` workflow), apply `site/caddy.conf`, generate the docs pages
+from the canonical Markdown, complete the redirect map in Caddy, set the
+GitHub description/homepage, and configure a production signing certificate.
 ## 2. Decisions
 
 1. **Static site, not the old Seed web app.** Build `seed-lang.com` as static
