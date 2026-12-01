@@ -3,7 +3,7 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
-## [Unreleased]
+## [0.1.3-alpha] - 2026-12-01
 
 ### Added
 
