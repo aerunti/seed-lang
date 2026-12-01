@@ -302,6 +302,65 @@ begin
   end;
   Result := Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
 end;
+
+function GetSetupSignatureState(): Integer;
+var
+  ResultCode: Integer;
+  ScriptFile: String;
+  Script: String;
+begin
+  Script := '`$p = ' + #39 + ExpandConstant('{srcexe}') + #39 + #13#10;
+  Script := Script + '`$env:PSModulePath = Join-Path `$env:SystemRoot ' + #39 + 'system32\WindowsPowerShell\v1.0\Modules' + #39 + #13#10;
+  Script := Script + '`$state = 1' + #13#10;
+  Script := Script + '`$i = 0' + #13#10;
+  Script := Script + 'while (`$i -lt 3) {' + #13#10;
+  Script := Script + '  `$s = Get-AuthenticodeSignature -LiteralPath `$p -ErrorAction SilentlyContinue' + #13#10;
+  Script := Script + '  if (`$null -ne `$s) {' + #13#10;
+  Script := Script + '    if (`$s.Status -eq ' + #39 + 'Valid' + #39 + ') { exit 0 }' + #13#10;
+  Script := Script + '    if (`$s.Status -eq ' + #39 + 'NotSigned' + #39 + ') { exit 2 }' + #13#10;
+  Script := Script + '    if (`$s.Status -eq ' + #39 + 'HashMismatch' + #39 + ') { `$state = 1 }' + #13#10;
+  Script := Script + '    elseif (`$s.SignerCertificate -ne `$null) { exit 3 }' + #13#10;
+  Script := Script + '    else { `$state = 1 }' + #13#10;
+  Script := Script + '  }' + #13#10;
+  Script := Script + '  Start-Sleep -Milliseconds 500' + #13#10;
+  Script := Script + '  `$i = `$i + 1' + #13#10;
+  Script := Script + '}' + #13#10;
+  Script := Script + 'exit `$state' + #13#10;
+  ScriptFile := ExpandConstant('{%TEMP}\seed-verify-' + ExtractFileName(ExpandConstant('{srcexe}')) + '.ps1');
+  if not SaveStringToFile(ScriptFile, Script, False) then
+  begin
+    Result := 1;
+    exit;
+  end;
+  if not Exec('powershell.exe',
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptFile + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    DeleteFile(ScriptFile);
+    Result := 1;
+    exit;
+  end;
+  DeleteFile(ScriptFile);
+  Result := ResultCode;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  State: Integer;
+begin
+  State := GetSetupSignatureState();
+  if State = 1 then
+  begin
+    Result := 'The installer is damaged or its signature is invalid. Download it again.';
+    exit;
+  end;
+  if IsAdminInstallMode() and (State <> 0) then
+  begin
+    Result := 'A machine-wide install requires a valid, trusted signature.';
+    exit;
+  end;
+  Result := '';
+end;
 "@
 Set-Content -LiteralPath $issPath -Value $iss -Encoding utf8NoBOM
 

@@ -130,6 +130,28 @@ and verification status. `-SelfSigned` creates a throwaway certificate for
 gates (`tests/release.ps1`). `tests/sxs_majors.ps1` proves two major versions
 (`libname-1.dll`, `libname-2.dll`) coexist in one directory with two apps.
 
+### Installer signature preflight and scopes
+
+The generated installer verifies its own Authenticode signature in
+`PrepareToInstall`, before any file is copied, by running a small PowerShell
+helper (`Get-AuthenticodeSignature`). The signature covers the compressed
+payload, so a tampered installer is refused for **every** scope:
+
+- `Valid` (trusted chain): allowed, including `/ALLUSERS`;
+- `NotSigned` or a signer that is not trusted: allowed only for a per-user
+  (`/CURRENTUSER`) install; a machine-wide install is refused with
+  “A machine-wide install requires a valid, trusted signature.”;
+- `HashMismatch` or an unreadable signature: refused with “The installer is
+  damaged or its signature is invalid. Download it again.”.
+
+The child PowerShell resets `PSModulePath` to the Windows PowerShell module
+directory so the check works even when Setup was launched from a PowerShell 7
+session. `tests/machine.ps1` covers the signed per-user install, the tampered
+refusal (no files copied) and the machine contract; on an elevated runner it
+imports the throwaway certificate into `LocalMachine\Root`, performs a real
+`/ALLUSERS` install, runs the app and checks the per-machine SxS layout and
+uninstall entry.
+
 ## Local dependencies
 
 Dependencies are local source directories. Declare them in `seed.toml` and

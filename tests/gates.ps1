@@ -107,6 +107,10 @@ Invoke-Gate -Name 'Windows release job' -Action {
     & (Join-Path $Root 'tests/release.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
 }
 
+Invoke-Gate -Name 'Windows installer preflight (machine)' -Action {
+    & (Join-Path $Root 'tests/machine.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "gates: failed ($($failures.Count))"
     foreach ($failure in $failures) { Write-Host "  $failure" }

@@ -94,7 +94,10 @@ supplied, and `seed pack -Sign` signs the payload and setup (a self-signed
 certificate covers the gate). `tools/release_windows.ps1` runs the whole
 release (pack → sign → verify → install → run → uninstall) and records
 `release.json`; `tests/sxs_majors.ps1` proves two major versions coexist side
-by side. Still pending: a production Authenticode certificate and explicit
+by side. The generated installer verifies its own signature before copying
+anything (tampered setups are refused; machine installs need a trusted chain),
+covered by `tests/machine.ps1`. Still pending: a production Authenticode
+certificate and explicit
 per-thread activation contexts for plugins. The
 macOS call path
 classifies an import by library name: a relative `.dylib` is a Seed library and
