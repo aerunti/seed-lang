@@ -1,8 +1,9 @@
 name: publish-release
 
 # The tag workflow creates a DRAFT release so a maintainer can review the
-# artifacts and notes. Run this workflow from the Actions tab to publish that
-# draft; it uses the repository token and does not rebuild anything.
+# artifacts and notes. Publishing is a deliberate manual step: run this
+# workflow from the Actions tab, or push the `release-publish` branch. Both
+# paths run with the repository token and do not rebuild anything.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +11,8 @@ on:
         description: 'Release tag to publish'
         required: true
         default: 'v0.1.2-alpha'
+  push:
+    branches: [release-publish]
 
 permissions:
   contents: write
@@ -18,10 +21,12 @@ jobs:
   publish:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || 'v0.1.2-alpha' }}
     steps:
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release edit "${{ inputs.tag }}" --draft=false --prerelease
-          gh release view "${{ inputs.tag }}" --json url,isDraft,isPrerelease,assets
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets
