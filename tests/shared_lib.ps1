@@ -135,8 +135,13 @@ fn main() {
   }
 }
 '@
-        & $Seedc 'app.sd' 'app.exe' windows
+        $iconBytes = [Convert]::FromBase64String('AAABAAEAEBAAAAEAIACzAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAAAFzUkdCAK7OHOkAAAAEZ0FNQQAAsY8L/GEFAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAASElEQVQ4T2NgiLL5TxHGECAVYwiQijEEomz+4wPoajEMIAbgNIAUMAgNIBVgGECqIYPUAGINQdGDbgAhQ9DVYjWAJIwhQCIGAIrRnWEjGS13AAAAAElFTkSuQmCC')
+        [System.IO.File]::WriteAllBytes((Join-Path $Work 'app.ico'), $iconBytes)
+        & $Seedc 'app.sd' 'app.exe' windows "icon=$(Join-Path $Work 'app.ico')"
         if ($LASTEXITCODE -ne 0) { Fail "the executable did not build (exit $LASTEXITCODE)" }
+        Add-Type -AssemblyName System.Drawing
+        $exeIcon = [System.Drawing.Icon]::ExtractAssociatedIcon((Join-Path $Work 'app.exe'))
+        if ($null -eq $exeIcon) { Fail 'the executable has no embedded icon' }
 
         $app = [System.IO.File]::ReadAllBytes((Join-Path $Work 'app.exe'))
         if (-not (Test-Contains-Text $app 'libmath.dll')) { Fail 'the executable does not import libmath.dll' }

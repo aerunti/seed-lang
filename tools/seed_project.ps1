@@ -170,6 +170,7 @@ function Read-Toml {
         Name = $null
         Version = $null
         Kind = 'bin'
+        Icon = ''
     }
     $dependencies = [ordered]@{}
     $section = ''
@@ -193,6 +194,7 @@ function Read-Toml {
                 if ($key -eq 'name') { $package.Name = $value }
                 elseif ($key -eq 'version') { $package.Version = $value }
                 elseif ($key -eq 'kind') { $package.Kind = $value }
+                elseif ($key -eq 'icon') { $package.Icon = $value }
             }
             'dependencies' {
                 $dependencies[$key] = $value
@@ -212,6 +214,7 @@ function Read-Toml {
         Name = $package.Name
         Version = $package.Version
         Kind = $package.Kind
+        Icon = $package.Icon
         Dependencies = $dependencies
     }
 }
@@ -631,7 +634,19 @@ function Invoke-ProjectCommand {
             }
             else {
                 $output = Get-ProjectOutput -Project $project -Name $toml.Name
-                Build-ProjectEntry -Project $project -Entry $entry -Output $output -Lock $lock
+                $extra = @()
+                $salt = ''
+                if ($toml.Icon) {
+                    $iconPath = Join-Path $project $toml.Icon
+                    if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
+                        Fail "icon not found: $iconPath"
+                    }
+                    $iconPath = [System.IO.Path]::GetFullPath($iconPath)
+                    $extra += "icon=$iconPath"
+                    $salt = "icon $(Get-FileSha256 -Path $iconPath)"
+                }
+                Build-ProjectEntry -Project $project -Entry $entry -Output $output -Lock $lock `
+                    -Extra $extra -Salt $salt
                 Write-Host "seed: built $output"
             }
         }

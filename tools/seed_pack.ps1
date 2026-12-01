@@ -28,7 +28,10 @@ param(
     [string]$Icon = '',
     [switch]$Installer,
     [string]$Iscc = '',
-    [string]$Seedc = ''
+    [string]$Seedc = '',
+    [switch]$Sign,
+    [string]$CertificateThumbprint = '',
+    [string]$TimestampServer = ''
 )
 
 Set-StrictMode -Version Latest
@@ -39,6 +42,32 @@ $Root = Split-Path -Parent $PSScriptRoot
 function Fail([string]$message) {
     [Console]::Error.WriteLine("seed pack: $message")
     exit 1
+}
+
+function Get-SigningCertificate([string]$Thumbprint) {
+    if (-not [string]::IsNullOrWhiteSpace($Thumbprint)) {
+        $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint" -ErrorAction SilentlyContinue
+        if ($null -eq $cert) { Fail "signing certificate not found: $Thumbprint" }
+        if (-not $cert.HasPrivateKey) { Fail 'the signing certificate has no private key' }
+        return $cert
+    }
+    $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
+        Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+    if ($null -eq $cert) {
+        Fail 'no code-signing certificate in Cert:\CurrentUser\My; pass -CertificateThumbprint'
+    }
+    return $cert
+}
+
+function Invoke-SignFile([string]$Path, $Certificate, [string]$Timestamp) {
+    $parameters = @{ FilePath = $Path; Certificate = $Certificate; HashAlgorithm = 'SHA256' }
+    if (-not [string]::IsNullOrWhiteSpace($Timestamp)) { $parameters.TimestampServer = $Timestamp }
+    $sig = Set-AuthenticodeSignature @parameters
+    if ($null -eq $sig.SignerCertificate) { Fail "signing failed: $Path" }
+    if ($sig.SignerCertificate.Thumbprint -ne $Certificate.Thumbprint) {
+        Fail "unexpected signer on $Path"
+    }
+    Write-Host "seed pack: signed $Path"
 }
 
 function Read-PackageField([string]$text, [string]$field) {
@@ -164,6 +193,24 @@ if ($shippedLibs.Count -gt 0 -and (Test-Path -LiteralPath $Seedc -PathType Leaf)
     }
 }
 
+# Icon first: it is part of the payload and must be hashed and zipped.
+$iconLine = ''
+if (-not [string]::IsNullOrWhiteSpace($Icon)) {
+    $resolvedIcon = (Resolve-Path -LiteralPath $Icon).Path
+    Copy-Item -LiteralPath $resolvedIcon -Destination (Join-Path $Payload (Split-Path -Leaf $resolvedIcon)) -Force
+    $iconLine = "SetupIconFile=$resolvedIcon"
+}
+
+# Sign the payload before hashing/zipping: the manifest records signed bytes.
+$signCert = $null
+if ($Sign) {
+    $signCert = Get-SigningCertificate $CertificateThumbprint
+    foreach ($file in (Get-ChildItem -LiteralPath $Payload -File |
+                       Where-Object { $_.Extension -in @('.exe', '.dll') })) {
+        Invoke-SignFile $file.FullName $signCert $TimestampServer
+    }
+}
+
 $files = [ordered]@{}
 Get-ChildItem -LiteralPath $Payload -File | Sort-Object Name | ForEach-Object {
     $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -192,17 +239,6 @@ $guidBytes = [byte[]]::new(16)
 $guidBytes[7] = ($guidBytes[7] -band 0x0f) -bor 0x50
 $guidBytes[8] = ($guidBytes[8] -band 0x3f) -bor 0x80
 $appId = ([guid]::new($guidBytes)).ToString()
-
-$iconLine = ''
-$iconName = ''
-if (-not [string]::IsNullOrWhiteSpace($Icon)) {
-    $iconPath = (Resolve-Path -LiteralPath $Icon).Path
-    $iconName = Split-Path -Leaf $iconPath
-    Copy-Item -LiteralPath $iconPath -Destination (Join-Path $Payload $iconName) -Force
-    $iconLine = "SetupIconFile=$($iconPath -replace '\\','\\')"
-    $manifest.files[$iconName] = "sha256:$((Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant())"
-    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
-}
 
 $issPath = Join-Path $Out "$Name.iss"
 $payloadEscaped = $Payload
@@ -284,6 +320,7 @@ if ($Installer) {
     if ($LASTEXITCODE -ne 0) { Fail "ISCC failed (exit $LASTEXITCODE)" }
     $setupPath = Join-Path $Out "$Name-$Version-setup.exe"
     if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) { Fail "the installer was not written: $setupPath" }
+    if ($Sign) { Invoke-SignFile $setupPath $signCert $TimestampServer }
 }
 
 Write-Host "seed pack: payload $Payload"

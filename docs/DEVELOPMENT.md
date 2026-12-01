@@ -148,8 +148,9 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
 - **PE**: DLL projects publish `build/libNAME-MAJOR.dll` (the file name is the
   ABI; an app pins `from "libNAME-MAJOR.dll"`). Every PE image carries a
   VERSIONINFO resource (`FileVersion`/`ProductVersion`, `ProductName`,
-  `CompanyName = Seed`) and an assembly manifest: `assemblyIdentity` plus a
-  `dependency` on each versioned Seed DLL. `seed pack` writes the matching
+  `CompanyName = Seed`), an assembly manifest: `assemblyIdentity` plus a
+  `dependency` on each versioned Seed DLL, and an icon when `icon=FILE.ico`
+  (or `[package].icon`) is supplied. `seed pack` writes the matching
   private-assembly manifest (`Seed.libNAME-MAJOR.dll.manifest`) next to the
   DLL, so the loader resolves it side by side.
 - Executables carry the same `.seed` ABI tag as libraries on Linux, so
@@ -176,8 +177,9 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
 - GNU symbol versioning is implemented for ELF libraries (`DT_VERSYM`,
   `DT_VERDEF`, a base SONAME node and a `seed-abi-N` node carrying the
   exports); a lookup for an unknown node fails.
-- Still pending: Windows assembly icons and per-user activation contexts
-  beyond the private-assembly manifest that `seed pack` installs.
+- Still pending: a production Authenticode certificate (the pipeline and a
+  self-signed gate are in place) and explicit per-thread activation contexts
+  for plugins; private per-user assemblies already cover ordinary apps.
 
 ## Memory and safety contract
 

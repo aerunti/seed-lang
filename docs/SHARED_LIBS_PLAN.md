@@ -89,8 +89,10 @@ string/Buf/List data in a library, no Windows `seed pkg` store/packaging path,
 no Authenticode and no stable C ABI. Versioning covers the artifact/ABI
 identity (SONAME, install name, PE VERSIONINFO and assembly manifest, `.seed`
 ABI tag, GNU symbol versions), the `--lib-info`/`--lib-check` tooling and the
-versioned binary-store key. Still pending: Windows assembly icons/per-user
-activation contexts beyond the private-assembly manifest and Authenticode. The
+versioned binary-store key. Windows images also embed an icon when one is
+supplied, and `seed pack -Sign` signs the payload and setup (a self-signed
+certificate covers the gate). Still pending: a production Authenticode
+certificate and explicit per-thread activation contexts for plugins. The
 macOS call path
 classifies an import by library name: a relative `.dylib` is a Seed library and
 keeps the Seed convention, while an absolute path or a libSystem/mapped C name

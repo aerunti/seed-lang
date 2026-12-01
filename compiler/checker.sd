@@ -4856,8 +4856,12 @@ pub fn compile(src: string, out_path: string) {
       }
       i = i + 1;
     }
-    w_append_version_resource(ref data, data_rva, vname, vmaj, vmin, vpat, vdll,
-                              ref sx_deps);
+    let icon = buffer(1);
+    if len(g_icon_path) > 0 {
+      icon = bytes(read_file(g_icon_path));
+    }
+    w_append_resources(ref data, data_rva, vname, vmaj, vmin, vpat, vdll,
+                       ref sx_deps, icon);
   }
   let data_bytes = bytes(data);
   if g_windows == 1 {

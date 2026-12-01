@@ -1013,12 +1013,66 @@ fn w_manifest_xml(name: string, major: int, ref deps: List[string]) -> string {
   return str(bytes(b));
 }
 
-// Append RT_VERSION and RT_MANIFEST resources to .data. The loader accepts a
-// resource directory anywhere in the image; keeping it in .data avoids a
-// fourth section and the header geometry that comes with it.
-pub fn w_append_version_resource(ref data: Buf, data_rva: int, name: string,
-                                 major: int, minor: int, patch: int,
-                                 is_dll: int, ref deps: List[string]) {
+fn w_icon_u16(icon: bytes, o: int) -> int {
+  return u8(icon[o]) + (u8(icon[o + 1]) << 8);
+}
+
+fn w_icon_u32(icon: bytes, o: int) -> int {
+  return u8(icon[o]) + (u8(icon[o + 1]) << 8) + (u8(icon[o + 2]) << 16) +
+         (u8(icon[o + 3]) << 24);
+}
+
+fn w_icon_count(icon: bytes) -> int {
+  if len(icon) < 6 { return 0; }
+  if u8(icon[0]) != 0 || u8(icon[1]) != 0 || u8(icon[2]) != 1 ||
+     u8(icon[3]) != 0 { return 0; }
+  let n = w_icon_u16(icon, 4);
+  if n <= 0 || n > 64 { return 0; }
+  if len(icon) < 6 + 16 * n { return 0; }
+  let i = 0;
+  while i < n {
+    let e = 6 + 16 * i;
+    let size = w_icon_u32(icon, e + 8);
+    let off = w_icon_u32(icon, e + 12);
+    if size <= 0 || off < 6 + 16 * n || off + size > len(icon) { return 0; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn w_icon_size(icon: bytes, i: int) -> int {
+  return w_icon_u32(icon, 6 + 16 * i + 8);
+}
+
+fn w_icon_off(icon: bytes, i: int) -> int {
+  return w_icon_u32(icon, 6 + 16 * i + 12);
+}
+
+fn w_write_group(ref out: Buf, icon: bytes, n: int) {
+  w_put16b(ref out, 0);
+  w_put16b(ref out, 1);
+  w_put16b(ref out, n);
+  let i = 0;
+  while i < n {
+    let e = 6 + 16 * i;
+    append_u8(ref out, u8(icon[e]));
+    append_u8(ref out, u8(icon[e + 1]));
+    append_u8(ref out, u8(icon[e + 2]));
+    append_u8(ref out, 0);
+    w_put16b(ref out, w_icon_u16(icon, e + 4));
+    w_put16b(ref out, w_icon_u16(icon, e + 6));
+    w_put32(ref out, w_icon_u32(icon, e + 8));
+    w_put16b(ref out, i + 1);
+    i = i + 1;
+  }
+}
+
+// Append the resource tree to .data: RT_ICON/RT_GROUP_ICON when an .ico is
+// supplied, RT_VERSION and RT_MANIFEST always. The loader accepts a resource
+// directory anywhere in the image; keeping it in .data avoids a fourth section.
+pub fn w_append_resources(ref data: Buf, data_rva: int, name: string,
+                          major: int, minor: int, patch: int, is_dll: int,
+                          ref deps: List[string], icon: bytes) {
   let idmaj = major;
   if idmaj == 0 { idmaj = 1; }
   let version = str(major) + "." + str(minor) + "." + str(patch);
@@ -1030,67 +1084,117 @@ pub fn w_append_version_resource(ref data: Buf, data_rva: int, name: string,
   w_ver_sfi(ref vs, ref pairs, name, version);
   w_ver_var(ref vs, ref pairs);
   w_ver_end(ref vs, ref pairs, vs_at);
-  let view = bytes(vs);
+  let vs_view = bytes(vs);
   let pi = 0;
   while pi + 1 < len(pairs) {
-    w_img16(ref view, get(ref pairs, pi), get(ref pairs, pi + 1) - get(ref pairs, pi));
+    w_img16(ref vs_view, get(ref pairs, pi),
+            get(ref pairs, pi + 1) - get(ref pairs, pi));
     pi = pi + 2;
   }
   let manifest = w_manifest_xml(name, idmaj, ref deps);
-  let man_len = len(manifest);
-  while len(data) % 4 != 0 { append_u8(ref data, 0); }
-  let base = len(data);
-  // Layout (offsets relative to base):
-  //   root 0..32, RT_VERSION dirs 32/56/80, VS at 96,
-  //   RT_MANIFEST dirs after the VS block, manifest after its data entry.
-  let dir24 = (((96 + len(view)) + 3) / 4) * 4;
-  let lang24 = dir24 + 24;
-  let data24 = lang24 + 24;
-  let man_off = data24 + 16;
-  // Root: two ID entries (RT_VERSION, RT_MANIFEST), sorted.
-  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
-  w_put16b(ref data, 0); w_put16b(ref data, 2);
-  w_put32(ref data, RT_VERSION);
-  w_put32(ref data, 0x80000000 | 32);
-  w_put32(ref data, 24);
-  w_put32(ref data, 0x80000000 | dir24);
-  // RT_VERSION: name dir 32 -> lang 56 -> data 80 -> VS 96.
-  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
-  w_put16b(ref data, 0); w_put16b(ref data, 1);
-  w_put32(ref data, 1);
-  w_put32(ref data, 0x80000000 | 56);
-  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
-  w_put16b(ref data, 0); w_put16b(ref data, 1);
-  w_put32(ref data, 0x409);
-  w_put32(ref data, 80);
-  w_put32(ref data, data_rva + base + 96);
-  w_put32(ref data, len(view));
-  w_put32(ref data, 0);
-  w_put32(ref data, 0);
-  w_ver_append(ref data, view);
-  while len(data) - base < dir24 { append_u8(ref data, 0); }
-  // RT_MANIFEST: name dir -> lang -> data entry -> XML.
-  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
-  w_put16b(ref data, 0); w_put16b(ref data, 1);
-  w_put32(ref data, 1);
-  w_put32(ref data, 0x80000000 | lang24);
-  w_put32(ref data, 0); w_put32(ref data, 0); w_put32(ref data, 0);
-  w_put16b(ref data, 0); w_put16b(ref data, 1);
-  w_put32(ref data, 0x409);
-  w_put32(ref data, data24);
-  w_put32(ref data, data_rva + base + man_off);
-  w_put32(ref data, man_len);
-  w_put32(ref data, 0);
-  w_put32(ref data, 0);
-  while len(data) - base < man_off { append_u8(ref data, 0); }
-  let mi = 0;
-  while mi < man_len {
-    append_u8(ref data, byte_at(manifest, mi));
-    mi = mi + 1;
+  let icon_n = w_icon_count(icon);
+  let types = List[int]();
+  if icon_n > 0 {
+    push(ref types, 3);
+    push(ref types, 14);
   }
+  push(ref types, 16);
+  push(ref types, 24);
+  let base = ((len(data) + 3) / 4) * 4;
+  while len(data) < base { append_u8(ref data, 0); }
+  let out = Buf();
+  let ppos = List[int]();
+  let pval = List[int]();
+  // Root directory: one entry per type, sorted by ID.
+  w_put32(ref out, 0);
+  w_put32(ref out, 0);
+  w_put32(ref out, 0);
+  w_put16b(ref out, 0);
+  w_put16b(ref out, len(types));
+  let ti = 0;
+  while ti < len(types) {
+    w_put32(ref out, get(ref types, ti));
+    push(ref ppos, len(out));
+    push(ref pval, 0);
+    w_put32(ref out, 0);
+    ti = ti + 1;
+  }
+  ti = 0;
+  while ti < len(types) {
+    let ty = get(ref types, ti);
+    set(ref pval, ti, len(out) | 0x80000000);
+    let count = 1;
+    if ty == 3 { count = icon_n; }
+    w_put32(ref out, 0);
+    w_put32(ref out, 0);
+    w_put32(ref out, 0);
+    w_put16b(ref out, 0);
+    w_put16b(ref out, count);
+    let id = 0;
+    while id < count {
+      w_put32(ref out, id + 1);
+      let s2 = len(ppos);
+      push(ref ppos, len(out));
+      push(ref pval, 0);
+      w_put32(ref out, 0);
+      set(ref pval, s2, len(out) | 0x80000000);
+      // Language directory: 0x0409 -> data entry.
+      w_put32(ref out, 0);
+      w_put32(ref out, 0);
+      w_put32(ref out, 0);
+      w_put16b(ref out, 0);
+      w_put16b(ref out, 1);
+      w_put32(ref out, 0x409);
+      let s3 = len(ppos);
+      push(ref ppos, len(out));
+      push(ref pval, 0);
+      w_put32(ref out, 0);
+      set(ref pval, s3, len(out));
+      let blob_off = len(out) + 16;
+      let bsize = 0;
+      if ty == 3 { bsize = w_icon_size(icon, id); }
+      else if ty == 14 { bsize = 6 + 14 * icon_n; }
+      else if ty == 16 { bsize = len(vs_view); }
+      else { bsize = len(manifest); }
+      w_put32(ref out, data_rva + base + blob_off);
+      w_put32(ref out, bsize);
+      w_put32(ref out, 0);
+      w_put32(ref out, 0);
+      if ty == 3 {
+        let size = w_icon_size(icon, id);
+        let off = w_icon_off(icon, id);
+        let k = 0;
+        while k < size {
+          append_u8(ref out, u8(icon[off + k]));
+          k = k + 1;
+        }
+      } else if ty == 14 {
+        w_write_group(ref out, icon, icon_n);
+      } else if ty == 16 {
+        w_ver_append(ref out, vs_view);
+      } else {
+        let k = 0;
+        while k < len(manifest) {
+          append_u8(ref out, byte_at(manifest, k));
+          k = k + 1;
+        }
+      }
+      w_align4b(ref out);
+      id = id + 1;
+    }
+    ti = ti + 1;
+  }
+  let view = bytes(out);
+  pi = 0;
+  while pi < len(ppos) {
+    w_img32(ref view, get(ref ppos, pi), get(ref pval, pi));
+    pi = pi + 1;
+  }
+  w_ver_append(ref data, view);
   g_pe_rsrc_rva = data_rva + base;
-  g_pe_rsrc_len = len(data) - base;
+  g_pe_rsrc_len = len(view);
 }
+
 pub fn w_append_exports(ref data: Buf, data_rva: int, code_rva: int,
                         ref flabels: Map[string, int], ref labels: List[int],
                         ref fns: List[Fn]) {

@@ -73,7 +73,9 @@ fn main() {
     try {
         & $Seedc 'libmath.sd' 'libmath-1.dll' windows lib=math@1.2.3
         if ($LASTEXITCODE -ne 0) { Fail 'the DLL did not build' }
-        & $Seedc 'app.sd' 'app.exe' windows
+        $iconBytes = [Convert]::FromBase64String('AAABAAEAEBAAAAEAIACzAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAAAFzUkdCAK7OHOkAAAAEZ0FNQQAAsY8L/GEFAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAASElEQVQ4T2NgiLL5TxHGECAVYwiQijEEomz+4wPoajEMIAbgNIAUMAgNIBVgGECqIYPUAGINQdGDbgAhQ9DVYjWAJIwhQCIGAIrRnWEjGS13AAAAAElFTkSuQmCC')
+        [System.IO.File]::WriteAllBytes((Join-Path $Work 'app.ico'), $iconBytes)
+        & $Seedc 'app.sd' 'app.exe' windows "icon=$(Join-Path $Work 'app.ico')"
         if ($LASTEXITCODE -ne 0) { Fail 'the app did not build' }
     }
     finally {
@@ -81,9 +83,13 @@ fn main() {
     }
 
     $dist = Join-Path $Work 'dist'
+    $signCert = New-SelfSignedCertificate -Type CodeSigningCert `
+        -Subject 'CN=Seed Pack Test' -CertStoreLocation 'Cert:\CurrentUser\My'
     & (Join-Path $Root 'tools/seed_pack.ps1') -Exe (Join-Path $Work 'app.exe') `
         -Libs (Join-Path $Work 'libmath-1.dll') -Name 'SeedPackDemo' -Version '1.0.0' `
-        -Publisher 'Seed' -Out $dist -Installer -Iscc $Iscc -Seedc $Seedc
+        -Publisher 'Seed' -Out $dist -Installer -Iscc $Iscc -Seedc $Seedc `
+        -Icon (Join-Path $Work 'app.ico') `
+        -Sign -CertificateThumbprint $signCert.Thumbprint
     if ($LASTEXITCODE -ne 0) { Fail 'seed pack failed' }
 
     $setup = Join-Path $dist 'SeedPackDemo-1.0.0-setup.exe'
@@ -116,6 +122,24 @@ fn main() {
     $asmText = Get-Content -LiteralPath $asmManifest -Raw
     if ($asmText -notmatch 'name="Seed\.libmath-1\.dll"') { Fail 'the assembly manifest identity is wrong' }
     if ($asmText -notmatch '<file name="libmath-1\.dll"/>') { Fail 'the assembly manifest does not list the DLL' }
+
+    $signedExe = Join-Path $dist 'SeedPackDemo-1.0.0-x86_64-windows/SeedPackDemo.exe'
+    $signedDll = Join-Path $dist 'SeedPackDemo-1.0.0-x86_64-windows/libmath-1.dll'
+    foreach ($signed in @($signedExe, $signedDll, $setup)) {
+        $sig = Get-AuthenticodeSignature -LiteralPath $signed
+        if ($null -eq $sig.SignerCertificate -or
+            $sig.SignerCertificate.Thumbprint -ne $signCert.Thumbprint) {
+            Fail "missing or wrong signature: $signed"
+        }
+    }
+    $tampered = Join-Path $Work 'tampered.exe'
+    $tamperedBytes = [System.IO.File]::ReadAllBytes($signedExe)
+    $tamperedBytes[0x210] = $tamperedBytes[0x210] -bxor 0xFF
+    [System.IO.File]::WriteAllBytes($tampered, $tamperedBytes)
+    if ((Get-AuthenticodeSignature -LiteralPath $tampered).Status -ne 'HashMismatch') {
+        Fail 'a tampered executable still verifies'
+    }
+    Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($signCert.Thumbprint)" -Force -ErrorAction SilentlyContinue
 
     # Shipping a library the app does not import is an ABI error.
     Set-Content -LiteralPath (Join-Path $Work 'libother.sd') -Value @'
@@ -166,6 +190,7 @@ pub fn winlib_add(a: int, b: int) -> int { return a + b; }
                           'UninstallDisplayIcon={app}\SeedPackDemo.exe')) {
         if (-not $script.Contains($needle)) { Fail "the Inno script lacks: $needle" }
     }
+    if (-not $script.Contains('SetupIconFile=')) { Fail 'the Inno script has no SetupIconFile' }
 
     $installDir = Join-Path $Work 'installed'
     $install = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
@@ -183,6 +208,13 @@ pub fn winlib_add(a: int, b: int) -> int { return a + b; }
     $output = & $app
     if ($LASTEXITCODE -ne 0) { Fail "the installed app failed (exit $LASTEXITCODE)" }
     if (($output -join "`n") -ne "5`n20") { Fail "unexpected output: [$($output -join ',')]" }
+    Add-Type -AssemblyName System.Drawing
+    if ($null -eq [System.Drawing.Icon]::ExtractAssociatedIcon($app)) {
+        Fail 'the installed app has no embedded icon'
+    }
+    if ($null -eq [System.Drawing.Icon]::ExtractAssociatedIcon($setup)) {
+        Fail 'the installer has no icon'
+    }
 
     $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
         Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'SeedPackDemo' } |

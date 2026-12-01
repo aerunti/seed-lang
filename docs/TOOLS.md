@@ -107,7 +107,14 @@ manifest `Seed.libNAME-MAJOR.dll.manifest`, which the application manifest's
 Inno Setup is a **release-time** tool (`-Iscc PATH`, or the default per-user
 install); installed apps need no Seed toolchain. `tests/pack.ps1` covers
 build → pack → per-user install → Programs and Features → run → uninstall.
-Signing (`signtool`) is not wired yet.
+
+`-Icon app.ico` embeds the icon in the app and uses it for the setup; a
+`[package].icon` project entry does the same on `seed build`. `-Sign` signs the
+payload executables/DLLs and the setup with `Set-AuthenticodeSignature`; pass
+`-CertificateThumbprint` (default: the first code-signing certificate in
+`Cert:\CurrentUser\My`) and `-TimestampServer` for a production release. The
+manifest records the signed bytes. `tests/pack.ps1` uses a self-signed test
+certificate and asserts that a tampered copy fails verification.
 
 ## Local dependencies
 

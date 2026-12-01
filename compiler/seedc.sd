@@ -370,6 +370,7 @@ let g_lib_patch = 0;
 let g_lib_name = "";
 let g_lib_out = "";
 let g_abi = "seed-abi-1";     // ABI tag embedded in ELF .seed sections
+let g_icon_path = "";         // optional .ico embedded in PE resources
 const MACOS_X64_CODE_OFF = 0x1000;   // file offset of the first instruction
 const MACOS_X64_DATA_RVA = 0x10000000; // 0x20000000 - 0x10000000
 let g_opt = 0;             // Pillar B: opt-in optimizer passes (mode word "opt")
@@ -1376,7 +1377,7 @@ fn main() {
     return;
   }
   if len(a) < 2 || len(a) > 8 {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [lib=NAME@X.Y.Z] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [lib=NAME@X.Y.Z] [abi=TAG] [icon=FILE.ico] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
   }
   let wmode = 2;
   while wmode < len(a) {
@@ -1453,6 +1454,9 @@ fn main() {
       } else {
         g_lib_name = spec;
       }
+    } else if lib_prefix(w, "icon=") == 1 {
+      g_icon_path = lib_drop(w, 5);
+      if len(g_icon_path) == 0 { die("seedc: icon= needs a path"); }
     } else if lib_prefix(w, "abi=") == 1 {
       g_abi = lib_drop(w, 4);
       if len(g_abi) == 0 || len(g_abi) > 63 {
