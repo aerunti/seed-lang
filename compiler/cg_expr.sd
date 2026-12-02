@@ -2318,6 +2318,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
   if node.name == "clock_monotonic_ms" && node.ival != 0 {
     die("seedc: operation does not accept ref arguments");
   }
+  if node.name == "clock_epoch_ms" && node.ival != 0 {
+    die("seedc: operation does not accept ref arguments");
+  }
   if node.name == "push" || node.name == "pop" || node.name == "get" ||
      node.name == "set" || node.name == "has" || node.name == "key_at" ||
      node.name == "value_at" || node.name == "append_u8" ||
@@ -2567,6 +2570,13 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       die("seedc: internal: monotonic clock label was not reserved");
     }
     lower_call(ref em, ref patches, g_rt_clock_monotonic_ms);
+    return;
+  }
+  if node.name == "clock_epoch_ms" && n == 0 && node.ival == 0 {
+    if g_use_clock_epoch_ms == 0 {
+      die("seedc: internal: epoch clock label was not reserved");
+    }
+    lower_call(ref em, ref patches, g_rt_clock_epoch_ms);
     return;
   }
   if node.name == "try_close" && n == 1 && node.ival == 0 {

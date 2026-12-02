@@ -3792,6 +3792,44 @@ pub fn emit_rt_clock_monotonic_ms(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xc3);
 }
 
+pub fn emit_rt_clock_epoch_ms(ref em: Buf, ref labels: List[int],
+                              ref patches: List[int]) {
+  if g_windows == 1 {
+    // Windows: GetSystemTimeAsFileTime converted to Unix epoch milliseconds by
+    // the target funnel (service 229).
+    os_service(229);
+    os_enter(ref em);
+    eb(ref em, 0xc3);
+    return;
+  }
+  // CLOCK_REALTIME through clock_gettime(2), returning epoch milliseconds.
+  // The realtime clock may step, but this function is for wall-clock fields
+  // (grant validity and timestamps), not for deadlines.
+  let failed = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  rx_subi(ref em, 4, 16);
+  rx_movi(ref em, 7, 0);                                      // CLOCK_REALTIME
+  rx_leai(ref em, 6, 4, 0);                                   // rsi = rsp
+  rx_movi(ref em, 0, 228);                                    // clock_gettime
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, failed);                    // js
+  rx_ld(ref em, 8, 4, 0);                                     // seconds
+  eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul r8,r8,1000
+  e32(ref em, 1000);
+  rx_ld(ref em, 0, 4, 8);                                     // nanoseconds
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 1, 1000000);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);      // div rcx
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc0);      // add rax,r8
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, failed);
+  rx_movi64(ref em, 0, 0 - 1);
+  bindl(ref em, ref labels, done);
+  rx_addi(ref em, 4, 16);
+  eb(ref em, 0xc3);
+}
+
 pub fn emit_rt_net_udp_exchange_impl(ref em: Buf, ref labels: List[int],
                                     ref patches: List[int], with_timeout: bool) {
   // (IPv4 bytes, port, payload descriptor, max) -> string descriptor or
