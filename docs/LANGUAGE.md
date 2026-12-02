@@ -63,9 +63,9 @@ struct enum match import pub unsafe ref true false spawn parallel resource
 | `[N]T` | fixed array of `N` elements | yes, if `T` is copyable |
 | `struct` | nominal record | yes, if all fields are copyable |
 | `file` | file handle | **no** (resource) |
-| `void` | absence of a return value | — |
+| `void` | absence of a return value | â€” |
 
-`ref T` is not a value type: it is the form of a borrowed parameter (§5.3).
+`ref T` is not a value type: it is the form of a borrowed parameter (Â§5.3).
 
 ### 3.2 Copy and resource rule
 
@@ -75,7 +75,7 @@ recursive:
 
 - `int`, `bool`, `f64`, `string`, `bytes`, `[N]int`, `Point { x: int }` are
   copyable;
-- `file`, `[4]file` and a declared `resource` (§3.6) are resources; a plain
+- `file`, `[4]file` and a declared `resource` (Â§3.6) are resources; a plain
   `struct` cannot carry a `file` field.
 
 Assigning, passing or returning a copyable value **copies**. Assigning, passing or
@@ -85,22 +85,22 @@ error (or an error defined at runtime, when static analysis does not reach).
 Builtins are the explicit exception: they receive resources by **borrow**
 during the call, not by move. `write(f, ...)`,
 `close(f)` and `is_open(f)` do not invalidate `f`; `try_close(f)` consumes the
-handle; `join(t)` consumes the task handle. The ownership table is in §7.1.1.
+handle; `join(t)` consumes the task handle. The ownership table is in Â§7.1.1.
 
 ### 3.3 Strings, bytes and `rune`
 
 ```sd
-let s = "coração";
-print(len(s));        // 9 — bytes, not characters
+let s = "coraÃ§Ã£o";
+print(len(s));        // 9 â€” bytes, not characters
 for r in s {          // iterates runes
-  print(r);           // c o r a ç ã o
+  print(r);           // c o r a Ã§ Ã£ o
 }
-print(s[3..9]);       // "ação" — byte slice, at a rune boundary
-print('ç');           // rune literal
-print(u32('ç'));      // 231
+print(s[3..9]);       // "aÃ§Ã£o" â€” byte slice, at a rune boundary
+print('Ã§');           // rune literal
+print(u32('Ã§'));      // 231
 let b = bytes(s);     // mutable copy
 b[0] = 67;
-print(str(b));        // "Coração"
+print(str(b));        // "CoraÃ§Ã£o"
 ```
 
 - `string` is **valid UTF-8 by construction**, immutable. `len(s)` counts
@@ -133,7 +133,7 @@ a[0] = 10;
 print(a[1]);
 ```
 
-- The size is part of the type and must be an **integer literal** ≥ 0 in v0.1.
+- The size is part of the type and must be an **integer literal** â‰¥ 0 in v0.1.
   Using `const`/a constant expression as size is an R1.0 decision; the current
   grammar only accepts the literal. Meanwhile, kernel examples use literals.
 - An index outside `[0, N)` is an error defined at runtime (`index out of bounds`).
@@ -156,7 +156,7 @@ p.y = 3;
 
 - Structs are nominal; there is no inheritance, methods, traits nor generics.
 - Fields are accessed by `.`; the order and the layout are deterministic.
-- A plain struct cannot carry a `file` field; declare a `resource` (§3.6)
+- A plain struct cannot carry a `file` field; declare a `resource` (Â§3.6)
   instead.
 - Structs are not comparable with `==` in v0.1; compare fields.
 
@@ -218,7 +218,7 @@ fn main() {
 - Calls are direct by name; there is no function as a value.
 - Recursion is permitted; exhausting the stack is a defined fatal error.
 - `unsafe fn` declares a function that exposes a raw operation; the body is an
-  unsafe boundary and the call site requires an `unsafe` block (§5.5).
+  unsafe boundary and the call site requires an `unsafe` block (Â§5.5).
 - The function body is a scope; parameters and locals are destroyed on return,
   except the returned value, which is copied/moved to the caller.
 
@@ -293,8 +293,8 @@ fn main() {
 }
 ```
 
-A block `{ ... }` creates a scope. When leaving — by normal flow, `return`,
-`break` or `continue` — the resources declared in the scope are destroyed in the
+A block `{ ... }` creates a scope. When leaving â€” by normal flow, `return`,
+`break` or `continue` â€” the resources declared in the scope are destroyed in the
 reverse order of declaration.
 
 ### 5.2 `if`, `while`, `for`
@@ -329,7 +329,7 @@ for i in 0..10 {
   (`for v in h.l`); a temporary (`for v in make()`) would outlive the loop's
   lifetime rule, so it is refused with the advice to bind it with `let` first. A
   `for k in m` over a `Map` yields the **keys** (`string`) in **insertion order**;
-  there is no `for (k, v) in m` form — read the value with `get(ref m, k)`. The
+  there is no `for (k, v) in m` form â€” read the value with `get(ref m, k)`. The
   iterable is evaluated once; the iterated variable is read-only.
   It is not possible to reassign the iterable nor to mutate the iterated `bytes`
   inside the body; to mutate, use an explicit index. This avoids semantics
@@ -337,7 +337,7 @@ for i in 0..10 {
 - `break` exits the innermost loop; `continue` goes to the next iteration.
 - Bodies of `if`, `while` and `for` are scopes.
 
-### 5.3 `ref` — borrow during the call
+### 5.3 `ref` â€” borrow during the call
 
 ```sd
 fn preencher(ref b: bytes, valor: u8) {
@@ -458,7 +458,7 @@ task executables is not yet certified; the installed consumer matrix must test
 the oldest claimed distribution. The compiler does not infer C ownership or
 pointer validity; those remain the unsafe caller's responsibility.
 
-### 5.6 `spawn` and `join` — the task is a scope
+### 5.6 `spawn` and `join` â€” the task is a scope
 
 ```sd
 fn soma(t: int) -> int {
@@ -485,7 +485,7 @@ fn main() {
 - Waiting for a task costs no CPU: the waiter sleeps in the kernel on the task's
   finished flag and the task wakes it as it completes. On Linux x86-64 that is a
   futex; Windows waits on the thread handle and a bare-metal image spins, because
-  it has no kernel to sleep in. A round trip costs about 19 µs.
+  it has no kernel to sleep in. A round trip costs about 19 Âµs.
 - **Destroying a named task handle is waiting for it**: leaving its lexical
   scope, `return`, `break` or `continue` performs an implicit join. Unhandled
   statement tasks are joined at function return. There is no detached task.
@@ -508,7 +508,7 @@ fn main() {
 
 Concurrency implementation and its gates are summarized in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-### 5.7 `parallel for` — parallel data with disjoint writes
+### 5.7 `parallel for` â€” parallel data with disjoint writes
 
 ```sd
 fn sq(x: int) -> int {
@@ -532,7 +532,7 @@ fn main() {
 
 - it can read any variable from the scope (reads do not contend);
 - it can write to `a[i]`, `a[i][j]` or `a[i].campo` when `i` is the **first
-  dimension** and is exactly the loop variable — each iteration owns its
+  dimension** and is exactly the loop variable â€” each iteration owns its
   row/element; `a[j][i]` (column) is refused;
 - it can declare and mutate local variables of the iteration;
 - it **cannot** write to a variable from outside (`total = ...`) nor use an index
@@ -569,7 +569,7 @@ fn area(s: Shape) -> int {
 - Payload bindings are local variables of the arm. Matching an enum that
   contains a resource **moves** the payload into the arm; the arm owns it and
   destroys it at the end of the arm. A resource-bearing `Result`/`Option`
-  cannot be stored in a `let` or assigned — use `match`, `?`, a parameter or
+  cannot be stored in a `let` or assigned â€” use `match`, `?`, a parameter or
   `return`.
 - Recursion only by indirection: `enum Expr { Add(List[Expr]); }` is permitted;
   inline `Variant(Expr)` is rejected.
@@ -611,7 +611,7 @@ unary: - ! ~
 - Integer arithmetic wraps at 64 bits (or at the width of the type, when
   stored). Division or modulo by zero is a defined error (`die`).
 - `+` concatenates `string`; for numbers, it adds. **`bytes` concatenation is
-  not in the current subset** and `bytes` supports `==`/`!=` only — build the
+  not in the current subset** and `bytes` supports `==`/`!=` only â€” build the
   result with a `Buf` and `append_bytes`. The reason is layout, not effort: a
   `bytes` descriptor is `{len@0, ptr@8}` while a `string` is `{ptr@0, len@8}`, so
   the string concatenation emitter cannot serve bytes (it used to add the two
@@ -619,7 +619,7 @@ unary: - ! ~
 - Equality comparisons work for scalars, `string` and `bytes`; arrays/structs are
   not comparable in v0.1. **Ordering (`<`, `<=`, `>`, `>=`)** is defined for
   scalars and for `string` in **byte order** (the first differing byte decides
-  and a prefix is less — the rule `../seed-libs`'s `text_cmp` already implemented),
+  and a prefix is less â€” the rule `../seed-libs`'s `text_cmp` already implemented),
   so a sort reads the operators directly. `bytes` has equality only.
 - `~` is bitwise complement; `!` is logical negation.
 
@@ -632,7 +632,7 @@ Order and edges (v0.1.1, R0.5):
 - shift requires a count `0..63`; outside that it is `die`;
 - `f64` follows IEEE-754: `0.0/0.0` is `nan`, `1.0/0.0` is `inf`; `%` on float
   is a compilation error in v0.1;
-- float→int out of range, NaN or infinity is `die`; otherwise, it truncates
+- floatâ†’int out of range, NaN or infinity is `die`; otherwise, it truncates
   toward zero.
 
 ### 6.2 Conversions
@@ -642,7 +642,7 @@ There is no `as`. Conversions are explicit calls:
 ```sd
 let n = int("42");   // string -> int; die if invalid. Digits with an optional
                      // leading '-' (str(-7) is "-7", so int("-7") parses back);
-                     // no spaces or '+' and "" is invalid — it used to be 0.
+                     // no spaces or '+' and "" is invalid â€” it used to be 0.
 let b = u8(300);     // truncates to 44 (low bits)
 let s = str(b);      // bytes -> string; die if invalid UTF-8
 let f = f64(3);      // int -> f64
@@ -686,7 +686,7 @@ let p = Point { x: 1, y: 2 };
 Builtins are special functions; they are not methods and cannot be redefined.
 The language budget is **25 safe + 7 unsafe**, plus 2 diagnostic builtins
 (`mem_live`/`mem_peak`) that do not count in the stable surface. The 35 target
-ABI names in §7.1.4 are counted separately in `spec/target-abi.txt`; their
+ABI names in Â§7.1.4 are counted separately in `spec/target-abi.txt`; their
 stubs are emitted only in programs that name them. A target name is not part of
 the language and must have a portable fallback in the library that uses it.
 
@@ -779,16 +779,16 @@ them, so they are not in the table above: a name in that table is a name that
 compiles. `read_file`/`try_read_file` provide whole-file reads, but do not provide
 bounded incremental reads. Use `if !cond { die(msg); }` in place of
 `assert(cond, msg)` (`str` has an integer
-formatter only — it silently produced a wrong string, e.g. `str(3.5)` = "100");
-`print(x)` has a float path (its format is declared in §7.1.2 below), so that is the
+formatter only â€” it silently produced a wrong string, e.g. `str(3.5)` = "100");
+`print(x)` has a float path (its format is declared in Â§7.1.2 below), so that is the
 workaround for floats. Until 2026-11-12 `exit(code)` was in
 that list too and all three were counted in `spec/surface.txt`, so `make budget`
 reported 26 safe builtins of which several did not exist; `exit(code)` is
 **implemented now** (the N7a CLI consumer needs a status other than 0/1) and the
-surface lists the **27 implemented** ones against the ≤ 28 cap. `disk_byte` and
+surface lists the **27 implemented** ones against the â‰¤ 28 cap. `disk_byte` and
 `disk_set_byte` exist because the bare-metal target has no kernel and therefore no
 filesystem: on that target every file builtin is refused by name, and on the host
-target the two disk builtins are refused by name — the block device and the file are
+target the two disk builtins are refused by name â€” the block device and the file are
 different layers, and each target gets only the one it has.
 
 ### 7.1.1a A `Result`/`Option` that owns a file can be kept (N2, A2)
@@ -814,7 +814,7 @@ emit (`examples/80_stored_result.sd`, `tests/negative/result_list_bind.sd`).
 
 ### 7.1.1 Ownership of builtins
 
-Builtins are the explicit exception to the rule “a resource moves when passed”. The
+Builtins are the explicit exception to the rule â€œa resource moves when passedâ€. The
 table below is normative; the checker and the backend must implement it.
 
 | Builtin | Argument ownership | Observation |
@@ -831,8 +831,8 @@ table below is normative; the checker and the backend must implement it.
 
 ### 7.1.1b Views of a borrowed buffer
 
-A slice of a buffer that is **borrowed** — a `ref bytes` parameter, or another
-view — is a **view**: it points into the caller's memory, copies nothing and
+A slice of a buffer that is **borrowed** â€” a `ref bytes` parameter, or another
+view â€” is a **view**: it points into the caller's memory, copies nothing and
 allocates nothing. It is not a value, so it cannot be stored:
 
 ```sd
@@ -853,7 +853,7 @@ with clone()`):
 
 - binding it (`let v = b[0..2]`), assigning it, returning it, pushing it into a
   container, or storing it in a struct field;
-- passing it to a parameter that is not `ref` — that would need the copy the
+- passing it to a parameter that is not `ref` â€” that would need the copy the
   caller was avoiding, so `clone(...)` makes the copy explicit instead.
 
 The rule is the one `ref` already has: a borrow lives only during the call. A
@@ -885,7 +885,7 @@ parallel for i in 0..n reduce(total) {
 
 `reduce` is a **contextual name** in the loop header (like `in`): it adds no keyword
 and no type to the budget. The variable must be a declared local `int`, and inside
-the body it may be written **only** as `v = v + expr;` — one shape, checked, with the
+the body it may be written **only** as `v = v + expr;` â€” one shape, checked, with the
 message naming it. Every other write is refused (`v = v * 2`, `v = 1`, `v = expr + v`
 included, so `v + v` cannot slip through). The fold is one `lock add` per iteration,
 so `total` is exact; a variable that is not declared as a reduction cannot be written
@@ -900,9 +900,9 @@ incidental, and `examples/77_f64_format.sd` pins it:
 
 - `0.1` prints `0.1`; `1.0 / 3.0` prints `0.333`; `2.0 / 3.0` prints `0.667`
   (rounded, not truncated).
-- `0.05` prints `0.05` and `0.0005` prints `0.001` — the leading zeros of the
+- `0.05` prints `0.05` and `0.0005` prints `0.001` â€” the leading zeros of the
   fraction are kept (trimming them once printed `0.5` for `0.05`, a factor of ten).
-- `0.9995` prints `1` and `100.9999` prints `101` — the carry reaches the integer
+- `0.9995` prints `1` and `100.9999` prints `101` â€” the carry reaches the integer
   part (without it, `0.9995` printed `0.1`).
 - `0.0` prints `0` and `-0.0` prints `-0`; `nan` and `inf` print themselves.
 - **`1.0 / 1000000.0` prints `0`.** This is the honest limit: three decimals is not
@@ -915,7 +915,7 @@ not a substitute for a faithful numeric serialization format.
 
 These names are implemented by the compiler for one target or one instruction
 set. They are counted in [`../spec/target-abi.txt`](../spec/target-abi.txt), not
-in the §10 budget, and each one must have a portable fallback in the library
+in the Â§10 budget, and each one must have a portable fallback in the library
 that uses it. The end state is that a program imports `std.isa`, `std.os` or
 `std.bare` instead of calling these names globally; until that resolver lands,
 this table is the reviewed list that keeps the language budget honest.
@@ -934,7 +934,7 @@ this table is the reviewed list that keeps the language budget honest.
 | `xor_bytes16_at(dst, src, offset)` | `(ref bytes, ref bytes, int) -> bool` | Bounds-checked 16-byte XOR from `src[offset..offset+16]` into `dst[0..16]`; x86-64 lowering uses two unaligned 64-bit XORs, returns false without mutation when ranges do not fit |
 | `ghash_table_rows_xor_window(acc, scratch, table, table_off, window, window_off, blocks)` | `(ref bytes, ref bytes, ref bytes, int, ref bytes, int, int) -> bool` | Folds `blocks` 16-byte blocks of `window[window_off..]` into `acc`: each block is XORed in and then multiplied by H by the 32-row nibble fold, all inside one dispatch; `blocks = 0` multiplies the current `acc` alone and reads no window, so a single block still costs what the per-block shape cost. Validates before mutation that `acc` and `scratch` hold at least 16 bytes, that `table_off + 8192` fits `table`, that `window_off + blocks*16` fits `window`, and that no two of `acc`, `window` and `table` are the same buffer; otherwise returns false with `acc` and `scratch` byte-identical. `scratch` is neither read nor written: it stays in the signature so the per-block and the window shape share one call form. A *view* that partially overlaps another argument is not detected, as in the shape this replaced |
 | `try_read_file_beneath(root, relative)` | `(string, string) -> Result[string, string]` | Linux 5.6+ `openat2` read confined beneath `root`; regular files up to 1 MiB |
-| `disk_byte(sector, off)` | `(int, int) -> int` | **bare-metal target only**; one byte of a 512-byte ATA sector (0 ≤ off < 512, else `die`); the sector is cached between calls |
+| `disk_byte(sector, off)` | `(int, int) -> int` | **bare-metal target only**; one byte of a 512-byte ATA sector (0 â‰¤ off < 512, else `die`); the sector is cached between calls |
 | `disk_set_byte(sector, off, byte)` | `(int, int, int) -> void` | bare-metal only; read-modify-write of one byte, then the sector is written back and flushed |
 | `read_dir(path)` | `(string) -> Result[string, string]` | one `name<TAB>size<TAB>kind` line per entry (`kind` is `d` or `f`), `.`/`..` excluded, filesystem order; host only |
 | `net_listen(port)` | `(int) -> Result[file, string]` | compatibility form: IPv4 127.0.0.1 |
@@ -958,6 +958,7 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_udp_exchange6_timeout(address, port, payload, max, timeout_ms)` | `(bytes, int, bytes, int, int) -> Result[string, string]` | IPv6 variant with receive timeout from 1 to 600000 ms |
 | `net_random_u16()` | `() -> Result[int, string]` | two bytes from Linux `getrandom(2)`; used for unpredictable DNS transaction IDs |
 | `clock_monotonic_ms()` | `() -> int` | Linux `CLOCK_MONOTONIC` in milliseconds from an unspecified origin; `-1` if the syscall fails; safe in tasks |
+| `clock_epoch_ms()` | `() -> int` | Unix epoch milliseconds from the host wall clock; `CLOCK_REALTIME` on Linux/macOS and `GetSystemTimeAsFileTime` on Windows; safe in tasks |
 
 ### 7.2 Unsafe
 
@@ -969,7 +970,7 @@ this table is the reviewed list that keeps the language budget honest.
 | `poke64(addr, v)` | `(int, u64) -> void` | 8-byte write |
 | `bytes_ptr(buf)` | `(bytes) -> ptr u8` | address of a buffer's payload |
 | `file_fd(f)` | `(file) -> int` | the descriptor behind an open file |
-| `syscall(num, a1, a2, a3, a4, a5, a6)` | `(int × 7) -> int` | one trap into the kernel |
+| `syscall(num, a1, a2, a3, a4, a5, a6)` | `(int Ã— 7) -> int` | one trap into the kernel |
 
 `peek`/`poke` are not the final kernel API; they are the minimum to validate MMIO in the
 prototype. They reach a fixed 16 KiB window that the program header maps at boot
@@ -984,8 +985,8 @@ enforcement lives in the checker and the project's module whitelist.
 external call. Which side of the value cell holds that address depends on where
 the pair lives, and the rule is the one the slice emitter already uses for a
 base pointer: for a variable (local, global or `ref` parameter) the payload sits
-8 bytes *below* the length cell, and for a heap descriptor or a view — the
-zero-copy slice of a `ref bytes` — 8 bytes above. The checker therefore accepts
+8 bytes *below* the length cell, and for a heap descriptor or a view â€” the
+zero-copy slice of a `ref bytes` â€” 8 bytes above. The checker therefore accepts
 only a variable or a view: a slice that copies materializes a temporary
 descriptor released at the end of the statement, and a pointer taken from it
 would read dead frame slots.
@@ -993,7 +994,7 @@ would read dead frame slots.
 `syscall` is the boundary the I/O layer needs and the only language addition for
 it: the number and the six arguments are the Linux x86-64 calling convention
 (`rdi, rsi, rdx, r10, r8, r9`), each argument must be an `int` or a `ptr`, `ref`
-is refused, and the result is the value in `rax` — a negative `errno`, because
+is refused, and the result is the value in `rax` â€” a negative `errno`, because
 there is no libc `errno` to consult. The kernel clobbers only `rcx` and `r11`,
 so the emitter saves `rcx` (the indexed-address scratch) around the trap and
 needs nothing else. A target without that kernel ABI, including bare metal, is
@@ -1037,7 +1038,7 @@ append_u8(ref b, 65);
 | Type | Operations | Rule |
 |---|---|---|
 | `List[T]` | `push(ref l, x)`, `pop(ref l)`, `get(ref l, i)`, `set(ref l, i, x)`, `len(l)` | value with copy when `T` is copyable; resource when `T` is a resource; optional `List[T](capacity)` reserves initial storage |
-| `Map[K,V]` | `get(ref m, k)`, `set(ref m, k, v)`, `has(ref m, k)`, `len(m)`, `key_at(ref m, i)`, `value_at(ref m, i)` | `K` scalar/`string`, `V` copyable; insertion order; **at most 2048 entries** — a `set` beyond that is a defined runtime error (`seedc: Map overflow`), not a silent collision |
+| `Map[K,V]` | `get(ref m, k)`, `set(ref m, k, v)`, `has(ref m, k)`, `len(m)`, `key_at(ref m, i)`, `value_at(ref m, i)` | `K` scalar/`string`, `V` copyable; insertion order; **at most 2048 entries** â€” a `set` beyond that is a defined runtime error (`seedc: Map overflow`), not a silent collision |
 | `Buf` | `append_u8(ref b, v)`, `append_bytes(ref b, data)`, `reserve(ref b, n)`, `len(b)`, `bytes(b)` | value with copy; `bytes(b)` returns `bytes` |
 
 - `get` of `List[T]` only exists for copyable `T`; for a resource, use `pop`.
@@ -1091,13 +1092,13 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 
 | Dimension | Budget | Current |
 |---|---:|---:|
-| Keywords | ≤ 23 | 23 |
-| Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
-| Safe builtins | ≤ 25 | 25 |
-| Target ABI names | ≤ 35 | 35 (`spec/target-abi.txt`) |
-| Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
-| Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
-| Type forms | ≤ 7 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std) |
+| Keywords | â‰¤ 23 | 23 |
+| Data type names | â‰¤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
+| Safe builtins | â‰¤ 25 | 25 |
+| Target ABI names | â‰¤ 36 | 36 (`spec/target-abi.txt`) |
+| Unsafe builtins | â‰¤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
+| Diagnostic builtins | â‰¤ 2 | 2 (`mem_live`, `mem_peak`) |
+| Type forms | â‰¤ 7 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std) |
 | Memory rules | 1 | copy/move/borrow/scope |
 | Module forms | 1 | `import` + `pub` |
 | Fatal error forms | 2 | `die`, `exit` |

@@ -121,6 +121,7 @@ const SVC_GET_SYSTEM_DIRECTORY = 1041;
 const SVC_LSTRLEN_A = 1042;
 const SVC_FFI_BASE = 2000;
 const SYS_CLOCK_GETTIME = 228;       // Linux service number routed to GetTickCount64
+const SVC_TIME_EPOCH = 229;          // portable wall clock: epoch milliseconds
 const GENERIC_READ = 2147483648;    // 0x80000000
 const GENERIC_WRITE = 1073741824;   // 0x40000000
 const GENERIC_RW = 3221225472;      // both, for O_RDWR
@@ -375,6 +376,7 @@ fn w_register() {
   w_register_api("MultiByteToWideChar", SVC_MBTWC, "kernel32.dll");
   w_register_api("SetFilePointerEx", SVC_SEEK, "kernel32.dll");
   w_register_api("GetTickCount64", SYS_CLOCK_GETTIME, "kernel32.dll");
+  w_register_api("GetSystemTimeAsFileTime", SVC_TIME_EPOCH, "kernel32.dll");
   w_register_api("Sleep", SYS_NANOSLEEP, "kernel32.dll");
   w_register_api("GetCommandLineW", 1004, "kernel32.dll");
   w_register_api("WideCharToMultiByte", 1005, "kernel32.dll");
@@ -3374,6 +3376,24 @@ pub fn win_call(ref em: Buf, svc: int) {
     // monotonic milliseconds from an unspecified origin, returned in rax.
     w_pro(ref em);
     w_call(ref em, SYS_CLOCK_GETTIME);
+    w_epi(ref em);
+    return;
+  }
+  if svc == SVC_TIME_EPOCH {
+    // GetSystemTimeAsFileTime writes 100-ns ticks since 1601 to the buffer in
+    // rcx. Return Unix epoch milliseconds in rax: ft/10000 - 11644473600000.
+    w_pro(ref em);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24);
+    eb(ref em, 0x20);                                   // lea rcx,[rsp+32]
+    w_call(ref em, SVC_TIME_EPOCH);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);
+    eb(ref em, 0x20);                                   // mov rax,[rsp+32]
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 10000);
+    eb(ref em, 0x31); eb(ref em, 0xd2);                 // xor edx,edx
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1); // div rcx
+    eb(ref em, 0x48); eb(ref em, 0xb9); e32(ref em, 0x30b66800);
+    e32(ref em, 0x00000a97);                            // movabs rcx,11644473600000
+    eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xc8); // sub rax,rcx
     w_epi(ref em);
     return;
   }

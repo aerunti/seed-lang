@@ -145,7 +145,7 @@ fn par_file_builtin(n: string) -> bool {
     n == "net_try_write" || n == "net_set_timeout" ||
     n == "net_wait_readable" || n == "net_dup" || n == "net_accept_wait" ||
     n == "net_accept_wait_signal" ||
-    n == "clock_monotonic_ms";
+    n == "clock_monotonic_ms" || n == "clock_epoch_ms";
 }
 
 fn eff_walk(id: int, ref nodes: List[Node]) -> int {
@@ -225,6 +225,7 @@ fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
        n.name == "net_udp_exchange6_timeout" ||
        n.name == "net_random_u16" { acc = acc | 2; }
     if n.name == "clock_monotonic_ms" { acc = acc | 8; }
+    if n.name == "clock_epoch_ms" { acc = acc | 16; }
     if n.name == "try_read_file_beneath" { acc = acc | 4; }
   }
   let i = 0;
@@ -454,6 +455,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "net_udp_exchange" || n == "net_udp_exchange6" ||
     n == "net_udp_exchange_timeout" || n == "net_udp_exchange6_timeout" ||
     n == "net_random_u16" || n == "clock_monotonic_ms" ||
+    n == "clock_epoch_ms" ||
     n == "task_mark" || n == "task_pending" || n == "task_join_last" ||
     n == "task_join_any" || n == "task_any_ready" ||
     n == "bytes_ptr" || n == "file_fd" ||
@@ -614,7 +616,8 @@ fn ck_builtin_arity(name: string, k: int) {
     want = 5;
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
-     name == "clock_monotonic_ms" || name == "task_mark" {
+     name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
+     name == "task_mark" {
     want = 0;
   } else if name == "task_pending" || name == "task_join_last" ||
             name == "task_join_any" || name == "task_any_ready" {
@@ -1643,8 +1646,9 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
             "bare-metal target does not have; use disk_byte/disk_set_byte " +
             "on '" + g_ck_fn + "'");
       }
-      if g_bare == 1 && node.name == "clock_monotonic_ms" {
-        die("seedc: check: clock_monotonic_ms requires the Linux host target");
+      if g_bare == 1 && (node.name == "clock_monotonic_ms" ||
+                         node.name == "clock_epoch_ms") {
+        die("seedc: check: " + node.name + " requires a host target");
       }
       if g_bare != 1 && (node.name == "disk_byte" || node.name == "disk_set_byte") {
         die("seedc: check: '" + node.name + "' is only available on the " +
@@ -4548,6 +4552,10 @@ pub fn compile(src: string, out_path: string) {
     g_use_clock_monotonic_ms = 1;
     g_rt_clock_monotonic_ms = nlabel(ref labels);
   }
+  if (ub & 16) != 0 {
+    g_use_clock_epoch_ms = 1;
+    g_rt_clock_epoch_ms = nlabel(ref labels);
+  }
   let stl = 0;
   while stl < len(g_spawn_list) {
     set(ref g_stub_label, get(ref g_spawn_list, stl), nlabel(ref labels));
@@ -4814,6 +4822,10 @@ pub fn compile(src: string, out_path: string) {
   if g_use_clock_monotonic_ms == 1 {
     bindl(ref em, ref labels, g_rt_clock_monotonic_ms);
     emit_rt_clock_monotonic_ms(ref em, ref labels, ref patches);
+  }
+  if g_use_clock_epoch_ms == 1 {
+    bindl(ref em, ref labels, g_rt_clock_epoch_ms);
+    emit_rt_clock_epoch_ms(ref em, ref labels, ref patches);
   }
   bindl(ref em, ref labels, g_rt_pathz);
   emit_rt_pathz(ref em, ref patches);
