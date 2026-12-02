@@ -959,6 +959,7 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_random_u16()` | `() -> Result[int, string]` | two bytes from Linux `getrandom(2)`; used for unpredictable DNS transaction IDs |
 | `clock_monotonic_ms()` | `() -> int` | Linux `CLOCK_MONOTONIC` in milliseconds from an unspecified origin; `-1` if the syscall fails; safe in tasks |
 | `clock_epoch_ms()` | `() -> int` | Unix epoch milliseconds from the host wall clock; `CLOCK_REALTIME` on Linux/macOS and `GetSystemTimeAsFileTime` on Windows; safe in tasks |
+| `sleep_ms(ms)` | `(int) -> int` | sleeps for `ms` milliseconds through `nanosleep` on Linux/macOS and `Sleep` on Windows; returns 0; safe in tasks |
 
 ### 7.2 Unsafe
 
@@ -1095,7 +1096,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
 | Safe builtins | ≤ 25 | 25 |
-| Target ABI names | ≤ 36 | 36 (`spec/target-abi.txt`) |
+| Target ABI names | ≤ 37 | 37 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
 | Type forms | ≤ 7 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std) |

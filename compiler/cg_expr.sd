@@ -2321,6 +2321,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
   if node.name == "clock_epoch_ms" && node.ival != 0 {
     die("seedc: operation does not accept ref arguments");
   }
+  if node.name == "sleep_ms" && node.ival != 0 {
+    die("seedc: sleep_ms does not accept ref arguments");
+  }
   if node.name == "push" || node.name == "pop" || node.name == "get" ||
      node.name == "set" || node.name == "has" || node.name == "key_at" ||
      node.name == "value_at" || node.name == "append_u8" ||
@@ -2577,6 +2580,15 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       die("seedc: internal: epoch clock label was not reserved");
     }
     lower_call(ref em, ref patches, g_rt_clock_epoch_ms);
+    return;
+  }
+  if node.name == "sleep_ms" && n == 1 && node.ival == 0 {
+    if g_use_sleep_ms == 0 {
+      die("seedc: internal: sleep label was not reserved");
+    }
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_call(ref em, ref patches, g_rt_sleep_ms);
     return;
   }
   if node.name == "try_close" && n == 1 && node.ival == 0 {

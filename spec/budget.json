@@ -21,8 +21,9 @@
     "safe_builtins 58 -> 59 (2026-11-24): add gcm_counter_blocks(states, nonce, initial), a checked backend fill for 12-byte nonce prefixes and big-endian 32-bit counters. GCM uses it to avoid copying the nonce byte-by-byte into every AES state; Seed retains the construction loop as fallback and continues to own AES, GHASH and tag logic.",
     "safe_builtins 59 -> 60 (2026-11-24): add umul128(ref lo, ref hi, a, b), a portable x86-64 unsigned 64Ã—64â†’128 multiplication primitive with checked local output references. It enables a Seed-authored radix-2^51 X25519 field implementation; retain the radix-2^25.5 implementation until differential vectors and benchmarks validate the replacement.",
     "safe_builtins 60 -> 60 (2026-11-24): no name added. `ghash_table_rows_xor16` was recontracted as `ghash_table_rows_xor_window(acc, scratch, table, table_off, window, window_off, blocks)` after measurement: one dispatch per block cost 35 ns per GHASH block and one dispatch over a 32-block window costs 18 ns. The count did not move because the change is a contract, not a name, so the review lives in DECISIONS.md and this note rather than in a raised cap.",
+    "2026-12-02: 25 language builtins + 37 target ABI names. `std.os sleep_ms` is the portable host sleep used by the DBMesh daemon; the language budget did not move.",
     "2026-12-02: 25 language builtins + 36 target ABI names. `std.os clock_epoch_ms` joins the target list for the portable wall clock; the language budget did not move.",
     "2026-11-29: 60 safe builtins -> 25 language builtins + 35 target ABI names. The split is the first step of the simplification plan: a target name (net_*, disk_*, AES/CLMUL/mem intrinsics) is not part of the language budget and is tracked in spec/target-abi.txt. The compiler still accepts these names globally until the std/ module resolver lands; the gate now counts both files and refuses an overlap."
   ],
-  "target_abi": 36
+  "target_abi": 37
 }

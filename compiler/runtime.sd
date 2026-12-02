@@ -1,4 +1,4 @@
-// runtime.sd — runtime service stubs, relocation patching and the ELF64
+// runtime.sd Ã¢â‚¬â€ runtime service stubs, relocation patching and the ELF64
 // header writer for seedc (module split M2e). Flattened via import at the
 // tail of the emitter; the byte encoder primitives (eb/e32/pcall/...) live
 // in seedc.sd next to the code generator.
@@ -118,7 +118,7 @@ pub fn emit_rt_read_file_body(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);     // add rsp,144
   e32(ref em, STAT_BYTES);
   // st_size == 0 means the fd has no recorded size (pipe, FIFO, /proc):
-  // switch to grow-to-EOF mode — capacity PAGE, doubled when full, r10=1.
+  // switch to grow-to-EOF mode Ã¢â‚¬â€ capacity PAGE, doubled when full, r10=1.
   // For sized files r10 stays 0 and the loop ends at total == size.
   let lzero = nlabel(ref labels);
   let lsz = nlabel(ref labels);
@@ -1739,7 +1739,7 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x50); eb(ref em, 8);
   pjcc(ref em, ref patches, 0x87, fail);
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x10);
-  // P4: the carve publishes task-segment bytes inside the parent's arena —
+  // P4: the carve publishes task-segment bytes inside the parent's arena Ã¢â‚¬â€
   // segment headers and free-list words, not alloc headers. The parent's
   // region bump (same critical section) makes every parent mark refuse to
   // scan from now on; the parent scan holding this lock cannot run
@@ -1795,8 +1795,8 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10
   eb(ref em, 0x41); eb(ref em, 0x53);                       // push r11
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfe);     // mov rsi,rdi
-  // P4: the region must hold size_total = round16(request)+16 — at most
-  // request+31 — or a 4081..4096-byte request exhausts the fresh region and
+  // P4: the region must hold size_total = round16(request)+16 Ã¢â‚¬â€ at most
+  // request+31 Ã¢â‚¬â€ or a 4081..4096-byte request exhausts the fresh region and
   // the retry loops forever on the same size.
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc6);     // add rsi,PAGE_MASK+31
   e32(ref em, PAGE_MASK + 31);
@@ -1955,7 +1955,7 @@ pub fn emit_runtime(ref em: Buf) {
   push(ref r, 0xc1); push(ref r, 0x48); push(ref r, 0xc7); push(ref r, 0xc0); push(ref r, 0x01); push(ref r, 0x00);
   push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x48); push(ref r, 0xc7); push(ref r, 0xc7); push(ref r, 0x01);
   push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x48); push(ref r, 0x89); push(ref r, 0xca);
-  // The list stops at the transfer. WINDOWS_PORT.md §0.3 counted this blob as
+  // The list stops at the transfer. WINDOWS_PORT.md Ã‚Â§0.3 counted this blob as
   // the 113rd syscall site precisely because it spells the bytes with `push`
   // instead of `eb`, so the funnel had to be called here rather than copied
   // into the list. The SysV moves above stay in the list: rdi = fd and
@@ -1987,7 +1987,7 @@ pub fn patch_code(ref code: bytes, ref labels: List[int],
       }
     } else if kind == 4 {
       // Pillar B frame pass: absolute u32 value (per-function frame size),
-      // not a displacement — the site keeps its instruction encoding.
+      // not a displacement Ã¢â‚¬â€ the site keeps its instruction encoding.
       put32(ref code, site, arg);
     } else {
       let target = 0;
@@ -2059,7 +2059,7 @@ pub fn emit_header(ref img: bytes, rx_len: int, rw_off: int,
   put8(ref img, 52, ELF_HDR_SIZE);
   put8(ref img, 54, ELF_PH_ENTSIZE);
   put8(ref img, 56, ELF_PH_NUM);
-  // ---- phdr0: PT_LOAD R+X — header, note, code: [0, rw_off)
+  // ---- phdr0: PT_LOAD R+X Ã¢â‚¬â€ header, note, code: [0, rw_off)
   put8(ref img, 64, PT_LOAD);
   put8(ref img, 68, PF_RX);
   put32(ref img, 80, g_vaddr);                              // p_vaddr
@@ -2067,7 +2067,7 @@ pub fn emit_header(ref img: bytes, rx_len: int, rw_off: int,
   put32(ref img, 96, rx_len);                             // p_filesz
   put32(ref img, 104, rx_len);                            // p_memsz
   put32(ref img, 112, PAGE);                              // p_align
-  // ---- phdr1: PT_LOAD R+W — data image + heap reservation. The
+  // ---- phdr1: PT_LOAD R+W Ã¢â‚¬â€ data image + heap reservation. The
   // reservation is memory-only (bss semantics): p_memsz exceeds p_filesz
   // by HEAP, so no file bytes carry it.
   put8(ref img, 120, PT_LOAD);
@@ -3754,6 +3754,34 @@ pub fn emit_rt_net_set_timeout(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xc3);
 }
 
+pub fn emit_rt_sleep_ms(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  // rax = milliseconds. Build a timespec on the stack and call nanosleep; the
+  // Windows target funnel maps the same service to Sleep(ms). Returns 0.
+  let done = nlabel(ref labels);
+  rx_cmpi(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x8e, done);                     // jle done
+  rx_subi(ref em, 4, 16);                                    // timespec
+  rx_xorrr(ref em, 2, 2);                                    // rdx = 0
+  rx_movi(ref em, 1, 1000);                                  // rcx = 1000
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);     // div rcx
+  rx_st(ref em, 0, 4, 0);                                    // tv_sec
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xd2);     // imul rdx,rdx,1000000
+  e32(ref em, 1000000);
+  rx_st(ref em, 2, 4, 8);                                    // tv_nsec
+  rx_leai(ref em, 7, 4, 0);                                  // rdi = timespec
+  rx_xorrr(ref em, 6, 6);                                    // rsi = NULL
+  if g_windows == 1 {
+    os_service(35);                                          // Sleep(ms)
+  } else {
+    rx_movi(ref em, 0, 35);                                  // nanosleep
+  }
+  os_enter(ref em);
+  rx_addi(ref em, 4, 16);
+  bindl(ref em, ref labels, done);
+  rx_xorrr(ref em, 0, 0);                                    // return 0
+  eb(ref em, 0xc3);
+}
 pub fn emit_rt_clock_monotonic_ms(ref em: Buf, ref labels: List[int],
                                   ref patches: List[int]) {
   if g_windows == 1 {

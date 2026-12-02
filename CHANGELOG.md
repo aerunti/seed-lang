@@ -16,8 +16,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   server work on macOS arm64.
 - macOS arm64 library resolution for SQLite (`/usr/lib/libsqlite3.dylib`) and
   Homebrew libpq (`/opt/homebrew/opt/libpq/lib/libpq.5.dylib`).
-- `spec/target-abi.txt` records `std.os clock_epoch_ms`; the target ABI count is
-  now 36.
+- `sleep_ms(ms)` target builtin: sleeps through `nanosleep` on Linux/macOS
+  and `Sleep` on Windows, so long-running hosts no longer need a busy wait.
+- `spec/target-abi.txt` records `std.os clock_epoch_ms` and `std.os sleep_ms`;
+  the target ABI count is now 37.
 
 ### Changed
 

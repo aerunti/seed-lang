@@ -1,4 +1,4 @@
-// checker.sd — semantic checker (N9 P5) for seedc (module split M2d).
+// checker.sd â€” semantic checker (N9 P5) for seedc (module split M2d).
 // Flattened via import. Exposes `compile`, which runs this pass before every
 // emission (`--check` runs it alone and stops); every other rule is private
 // to this module.
@@ -145,7 +145,8 @@ fn par_file_builtin(n: string) -> bool {
     n == "net_try_write" || n == "net_set_timeout" ||
     n == "net_wait_readable" || n == "net_dup" || n == "net_accept_wait" ||
     n == "net_accept_wait_signal" ||
-    n == "clock_monotonic_ms" || n == "clock_epoch_ms";
+    n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
+    n == "sleep_ms";
 }
 
 fn eff_walk(id: int, ref nodes: List[Node]) -> int {
@@ -226,6 +227,7 @@ fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
        n.name == "net_random_u16" { acc = acc | 2; }
     if n.name == "clock_monotonic_ms" { acc = acc | 8; }
     if n.name == "clock_epoch_ms" { acc = acc | 16; }
+    if n.name == "sleep_ms" { acc = acc | 32; }
     if n.name == "try_read_file_beneath" { acc = acc | 4; }
   }
   let i = 0;
@@ -248,7 +250,7 @@ fn program_calls(name: string, ref nodes: List[Node]) -> int {
   return 0;
 }
 
-// P4 S2: alloc_walk moved to lower.sd (S2b) — codegen arms individual blocks
+// P4 S2: alloc_walk moved to lower.sd (S2b) â€” codegen arms individual blocks
 // with it and the flatten order only resolves backward references; the
 // fixed-point below still consumes it.
 
@@ -455,7 +457,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "net_udp_exchange" || n == "net_udp_exchange6" ||
     n == "net_udp_exchange_timeout" || n == "net_udp_exchange6_timeout" ||
     n == "net_random_u16" || n == "clock_monotonic_ms" ||
-    n == "clock_epoch_ms" ||
+    n == "clock_epoch_ms" || n == "sleep_ms" ||
     n == "task_mark" || n == "task_pending" || n == "task_join_last" ||
     n == "task_join_any" || n == "task_any_ready" ||
     n == "bytes_ptr" || n == "file_fd" ||
@@ -620,7 +622,8 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "task_mark" {
     want = 0;
   } else if name == "task_pending" || name == "task_join_last" ||
-            name == "task_join_any" || name == "task_any_ready" {
+            name == "task_join_any" || name == "task_any_ready" ||
+            name == "sleep_ms" {
     want = 1;
   }
   if (name == "net_listen" || name == "net_listen6" ||
@@ -811,7 +814,7 @@ fn ck_call_argtypes(node: Node, ref nodes: List[Node],
     }
     // A view may travel to a `ref` parameter (a borrow of a borrow), never to a
     // by-value one: that would need a copy, which is what the caller wanted to
-    // avoid — say so instead of copying silently.
+    // avoid â€” say so instead of copying silently.
     if expr_is_view(get(ref kids, ai), ref nodes, ref slots, g_ck_fn) &&
        (get(ref g_fref, node.name) / (1 << ai)) % 2 == 0 {
       die("seedc: check: a view can only be passed to a 'ref' parameter; copy it " +
@@ -1165,7 +1168,7 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           // lives: a variable (local, global or ref parameter) or a view of
           // one. Any other slice is a temporary whose descriptor is released
           // when the statement ends, so a pointer taken from it would dangle
-          // by construction — the syscall would read freed frame slots.
+          // by construction â€” the syscall would read freed frame slots.
           let bp_arg = get(ref kids, 0);
           let bp_node = get(ref nodes, bp_arg);
           if bp_node.kind != N_VAR &&
@@ -1647,7 +1650,8 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
             "on '" + g_ck_fn + "'");
       }
       if g_bare == 1 && (node.name == "clock_monotonic_ms" ||
-                         node.name == "clock_epoch_ms") {
+                         node.name == "clock_epoch_ms" ||
+                         node.name == "sleep_ms") {
         die("seedc: check: " + node.name + " requires a host target");
       }
       if g_bare != 1 && (node.name == "disk_byte" || node.name == "disk_set_byte") {
@@ -2339,7 +2343,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     let vn = get(ref nodes, value);
     // A `ref` parameter is a borrow valid only during the call: copying it into
     // a local would outlive the borrow and release memory the caller still
-    // owns (DECISIONS §4). Containers and buffers are the case the earlier rules
+    // owns (DECISIONS Â§4). Containers and buffers are the case the earlier rules
     // missed.
     if vn.kind == N_VAR && ck_is_refparam(vn.name) &&
        (vt == TAG_BUF || vt == TAG_MAP || vt == TAG_BYTES || vt == TAG_FILE ||
@@ -2415,7 +2419,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     }
     ck_view_stored(value, ref nodes, ref slots);
     ck_expr(value, ref nodes, ref slots);
-    // Storing a borrow outlives the call (DECISIONS §4): the destination would
+    // Storing a borrow outlives the call (DECISIONS Â§4): the destination would
     // release memory the caller still owns.
     let aval = get(ref nodes, value);
     if aval.kind == N_VAR && ck_is_refparam(aval.name) {
@@ -3314,7 +3318,7 @@ fn ck_loop_once(id: int, ref nodes: List[Node]) -> bool {
   return ck_flow_ends(id, ref nodes, true, false);
 }
 
-// A by-value result that holds a handle has no drop (DEVELOPMENT §3), so the
+// A by-value result that holds a handle has no drop (DEVELOPMENT Â§3), so the
 // callee that receives one must consume it in a top-level `match`; otherwise
 // the payload leaks. Conservative on purpose: a match nested in a branch does
 // not prove every path consumes it. Fail closed.
@@ -3402,7 +3406,7 @@ fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
     // P4 S2b: implicit work per call. A by-value (non-ref) bytes parameter
     // deep-copies its payload inside the callee's prologue, which the tree
     // walk cannot see. Callers arm through g_fn_icallocs; the callee itself
-    // stays unarmed so a hot callee pays no mark/epi-scan of its own — its
+    // stays unarmed so a hot callee pays no mark/epi-scan of its own â€” its
     // dead copy is reclaimed by the caller's body scan instead.
     let ia = 0;
     let pi1 = 0;
@@ -4556,6 +4560,10 @@ pub fn compile(src: string, out_path: string) {
     g_use_clock_epoch_ms = 1;
     g_rt_clock_epoch_ms = nlabel(ref labels);
   }
+  if (ub & 32) != 0 {
+    g_use_sleep_ms = 1;
+    g_rt_sleep_ms = nlabel(ref labels);
+  }
   let stl = 0;
   while stl < len(g_spawn_list) {
     set(ref g_stub_label, get(ref g_spawn_list, stl), nlabel(ref labels));
@@ -4670,7 +4678,7 @@ pub fn compile(src: string, out_path: string) {
   }
   // The release pair stays: `mem_release` dispatches on the record tag and
   // jumps to file_release for a handle, so the target that links mem_release
-  // has to resolve that jump — which is why CloseHandle is emitted here and
+  // has to resolve that jump â€” which is why CloseHandle is emitted here and
   // not with the open/write group.
   bindl(ref em, ref labels, g_rt_file_release_raw);
   emit_rt_file_release_raw(ref em, ref labels, ref patches);
@@ -4826,6 +4834,10 @@ pub fn compile(src: string, out_path: string) {
   if g_use_clock_epoch_ms == 1 {
     bindl(ref em, ref labels, g_rt_clock_epoch_ms);
     emit_rt_clock_epoch_ms(ref em, ref labels, ref patches);
+  }
+  if g_use_sleep_ms == 1 {
+    bindl(ref em, ref labels, g_rt_sleep_ms);
+    emit_rt_sleep_ms(ref em, ref labels, ref patches);
   }
   bindl(ref em, ref labels, g_rt_pathz);
   emit_rt_pathz(ref em, ref patches);
@@ -6056,7 +6068,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   let s5 = len(em); e32(ref em, 0); add_patch(ref patches, s5, 2, g_ldesc_off);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],2
   e32(ref em, 2);
-  // third argument (argv[3]), if argc >= 4 — seedc mode words
+  // third argument (argv[3]), if argc >= 4 â€” seedc mode words
   let slen3 = nlabel(ref labels);
   let sdone3 = nlabel(ref labels);
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
@@ -6094,7 +6106,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],3
   e32(ref em, 3);
   bindl(ref em, ref labels, snone3);
-  // fourth argument (argv[4]), if argc >= 5 — a second seedc mode word
+  // fourth argument (argv[4]), if argc >= 5 â€” a second seedc mode word
   let slen4 = nlabel(ref labels);
   let sdone4 = nlabel(ref labels);
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]

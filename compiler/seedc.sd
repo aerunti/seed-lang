@@ -1,4 +1,4 @@
-// seedc.sd — R8a (S2a): lexer, parser, and ELF64 emitter written in Seed.
+// seedc.sd â€” R8a (S2a): lexer, parser, and ELF64 emitter written in Seed.
 //
 // Compiled subset: 64-bit integers and string literals.
 //   fn / parameters (up to 6) / return / let / assignment
@@ -149,7 +149,7 @@ let g_promote_on = 0;            // O1: 1 while a promoted loop is being emitted
 let g_promote_active = 0;        // O1: one promoted loop at a time
 let g_par_seq = 0;               // unique names for the block runners
 let g_par_red = "";             // the reduction variable of the loop being emitted
-// O6 bounds facts (docs/DEVELOPMENT.md §8): while a `while V < N` body is being
+// O6 bounds facts (docs/DEVELOPMENT.md Â§8): while a `while V < N` body is being
 // emitted, g_bce_venc is the index the guard bounds and g_bce_b0..b3 are the
 // buffers whose length is N, so B[V] needs no bounds test. The four values are
 // facts only while g_bce_on is 1, so they need no sentinel of their own.
@@ -321,6 +321,8 @@ let g_use_clock_monotonic_ms = 0;
 let g_rt_clock_monotonic_ms = 0;
 let g_use_clock_epoch_ms = 0;
 let g_rt_clock_epoch_ms = 0;
+let g_use_sleep_ms = 0;
+let g_rt_sleep_ms = 0;
 let g_rt_net_listen = 0;
 let g_rt_net_connect = 0;
 let g_rt_net_listen_addr = 0;
