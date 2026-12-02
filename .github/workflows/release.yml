@@ -64,15 +64,16 @@ jobs:
         run: ./tools/release_manifest.ps1 -Dist dist
       - name: Show manifest
         run: cat dist/release.json dist/SHA256SUMS
-      - name: Draft GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Seed ${{ github.ref_name }}
-          draft: false
-          prerelease: true
-          body_path: CHANGELOG.md
-          append_body: |
-            **This alpha build is unsigned.** Windows SmartScreen may warn. A
-            machine-wide install requires a trusted Authenticode signature; see
-            docs/CODE_SIGNING.md.
-          files: dist/*
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Seed $TAG" \
+              --notes-file CHANGELOG.md --draft --prerelease
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --title "Seed $TAG" \
+            --notes-file CHANGELOG.md --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets
