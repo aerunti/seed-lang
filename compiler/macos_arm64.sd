@@ -1700,6 +1700,20 @@ fn ma_syscall_known(n: int) {
     ma_str(21, 20, 24, 4);            // Linux st_mode
     ma_ldr(21, 20, 0x60, 8);          // Darwin st_size
     ma_str(21, 20, 48, 8);            // Linux st_size
+  } else if n == 44 {   // sendto -> Darwin 133 (net_try_write)
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_reg(3, 10);
+    ma_mov_reg(4, 8);
+    ma_mov_reg(5, 9);
+    // The runtime passes Linux MSG_NOSIGNAL (16384); Darwin spells it 0x80000.
+    ma_mov_u64(20, 16384, 8);
+    ma_sub_reg(31, 3, 20, 1, 0);
+    ma_mov_u64(20, 0x80000, 8);
+    ma_csel(3, 3, 20, 1);
+    ma_mov_u64(16, 133, 8);
+    ma_svc();
   } else if n == 1000 {  // __atomic_fetch_add_4
     ma_e(0xb8e00000 | (6 << 16) | (7 << 5) | 0);   // ldaddal w6,w0,[x7]
   } else if n == 1001 {  // __atomic_exchange_4
