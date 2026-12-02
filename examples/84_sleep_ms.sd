@@ -1,0 +1,14 @@
+// sleep_ms is the portable host sleep: nanosleep on Linux/macOS and Sleep on
+// Windows. It is an operation-style builtin that returns 0 on completion.
+fn main() {
+  let before = clock_monotonic_ms();
+  let rc = sleep_ms(30);
+  let after = clock_monotonic_ms();
+  if rc != 0 {
+    die("sleep_ms returned " + str(rc));
+  }
+  if after - before < 25 {
+    die("sleep_ms woke up too early: " + str(after - before) + " ms");
+  }
+  print("ok");
+}
