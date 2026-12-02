@@ -725,13 +725,18 @@ not supported. IPv6 TCP and UDP accept explicit numeric addresses.
 returns eight groups. Both accept a four-byte IPv4 or 16-byte IPv6 resolver
 address.
 `net_dns_ipv4_system` and `net_dns_ipv6_system` follow `files` and `dns` source
-order from the `hosts:` line in `/etc/nsswitch.conf`; nameservers from
-`/etc/resolv.conf` are tried in order regardless of address family. The file
-source reads `/etc/hosts`. DNS applies `search`, `domain`, `options ndots`,
-`timeout` (default 5 seconds, 1–30), and `attempts` (default 2, 1–5). Explicit
-resolver functions use a two-second UDP timeout. Other NSS modules/action
-clauses and non-Linux resolver sources are not implemented.
-Both DNS APIs follow up to eight CNAME aliases.
+order from the `hosts:` line in `/etc/nsswitch.conf` when it is present;
+nameservers from `/etc/resolv.conf` are tried in order regardless of address
+family. The file source reads `/etc/hosts` on Linux/macOS and
+`C:\Windows\System32\drivers\etc\hosts` on Windows. When the Unix resolver files
+are absent, system lookup still uses the hosts file and reports that an explicit
+resolver is required for DNS. DNS applies `search`, `domain`, `options ndots`,
+`timeout` (default 5 seconds, 1..30), and `attempts` (default 2, 1..5).
+`net_dns_ipv4_servers` and `net_dns_ipv6_servers` take an explicit resolver list
+and work on every target, including Windows. Explicit resolver functions use a
+two-second UDP timeout. Other NSS modules/action clauses are not implemented.
+Both DNS APIs follow up to eight CNAME aliases. `net_resolve` and `net_resolve6`
+return the packed address bytes, or fail as a defined runtime error.
 `net_ipv4_octet(ip, i)` extracts one octet for an IPv4 buffer.
 `net_dns_ipv4(name, resolver, port)` sends a bounded DNS A query through an
 explicit IPv4 or IPv6 resolver; `net_dns_ipv4_system(name)` tries valid
