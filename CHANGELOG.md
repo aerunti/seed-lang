@@ -3,6 +3,28 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [0.1.5-alpha] - 2026-12-02
+
+### Added
+
+- `clock_epoch_ms()` builtin: Unix epoch milliseconds from the host wall clock.
+  Linux and macOS use `CLOCK_REALTIME`; Windows uses `GetSystemTimeAsFileTime`
+  through the target service funnel. Unlike `clock_monotonic_ms`, the value
+  survives process restarts and is comparable across machines, so grants and
+  audit timestamps no longer fall back to a per-boot monotonic clock.
+- Darwin arm64 `sendto` mapping in the runtime, so `net_try_write` and the HTTP
+  server work on macOS arm64.
+- macOS arm64 library resolution for SQLite (`/usr/lib/libsqlite3.dylib`) and
+  Homebrew libpq (`/opt/homebrew/opt/libpq/lib/libpq.5.dylib`).
+- `spec/target-abi.txt` records `std.os clock_epoch_ms`; the target ABI count is
+  now 36.
+
+### Changed
+
+- `seed-libs/net` resolves `localhost` and other hostnames through the system
+  hosts file on Windows and macOS and supports explicit resolver lists on every
+  target.
+
 ## [0.1.4-alpha] - 2026-12-01
 
 ### Added

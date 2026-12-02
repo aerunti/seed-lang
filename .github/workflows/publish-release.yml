@@ -10,7 +10,7 @@ on:
       tag:
         description: 'Release tag to publish'
         required: true
-        default: 'v0.1.4-alpha'
+        default: 'v0.1.5-alpha'
   push:
     branches: [release-publish]
 
@@ -22,7 +22,7 @@ jobs:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.event.inputs.tag || 'v0.1.4-alpha' }}
+      TAG: ${{ github.event.inputs.tag || 'v0.1.5-alpha' }}
     steps:
       - uses: actions/checkout@v4
       - name: Publish
