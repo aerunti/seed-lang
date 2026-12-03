@@ -1,6 +1,7 @@
 nav_install = "Instalar"
 nav_docs = "Documentação"
 nav_libs = "Bibliotecas"
+nav_showcase = "Projetos"
 nav_releases = "Releases"
 nav_community = "Comunidade"
 nav_privacy = "Privacidade"
