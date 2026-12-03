@@ -304,6 +304,19 @@ benchmark ranking is not a roadmap objective by itself.
 - Treat self-hosting as compiler evidence and a maintenance tool, not as a
   substitute for user workflows or semantic tests.
 
+## Composition track
+
+The composition work is specified in
+[`docs/COMPOSITION_SPEC.md`](docs/COMPOSITION_SPEC.md) and sequenced in
+[`docs/COMPOSITION_ROADMAP.md`](docs/COMPOSITION_ROADMAP.md). It covers
+`bytes`/nested containers, element lvalues, target imports and qualified names,
+non-capturing function references, `sort_by` and the library migration.
+
+It runs on `feat/composition-foundations` and is **not** part of the release
+contract until each milestone gate passes. The current checkouts remain the
+reference until then; a feature that does not remove a measured workaround is
+reverted rather than promoted.
+
 ## Commands
 
 - `make gates-fast` — routine compiler, safety and tooling gates.
