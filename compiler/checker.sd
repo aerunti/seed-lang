@@ -5327,6 +5327,15 @@ pub fn compile(src: string, out_path: string) {
       push(ref slots, get(ref g_gstr_slot, gi));
       gi = gi + 1;
     }
+    // Global buffer() descriptors are also static in the data image: the
+    // initializer writes [len at slot][pointer at slot-8] with the ELF data
+    // address, so the pointer word must be slid to MA_DATA_BASE like a string
+    // descriptor. Without this the emitted program stores through 0x40xxxx.
+    let bi = 0;
+    while bi < len(g_gbuf_slot) {
+      push(ref slots, get(ref g_gbuf_slot, bi) - 8);
+      bi = bi + 1;
+    }
     emit_macho_elf(out_path, ref image_bytes, ref slots);
     return;
   }
@@ -5962,7 +5971,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     os_enter(ref em);
   }
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe0);      // mov rax,rsp
-  eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, STACK_FLOOR);  // sub rax, 7 MiB
+  eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, 7340032);  // sub rax, 7 MiB
   if g_macos_x64 == 1 {
     // The floor lives in the dedicated static pair (desk pointer, stack floor);
     // desk+8 is the arena end and must not be overwritten with a stack address.

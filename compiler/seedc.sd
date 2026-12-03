@@ -477,6 +477,11 @@ let g_gstr_desc = List[int]();     // string descriptor offsets
 let g_gstr_slot = List[int]();     // slots that point to the descriptors
 let g_gstr_text = List[int]();     // text offsets
 let g_gstr_len = List[int]();
+// Offsets (in the x86 code buffer) of the eight-byte label immediates that
+// patch_code wrote for kind-3 mova records. The arm64 translator must relocate
+// exactly these immediates; a plain literal that happens to fall inside the
+// image's address range is still a number, not a pointer.
+let g_mova_sites = List[int]();
 let g_goff = List[int]();          // (global slot - 512) -> offset in data
 let g_gsym = List[string]();
 let g_const = Map[string, int]();

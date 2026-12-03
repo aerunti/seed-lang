@@ -4,7 +4,40 @@
 
 **Target machine:** Mac mini, macOS 26.6.2, Apple silicon arm64, Xcode CLT 21
 (Apple clang 21.0.0).  
-**Source:** `seed-lang` 0.1.2-alpha, sibling `seed-libs`.
+**Source:** `seed-lang` 0.1.5-alpha, sibling `seed-libs`.
+
+## Reproducible native self-host (2026-12-03)
+
+The compiler now bootstraps itself on macOS arm64 to a byte-identical fixed
+point. The comparisons are on raw unsigned images: `codesign --sign -` appends
+an ad-hoc signature whose identifier includes the output filename and a UUID,
+so it is excluded from byte comparisons.
+
+```text
+gen2 = seed0(seedc.sd)      hello + clock + 8 libs: ok
+gen3 = gen2(seedc.sd)       hello + 8 libs: ok
+gen4 = gen3(seedc.sd)       byte-identical to gen3   (FIXED_AT_G3)
+gen5 = gen4(seedc.sd)       byte-identical to gen4   (FIXED_AT_G4)
+
+seed0(seedc.sd) twice       identical
+gen2(seedc.sd) twice        identical
+gen2 hello twice            identical, both ELF and Mach-O
+```
+
+The `varint checksum random format hash pool flat_tree datetime` suite passes
+8/8 under gen2, gen3 and gen4. The same eight packages pass unmodified under
+the 0.1.5 release compiler on Windows x86-64 and Linux x86-64, and under a
+compiler built from the updated source on Linux.
+
+The last bug was in `macos_arm64.sd`: `ma_mov_imm_reg` treated any immediate
+whose numeric value fell inside the x86 image's address range as an address.
+Compiling the compiler itself produces a multi-megabyte image, so the literals
+7340032 (0x700000) and 8388608 (0x800000) were emitted as `adrp+add` computing
+`image_base + literal`; compiling hello produces a small image, so small user
+programs never collided. `patch_code` now records the kind-3 mova sites in
+`g_mova_sites`, `ma_translate_one` notes the current movabs immediate's site,
+and `ma_mov_imm_reg` relocates only those recorded mova immediates. Every other
+literal and ALU immediate stays a number.
 
 ## Current status (M1 + M2 core + M3 slice)
 
@@ -138,7 +171,11 @@ macOS signing/notarization and iOS builds do use a macOS host. That is a release
 gate, not a compiler dependency for Seed-only macOS desktop programs. The full
 target, CI and `seed-libs` plan is in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
 
-## What is missing for native arm64
+## What is missing for native arm64 (historical M1/M2 list)
+
+The list below is the original M1/M2 gap analysis and is kept for history; the
+M3/M4 gates and the reproducible self-host above cover items 1-5 by the time of
+the 2026-12-03 checkpoint.
 
 1. **arm64 code generation.** The M2 slice covers `main`, int/string `print`,
    arithmetic, comparisons, `if/else`, `while`, `for i in a..b`, calls,

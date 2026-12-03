@@ -115,7 +115,43 @@ let g_ma_ins = List[MIns]();
 let g_ma_em = buffer(1);
 let g_ma_em_len = 0;
 let g_ma_patches = List[int]();
-let g_ma_labels = Map[string, int]();
+// Labels are appended in translation order, which is x86-address order, so a
+// binary search replaces a hash table. The translator records one label per
+// instruction; a native compiler compiling itself reaches ~470k of them, far
+// beyond the builtin Map cap, and the two parallel Lists cost 16 bytes per
+// instruction instead of a slot table.
+let g_ma_laddrs = List[int]();
+let g_ma_loffs = List[int]();
+let g_ma_imm_site = -1;   // code-buffer offset of the current movabs immediate,
+                          // or -1 when it is not a label address
+
+fn ma_lab_put(a: int, off: int) {
+  push(ref g_ma_laddrs, a);
+  push(ref g_ma_loffs, off);
+}
+
+fn ma_lab_get(a: int) -> int {
+  let lo = 0;
+  let hi = len(g_ma_laddrs) - 1;
+  while lo <= hi {
+    let mid = (lo + hi) / 2;
+    let v = get(ref g_ma_laddrs, mid);
+    if v == a {
+      return get(ref g_ma_loffs, mid);
+    }
+    if v < a {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return -1;
+}
+
+fn ma_lab_init() {
+  g_ma_laddrs = List[int]();
+  g_ma_loffs = List[int]();
+}
 let g_ma_rax_known = 0;
 let g_ma_last_flag = 0;
 let g_ma_clone_helper_off = 0;
@@ -152,6 +188,14 @@ fn ma_put64(ref b: bytes, off: int, v: int) {
 
 fn ma_align(v: int, a: int) -> int {
   return ((v + a - 1) / a) * a;
+}
+
+// The libSystem clock_gettime GOT slot lives past the data image, inside the
+// heap/XMM reservation. Computing it from g_ma_data_len keeps the translator's
+// call site and the writer's bind entry in agreement without relying on a
+// global read that gen2 could miscompile.
+fn ma_clock_slot() -> int {
+  return ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM - 8;
 }
 
 // ---- instruction emitter -------------------------------------------------
@@ -868,6 +912,8 @@ fn ma_decode_all() {
     let x = ma_decode_one();
     x.addr = g_ma_code_base + g_ma_start;
     push(ref g_ma_ins, x);
+    if len(g_ma_ins) % 200 == 0 {
+    }
   }
 }
 
@@ -888,6 +934,23 @@ fn ma_slot_has(off: int, ref slots: List[int]) -> int {
 
 fn ma_is_code(v: int) -> int {
   if v >= g_ma_code_base && v < g_ma_code_base + g_ma_code_len { return 1; }
+  return 0;
+}
+
+// A movabs immediate is a label address only when patch_code recorded its site
+// as a kind-3 mova. The old test was purely numerical: any literal that fell in
+// the image's address range (e.g. 7340032 in a large compiler image) became
+// image_base + literal, which is how the literals were corrupted on arm64.
+fn ma_mova_here() -> int {
+  if g_ma_imm_site < 0 { return 0; }
+  let lo = 0;
+  let hi = len(g_mova_sites) - 1;
+  while lo <= hi {
+    let mid = (lo + hi) / 2;
+    let s = get(ref g_mova_sites, mid);
+    if s == g_ma_imm_site { return 1; }
+    if s < g_ma_imm_site { lo = mid + 1; } else { hi = mid - 1; }
+  }
   return 0;
 }
 
@@ -1253,7 +1316,7 @@ fn ma_set_rax(v: int) {
 
 fn ma_mov_imm_reg(rd: int, v: int, size: int) {
   if rd == 0 { ma_set_rax(v); }
-  if ma_is_code(v) == 1 || ma_is_data(v) == 1 {
+  if ma_mova_here() == 1 && (ma_is_code(v) == 1 || ma_is_data(v) == 1) {
     ma_mov_addr(rd, v, 8);
     return;
   }
@@ -1729,10 +1792,8 @@ fn ma_syscall_known(n: int) {
     ma_b(2);                       // b done
     ma_str(21, 6, 0, 4);           // *expected = current
   } else if n == 228 {  // clock_gettime via the bound libSystem symbol
-    if g_ma_clock_slot == 0 {
-      g_ma_clock_slot = ma_align(g_ma_data_len, 16) + MA_HEAP + MA_XMM - 8;
-    }
-    ma_adrp_add_abs(19, MA_DATA_BASE + g_ma_clock_slot);
+    g_ma_clock_slot = 1;
+    ma_adrp_add_abs(19, MA_DATA_BASE + ma_clock_slot());
     ma_ldr(20, 19, 0, 8);
     ma_sub_imm(31, 31, 48, 0);
     ma_str(3, 31, 0, 8);
@@ -1994,7 +2055,8 @@ fn ma_syscall_known(n: int) {
 
 fn ma_translate_one(x: MIns) {
   let off = g_ma_em_len / 4;
-  set(ref g_ma_labels, str(x.addr), off);
+  ma_lab_put(x.addr, off);
+  g_ma_imm_site = -1;
   let op = x.op;
   if op == 0x0f {
     ma_tr_0f(x);
@@ -2031,7 +2093,10 @@ fn ma_translate_one(x: MIns) {
   }
   if op >= 0xb8 && op <= 0xbf {
     let sz = 4;
-    if x.size == 8 { sz = 8; }
+    if x.size == 8 {
+      sz = 8;
+      g_ma_imm_site = x.addr - g_ma_code_base + x.len - 8;
+    }
     ma_mov_imm_reg(x.r, x.imm, sz);
     return;
   }
@@ -2702,10 +2767,16 @@ fn ma_sse(x: MIns, op2: int) {
     if x.kind == 0 { ma_xmm_load(x.r, 27); }
     else { ma_ea(x, MA_SCR); ma_ldr_d(27, MA_SCR, 0); }
     ma_fcmp(26, 27);
+    // The compare result lives in the saved x86 flag bits, not in the live
+    // NZCV: a following setcc/jcc must take the saved-bit path in
+    // ma_cond_expr, not the path for the previous integer operation.
+    g_ma_last_flag = 0;
     ma_flags_zero();
     ma_cset(MA_T0, 4); ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T0, 0);
     ma_cset(MA_T0, 6); ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T0, 0);
-    ma_cset(MA_T0, 0); ma_orr_reg(MA_FLAGS, MA_FLAGS, MA_T0, 1);
+    // ma_orr_reg's fourth argument is a shift TYPE, not an amount; use the
+    // LSL form so ZF lands in bit 1 (CF is bit 0).
+    ma_cset(MA_T0, 0); ma_orr_lsl(MA_FLAGS, MA_FLAGS, MA_T0, 1);
     return;
   }
   if op2 == 0x58 || op2 == 0x59 || op2 == 0x5c || op2 == 0x5e || op2 == 0x51 {
@@ -2750,11 +2821,11 @@ fn ma_atomic(x: MIns, op2: int) {
 
 // ---- patch resolution ----------------------------------------------------
 fn ma_ins_off(target: int) -> int {
-  let k = str(target);
-  if !has(ref g_ma_labels, k) {
+  let off = ma_lab_get(target);
+  if off < 0 {
     die("macos-arm64: no translated label for x86 address " + str(target));
   }
-  return get(ref g_ma_labels, k);
+  return off;
 }
 
 fn ma_resolve() {
@@ -2767,11 +2838,11 @@ fn ma_resolve() {
     if kind == 1 || kind == 2 || kind == 3 || kind == 4 || kind == 6 || kind == 8 || kind == 11 {
       let toff = b;
       if kind != 8 && kind != 11 {
-        if !has(ref g_ma_labels, str(b)) {
+        toff = ma_lab_get(b);
+        if toff < 0 {
           die("macos-arm64: patch kind " + str(kind) + " site " + str(site) +
               " target " + str(b) + " has no label");
         }
-        toff = get(ref g_ma_labels, str(b));
       }
       let site_ins = site / 4;
       let imm = toff - site_ins;
@@ -2808,10 +2879,10 @@ fn ma_resolve() {
       }
     } else if kind == 5 {
       let bt = extra;
-      if !has(ref g_ma_labels, str(bt)) {
+      let toff = ma_lab_get(bt);
+      if toff < 0 {
         die("macos-arm64: adrp patch site " + str(site) + " target " + str(bt) + " has no label");
       }
-      let toff = get(ref g_ma_labels, str(bt));
       let taddr = MA_TEX_BASE + MA_CODE_OFF + toff * 4;
       let paddr = MA_TEX_BASE + MA_CODE_OFF + site;
       let delta = (taddr >> 12) - (paddr >> 12);
@@ -2832,10 +2903,10 @@ fn ma_resolve() {
       let low = taddr & 0xfff;
       put32(ref g_ma_em, b, 0x91000000 | (low << 10) | (rd << 5) | rd);
     } else if kind == 7 {
-      if !has(ref g_ma_labels, str(b)) {
+      let toff = ma_lab_get(b);
+      if toff < 0 {
         die("macos-arm64: data code pointer " + str(b) + " has no label");
       }
-      let toff = get(ref g_ma_labels, str(b));
       put64(ref g_ma_data_out, site, MA_TEX_BASE + MA_CODE_OFF + toff * 4);
     }
     i = i + 4;
@@ -2871,10 +2942,11 @@ fn ma_build_export_trie() {
   let addrs = List[int]();
   let i = 0;
   while i < len(g_shared_export_names) {
-    let key = str(get(ref g_shared_export_x86, i));
-    if has(ref g_ma_labels, key) {
+    let ea = get(ref g_shared_export_x86, i);
+    let eoff = ma_lab_get(ea);
+    if eoff >= 0 {
       push(ref names, "_" + get(ref g_shared_export_names, i));
-      push(ref addrs, MA_CODE_OFF + get(ref g_ma_labels, key) * 4);
+      push(ref addrs, MA_CODE_OFF + eoff * 4);
     }
     i = i + 1;
   }
@@ -3094,8 +3166,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   let id_cmd = ma_align(24 + len(id_name) + 1, 8);
   let export_len = g_ma_export_len;
   let ext_n = len(g_ext_names);
-  let clk_bind = 0;
-  if g_ma_clock_slot > 0 { clk_bind = 1; }
+  let clk_bind = 1;
   let ffi_n = 0;
   let ei = 0;
   while ei < ext_n {
@@ -3189,7 +3260,7 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
       append_u8(ref bind, 0);
       append_u8(ref bind, 0x51);
       append_u8(ref bind, 0x72);
-      ma_uleb(ref bind, g_ma_clock_slot);
+      ma_uleb(ref bind, ma_clock_slot());
       append_u8(ref bind, 0x90);
       let cstrx = len(strtab);
       append_u8(ref strtab, 95);
@@ -3353,18 +3424,21 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     i = i + 1;
   }
   if bind_len > 0 {
+    let bind_bytes = bytes(bind);
     i = 0;
-    while i < bind_len { put8(ref img, bind_off + i, bind[i]); i = i + 1; }
+    while i < bind_len { put8(ref img, bind_off + i, bind_bytes[i]); i = i + 1; }
   }
   if export_len > 0 {
     i = 0;
     while i < export_len { put8(ref img, export_off + i, g_ma_export_trie[i]); i = i + 1; }
   }
   if nsyms > 0 {
+    let symtab_bytes = bytes(symtab);
+    let strtab_bytes = bytes(strtab);
     i = 0;
-    while i < 16 * nsyms { put8(ref img, symoff + i, symtab[i]); i = i + 1; }
+    while i < 16 * nsyms { put8(ref img, symoff + i, symtab_bytes[i]); i = i + 1; }
     i = 0;
-    while i < str_len { put8(ref img, stroff + i, strtab[i]); i = i + 1; }
+    while i < str_len { put8(ref img, stroff + i, strtab_bytes[i]); i = i + 1; }
   }
   write_file(out_path, img);
 }
@@ -3606,13 +3680,13 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   g_ma_em = buffer(16777216);
   g_ma_em_len = 0;
   g_ma_patches = List[int]();
-  g_ma_labels = Map[string, int]();
+  ma_lab_init();
   g_ma_reloc_offsets = List[int]();
   g_ma_rax_known = 0;
+  g_ma_data_out = buffer(data_filesz);
   // Relocate the ELF data words and remember every pointer for the startup
   // slide pass. g_ma_data_out is published before ma_resolve because the kind-7
   // data patches write into it.
-  g_ma_data_out = buffer(data_filesz);
   i = 0;
   while i < data_filesz {
     put8(ref g_ma_data_out, i, u8(img[data_file + i]));
@@ -3653,6 +3727,8 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   ma_decode_all();
   let j = 0;
   while j < len(g_ma_ins) {
+    if j % 200 == 0 {
+    }
     ma_translate_one(get(ref g_ma_ins, j));
     j = j + 1;
   }
@@ -3674,5 +3750,4 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   let table_bytes = bytes(table)[0..8 * len(g_ma_reloc_offsets)];
   ma_write_macho(out_path, ref code_bytes, g_ma_em_len, ref data_bytes, data_filesz,
                  ref table_bytes, 8 * len(g_ma_reloc_offsets));
-
 }

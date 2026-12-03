@@ -1153,8 +1153,18 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         }
         emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
                   ref flabels, rt, ref next_slot);
+        // A value that was just built (buffer(), bytes(...) or a bytes-returning
+        // call) carries the heap layout {len@0, ptr@8}; only a variable in a
+        // frame or global slot uses the local layout with the pointer one word
+        // below the length. Reading -8 from a fresh heap descriptor read the
+        // allocation header (-1) and stored a dead pointer in the global.
+        let hd = 0 - 8;
+        let vn = get(ref nodes, value);
+        if vn.kind == N_BUFFERNEW || vn.kind == N_CALL || vn.kind == N_BYTESOF {
+          hd = 8;
+        }
         lower_ld(ref em, REG_RDX, REG_ACC, 0);       // len
-        lower_ld8(ref em, REG_IDX, REG_ACC, 0 - 8);  // ptr
+        lower_ld8(ref em, REG_IDX, REG_ACC, hd);     // ptr
         let tenc = slot_of(ref slots, target.name);
         eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x15);  // mov [rip+d],rdx
         let lsite = len(em);

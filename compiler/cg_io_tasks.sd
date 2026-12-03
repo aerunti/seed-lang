@@ -675,10 +675,21 @@ pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
       lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
     } else {
     if expr_tag(a0, ref nodes, ref slots) == TAG_BYTES {
+      // bytes(x) where x is already bytes is a no-op on the value, but the
+      // destination still needs its descriptor: load len/ptr with the source
+      // layout. A variable/field keeps the pointer below the length; a call
+      // result uses the heap layout. Returning early here left the local with
+      // len 0 and the next index panicked.
       emit_expr(ref em, a0, ref nodes, ref slots, ref labels, ref patches,
                 ref flabels, rt, ref next_slot);
-      return;
-    }
+      let an = get(ref nodes, a0);
+      let hd = 8;
+      if an.kind == N_VAR || an.kind == N_FIELD {
+        hd = 0 - 8;
+      }
+      lower_ld(ref em, REG_RDX, REG_ACC, 0);   // mov rdx,[rax] (len)
+      lower_ld8(ref em, REG_ARG1, REG_ACC, hd); // mov rsi,[rax+hd] (ptr)
+    } else {
     let arg = get(ref nodes, get(ref kids, 0));
     if arg.kind != N_VAR || !is_buf_expr(get(ref kids, 0), ref nodes, ref slots) {
       die("seedc: bytes() only from Buf variable");
@@ -691,6 +702,7 @@ pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
     lower_ld(ref em, REG_RDX, REG_IDX, 0);   // mov rdx,[rcx]
     lower_ld8(ref em, REG_ARG1, REG_IDX, -8);  // mov rsi,[rcx+d8]
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc6); eb(ref em, 8);
+    }
     }
   } else {
     if node.kind != N_VAR && node.kind != N_SLICE {

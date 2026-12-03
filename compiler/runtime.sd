@@ -1487,7 +1487,7 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
                  cursor_off: int) {
   // Linux worker tasks need room for bounded protocol buffers and their
   // transient copies. Keep the tighter static budget for bare-metal images.
-  let task_chunk_max = TASK_CHUNK_MAX;
+  let task_chunk_max = 524288;
   if g_bare != 1 { task_chunk_max = 8388608; }
   let retry = nlabel(ref labels);
   let grow = nlabel(ref labels);
@@ -1973,12 +1973,14 @@ pub fn emit_runtime(ref em: Buf) {
 
 pub fn patch_code(ref code: bytes, ref labels: List[int],
               ref patches: List[int], data_base: int, code_off: int) {
+  g_mova_sites = List[int]();
   let i = 0;
   while i < len(patches) {
     let site = get(ref patches, i);
     let kind = get(ref patches, i + 1);
     let arg = get(ref patches, i + 2);
     if kind == 3 {
+      push(ref g_mova_sites, site);
       let atarget = g_vaddr + code_off + get(ref labels, arg);
       let k8 = 0;
       while k8 < 8 {

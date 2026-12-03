@@ -732,7 +732,22 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
       emit_panic(ref em, ref labels, ref patches, g_msg_index_off, g_msg_index_len);
       bindl(ref em, ref labels, stop_ok);
       let ptr_disp = 8;
-      if bnode0.kind == N_VAR { ptr_disp = 0 - 8; }
+      if bnode0.kind == N_VAR || bnode0.kind == N_FIELD {
+        ptr_disp = 0 - 8;
+      } else if bnode0.kind == N_BYTESOF {
+        // bytes(x) where x already is bytes is a no-op: the descriptor keeps
+        // the variable/field layout with the pointer below the length. Before
+        // this, bytes(global)[a..b] read the next global word and crashed.
+        let bkids = bnode0.kids;
+        if len(bkids) > 0 {
+          let ik = get(ref bkids, 0);
+          let ikn = get(ref nodes, ik);
+          if (ikn.kind == N_VAR || ikn.kind == N_FIELD) &&
+             expr_tag(ik, ref nodes, ref slots) == TAG_BYTES {
+            ptr_disp = 0 - 8;
+          }
+        }
+      }
       lower_ld8(ref em, REG_RDX, REG_IDX, ptr_disp);
       lower_mov(ref em, REG_R11, REG_R10);
       eb(ref em, 0x4d); eb(ref em, 0x29); eb(ref em, 0xcb);
