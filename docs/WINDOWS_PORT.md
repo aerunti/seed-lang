@@ -13,6 +13,34 @@
 > the current support contract. Use [`WINDOWS_POWERSHELL.md`](WINDOWS_POWERSHELL.md)
 > for the current commands.
 
+## Import paths with Windows separators (fixed 2026-12-03)
+
+`seedc compiler\seedc.sd ...` used to fail with
+`seedc: I/O error or file too large`: `dir_of`/`path_norm` only split on `/`,
+so the import directory prefix was lost and every `import` was looked up in the
+current directory. `bootstrap/parser.c` had the same `strrchr('/')` assumption,
+so the C stage-0 interpreter failed the same way.
+
+Both layers now accept `/` and `\`; `path_norm` canonicalizes to `/` (which
+Windows file APIs accept) and protects `C:`/UNC roots from `..`. Validated on
+Windows x86-64:
+
+```text
+seedc --check compiler\seedc.sd        ok
+seed0.exe compiler\seedc.sd -- ... windows   builds the compiler (C bootstrap)
+gen3(seedc.sd) twice                   byte-identical
+gen3(seedc.sd) == gen4                 fixed point
+varint checksum random format hash pool flat_tree datetime   8/8
+```
+
+The PE VERSIONINFO resource embeds the output file's basename, so a
+byte-identical Windows fixed point uses a stable output name (the build cache
+does the same with `compiler.bin`); unlike the raw ELF/Mach-O images, two
+different `-o` names are not byte-identical. Linux/macOS imports and the
+macOS arm64 self-host gate remain green with the shared `parser.sd` change.
+The regression is `tests/windows_import_path.ps1` (run by `tests/gates.ps1` as
+"Windows import paths (backslash)").
+
 ## Current status and next steps (2026-11-26)
 
 M3.5 is complete and committed as `e5ecb51` (`feat(windows): add Seed task
@@ -1057,10 +1085,12 @@ execução; o bare contorna isso com `g_bare` + `g_vaddr` e ramos localizados.
     lê `/etc/nsswitch.conf`, `/etc/hosts` e `/etc/resolv.conf`;
     `read_file_beneath` usa `openat2(RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS)`,
     sem equivalente direto (precisa `GetFinalPathNameByHandleW` + checagem de
-    prefixo). `read_dir` difere em ordem, `size` e `kind`. E `dir_of` só divide
-    em `/` (`parser.sd:1174`), então `seedc C:\...` resolve imports no CWD
-    errado. Faça uma camada de path (aceitar `/` e `\`, mapear `/dev/*` e
-    `%TEMP%`, `\\?\` para >260) e um `dir_of` agnóstico de separador.
+    prefixo). `read_dir` difere em ordem, `size` e `kind`. E `dir_of` só dividia
+    em `/` (`parser.sd`), então `seedc C:\...` resolvia imports no CWD errado.
+    **Corrigido em 2026-12-03:** `dir_of`/`path_norm` e
+    `bootstrap/parser.c:import_full_path` aceitam `/` e `\`; `path_norm`
+    canonicaliza para `/` e preserva roots `C:`/UNC. Ainda falta a camada para
+    `/dev/*`, `%TEMP%` e caminhos `\\?\` acima de 260 caracteres.
 
 12. **Escopo das bibliotecas.** Recusar `syscall` por alvo (decisão correta)
     implica que `seed-libs/io` (epoll/signalfd/eventfd/clock), `http.sd`

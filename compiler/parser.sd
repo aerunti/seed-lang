@@ -1205,11 +1205,27 @@ fn parse_enum(src: string, ref tokens: List[Token], ref pos: int) -> StructDef {
   return sd;
 }
 
+fn path_is_sep(c: int) -> bool {
+  // POSIX uses '/', Windows accepts both '/' and '\'. Import resolution has to
+  // accept the separator the caller used, or `compiler\seedc.sd` loses its
+  // directory prefix and every import is looked up in the current directory.
+  return c == 47 || c == 92;
+}
+
+fn path_is_drive(s: string) -> bool {
+  // "C:"-style roots must not be popped by '..'.
+  if len(s) != 2 { return false; }
+  let c = byte_at(s, 0);
+  if byte_at(s, 1) != 58 { return false; }
+  if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return true; }
+  return false;
+}
+
 pub fn dir_of(path: string) -> string {
-  // prefix up to and including the last '/', "" for a bare file name
+  // prefix up to and including the last separator, "" for a bare file name
   let i = len(path) - 1;
   while i >= 0 {
-    if byte_at(path, i) == 47 {
+    if path_is_sep(byte_at(path, i)) {
       return path_norm(path[0..i + 1]);
     }
     i = i - 1;
@@ -1220,13 +1236,14 @@ pub fn dir_of(path: string) -> string {
 // Import keys are compared as text, so a path that still spells its parents as
 // '..' names the same file twice when two libraries reach it by different
 // routes, and the module is parsed twice. Collapsing the segments lexically
-// makes every spelling of one file one key.
+// makes every spelling of one file one key. Separators are canonicalized to
+// '/', which Windows file APIs accept as well.
 pub fn path_norm(p: string) -> string {
   let parts = List[string]();
   let cur = "";
   let i = 0;
   while i < len(p) {
-    if byte_at(p, i) == 47 {
+    if path_is_sep(byte_at(p, i)) {
       if cur != "" {
         push(ref parts, cur);
       }
@@ -1244,7 +1261,8 @@ pub fn path_norm(p: string) -> string {
   while k < len(parts) {
     let s = get(ref parts, k);
     if s == ".." {
-      if len(stack) > 0 && get(ref stack, len(stack) - 1) != ".." {
+      if len(stack) > 0 && get(ref stack, len(stack) - 1) != ".." &&
+         !path_is_drive(get(ref stack, len(stack) - 1)) {
         pop(ref stack);
       } else {
         push(ref stack, s);           // above the root there is nothing to eat
@@ -1255,7 +1273,13 @@ pub fn path_norm(p: string) -> string {
     k = k + 1;
   }
   let out = "";
-  if len(p) > 0 && byte_at(p, 0) == 47 {
+  let lead = 0;
+  while lead < len(p) && path_is_sep(byte_at(p, lead)) {
+    lead = lead + 1;
+  }
+  if lead >= 2 {
+    out = "//";                       // UNC or a doubled root
+  } else if lead == 1 {
     out = "/";
   }
   k = 0;
@@ -1266,8 +1290,8 @@ pub fn path_norm(p: string) -> string {
     out = out + get(ref stack, k);
     k = k + 1;
   }
-  // a directory keeps the slash that says it is one
-  if out != "" && len(p) > 0 && byte_at(p, len(p) - 1) == 47 {
+  // a directory keeps the separator that says it is one
+  if out != "" && len(p) > 0 && path_is_sep(byte_at(p, len(p) - 1)) {
     out = out + "/";
   }
   return out;

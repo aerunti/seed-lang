@@ -727,7 +727,12 @@ static bool mod_seen_add(const char *full) {
 }
 
 static char *import_full_path(const char *cur_path, const char *rel, int rel_len) {
-    const char *slash = strrchr(cur_path, '/');
+    /* Windows callers pass `dir\file.sd`; POSIX callers pass `dir/file.sd`.
+     * Resolve against the last separator of either kind, otherwise a Windows
+     * path loses its directory and every import is looked up in the cwd. */
+    const char *slash = NULL;
+    for (const char *p = cur_path; *p; p++)
+        if (*p == '/' || *p == '\\') slash = p;
     int dirlen = slash ? (int)(slash - cur_path + 1) : 0;
     char *full = xmalloc((size_t)dirlen + (size_t)rel_len + 1);
     memcpy(full, cur_path, (size_t)dirlen);

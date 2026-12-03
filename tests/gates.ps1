@@ -79,6 +79,10 @@ if (-not (Test-Path -LiteralPath $Seed0 -PathType Leaf)) {
     }
 }
 
+Invoke-Gate -Name 'Windows import paths (backslash)' -Action {
+    & (Join-Path $Root 'tests/windows_import_path.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+}
+
 if (-not $SkipDiff) {
     Invoke-Gate -Name 'stage-0 differential' -Action {
         & (Join-Path $Root 'bootstrap/tests/run_diff.ps1') -Seed0 $Seed0
