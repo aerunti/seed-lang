@@ -265,14 +265,13 @@ seed-deps:
 	bash tests/seeddeps.sh
 
 # Consumer libraries (optional sibling). Their tests drive the resource and
-# error surfaces; skipped when the checkout has no ../seed-libs. The workspace
-# still has a ../libs checkout during the rename, so accept both names.
-SEED_LIBS_DIR ?= $(shell if [ -d ../seed-libs ]; then echo ../seed-libs; else echo ../libs; fi)
+# error surfaces; skipped when the checkout has no ../seed-libs.
+SEED_LIBS_DIR ?= ../seed-libs
 libs:
 	@if [ -x "$(SEED_LIBS_DIR)/run-tests.sh" ]; then \
 	  bash "$(SEED_LIBS_DIR)/run-tests.sh"; \
 	else \
-	  echo "libs: ../seed-libs (or ../libs) not present (skipped)"; \
+	  echo "libs: ../seed-libs not present (skipped)"; \
 	fi
 
 r8:
