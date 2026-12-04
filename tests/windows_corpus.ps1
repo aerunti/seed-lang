@@ -136,7 +136,8 @@ $refusedList = [Collections.Generic.List[string]]::new()
 $gapList = [Collections.Generic.List[string]]::new()
 $breakList = [Collections.Generic.List[string]]::new()
 $skipList = [Collections.Generic.List[string]]::new()
-$substPath = (Get-Command subst.exe -ErrorAction SilentlyContinue).Source
+$substCommand = Get-Command subst.exe -ErrorAction SilentlyContinue
+$substPath = if ($substCommand) { $substCommand.Source } else { $null }
 $mappedDrive = $null
 $driveRoot = $Temp
 if (-not $NoIsolatedDriveRoot -and $substPath) {
@@ -215,6 +216,105 @@ try {
             $breaks++; $breakList.Add("$name (stdout differs; got $($gotBytes.Length) bytes, expected $($wantedBytes.Length))"); continue
         }
         $ok++; $okList.Add($name)
+    }
+
+    $tryExe = Join-Path $Temp 'try-composition.exe'
+    $tryCompile = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', 'tests/windows/try_composition.sd', $tryExe, 'windows') $Root $CompileTimeoutSeconds
+    if ($tryCompile.ExitCode -ne 0) {
+        $breaks++; $breakList.Add("try_composition (compile): $($tryCompile.Stderr.Trim())")
+    } else {
+        $tryRun = Invoke-Native $tryExe @() $Temp $CaseTimeoutSeconds
+        $tryWant = $Utf8.GetBytes("true`nnumber error`n91`ndynamic 123`nindexed 23`nresource error`n9`ntrue`n")
+        if ($tryRun.ExitCode -ne 0 -or -not (Test-ByteEqual ($Utf8.GetBytes($tryRun.Stdout)) $tryWant)) {
+            $breaks++; $breakList.Add("try_composition (exit $($tryRun.ExitCode), stdout '$($tryRun.Stdout.Trim())')")
+        } else {
+            $ok++; $okList.Add('try_composition')
+        }
+    }
+
+    $fileResourceExe = Join-Path $Temp 'try-file-resource.exe'
+    $fileResourceCompile = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', 'tests/windows/try_file_resource.sd', $fileResourceExe, 'windows') $Root $CompileTimeoutSeconds
+    if ($fileResourceCompile.ExitCode -ne 0) {
+        $breaks++; $breakList.Add("try_file_resource (compile): $($fileResourceCompile.Stderr.Trim())")
+    } else {
+        $fileResourceRun = Invoke-Native $fileResourceExe @() $Temp $CaseTimeoutSeconds
+        $fileResourceWant = $Utf8.GetBytes("2`ntrue`nfailed as expected`ntrue`nlocal failed as expected`ntrue`n5`n6`ntrue`npair failed as expected`ntrue`nlocal pair failed as expected`ntrue`nopen failed as expected`ntrue`nmove failed as expected`ntrue`n1`n1`n73`ntrue`nargument failure`ntrue`n1`n71`ntrue`n1`ntrue`nargument failure`ntrue`n1`n72`ntrue`nargument failure`ntrue`n1`n74`ntrue`n1`n75`ntrue`nreverse failed as expected`ntrue`n1`n76`ntrue`n")
+        if ($fileResourceRun.ExitCode -ne 0 -or -not (Test-ByteEqual ($Utf8.GetBytes($fileResourceRun.Stdout)) $fileResourceWant)) {
+            $breaks++; $breakList.Add("try_file_resource (exit $($fileResourceRun.ExitCode), stdout '$($fileResourceRun.Stdout.Trim())')")
+        } else {
+            $ok++; $okList.Add('try_file_resource')
+        }
+    }
+
+    $orderExe = Join-Path $Temp 'struct-field-order.exe'
+    $orderCompile = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', 'tests/windows/struct_field_order.sd', $orderExe, 'windows') $Root $CompileTimeoutSeconds
+    if ($orderCompile.ExitCode -ne 0) {
+        $breaks++; $breakList.Add("struct_field_order (compile): $($orderCompile.Stderr.Trim())")
+    } else {
+        $orderRun = Invoke-Native $orderExe @() $Temp $CaseTimeoutSeconds
+        $orderWant = $Utf8.GetBytes("1`n2`n4`n3`n1`n2`n4`n3`n1`n2`n4`n3`n")
+        if ($orderRun.ExitCode -ne 0 -or -not (Test-ByteEqual ($Utf8.GetBytes($orderRun.Stdout)) $orderWant)) {
+            $breaks++; $breakList.Add("struct_field_order (exit $($orderRun.ExitCode), stdout '$($orderRun.Stdout.Trim())')")
+        } else {
+            $ok++; $okList.Add('struct_field_order')
+        }
+    }
+
+    $resourceListExe = Join-Path $Temp 'resource-list.exe'
+    $resourceListCompile = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', 'tests/windows/resource_list.sd', $resourceListExe, 'windows') $Root $CompileTimeoutSeconds
+    if ($resourceListCompile.ExitCode -ne 0) {
+        $breaks++; $breakList.Add("resource_list (compile): $($resourceListCompile.Stderr.Trim())")
+    } else {
+        $resourceListRun = Invoke-Native $resourceListExe @() $Temp $CaseTimeoutSeconds
+        $resourceListWant = $Utf8.GetBytes("9`n22`n9`n22`n2`n11`n33`n11`n33`n0`ntrue`nfailed`ntrue`n1`n1`n1`ntrue`n1`ntrue`n")
+        if ($resourceListRun.ExitCode -ne 0 -or -not (Test-ByteEqual ($Utf8.GetBytes($resourceListRun.Stdout)) $resourceListWant)) {
+            $breaks++; $breakList.Add("resource_list (exit $($resourceListRun.ExitCode), stdout '$($resourceListRun.Stdout.Trim())')")
+        } else {
+            $ok++; $okList.Add('resource_list')
+        }
+    }
+
+    $indexExe = Join-Path $Temp 'list-index.exe'
+    $indexCompile = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', 'tests/windows/list_index.sd', $indexExe, 'windows') $Root $CompileTimeoutSeconds
+    if ($indexCompile.ExitCode -ne 0) {
+        $breaks++; $breakList.Add("list_index (compile): $($indexCompile.Stderr.Trim())")
+    } else {
+        $indexRun = Invoke-Native $indexExe @() $Temp $CaseTimeoutSeconds
+        $indexWant = $Utf8.GetBytes("1`n2`n9`n1`n2`n5`n7`n2`nnew`ndynamic 17`ndynamic 17`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`nfalse`n44`n1`nindex failure`nindex failure`ntrue`n")
+        if ($indexRun.ExitCode -ne 0 -or -not (Test-ByteEqual ($Utf8.GetBytes($indexRun.Stdout)) $indexWant)) {
+            $breaks++; $breakList.Add("list_index (exit $($indexRun.ExitCode), stdout '$($indexRun.Stdout.Trim())')")
+        } else {
+            $ok++; $okList.Add('list_index')
+        }
+    }
+
+    $literalExe = Join-Path $Temp 'struct-literal-arg.exe'
+    $literalCompile = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', 'tests/windows/struct_literal_arg.sd', $literalExe, 'windows') $Root $CompileTimeoutSeconds
+    if ($literalCompile.ExitCode -ne 0) {
+        $breaks++; $breakList.Add("struct_literal_arg (compile): $($literalCompile.Stderr.Trim())")
+    } else {
+        $literalRun = Invoke-Native $literalExe @() $Temp $CaseTimeoutSeconds
+        $literalWant = $Utf8.GetBytes("1`n2`n7`n8`n1`n2`n4`n3`n8`nfailure`nfailure`nfailure`nfailure`nfailure`n2`ntrue`nfailure`ntrue`n")
+        if ($literalRun.ExitCode -ne 0 -or -not (Test-ByteEqual ($Utf8.GetBytes($literalRun.Stdout)) $literalWant)) {
+            $breaks++; $breakList.Add("struct_literal_arg (exit $($literalRun.ExitCode), stdout '$($literalRun.Stdout.Trim())')")
+        } else {
+            $ok++; $okList.Add('struct_literal_arg')
+        }
+    }
+
+    foreach ($indexCase in @('list_index_oob_read', 'list_index_oob_write', 'resource_list_oob')) {
+        $boundsExe = Join-Path $Temp ($indexCase + '.exe')
+        $boundsCompile = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', "tests/windows/$indexCase.sd", $boundsExe, 'windows') $Root $CompileTimeoutSeconds
+        if ($boundsCompile.ExitCode -ne 0) {
+            $breaks++; $breakList.Add("$indexCase (compile): $($boundsCompile.Stderr.Trim())")
+        } else {
+            $boundsRun = Invoke-Native $boundsExe @() $Temp $CaseTimeoutSeconds
+            if ($boundsRun.ExitCode -eq 0 -or ($boundsRun.Stdout + $boundsRun.Stderr) -notmatch 'index out of bounds in List') {
+                $breaks++; $breakList.Add("$indexCase did not report the bounds error")
+            } else {
+                $ok++; $okList.Add($indexCase)
+            }
+        }
     }
 
     # Focused backend boundary: three standard handles plus 61 simultaneously
@@ -530,7 +630,8 @@ try {
     if ($rebaseCompile.ExitCode -ne 0) {
         $breaks++; $breakList.Add("rebase_loader (Seed compile): $($rebaseCompile.Stderr.Trim())")
     } else {
-        $gcc = (Get-Command gcc.exe -ErrorAction SilentlyContinue).Source
+        $gccCommand = Get-Command gcc.exe -ErrorAction SilentlyContinue
+        $gcc = if ($gccCommand) { $gccCommand.Source } else { $null }
         if (-not $gcc) {
             $breaks++; $breakList.Add('rebase_loader (gcc.exe not found)')
         } else {
@@ -554,7 +655,8 @@ try {
     # initialization for tasks that call native code.
     $ffiDir = Join-Path $Temp 'ffi'
     [IO.Directory]::CreateDirectory($ffiDir) | Out-Null
-    $gcc = (Get-Command gcc.exe -ErrorAction SilentlyContinue).Source
+    $gccCommand = Get-Command gcc.exe -ErrorAction SilentlyContinue
+    $gcc = if ($gccCommand) { $gccCommand.Source } else { $null }
     if (-not $gcc) {
         $breaks++; $breakList.Add('ffi (gcc.exe not found)')
     } else {
@@ -769,7 +871,8 @@ try {
     }
 
     # Exercise the Seed UDP exchange wrappers against a one-shot Winsock peer.
-    $gcc = (Get-Command gcc.exe -ErrorAction SilentlyContinue).Source
+    $gccCommand = Get-Command gcc.exe -ErrorAction SilentlyContinue
+    $gcc = if ($gccCommand) { $gccCommand.Source } else { $null }
     if (-not $gcc) {
         $breaks++; $breakList.Add('net_udp (gcc.exe not found)')
     } else {
@@ -941,7 +1044,8 @@ try {
 
     # Exercise Win64 FFI against the OpenSSL 3 DLLs with a locally trusted
     # certificate. Git for Windows supplies the CLI and runtime DLLs.
-    $gitExe = (Get-Command git.exe -ErrorAction SilentlyContinue).Source
+    $gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
+    $gitExe = if ($gitCommand) { $gitCommand.Source } else { $null }
     $gitRoot = if ($gitExe) { Split-Path (Split-Path $gitExe -Parent) -Parent } else { '' }
     $openssl = if ($gitRoot) { Join-Path $gitRoot 'mingw64/bin/openssl.exe' } else { '' }
     if (-not $openssl -or -not (Test-Path -LiteralPath $openssl)) {

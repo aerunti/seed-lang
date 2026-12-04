@@ -1,0 +1,8 @@
+resource Handle { f: file; }
+struct Wrapper { handle: Handle; }
+fn consume(value: Wrapper) { print(1); }
+fn main() {
+  let value = Wrapper { handle: Handle { f: open("nested-move.tmp", "w") } };
+  consume(value);
+  consume(value);
+}

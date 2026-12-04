@@ -1,1 +1,1 @@
-seedc: check: a struct literal argument is not accepted by 'take'; bind it with let in 'main'
+seedc: check: 'ref' argument of 'take' must be a variable or a view

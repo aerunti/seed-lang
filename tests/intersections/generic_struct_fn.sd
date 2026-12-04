@@ -1,0 +1,17 @@
+struct Pair[T] {
+  first: T;
+  second: T;
+}
+
+fn make() -> Pair[int] {
+  return Pair[int] { first: 3, second: 4 };
+}
+
+fn sum(p: Pair[int]) -> int {
+  return p.first + p.second;
+}
+
+fn main() {
+  let p = make();
+  print(sum(p));
+}

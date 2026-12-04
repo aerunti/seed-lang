@@ -1,0 +1,6 @@
+resource Item { f: file; }
+fn main() {
+  let items = List[Item]();
+  let moved = items;
+  print(len(items));
+}

@@ -61,7 +61,9 @@ control_native() {
   mkdir -p "$mdir"
   cp "$ROOT"/compiler/*.sd "$mdir/"
   local target=""
-  if [ "$name" = "file-field-assign" ] || [ "$name" = "resource-assign" ]; then
+  if [ "$name" = "file-field-assign" ] || [ "$name" = "resource-assign" ] ||
+     [ "$name" = "try-error-type" ] || [ "$name" = "list-resource-index" ] ||
+     [ "$name" = "structlit-resource-argument" ]; then
     # These fragments also appear in the code generator; mutate checker rules.
     target="$mdir/checker.sd"
   else
@@ -87,9 +89,12 @@ control_native() {
   local err="$TMP/$name.err"
   local rc=0
   "$STAGE0" "$mutant" -- --check "$case" >/dev/null 2>"$err" || rc=$?
+  sed -E 's/line [0-9]+, column [0-9]+: //; s/line [0-9]+: //' "$err" > "$err.norm"
+  local expected_norm
+  expected_norm="$(printf '%s\n' "$expected" | sed -E 's/line [0-9]+, column [0-9]+: //; s/line [0-9]+: //')"
   if [ "$rc" -eq 0 ]; then
     echo "control-native ok: $name mutant accepted the bad program"
-  elif ! grep -F -q "$expected" "$err"; then
+  elif ! grep -F -q "$expected_norm" "$err.norm"; then
     echo "control-native ok: $name mutant no longer produces the expected diagnostic"
   else
     echo "control-native FAIL: $name mutation did not change the checker"
@@ -100,10 +105,11 @@ control_native() {
   local orig="$TMP/$name.orig"
   local rc2=0
   "$STAGE0" "$SEEDC" -- --check "$case" >/dev/null 2>"$orig" || rc2=$?
+  sed -E 's/line [0-9]+, column [0-9]+: //; s/line [0-9]+: //' "$orig" > "$orig.norm"
   if [ "$rc2" -eq 0 ]; then
     echo "control-native FAIL: original checker accepted $case"
     status=1
-  elif ! grep -F -q "$expected" "$orig"; then
+  elif ! grep -F -q "$expected_norm" "$orig.norm"; then
     echo "control-native FAIL: original checker gave a different diagnostic for $case"
     status=1
   else
@@ -295,6 +301,31 @@ control_native "rune-constant-range" \
   $'          if rarg.ival > 1114111 || (rarg.ival >= 55296 && rarg.ival <= 57343) {' \
   $'          if false && (rarg.ival >= 55296 && rarg.ival <= 57343) {' \
   "$ROOT/tests/negative/rune_constant_range.sd"
+
+control_native "try-error-type" \
+  $'       !try_result_compatible(tsidx, g_current_ret_tag - 1) {' \
+  $'       false && !try_result_compatible(tsidx, g_current_ret_tag - 1) {' \
+  "$ROOT/tests/negative/try_enum_mismatch.sd"
+
+control_native "list-resource-index" \
+  $'      if !ck_copyable_tag(etag) {' \
+  $'      if false && !ck_copyable_tag(etag) {' \
+  "$ROOT/tests/negative/list_resource_index.sd"
+
+control_native "structlit-argument-type" \
+  $'      if expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {' \
+  $'      if false && expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {' \
+  "$ROOT/tests/negative/structlit_arg_wrong_type.sd"
+
+control_native "list-index-argument-type" \
+  $'      if expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {' \
+  $'      if false && expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {' \
+  "$ROOT/tests/negative/list_index_arg_wrong_type.sd"
+
+control_native "list-resource-set" \
+  $'    die("seedc: check: List resource elements are not supported by native set");' \
+  $'    if false { die("seedc: check: List resource elements are not supported by native set"); }' \
+  "$ROOT/tests/negative/list_set_resource_native.sd"
 
 exit "$status"
 

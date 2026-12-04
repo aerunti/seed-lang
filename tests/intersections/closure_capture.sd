@@ -1,0 +1,23 @@
+fn twice(x: int) -> int { return x * 2; }
+
+fn main() {
+  let base = 10;
+  let step = 3;
+  let f = fn(x: int) -> int {
+    let y = x + base;
+    if y > 12 { return y - 12; }
+    return y;
+  };
+  print(f(1));
+  print(f(5));
+  base = 100;
+  print(f(1));
+  let g = fn(x: int) -> int { return twice(x) + step; };
+  print(g(4));
+  let h = fn(x: int) -> int {
+    let t = 0;
+    while t < 3 { t = t + 1; }
+    return x + t + base;
+  };
+  print(h(0));
+}

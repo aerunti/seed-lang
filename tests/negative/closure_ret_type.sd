@@ -1,0 +1,4 @@
+fn main() {
+  let f = fn(x: int) -> string { return "x"; };
+  print(f(1));
+}

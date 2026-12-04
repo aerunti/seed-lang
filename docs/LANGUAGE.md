@@ -188,6 +188,13 @@ fn main() {
   refused.
 - A constructor returns a literal: `fn make() -> File { return File { f:
   open(...) }; }`.
+- A `file` field may be initialized by a `Result[file, E]` expression followed
+  by `?`. The success handle moves into the resource. On error, fields already
+  initialized in that literal are released before the function returns.
+- A resource literal may be passed directly to a by-value resource parameter.
+  The temporary owns its fields until the call transfers them to the callee.
+- A struct containing a resource is also moved when bound, returned or passed
+  by value. Its nested resources follow the same ownership and cleanup rules.
 - v0 limits: only `file` fields, no nested resources, no explicit `close`, and
   a user resource cannot be an enum payload yet.
 
@@ -214,13 +221,165 @@ fn main() {
 - The return type is optional; if absent, it is `void`. Functions that return
   a value must declare `-> T` (the prototype infers, but the recommended form is
   explicit).
-- `main` is mandatory, unique, without parameters and `void`.
-- Calls are direct by name; there is no function as a value.
+- `main` is mandatory, unique, and without parameters. It may return `void`
+  or `int`; an `int` return value is passed to the process as its exit status.
+  The `Result` exit forms are not implemented in this slice and are refused by
+  the checker instead of being used as a raw status.
+- Calls are direct by name. A named function can also be used as a value of
+  type `fn(T,...) -> R` in the E4.1 subset (§4.1.5); calls through a value are
+  still resolved at compile time.
 - Recursion is permitted; exhausting the stack is a defined fatal error.
 - `unsafe fn` declares a function that exposes a raw operation; the body is an
   unsafe boundary and the call site requires an `unsafe` block (§5.5).
 - The function body is a scope; parameters and locals are destroyed on return,
   except the returned value, which is copied/moved to the caller.
+
+#### 4.1.1 Generic functions (E3.1)
+
+```sd
+fn identity[T](x: T) -> T {
+  return x;
+}
+
+print(identity[int](7));
+```
+
+- Type parameters are declared after the function name and must be given
+  explicitly at the call site; inference is not implemented yet.
+- The compiler specializes one concrete function per ordered tuple of type
+  arguments. The generic template is checked and emitted through its
+  specializations, not directly.
+- Type parameters substitute into parameter types, the return type, and `let`
+  annotations in the body. A type parameter used to construct a container such
+  as `List[T]()` is not in the current slice.
+- Generic `struct`/`enum` declarations, recursive generic functions and
+  generic functions with no type arguments are outside this slice and are
+  diagnosed.
+- A generic function is visible by name after its declaration; explicit type
+  arguments are required even when they could be inferred. A call site must
+  appear after the template declaration in this slice.
+
+#### 4.1.2 Generic structs and enums (E3.2)
+
+```sd
+struct Pair[T] { first: T; second: T; }
+enum Maybe[T] { Some(T); None; }
+
+let p = Pair[int] { first: 1, second: 2 };
+let m = Maybe[int].Some(5);
+```
+
+- Type parameters are declared after the type name and must be given explicitly
+  at every use; inference is not implemented yet.
+- Each concrete tuple instantiates one concrete struct/enum with substituted
+  field or payload types. Layout, copy/move and drop follow the concrete types.
+- Generic struct literals, annotations, parameters, returns, enum constructors
+  and match patterns accept the `Type[args]` form.
+- A generic struct may contain `List[T]` and direct type-parameter fields.
+  Generic resources, recursive generic types and type parameters nested inside
+  another generic type in a template remain outside this slice.
+- A call site or type use must appear after the template declaration.
+
+#### 4.1.3 Generic inference and recursion (E3.3)
+
+```sd
+fn identity[T](x: T) -> T { return x; }
+print(identity(7));            // infers int
+
+fn countdown[T](x: T, n: int) -> T {
+  if n <= 0 { return x; }
+  return countdown(x, n - 1);  // recursive specialization
+}
+```
+
+- A generic function call may omit the type arguments when every type
+  parameter is inferable from a direct argument (scalar literal, struct/enum
+  literal, `List[T]()` literal) or from a `List[T]` parameter.
+- A variable argument does not expose its type to the inference pass; write
+  `identity[int](x)` explicitly in that case.
+- Recursive generic functions specialize to the same concrete tuple and reuse
+  that instance; a changing tuple is bounded by the compiler's instantiation
+  limit and diagnosed when exceeded.
+- Inference for generic `struct`/`enum` construction is not in this slice.
+
+#### 4.1.4 Generic resources and construction inference (E3.4)
+
+```sd
+resource Box[T] { value: T; }
+struct Pair[T] { first: T; second: T; }
+enum Maybe[T] { Some(T); None; }
+
+let b = Box { value: 9 };          // infers Box[int]
+let p = Pair { first: 1, second: 2 };
+let m = Maybe.Some(5);             // infers Maybe[int]
+```
+
+- `resource` declarations may be generic; each concrete tuple gets its own
+  layout and drop behavior.
+- Generic `struct` and resource literals infer type arguments from their field
+  values; generic enum constructors infer from their payloads.
+- A variant with no payload (for example `Maybe.None`) and a variable argument
+  do not provide enough information; write `Maybe[int].None` or the explicit
+  type arguments.
+- Generic resources follow the same ownership rules as non-generic resources.
+
+#### 4.1.5 Named function values (E4.1)
+
+```sd
+fn inc(x: int) -> int { return x + 1; }
+
+fn apply(x: int, f: fn(int) -> int) -> int {
+  return f(x);
+}
+
+print(apply(4, inc));            // 5
+
+let g: fn(int) -> int = inc;
+print(g(4));                     // 5
+g = dec;
+print(g(4));                     // 4
+```
+
+- `fn(T,...) -> R` names a function value; parameters and returns support the
+  scalar subset `int`, `bool` and `string` (plus `void` return) in this slice.
+- A named function used as a value becomes an `N_FNVAL`: the parser only does
+  this when the name is not a local, parameter or match binding.
+- A call through a function value dispatches by comparing the stored function
+  id against the same-signature named functions; no indirect ABI is needed.
+- A `let` binding of a function value requires an explicit `fn(...)` annotation.
+  Passing a function directly to a `fn(...)` parameter or to a same-signature
+  function variable is checked.
+- Implemented for Linux/Windows/macOS x86-64. `macos-arm64` rejects function
+  values with a diagnostic (fail-closed) until its backend grows the dispatch.
+- Not in this slice: closures (E5), function values with `ref` parameters,
+  multi-word return types, anonymous function literals, and storing function
+  values in containers or structs.
+
+#### 4.1.6 Local closures with capture (E5.1)
+
+```sd
+fn main() {
+  let base = 10;
+  let f = fn(x: int) -> int { return x + base; };
+  print(f(1));                 // 11
+  base = 100;
+  print(f(1));                 // still 11: capture by value
+}
+```
+
+- A closure literal is `fn(params) -> R { body }` in expression position. It is
+  only accepted as the initializer of `let f = ...`; an annotation is not used.
+- Parameters and the return type are `int` in this slice, and every captured
+  local must be `int`. Captures are snapshotted into private slots when the
+  `let` runs, so later writes to the enclosing local do not change the closure.
+- Calling `f(args)` expands the body at the call site with the captured slots
+  and parameter slots bound, so no new ABI is needed. Several calls to the same
+  closure are allowed.
+- A closure cannot be reassigned, passed as a value, returned, stored in a
+  container or struct, or nested inside another closure. Recursive closures are
+  not supported. `macos-arm64` rejects closures with a diagnostic (fail-closed).
+- Only names that were locals before the closure literal are captured; locals
+  declared inside the body and the closure parameters shadow them.
 
 ### 4.2 `let`, `const` and globals
 
@@ -577,13 +736,14 @@ fn area(s: Shape) -> int {
   it is a resource (a `List` payload owns memory).
 - A function can return `List[T]`; the caller's `let` owns the data.
   `Result[List[T], E]` is legal: the constructor copies the list into the enum
-  and the arm owns it. The `?` success payload is one word (a scalar or
-  `file`); a `List` payload uses `match`.
+  and the arm owns it. `?` also supports a `List` success payload.
 
 `Option[T]` and `Result[T,E]` are std enums. `?` in a `Result`/`Option`
-expression performs an early return of `Err`/`None`, runs the destructors
-of the active scopes and requires the function to return the same type. There is no conversion
-between errors. Using `Result`/`Option` as a loose statement is an error; use `match`,
+expression performs an early return of `Err`/`None` and runs the destructors
+of the active scopes. For `Result[A, E]`, a function returning `Result[B, E]`
+can propagate the same error even when `A` and `B` differ. Error types must
+match exactly. `Option` propagation requires the same complete type.
+Using `Result`/`Option` as a loose statement is an error; use `match`,
 `?`, `return` or assign.
 
 ## 6. Expressions
@@ -667,6 +827,9 @@ p.x
 ```
 
 - An index out of bounds is a defined error.
+- A copyable struct literal may be passed by value as a function argument.
+  The constructed temporary lives through the call. A `ref` argument requires
+  an existing variable or a permitted view.
 - Accessing a nonexistent field is a compilation error.
 - Calling with the wrong arity/type is a compilation error.
 
@@ -684,7 +847,7 @@ let p = Point { x: 1, y: 2 };
 ## 7. Core builtins
 
 Builtins are special functions; they are not methods and cannot be redefined.
-The language budget is **25 safe + 7 unsafe**, plus 2 diagnostic builtins
+The language budget is **26 safe + 7 unsafe**, plus 2 diagnostic builtins
 (`mem_live`/`mem_peak`) that do not count in the stable surface. The 35 target
 ABI names in §7.1.4 are counted separately in `spec/target-abi.txt`; their
 stubs are emitted only in programs that name them. A target name is not part of
@@ -696,6 +859,7 @@ the language and must have a portable fallback in the library that uses it.
 |---|---|---|
 | `print(x)` | `(T) -> void` | borrows; formats by type and adds `\n`; scalars are stable, aggregates are debug; resource is an error |
 | `len(x)` | `(string\|bytes\|[N]T) -> int` | borrows; length in bytes/elements (string counts bytes, O(1)) |
+| `remove_at(ref l, i)` | `(ref List[R], int) -> R` | moves a resource element out and preserves the remaining order; checked index |
 | `byte_at(s, i)` | `(string, int) -> u8` | reads a byte from the string (O(1), checked) |
 | `buffer(n)` | `(int) -> bytes` | zero-initialized bytes; scope allocation |
 | `clone(x)` | `(T) -> T` | explicit deep copy |
@@ -1030,6 +1194,8 @@ implements them; the user does not declare generics.
 let l = List[int](128); // optional initial capacity; omitted means zero
 push(ref l, 1);
 let x = get(ref l, 0);
+l[0] = x;
+let y = l[0];
 let m = Map[string, int]();
 set(ref m, "a", 1);
 let b = Buf();
@@ -1038,12 +1204,22 @@ append_u8(ref b, 65);
 
 | Type | Operations | Rule |
 |---|---|---|
-| `List[T]` | `push(ref l, x)`, `pop(ref l)`, `get(ref l, i)`, `set(ref l, i, x)`, `len(l)` | value with copy when `T` is copyable; resource when `T` is a resource; optional `List[T](capacity)` reserves initial storage |
+| `List[T]` | `push(ref l, x)`, `pop(ref l)`, `remove_at(ref l, i)`, `get(ref l, i)`, `set(ref l, i, x)`, `l[i]`, `l[i] = x`, `len(l)` | value with copy when `T` is copyable; resource when `T` is a resource; optional `List[T](capacity)` reserves initial storage |
 | `Map[K,V]` | `get(ref m, k)`, `set(ref m, k, v)`, `has(ref m, k)`, `len(m)`, `key_at(ref m, i)`, `value_at(ref m, i)` | `K` scalar/`string`, `V` copyable; insertion order; **at most 2048 entries** — a `set` beyond that is a defined runtime error (`seedc: Map overflow`), not a silent collision |
 | `Buf` | `append_u8(ref b, v)`, `append_bytes(ref b, data)`, `reserve(ref b, n)`, `len(b)`, `bytes(b)` | value with copy; `bytes(b)` returns `bytes` |
 
 - `get` of `List[T]` only exists for copyable `T`; for a resource, use `pop`.
-- `push` of a resource moves; the source becomes invalid. `pop` moves out.
+- Indexing a List variable or List field reads a copy of a copyable element.
+  Assignment replaces the element with a copy and evaluates its right side
+  before its index, once each. A resource element may be borrowed for a call
+  using `ref l[i]`; reading it by value is an error.
+- `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
+  move out. `remove_at` compacts the list without changing the order of the
+  remaining elements. `set` still requires a copyable element.
+- A List of resources moves when assigned, returned, placed in a field or
+  passed by value. A moved List cannot be reused or cloned. An element borrowed
+  with `ref l[i]` stays borrowed only for the call; another argument of that
+  call cannot access the same List root.
 - `Map` of a resource and a `bytes` key are outside v0.1.
 - Iteration is `len` + `get`/`pop`; `Map` uses `key_at`/`value_at` in insertion
   order. There is no iterator protocol in R1.
@@ -1095,11 +1271,11 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 |---|---:|---:|
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
-| Safe builtins | ≤ 25 | 25 |
+| Safe builtins | ≤ 26 | 26 |
 | Target ABI names | ≤ 37 | 37 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
-| Type forms | ≤ 7 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std) |
+| Type forms | ≤ 8 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std), `fn(T,...) -> R` (E4) |
 | Memory rules | 1 | copy/move/borrow/scope |
 | Module forms | 1 | `import` + `pub` |
 | Fatal error forms | 2 | `die`, `exit` |

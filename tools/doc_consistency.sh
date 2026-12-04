@@ -18,8 +18,8 @@ errors=""
 err() { errors="$errors  - $1
 "; }
 
-surface_count() { sed -n "s/^$1 //p" "$SURFACE" | sort -u | wc -l; }
-target_count()  { sed -n 's/^std\.[a-z]* //p' "$TARGET" | sort -u | wc -l; }
+surface_count() { sed -n "s/^$1 //p" "$SURFACE" | sort -u | wc -l | awk '{print $1}'; }
+target_count()  { sed -n 's/^std\.[a-z]* //p' "$TARGET" | sort -u | wc -l | awk '{print $1}'; }
 
 # corpus_fixtures LINE -> one fixture name per line
 corpus_fixtures() {
@@ -113,13 +113,18 @@ run_checks() {
         || err "DEVELOPMENT.md: mem_live is still described as an object count"
 
     # 4. The r8 corpora must be consistent across stages and point at files.
-    local sh_lines run_lines fixtures r8_fixtures missing f seen dup
-    mapfile -t sh_lines < <(grep -F 'CORPUS="${R8_CORPUS:-' "$R8DIR/selfhost.sh" 2>/dev/null)
-    if [ "${#sh_lines[@]}" != 2 ]; then
-        err "selfhost.sh: expected one corpus per stage (got ${#sh_lines[@]})"
+    local sh_count run_count sh_first sh_second run_first line fixtures r8_fixtures missing f seen dup
+    sh_count=0 sh_first="" sh_second="" run_count=0 run_first=""
+    while IFS= read -r line; do
+        sh_count=$((sh_count + 1))
+        if [ "$sh_count" = 1 ]; then sh_first=$line; fi
+        if [ "$sh_count" = 2 ]; then sh_second=$line; fi
+    done < <(grep -F 'CORPUS="${R8_CORPUS:-' "$R8DIR/selfhost.sh" 2>/dev/null)
+    if [ "$sh_count" != 2 ]; then
+        err "selfhost.sh: expected one corpus per stage (got $sh_count)"
     else
-        [ "${sh_lines[0]}" = "${sh_lines[1]}" ] || err "selfhost.sh: stage corpora diverge"
-        fixtures=$(corpus_fixtures "${sh_lines[0]}")
+        [ "$sh_first" = "$sh_second" ] || err "selfhost.sh: stage corpora diverge"
+        fixtures=$(corpus_fixtures "$sh_first")
         [ -n "$fixtures" ] || err "selfhost.sh: empty corpus"
         dup=$(sort <<<"$fixtures" | uniq -d)
         [ -z "$dup" ] || err "selfhost.sh: duplicate fixture"
@@ -130,12 +135,15 @@ run_checks() {
     if [ ! -f "$R8DIR/run.sh" ]; then
         err "run.sh: missing"
     else
-        mapfile -t run_lines < <(grep -F 'CORPUS="${R8_CORPUS:-' "$R8DIR/run.sh")
-        [ "${#run_lines[@]}" = 1 ] || err "run.sh: expected one corpus (got ${#run_lines[@]})"
+        while IFS= read -r line; do
+            run_count=$((run_count + 1))
+            if [ "$run_count" = 1 ]; then run_first=$line; fi
+        done < <(grep -F 'CORPUS="${R8_CORPUS:-' "$R8DIR/run.sh")
+        [ "$run_count" = 1 ] || err "run.sh: expected one corpus (got $run_count)"
     fi
-    if [ "${#sh_lines[@]}" = 2 ] && [ "${#run_lines[@]}" = 1 ]; then
+    if [ "$sh_count" = 2 ] && [ "$run_count" = 1 ]; then
         missing=""
-        r8_fixtures=$(corpus_fixtures "${run_lines[0]}")
+        r8_fixtures=$(corpus_fixtures "$run_first")
         while read -r f; do
             grep -qx "$f" <<<"$fixtures" || missing="$missing $f"
         done <<<"$r8_fixtures"

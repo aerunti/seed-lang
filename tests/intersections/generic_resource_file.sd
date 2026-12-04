@@ -1,0 +1,12 @@
+resource Box[T] {
+  value: T;
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let b = Box[file] { value: open("generic-resource.tmp", "w") };
+    print(write(b.value, "x"));
+  }
+  print(mem_live() == before);
+}

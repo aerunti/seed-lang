@@ -1,0 +1,8 @@
+fn choose[T](a: T, b: T, first: bool) -> T {
+  if first { return a; }
+  return b;
+}
+
+fn main() {
+  print(choose(1, "x", true));
+}

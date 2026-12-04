@@ -1,0 +1,28 @@
+struct Pair[T] {
+  first: T;
+  second: T;
+}
+
+enum Maybe[T] {
+  Some(T);
+  None;
+}
+
+resource Box[T] {
+  value: T;
+}
+
+fn main() {
+  let p = Pair { first: 1, second: 2 };
+  print(p.first);
+  print(p.second);
+  let q = Pair { first: "a", second: "b" };
+  print(q.first);
+  let m = Maybe.Some(5);
+  match m {
+    Maybe[int].Some(v) => { print(v); }
+    Maybe[int].None => { print(0); }
+  }
+  let b = Box { value: 9 };
+  print(b.value);
+}

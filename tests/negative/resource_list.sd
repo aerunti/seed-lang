@@ -1,5 +1,6 @@
-// resource_list.sd — a user resource cannot be stored in a List.
+// A List of resources owns its elements and cannot be cloned.
 resource File { f: file; }
 fn main() {
   let l = List[File]();
+  let copied = clone(l);
 }

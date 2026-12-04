@@ -1,0 +1,6 @@
+resource Inner { f: file; }
+struct Outer { inner: Inner; }
+fn consume(value: Outer) { print(1); }
+fn main() {
+  consume(Outer { inner: Inner { f: open("unused.tmp", "w") } });
+}

@@ -1,0 +1,13 @@
+struct Pair[T] {
+  first: T;
+  second: T;
+}
+
+fn main() {
+  let p = Pair[int] { first: 1, second: 2 };
+  print(p.first);
+  print(p.second);
+  let q = Pair[string] { first: "a", second: "b" };
+  print(q.first);
+  print(q.second);
+}

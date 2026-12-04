@@ -1,5 +1,12 @@
 # editor and agent workspaces
 .qoder/
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
 
 # test artifacts (goldens .out/.err/.unsafe/.freestanding are versioned)
 tmp_*
@@ -7,6 +14,9 @@ tmp_*
 # run (examples/37-39 and tests/negative/match_branch_moved open these names)
 *.tmp
 *.log
+
+# seed-libs fs tests write these into the compiler worktree when run from here
+/seed_lib_*.txt
 
 # build artifacts
 .build/
@@ -46,3 +56,4 @@ bootstrap/seed0.exe
 *.obj
 *.lib
 *.exp
+*.dSYM/

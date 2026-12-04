@@ -1,0 +1,1 @@
+seedc: check: main must return void or int; 'Result[int,string]' is not implemented

@@ -1,0 +1,16 @@
+fn identity[T](x: T) -> T {
+  return x;
+}
+
+fn choose[T](a: T, b: T, first: bool) -> T {
+  if first { return a; }
+  return b;
+}
+
+fn main() {
+  print(identity(7));
+  print(identity("ok"));
+  print(identity(true));
+  print(choose(3, 4, true));
+  print(choose("a", "b", false));
+}

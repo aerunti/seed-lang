@@ -1,0 +1,6 @@
+fn inc(x: int) -> int { return x + 1; }
+
+fn main() {
+  let x: int = inc;
+  print(x);
+}

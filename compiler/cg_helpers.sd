@@ -1115,6 +1115,28 @@ pub fn try_ok_payload(sidx: int) -> string {
   return get(ref g_epflat_t, tb + get(ref g_epflat_s, sb + okv));
 }
 
+// Only standard Result instantiations can propagate between distinct enums.
+pub fn try_result_compatible(source: int, dest: int) -> bool {
+  if source <= 0 || dest <= 0 || source > len(g_structs) ||
+     dest > len(g_structs) { return false; }
+  let sn = struct_def(source).name;
+  let dn = struct_def(dest).name;
+  if len(sn) < 7 || len(dn) < 7 { return false; }
+  if sn[0..7] != "Result[" || dn[0..7] != "Result[" { return false; }
+  let se = variant_index(source, "Err");
+  let de = variant_index(dest, "Err");
+  if se < 0 || de < 0 { return false; }
+  let ss = get(ref g_epbase_s, source - 1);
+  let ds = get(ref g_epbase_s, dest - 1);
+  let sp = get(ref g_epflat_s, ss + se);
+  let dp = get(ref g_epflat_s, ds + de);
+  if get(ref g_epflat_s, ss + se + 1) - sp != 1 ||
+     get(ref g_epflat_s, ds + de + 1) - dp != 1 { return false; }
+  let st = get(ref g_epbase_t, source - 1);
+  let dt = get(ref g_epbase_t, dest - 1);
+  return get(ref g_epflat_t, st + sp) == get(ref g_epflat_t, dt + dp);
+}
+
 // Validate the Ok/Err or Some/None shape for '?'; returns the error index.
 pub fn try_shape(sidx: int) -> int {
   let okv = variant_index(sidx, "Ok");
@@ -1355,10 +1377,7 @@ pub fn list_elem_words(id: int, ref nodes: List[Node],
                    ref slots: Map[string, int]) -> int {
   let node = get(ref nodes, id);
   if node.kind == N_LISTNEW {
-    if node.name == "int" || node.name == "string" || node.name == "f64" {
-      return 1;
-    }
-    return struct_size(struct_sidx(node.name));
+    return type_words(node.name, 0);
   }
   if node.kind == N_VAR && has(ref g_lel, node.name) {
     return get(ref g_lel, node.name);
@@ -1367,8 +1386,7 @@ pub fn list_elem_words(id: int, ref nodes: List[Node],
     let rt = fn_ret_type(node.name);
     if is_list_type(rt) {
       let inner = rt[5..len(rt) - 1];
-      if inner == "int" || inner == "string" || inner == "f64" { return 1; }
-      return struct_size(struct_sidx(inner));
+      return type_words(inner, 0);
     }
   }
   if node.kind == N_FIELD {
@@ -1383,8 +1401,7 @@ pub fn list_elem_words(id: int, ref nodes: List[Node],
     let lt = list_expr_type(id, ref nodes, ref slots);
     if is_list_type(lt) {
       let inner = lt[5..len(lt) - 1];
-      if inner == "int" || inner == "string" || inner == "f64" { return 1; }
-      return struct_size(struct_sidx(inner));
+      return type_words(inner, 0);
     }
   }
   return 1;
@@ -1414,6 +1431,15 @@ pub fn is_map_expr(id: int, ref nodes: List[Node],
 pub fn is_str_expr(id: int, ref nodes: List[Node],
                ref slots: Map[string, int]) -> bool {
   return expr_tag(id, ref nodes, ref slots) == TAG_STR;
+}
+
+// List string reads already hold the returned descriptor, like get(ref l, i).
+pub fn is_list_index_expr(id: int, ref nodes: List[Node],
+                           ref slots: Map[string, int]) -> bool {
+  let node = get(ref nodes, id);
+  if node.kind != N_INDEX { return false; }
+  let kids = node.kids;
+  return expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_LIST;
 }
 
 pub fn emit_str_concat(ref em: Buf, kids: List[int], ref nodes: List[Node],

@@ -155,6 +155,9 @@ pub fn parse_ann_type(src: string, ref tokens: List[Token],
   }
   if tok(ref tokens, pos).kind == TK_IDENT {
     let base = ttext(ref tokens, pos, src);
+    if base == "fn" {
+      return parse_type(src, ref tokens, ref pos);
+    }
     if (base == "Result" || base == "Option") &&
        is_punct(ref tokens, pos + 1, src, "[") {
       return parse_type(src, ref tokens, ref pos);
@@ -164,6 +167,23 @@ pub fn parse_ann_type(src: string, ref tokens: List[Token],
 }
 
 pub fn parse_type(src: string, ref tokens: List[Token], ref pos: int) -> string {
+  if is_word(ref tokens, pos, src, "fn") {
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, "(");
+    let ps = "";
+    if !is_punct(ref tokens, pos, src, ")") {
+      ps = parse_type(src, ref tokens, ref pos);
+      while is_punct(ref tokens, pos, src, ",") {
+        pos = pos + 1;
+        ps = ps + "," + parse_type(src, ref tokens, ref pos);
+      }
+    }
+    expect_punct(ref tokens, ref pos, src, ")");
+    expect_punct(ref tokens, ref pos, src, "-");
+    expect_punct(ref tokens, ref pos, src, ">");
+    let ret = parse_type(src, ref tokens, ref pos);
+    return "fn(" + ps + ")->" + ret;
+  }
   let t = take_type(ref tokens, ref pos, src);
   if t == "List" && is_punct(ref tokens, pos, src, "[") {
     pos = pos + 1;
@@ -192,6 +212,28 @@ pub fn parse_type(src: string, ref tokens: List[Token], ref pos: int) -> string 
     let a = parse_type(src, ref tokens, ref pos);
     expect_punct(ref tokens, ref pos, src, "]");
     return std_option(a);
+  }
+  if has(ref g_generic_struct_index, t) && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let targs = List[string]();
+    push(ref targs, parse_type(src, ref tokens, ref pos));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      push(ref targs, parse_type(src, ref tokens, ref pos));
+    }
+    expect_punct(ref tokens, ref pos, src, "]");
+    return instantiate_generic_struct(t, ref targs);
+  }
+  if has(ref g_generic_enum_index, t) && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let targs = List[string]();
+    push(ref targs, parse_type(src, ref tokens, ref pos));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      push(ref targs, parse_type(src, ref tokens, ref pos));
+    }
+    expect_punct(ref tokens, ref pos, src, "]");
+    return instantiate_generic_enum(t, ref targs);
   }
   return t;
 }

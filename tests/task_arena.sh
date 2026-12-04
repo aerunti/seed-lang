@@ -144,10 +144,12 @@ echo "task-arena: control — with the ceiling disabled the 9 MiB task must succ
 mkdir -p "$TMP/mut/compiler"
 cp -r "$ROOT/bootstrap" "$TMP/mut/bootstrap"
 cp "$ROOT"/compiler/*.sd "$TMP/mut/compiler/"
+# Replace the helper call with the equivalent Linux x86-64 store of 1, so this
+# control changes only the task desk's growable word.
 if ! MUTANT_DST="$TMP/mut/compiler/cg_io_tasks.sd" awk '
   BEGIN { dst = ENVIRON["MUTANT_DST"] }
-  /\/\/ growable = 0 \(no mmap growth\)[[:space:]]*$/ && index($0, "e32(ref em, 0)") {
-    gsub(/e32\(ref em, 0\)/, "e32(ref em, 1)")
+  /\/\/ growable \(no mmap growth\)[[:space:]]*$/ && index($0, "desk_st_zero(ref em, 16)") {
+    sub(/desk_st_zero\(ref em, 16\)/, "eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 16); e32(ref em, 1)")
     $0 = $0 " MUTANT"
     hits++
   }
@@ -181,10 +183,11 @@ echo "task-arena: control 2 — a task whose live counter starts at 1 must fail 
 mkdir -p "$TMP/mut2/compiler"
 cp -r "$ROOT/bootstrap" "$TMP/mut2/bootstrap"
 cp "$ROOT"/compiler/*.sd "$TMP/mut2/compiler/"
+# The same store at offset 24 changes only the initial live counter.
 if ! MUTANT_DST="$TMP/mut2/compiler/cg_io_tasks.sd" awk '
   BEGIN { dst = ENVIRON["MUTANT_DST"] }
-  /\/\/ live = 0[[:space:]]*$/ && index($0, "e32(ref em, 0)") {
-    gsub(/e32\(ref em, 0\)/, "e32(ref em, 1)")
+  /\/\/ live[[:space:]]*$/ && index($0, "desk_st_zero(ref em, 24)") {
+    sub(/desk_st_zero\(ref em, 24\)/, "eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); e32(ref em, 1)")
     $0 = $0 " MUTANT"
     hits++
   }

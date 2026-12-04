@@ -1,0 +1,1 @@
+seedc: check: '?' in 'convert' propagates Option[int] but the function returns Option[bool]; use match to convert the payloads

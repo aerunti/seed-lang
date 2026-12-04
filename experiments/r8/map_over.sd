@@ -1,9 +1,9 @@
-// map_over.sd — R8h15: Map of 2048 entries; the 2049th distinct key exits 1.
+// map_over.sd — Map of 8192 entries; the 8193rd distinct key exits 1.
 fn main() {
   let big = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   let m = Map[string, int]();
   let i = 0;
-  while i < 2049 {
+  while i < 8193 {
     set(ref m, big[0..i % 200 + 1] + str(i), i);
     i = i + 1;
   }

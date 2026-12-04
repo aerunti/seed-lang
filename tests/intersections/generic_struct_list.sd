@@ -1,0 +1,13 @@
+struct Box[T] {
+  items: List[T];
+  n: int;
+}
+
+fn main() {
+  let xs = List[int]();
+  push(ref xs, 7);
+  let b = Box[int] { items: xs, n: 1 };
+  print(len(b.items));
+  print(b.items[0]);
+  print(b.n);
+}

@@ -1,0 +1,92 @@
+struct Box { items: List[int]; n: int; }
+struct Pair { a: int; b: int; }
+fn first() -> int { print(1); return 3; }
+fn second() -> int { print(2); return 4; }
+fn show(box: Box, value: int) { print(box.n + value); print(get(ref box.items, 0)); }
+fn show_pair(pair: Pair) { print(pair.a); print(pair.b); }
+fn many(a: int, b: int, c: int, d: int, e: int, f: int, box: Box) {
+  print(get(ref box.items, 0));
+}
+fn fail() -> Result[int, string] { return Result.Err("failure"); }
+fn consume(box: Box, value: int) -> int { return value; }
+fn early() -> Result[int, string] {
+  let items = List[int]();
+  push(ref items, 9);
+  let result = consume(Box { items: items, n: 1 }, fail()?);
+  return Result.Ok(result);
+}
+fn early_in_literal() -> Result[int, string] {
+  let items = List[int]();
+  push(ref items, 9);
+  let result = consume(Box { items: items, n: fail()? }, 1);
+  return Result.Ok(result);
+}
+fn early_in_local() -> Result[int, string] {
+  let items = List[int]();
+  push(ref items, 9);
+  let box = Box { items: items, n: fail()? };
+  return Result.Ok(box.n);
+}
+fn early_before_local_list() -> Result[int, string] {
+  let items = List[int]();
+  push(ref items, 9);
+  let box = Box { n: fail()?, items: items };
+  return Result.Ok(box.n);
+}
+fn early_in_push() -> Result[int, string] {
+  let items = List[int]();
+  push(ref items, 9);
+  let boxes = List[Box]();
+  push(ref boxes, Box { items: items, n: fail()? });
+  return Result.Ok(len(boxes));
+}
+fn capacity_field() {
+  let before = mem_live();
+  {
+    let box = Box { items: List[int](1), n: 0 };
+    push(ref box.items, 1);
+    push(ref box.items, 2);
+    print(len(box.items));
+  }
+  print(mem_live() == before);
+}
+fn early_after_inline_list() -> Result[int, string] {
+  let result = consume(Box { items: List[int](1), n: fail()? }, 1);
+  return Result.Ok(result);
+}
+fn main() {
+  let before = mem_live();
+  {
+    let items = List[int]();
+    push(ref items, 8);
+    show(Box { items: items, n: first() }, second());
+    show_pair(Pair { b: first(), a: second() });
+    many(1, 2, 3, 4, 5, 6, Box { items: items, n: 0 });
+  }
+  match early() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match early_in_literal() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match early_in_local() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match early_before_local_list() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match early_in_push() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  capacity_field();
+  match early_after_inline_list() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  print(mem_live() == before);
+}

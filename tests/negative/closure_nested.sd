@@ -1,0 +1,7 @@
+fn main() {
+  let f = fn(x: int) -> int {
+    let g = fn(y: int) -> int { return y; };
+    return g(x);
+  };
+  print(f(1));
+}

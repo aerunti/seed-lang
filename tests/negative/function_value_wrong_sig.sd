@@ -1,0 +1,9 @@
+fn to_text(x: int) -> string { return str(x); }
+
+fn apply1(x: int, f: fn(int) -> int) -> int {
+  return f(x);
+}
+
+fn main() {
+  print(apply1(4, to_text));
+}

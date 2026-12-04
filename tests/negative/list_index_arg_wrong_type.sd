@@ -1,0 +1,4 @@
+struct A { x: int; }
+struct B { x: int; }
+fn accept(value: A) { print(value.x); }
+fn main() { let values = List[B](); accept(values[0]); }

@@ -1,0 +1,103 @@
+resource Failure { handle: file; }
+enum ListResult { Ok(List[int]); Err(int); }
+
+fn number(fail: bool) -> Result[int, string] {
+  if fail { return Result.Err("number error"); }
+  return Result.Ok(7);
+}
+
+fn as_list(fail: bool) -> Result[List[int], string] {
+  let scratch = List[int]();
+  push(ref scratch, 42);
+  let n = number(fail)?;
+  push(ref scratch, n);
+  return Result.Ok(scratch);
+}
+
+fn as_bool(fail: bool) -> Result[bool, string] {
+  let values = as_list(fail)?;
+  return Result.Ok(get(ref values, 1) == 7);
+}
+
+fn with_list_error() -> Result[int, List[int]] {
+  let errors = List[int]();
+  push(ref errors, 91);
+  return Result.Err(errors);
+}
+
+fn propagate_list_error() -> Result[bool, List[int]] {
+  let value = with_list_error()?;
+  return Result.Ok(value > 0);
+}
+
+fn dynamic_error() -> Result[int, string] {
+  let message = "dynamic " + str(123);
+  return Result.Err(message);
+}
+
+fn propagate_dynamic_error() -> Result[bool, string] {
+  let value = dynamic_error()?;
+  return Result.Ok(value > 0);
+}
+
+fn indexed_error() -> Result[int, string] {
+  let messages = List[string]();
+  let message = "indexed " + str(23);
+  push(ref messages, message);
+  return Result.Err(messages[0]);
+}
+
+fn propagate_indexed_error() -> Result[bool, string] {
+  let value = indexed_error()?;
+  return Result.Ok(value > 0);
+}
+
+fn resource_error() -> Result[int, Failure] {
+  let error = Failure { handle: open("try-resource-error.tmp", "w") };
+  return Result.Err(error);
+}
+
+fn propagate_resource_error() -> Result[bool, Failure] {
+  let value = resource_error()?;
+  return Result.Ok(value > 0);
+}
+
+fn direct_variant() -> ListResult {
+  let items = List[int]();
+  push(ref items, 9);
+  let result = ListResult.Ok(items)?;
+  return ListResult.Ok(result);
+}
+
+fn main() {
+  let baseline = mem_live();
+  match as_bool(false) {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match as_bool(true) {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match propagate_list_error() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(errors) => { print(get(ref errors, 0)); }
+  }
+  match propagate_dynamic_error() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match propagate_indexed_error() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match propagate_resource_error() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print("resource error"); }
+  }
+  match direct_variant() {
+    ListResult.Ok(items) => { print(get(ref items, 0)); }
+    ListResult.Err(error) => { print(error); }
+  }
+  print(mem_live() == baseline);
+}

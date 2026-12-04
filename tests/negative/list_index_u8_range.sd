@@ -1,0 +1,1 @@
+fn main() { let values = List[u8](); push(ref values, 1); values[0] = 300; }

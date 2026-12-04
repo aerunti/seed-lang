@@ -118,6 +118,11 @@ pub fn is_array_type(t: string) -> bool {
   return t[0..1] == "[";
 }
 
+pub fn is_fn_type(t: string) -> bool {
+  if len(t) < 4 { return false; }
+  return t[0..3] == "fn(";
+}
+
 pub fn is_list_type(t: string) -> bool {
   if len(t) < 5 {
     return false;
@@ -214,6 +219,9 @@ pub fn type_tag(t: string) -> int {
   if t == "string" {
     return TAG_STR;
   }
+  if is_fn_type(t) {
+    return TAG_PTR;
+  }
   if is_list_type(t) {
     return TAG_LIST;
   }
@@ -255,6 +263,9 @@ pub fn type_tag(t: string) -> int {
 }
 
 pub fn type_words(t: string, sidx: int) -> int {
+  if is_fn_type(t) {
+    return 1;
+  }
   if is_list_type(t) {
     return 2;
   }
@@ -359,7 +370,7 @@ pub fn std_result(a: string, b: string) -> string {
       size = wa;
     }
     let sd = StructDef { name: t, fields: fields, ftypes: ftypes,
-                         foffs: foffs, felem: felem, size: size + 1 };
+                         foffs: foffs, felem: felem, size: size + 1, tparams: List[string](), isres: 0 };
     set(ref g_sindex, t, len(g_structs));
     push(ref g_structs, sd);
     register_ep(penames, pstart, ptypes);
@@ -389,7 +400,7 @@ pub fn std_option(a: string) -> string {
     push(ref pstart, 1);
     push(ref pstart, 1);
     let sd = StructDef { name: t, fields: fields, ftypes: ftypes,
-                         foffs: foffs, felem: felem, size: wa + 1 };
+                         foffs: foffs, felem: felem, size: wa + 1, tparams: List[string](), isres: 0 };
     set(ref g_sindex, t, len(g_structs));
     push(ref g_structs, sd);
     register_ep(penames, pstart, ptypes);
@@ -502,6 +513,12 @@ pub fn arr_type_of(name: string) -> string {
 pub fn expr_tag(id: int, ref nodes: List[Node],
              ref slots: Map[string, int]) -> int {
   let node = get(ref nodes, id);
+  if node.kind == N_FNVAL {
+    return TAG_PTR;
+  }
+  if node.kind == N_CLOSURE {
+    return TAG_PTR;
+  }
   if node.kind == N_ADDR {
     return TAG_PTR;
   }
@@ -657,6 +674,10 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
     return get(ref g_fret, node.name);
   }
   if node.kind == N_INDEX {
+    let ik = node.kids;
+    if expr_tag(get(ref ik, 0), ref nodes, ref slots) == TAG_LIST {
+      return list_elem_tag(ref slots, get(ref ik, 0), ref nodes);
+    }
     return 0;
   }
   if node.kind == N_TRUNC {
@@ -767,7 +788,7 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
     if node.name == "has" {
       return 1;
     }
-    if (node.name == "get" || node.name == "pop") && len(kids) >= 1 {
+    if (node.name == "get" || node.name == "pop" || node.name == "remove_at") && len(kids) >= 1 {
       return list_elem_tag(ref slots, get(ref kids, 0), ref nodes);
     }
     if has(ref g_ret, node.name) && get(ref g_ret, node.name) == 1 {
@@ -868,7 +889,7 @@ pub fn list_elem_tag(ref slots: Map[string, int], id: int,
     if node.name == "f64" {
       return TAG_F64;
     }
-    return struct_sidx(node.name) + 1;
+    return type_tag(node.name);
   }
   if node.kind == N_VAR && has(ref g_ltag, node.name) {
     return get(ref g_ltag, node.name);

@@ -5,11 +5,60 @@ of superseded proposals and dated experiments live in Git history.
 
 ## Language shape
 
+- `?` can propagate `Result[A, E]` from a function returning `Result[B, E]`.
+  The error type is identical and no implicit error conversion occurs. The
+  returned error uses the destination layout and active scopes are cleaned up.
+  `fs_try_read_lines` consumes this rule when converting file text into lines.
+- List indexing reads or replaces a copyable element with existing List bounds
+  and copy semantics. Assignment evaluates its value before its index, matching
+  the language's assignment order. The parser's node update is a consumer.
+- Copyable struct literals can be passed by value to functions. A temporary
+  owns the constructed value through the call and is released afterward or on
+  early return. Resource literals and `ref` arguments retain their existing
+  ownership restrictions. The parser uses this in its indexed assignment node.
+- E3.1 adds generic functions with explicit type arguments and monomorphization.
+  The template is not emitted; each concrete tuple produces one specialized
+  function, and type parameters substitute into parameter/return types and
+  `let` annotations. Inference, recursive generic functions and type parameters
+  inside container constructors remain outside this slice. This supersedes the
+  blanket "no generics" exclusion for functions only.
+- E3.2 extends monomorphization to generic `struct` and `enum` declarations with
+  explicit type arguments. Layout, copy/move and drop are computed after field
+  or payload substitution. Generic resources, inference, recursive generic
+  types and nested generic type parameters in templates remain outside this
+  slice.
+- E3.3 adds inference for generic function calls from literal/direct argument
+  types and `List[T]()` arguments, and recursive generic specialization by
+  reusing the concrete tuple. Variable arguments require explicit type
+  arguments; generic `struct`/`enum` construction inference and generic
+  resources remain outside this slice.
+- E3.4 allows generic `resource` declarations and infers type arguments for
+  generic `struct`/resource literals and enum constructors from their field or
+  payload values. A no-payload variant or a variable argument still requires
+  explicit type arguments.
+- E4.1 adds named function values with the `fn(T,...) -> R` type for the scalar
+  `int`/`bool`/`string` subset on x86-64. Dispatch compares the stored function
+  id against same-signature named functions, so no indirect-call ABI is needed.
+  A local function value needs an explicit annotation. `macos-arm64` refuses
+  function values until its backend implements dispatch. Closures (E5), `ref`
+  parameters, multi-word returns and anonymous function literals stay out.
+- The `fn(T,...) -> R` type form raises the documented Type forms budget from 7
+  to 8. `docs/LANGUAGE.md` §10, `spec/grammar.ebnf` and the budget notes were
+  updated in the same slice; keywords and data type names do not change. E5.1
+  reuses this form, so closures add no second type form.
+- E5.1 adds local closures with capture-by-value for the int subset. A closure
+  literal is only a `let` initializer; its body is expanded at each direct call
+  site with captured and parameter slots bound, so it reuses the inline frame
+  and the private epilogue label instead of a new ABI. Closures cannot be
+  reassigned, passed, returned, stored, nested or recursive, and `macos-arm64`
+  rejects them fail-closed.
+
 - Keep the core small. Add a feature only when a consumer needs it and its
   teaching, implementation and runtime costs are understood.
 - Do not add garbage collection, manual deallocation in safe code, a general
-  borrow checker, lifetimes, traits, generics, closures or inheritance to the
-  current core.
+  borrow checker, lifetimes, traits, closures beyond the E5.1 int subset, or
+  inheritance to the current core. Generic structs/enums and inference are
+  limited to E3.1–E3.4, and function values to the scalar E4.1 subset.
 - A reference is a borrow valid for the duration of one call. It cannot be
   stored or returned.
 - `unsafe` is the explicit boundary for raw pointers, MMIO and FFI.
