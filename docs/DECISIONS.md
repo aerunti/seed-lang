@@ -104,6 +104,13 @@ of superseded proposals and dated experiments live in Git history.
   Missing imports report the target and both tried paths; the same logical
   module resolving to two different files is refused as ambiguous. Namespaces
   (`import ... as`), qualified access and enforced `pub` remain C7.2.
+- C7.2 adds `import "path" as alias` (default alias: the file stem) and
+  `alias.name(args)` for exported functions. `as` is contextual and does not
+  enter the keyword budget. A qualified call is resolved in that module only:
+  an unexported or unknown name is refused before codegen, and a duplicate
+  alias for two files is refused. Unqualified names keep the existing flattened
+  compatibility window and duplicate declarations are still global errors, so
+  cross-module private-name isolation and qualified type access stay out.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its

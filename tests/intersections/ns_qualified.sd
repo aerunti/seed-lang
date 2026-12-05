@@ -1,0 +1,9 @@
+import "lib/ns_a.sd" as na;
+import "lib/ns_b.sd";
+
+fn main() {
+  print(na.twice(21));
+  print(ns_b.plus1(41));
+  print(plus1(1));
+  print(twice(2));
+}

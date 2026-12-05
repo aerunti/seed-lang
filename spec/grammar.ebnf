@@ -20,7 +20,9 @@ top_level      = import_decl
                | global_let
                | fn_decl ;
 
-import_decl    = "import" string ";" ;
+import_decl    = "import" string [ "as" ident ] ";" ;
+               (* C7.1 resolves <base>/<target>.sd before <base>.sd. C7.2 makes
+                  the alias a namespace: alias.pub_fn(...). *)
 
 pub            = [ "pub" ] ;
 type_params    = "[" ident { "," ident } "]" ;

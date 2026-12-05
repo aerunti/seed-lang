@@ -554,6 +554,11 @@ let g_modseen = Map[string, int](); // resolved import path -> marker
 // C7.1: logical module (<base>.sd) -> file chosen by target resolution.
 let g_modres_names = List[string]();
 let g_modres_vals = List[string]();
+// C7.2: import aliases and the module id of each resolved file.
+let g_alias_names = List[string]();
+let g_alias_mods = List[int]();
+let g_mod_id_names = List[string]();
+let g_mod_id_vals = List[int]();
 // The full types are separated from the tags used by the code emitter.
 let g_param_start = Map[string, int]();
 // Pillar B pass 5 (inlining): per-callee legality and shape tables, filled by

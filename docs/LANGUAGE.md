@@ -435,14 +435,20 @@ fn main() {
   explicit/implicit import that would pick two files is refused as ambiguous.
 - `pub` marks declarations visible outside the module. Without `pub`, the declaration is
   private to the module.
-- The prototype flattens names into the global namespace; duplicate names are an error.
-  Visibility (`pub`) is accepted and recorded, but **is not enforced** in v0.1;
-  an imported private symbol is visible in the prototype. `unsafe fn` entered in
-  R0.5; the enforcement of `pub` and the module whitelist by `seed.toml` are left
-  for R12. While they do not exist, the safety boundary is policy, not
-  verification.
-- Qualified reference (`math.soma`), `import ... as alias` and transitive
-  package resolution are still later work (C7.2); they are not part of v0.1.
+- **Namespaces (C7.2):** `import "lib/ns.sd" as na;` names the module `na`
+  (without `as`, the alias is the file stem). `na.twice(x)` calls an exported
+  function; a function that is not `pub` and a name the module does not declare
+  are both refused, with the alias in the diagnostic. A duplicate alias for two
+  different files is refused. Unqualified names still resolve through the
+  flattened global namespace as a compatibility window; duplicate declaration
+  names remain an error, so two modules cannot yet both export the same name.
+- The prototype flattens unqualified names into the global namespace; duplicate
+  names are an error. `pub` is enforced for qualified calls (and by the code
+  generator for unqualified calls). `unsafe fn` entered in R0.5; the module
+  whitelist by `seed.toml` is left for R12. While it does not exist, the safety
+  boundary is policy, not verification.
+- Qualified access to types, `import ... as alias` for re-export and transitive
+  package resolution are still later work; `alias.name` is only a function call.
 
 ## 5. Statements
 

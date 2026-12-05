@@ -1,0 +1,6 @@
+import "../intersections/lib/ns_a.sd" as nsx;
+import "../intersections/lib/ns_b.sd" as nsx;
+
+fn main() {
+  print(nsx.twice(1));
+}

@@ -603,6 +603,55 @@ fn parse_unary(src: string, ref tokens: List[Token], ref pos: int,
       pos = pos + 1;
       let field = take_ident(ref tokens, ref pos, src);
       let bnode = get(ref nodes, base);
+      // C7.2: `alias.name(args)` resolves the name in the module the alias
+      // names. Only exported functions are reachable; an unexported one and a
+      // name outside the module are refused with the alias and module in the
+      // diagnostic. Unqualified calls keep the compatibility window.
+      if bnode.kind == N_VAR && !has(ref g_parse_locals, bnode.name) {
+        let qmid = alias_mod_get(bnode.name);
+        if qmid >= 0 {
+          if !is_punct(ref tokens, pos, src, "(") {
+            fail_at(ref tokens, pos, "qualified name '" + bnode.name + "." +
+                    field + "' must be a call");
+          }
+          if !has(ref g_fnmod, field) || get(ref g_fnmod, field) != qmid {
+            fail_at(ref tokens, pos, "module '" + bnode.name + "' has no " +
+                    "function '" + field + "'");
+          }
+          if get(ref g_fnpub, field) == 0 {
+            fail_at(ref tokens, pos, "function '" + field +
+                    "' is private to module '" + bnode.name + "'");
+          }
+          pos = pos + 1;
+          let qargs = List[int]();
+          let qrefs = 0;
+          if !is_punct(ref tokens, pos, src, ")") {
+            if is_word(ref tokens, pos, src, "ref") {
+              pos = pos + 1;
+              qrefs = 1;
+            }
+            push(ref qargs, parse_expr(src, ref tokens, ref pos, ref data,
+                                       ref nodes));
+            while is_punct(ref tokens, pos, src, ",") {
+              pos = pos + 1;
+              if is_word(ref tokens, pos, src, "ref") {
+                pos = pos + 1;
+                if len(qargs) >= 63 {
+                  die("seedc: too many ref arguments");
+                }
+                qrefs = qrefs + (1 << len(qargs));
+              }
+              push(ref qargs, parse_expr(src, ref tokens, ref pos, ref data,
+                                         ref nodes));
+            }
+          }
+          expect_punct(ref tokens, ref pos, src, ")");
+          let qcall = n_call(field, qargs);
+          qcall.ival = qrefs;
+          base = add_node(ref nodes, qcall);
+          continue;
+        }
+      }
       let enumish = false;
       let generic_enum_name = "";
       let expected = -1;
@@ -1747,6 +1796,55 @@ fn import_base_of(full: string) -> string {
   return full;
 }
 
+// C7.2: the default namespace alias is the imported file's stem.
+fn import_stem(full: string) -> string {
+  let b = import_base_of(full);
+  let i = len(b) - 1;
+  while i >= 0 {
+    if path_is_sep(byte_at(b, i)) {
+      return b[i + 1..len(b)];
+    }
+    i = i - 1;
+  }
+  return b;
+}
+
+fn alias_mod_get(name: string) -> int {
+  let i = 0;
+  while i < len(g_alias_names) {
+    if get(ref g_alias_names, i) == name { return get(ref g_alias_mods, i); }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn alias_mod_set(name: string, mod_id: int) {
+  let i = 0;
+  while i < len(g_alias_names) {
+    if get(ref g_alias_names, i) == name {
+      set(ref g_alias_mods, i, mod_id);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_alias_names, name);
+  push(ref g_alias_mods, mod_id);
+}
+
+fn mod_id_get(path: string) -> int {
+  let i = 0;
+  while i < len(g_mod_id_names) {
+    if get(ref g_mod_id_names, i) == path { return get(ref g_mod_id_vals, i); }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn mod_id_set(path: string, mod_id: int) {
+  push(ref g_mod_id_names, path);
+  push(ref g_mod_id_vals, mod_id);
+}
+
 fn import_res_get(key: string) -> string {
   let i = 0;
   while i < len(g_modres_names) {
@@ -2847,9 +2945,28 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       }
       let rel = ttext(ref tokens, pos, src);
       pos = pos + 1;
+      // C7.2: `import "path" as alias;`. `as` is contextual, so it adds no
+      // reserved word. Without it the namespace alias is the file stem.
+      let alias = import_stem(rel);
+      if is_word(ref tokens, pos, src, "as") {
+        pos = pos + 1;
+        alias = take_ident(ref tokens, ref pos, src);
+      }
       expect_punct(ref tokens, ref pos, src, ";");
       let chosen = "";
       import_resolve(ref tokens, pos, src, rel, ref chosen);
+      let mid = mod_id_get(chosen);
+      if mid < 0 {
+        mid = g_mod_next;
+        g_mod_next = g_mod_next + 1;
+        mod_id_set(chosen, mid);
+      }
+      let prev_alias = alias_mod_get(alias);
+      if prev_alias >= 0 && prev_alias != mid {
+        fail_at(ref tokens, pos, "duplicate import alias '" + alias +
+                "': it already names another module");
+      }
+      alias_mod_set(alias, mid);
       // A repeated path is skipped, which also stops an import cycle from
       // recursing forever (the reference refuses cycles outright).
       if !has(ref g_modseen, chosen) {
@@ -2857,8 +2974,7 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         let msrc = read_file(chosen);
         let saved_dir = g_cur_dir;
         let saved_mod = g_cur_mod;
-        g_cur_mod = g_mod_next;
-        g_mod_next = g_mod_next + 1;
+        g_cur_mod = mid;
         g_cur_dir = dir_of(chosen);
         parse_program(msrc, ref data, ref nodes, ref fns);
         g_cur_dir = saved_dir;

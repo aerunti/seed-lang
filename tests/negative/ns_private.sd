@@ -1,0 +1,5 @@
+import "../intersections/lib/ns_a.sd" as na;
+
+fn main() {
+  print(na.hidden());
+}
