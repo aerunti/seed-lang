@@ -35,6 +35,11 @@ All notable changes to Seed are recorded here. The project is alpha; the
 - `Map[string,List[string]]` reads use the correct two-word element tag and
   stride; `examples/91_csv.sd` adds the executed CSV adoption case (rows,
   indexed reads, map of rows, `mem_live` baseline).
+- `examples/92_json.sd` adds the executed JSON-shaped case: a matrix parsed
+  into `List[List[int]]` through a `ref` parameter, deep-copy row reads, and an
+  object parsed into `Map[string,List[int]]`. `ref List[List[T]]` parameters now
+  carry the correct element tag/stride (they previously failed in codegen with
+  `unknown struct 'List[int]'`).
 - The E3/E4/E5 pilots were measured and the subsets frozen: no pilot reaches
   the 20% reduction gate, so E4.2/E5.2/E3.5 do not start without a concrete
   consumer.

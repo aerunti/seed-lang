@@ -2850,7 +2850,11 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         set(ref g_gvar, gname, off + 8);
         set(ref g_gtag, gname, TAG_LIST);
         set(ref g_lel, gname, el);
-        set(ref g_ltag, gname, type_tag(et));
+        if is_list_type(et) {
+          set(ref g_ltag, gname, TAG_LIST);
+        } else {
+          set(ref g_ltag, gname, type_tag(et));
+        }
         push(ref g_list_names, gname);
         push(ref g_list_types, "List[" + et + "]");
         set(ref g_gneg, gname, gs * TAG_SCALE + TAG_LIST);

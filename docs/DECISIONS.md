@@ -137,6 +137,12 @@ of superseded proposals and dated experiments live in Git history.
   `mem_live` at baseline. C2.4 also fixes the element tag/width of
   `Map[string,List[string]]` reads (`get`/`value_at`), which previously used a
   one-word stride for two-word string elements.
+- Nested values cross a function boundary through `ref`
+  (`fn fill(ref rows: List[List[T]])`): the parameter now carries the `TAG_LIST`
+  element tag and the two-word stride instead of calling `type_tag` on a list
+  type. Returning `List[List[T]]` or `Map[K,List[T]]` by value is still refused
+  (the nested-copy let rule), which is why `examples/92_json.sd` fills a `ref`
+  container. `examples/92_json.sd` is the executed JSON-shaped adoption case.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its

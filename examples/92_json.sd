@@ -1,0 +1,115 @@
+// JSON-shaped data with the nested-container surface: a matrix of arrays and
+// an object whose values are arrays of numbers. The parsers are intentionally
+// small (no escapes, no nesting beyond one level).
+fn parse_matrix(ref rows: List[List[int]], s: string) {
+  let row = List[int]();
+  let num = "";
+  let in_row = 0;
+  let i = 0;
+  while i < len(s) {
+    let c = s[i..i + 1];
+    if c == "[" {
+      if in_row == 0 && i > 0 {
+        in_row = 1;
+        row = List[int]();
+        num = "";
+      }
+    } else if c == "]" {
+      if in_row == 1 {
+        if num != "" {
+          push(ref row, int(num));
+          num = "";
+        }
+        push(ref rows, row);
+        row = List[int]();
+        in_row = 0;
+      }
+    } else if c == "," {
+      if in_row == 1 && num != "" {
+        push(ref row, int(num));
+        num = "";
+      }
+    } else {
+      num = num + c;
+    }
+    i = i + 1;
+  }
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let matrix = List[List[int]]();
+    parse_matrix(ref matrix, "[[1,2],[3,4]]");
+    print(len(matrix));
+    let first = matrix[0];
+    print(len(first));
+    let second = matrix[1];
+    print(second[0]);
+    let total = 0;
+    let r = 0;
+    while r < len(matrix) {
+      let row = matrix[r];
+      let c = 0;
+      while c < len(row) {
+        total = total + row[c];
+        c = c + 1;
+      }
+      r = r + 1;
+    }
+    print(total);
+
+    let object = Map[string,List[int]]();
+    let text = "{\"a\":[1,2],\"b\":[3,4,5]}";
+    let key = "";
+    let orow = List[int]();
+    let onum = "";
+    let in_string = 0;
+    let in_row = 0;
+    let oi = 0;
+    while oi < len(text) {
+      let c = text[oi..oi + 1];
+      if c == "\"" {
+        in_string = 1 - in_string;
+        if in_string == 1 {
+          key = "";
+        }
+      } else if in_string == 1 {
+        if c != ":" && c != "," && c != "{" && c != "}" && c != " " {
+          key = key + c;
+        }
+      } else if c == "[" {
+        in_row = 1;
+        orow = List[int]();
+        onum = "";
+      } else if c == "]" {
+        if onum != "" {
+          push(ref orow, int(onum));
+          onum = "";
+        }
+        set(ref object, key, orow);
+        orow = List[int]();
+        in_row = 0;
+      } else if c == "," {
+        if in_row == 1 && onum != "" {
+          push(ref orow, int(onum));
+          onum = "";
+        }
+      } else if in_row == 1 {
+        if c != " " {
+          onum = onum + c;
+        }
+      }
+      oi = oi + 1;
+    }
+
+    print(len(object));
+    let a = object["a"];
+    print(len(a));
+    print(a[1]);
+    let b = object["b"];
+    print(len(b));
+    print(b[2]);
+  }
+  print(mem_live() == before);
+}

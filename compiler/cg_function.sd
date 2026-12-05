@@ -294,11 +294,13 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
       tag = TAG_LIST;
       byref = true;
       let inner = pt[5..len(pt) - 1];
-      set(ref g_lel, get(ref params, i), 1);
-      if inner != "int" && inner != "string" && inner != "f64" && inner != "file" {
-        set(ref g_lel, get(ref params, i), struct_size(struct_sidx(inner)));
+      set(ref g_lel, get(ref params, i), type_words(inner, 0));
+      let it = 0;
+      if is_list_type(inner) {
+        it = TAG_LIST;
+      } else {
+        it = type_tag(inner);
       }
-      let it = type_tag(inner);
       set(ref g_ltag, get(ref params, i), it);
     } else if is_map_type(pt) {
       tag = TAG_MAP;

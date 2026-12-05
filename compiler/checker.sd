@@ -4313,7 +4313,11 @@ fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
         let pel = ptx[5..len(ptx) - 1];
         push(ref g_list_names, pname);
         push(ref g_list_types, ptx);
-        set(ref g_ltag, pname, type_tag(pel));
+        if is_list_type(pel) {
+          set(ref g_ltag, pname, TAG_LIST);
+        } else {
+          set(ref g_ltag, pname, type_tag(pel));
+        }
       }
       if ptx == "bytes" && (refmaskf / (1 << j)) % 2 == 1 {
         set(ref g_bytes_ref, f.name + "." + pname, 1);

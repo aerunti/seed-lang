@@ -397,6 +397,21 @@ while ... {
 cells through the nested copy, builds a `Map[string,List[string]]`, and prints
 `ana bo cy 5 15 true` with `mem_live` at the baseline.
 
+JSON-shaped data uses the same two containers. A parser that fills a `ref`
+container avoids returning a nested value (returns of `List[List[T]]` and
+`Map[K,List[T]]` are still refused):
+
+```sd
+let matrix = List[List[int]]();
+parse_matrix(ref matrix, "[[1,2],[3,4]]");   // fills rows, no return
+let first = matrix[0];                       // deep copy of one row
+print(first[1]);
+```
+
+[`examples/92_json.sd`](../examples/92_json.sd) parses a matrix and an object
+of arrays, prints `2 2 3 10 2 2 2 3 5 true`, and keeps `mem_live` at the
+baseline.
+
 ---
 
 ## 6. Files and errors: two paths, and the one that costs time
