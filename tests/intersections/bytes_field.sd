@@ -1,0 +1,18 @@
+struct S { b: bytes; n: int; }
+resource R { b: bytes; }
+
+fn main() {
+  let before = mem_live();
+  {
+    let b = bytes("hello");
+    let s = S { b: b, n: 5 };
+    print(len(s.b));
+    print(str(s.b));
+    print(s.n);
+    let c = s.b;
+    print(str(c));
+    let r = R { b: bytes("xy") };
+    print(str(r.b));
+  }
+  print(mem_live() == before);
+}

@@ -181,6 +181,25 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
         i = i + 1;
         continue;
       }
+      if t == "bytes" {
+        let btmp = next_slot * TAG_SCALE + TAG_BYTES;
+        slot_bump(ref next_slot, 2);
+        if next_slot > MAX_SLOTS {
+          die("seedc: bytes field temporary does not fit in the frame");
+        }
+        emit_bytes_store(ref em, vid, ref nodes, ref slots, ref labels,
+                         ref patches, ref flabels, rt, btmp, ref next_slot);
+        load_disp(ref em, slot_addr(btmp));
+        store_disp(ref em, slot_addr(dest) - 8 * off);
+        load_disp(ref em, slot_addr(btmp) - 8);
+        store_disp(ref em, slot_addr(dest) - 8 * (off + 1));
+        if track_fields {
+          mem_field_lifetime(ref em, ref labels, ref patches, "bytes",
+                             0 - 8 * off, true);
+        }
+        i = i + 1;
+        continue;
+      }
       if is_array_type(t) {
         let vn2 = get(ref nodes, vid);
         if vn2.kind != N_ARRAYLIT {
@@ -1131,6 +1150,10 @@ pub fn emit_struct_copy(ref em: Buf, ref labels: List[int], ref patches: List[in
   while i < k {
     let t = get(ref ftypes, i);
     let off = get(ref foffs, i);
+    if t == "bytes" {
+      die("seedc: copying a struct with a bytes field is not supported; " +
+          "rebuild the struct");
+    }
     if is_list_type(t) {
       if dest_reg {
         lea_rdi_r15(ref em, dest_disp - 8 * off);

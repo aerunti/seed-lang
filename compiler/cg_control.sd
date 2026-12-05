@@ -1631,7 +1631,9 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       } else {
         emit_expr(ref em, arg, ref nodes, ref slots, ref labels, ref patches,
                   ref flabels, rt, ref next_slot);
-        lower_ld8(ref em, REG_ARG1, REG_ACC, 8);  // mov rsi,[rax+8]
+        let bhd = 8;
+        if bnode.kind == N_FIELD { bhd = 0 - 8; }
+        lower_ld8(ref em, REG_ARG1, REG_ACC, bhd);  // mov rsi,[rax+disp]
         lower_ld(ref em, REG_RDX, REG_ACC, 0); // mov rdx,[rax]
       }
       lower_movi(ref em, REG_ACC, SYS_WRITE, 0);

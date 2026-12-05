@@ -2663,6 +2663,11 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       die("seedc: check: copying a List of List is not supported; move " +
           "rows into the outer List with push");
     }
+    let vsidx0 = expr_struct(value, ref nodes, ref slots);
+    if vsidx0 > 0 && struct_has_bytes(vsidx0) && vraw.kind != N_STRUCTLIT {
+      die("seedc: check: copying a struct with a bytes field is not " +
+          "supported; rebuild the struct in '" + g_ck_fn + "'");
+    }
     if vraw.kind == N_SPAWN {
       if len(node.fields) > 0 {
         die("seedc: check: a task handle cannot be annotated; write " +
@@ -2855,6 +2860,13 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       die("seedc: check: assignment to a List of List is not supported; " +
           "move rows into the outer List with push");
     }
+    if target.kind == N_VAR && has(ref slots, target.name) {
+      let tenc0 = enc_tag(get(ref slots, target.name));
+      if tenc0 >= 2 && tenc0 < TAG_BUF && struct_has_bytes(tenc0 - 1) {
+        die("seedc: check: assignment to a struct with a bytes field is " +
+            "not supported; rebuild the struct in '" + g_ck_fn + "'");
+      }
+    }
     if target.kind == N_VAR && has(ref slots, target.name) &&
        ck_linear_tag(enc_tag(get(ref slots, target.name))) {
       die("seedc: check: a user resource cannot be assigned in '" +
@@ -3011,6 +3023,10 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       let sd = struct_def(fsidx);
       let sftypes = sd.ftypes;
       let ft = get(ref sftypes, field_index(fsidx, target.name));
+      if ft == "bytes" {
+        die("seedc: check: assignment to a bytes field is not supported; " +
+            "rebuild the struct in '" + g_ck_fn + "'");
+      }
       if elem_base == 1 && (ft == "string" || ft == "bytes" ||
          ft == "Buf" || ft == "Map" || is_list_type(ft) || ft == "f64") {
         die("seedc: check: assignment to a field of a List element is " +

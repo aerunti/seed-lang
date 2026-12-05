@@ -1230,6 +1230,12 @@ append_u8(ref b, 65);
   to the baseline. Reading an element by value, copying the outer list,
   assigning to it, `List[List[T]]` with struct/resource elements and
   `Map[K,List[T]]` are refused in this slice.
+- **C1.1:** a struct or resource field of type `bytes` occupies two words and
+  owns a heap buffer. `len`, `print`, `str` and `write` accept `s.b`, and
+  `let c = s.b` performs a deep copy. The field is released on scope exit and
+  `mem_live` returns to the baseline. Assigning the field (`s.b = ...`) and
+  copying the whole struct (`let s2 = s`) are refused in this slice; rebuild
+  the struct instead.
 
 - `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
   move out. `remove_at` compacts the list without changing the order of the

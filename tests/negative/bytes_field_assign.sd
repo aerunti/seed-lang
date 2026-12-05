@@ -1,0 +1,8 @@
+struct S { b: bytes; }
+
+fn main() {
+  let b = bytes("x");
+  let s = S { b: b };
+  let c = bytes("y");
+  s.b = c;
+}

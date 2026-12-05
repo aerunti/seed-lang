@@ -212,6 +212,17 @@ pub fn struct_size(sidx: int) -> int {
   return sd.size;
 }
 
+pub fn struct_has_bytes(sidx: int) -> bool {
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let i = 0;
+  while i < len(ftypes) {
+    if get(ref ftypes, i) == "bytes" { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
 pub fn type_tag(t: string) -> int {
   if t == "" {
     return 0;                     // function without '->': void
@@ -267,6 +278,9 @@ pub fn type_words(t: string, sidx: int) -> int {
     return 1;
   }
   if is_list_type(t) {
+    return 2;
+  }
+  if t == "bytes" {
     return 2;
   }
   if is_array_type(t) {

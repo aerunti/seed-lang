@@ -68,9 +68,10 @@ pub fn mem_list_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[i
   if !hold { bindl(ref em, ref labels, done); }
 }
 
-fn mem_field_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
+pub fn mem_field_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
                        t: string, offset: int, hold: bool) {
-  if !is_list_type(t) && !has(ref g_sindex, t) && t != "file" && t != "string" {
+  if !is_list_type(t) && !has(ref g_sindex, t) && t != "file" &&
+     t != "string" && t != "bytes" {
     return;
   }
   // The accounting dispatcher rewrites rsi (and rdi becomes the delta), so
@@ -80,6 +81,10 @@ fn mem_field_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int]
   if offset != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, offset); }
   if is_list_type(t) {
     mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(t), hold);
+  } else if t == "bytes" {
+    lower_movi(ref em, REG_ARG1, RK_BYTES, 0);
+    if hold { lower_call(ref em, ref patches, g_rt_mem_hold); }
+    else { lower_call(ref em, ref patches, g_rt_mem_release); }
   } else if t == "file" {
     if !hold { lower_call(ref em, ref patches, g_rt_file_release); }
   } else if t == "string" {
@@ -428,7 +433,7 @@ pub fn struct_has_list(sidx: int) -> bool {
   let i = 0;
   while i < len(ftypes) {
     let ft = get(ref ftypes, i);
-    if is_list_type(ft) {
+    if is_list_type(ft) || ft == "bytes" {
       return true;
     }
     if has(ref g_sindex, ft) && !is_user_resource(ft) &&

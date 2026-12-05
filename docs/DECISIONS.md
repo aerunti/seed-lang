@@ -74,6 +74,11 @@ of superseded proposals and dated experiments live in Git history.
   drop. Reading an element by value, copying/assigning the outer list, struct or
   resource inner elements and `Map[K,List[T]]` stay refused. This is the
   bounded slice before a deep-copy/Map design.
+- C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
+  construction and on `let c = s.b`, release on scope exit, and use by `len`,
+  `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct
+  copies are refused until a field-copy emitter lands; `mem_live` returns to the
+  baseline.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its

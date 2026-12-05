@@ -2835,6 +2835,11 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       lower_ld(ref em, REG_ARG1, REG_ACC, 0); // mov rsi,[rax]
       lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
       mem_str_arg_temp(ref em, get(ref kids, 1), ref nodes, ref next_slot);
+    } else if wnode.kind == N_FIELD {
+      emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_ld8(ref em, REG_ARG1, REG_ACC, -8);  // mov rsi,[rax-8]
+      lower_ld(ref em, REG_RDX, REG_ACC, 0);     // mov rdx,[rax]
     } else {
       emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
                 ref patches, ref flabels, rt, ref next_slot);
@@ -2979,6 +2984,11 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
                 ref flabels, rt, ref next_slot);
       lower_ld(ref em, REG_ARG1, REG_ACC, 0); // mov rsi,[rax]
       lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
+    } else if dnode.kind == N_FIELD {
+      emit_expr(ref em, dat, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      lower_ld8(ref em, REG_ARG1, REG_ACC, -8);  // mov rsi,[rax-8]
+      lower_ld(ref em, REG_RDX, REG_ACC, 0);     // mov rdx,[rax]
     } else {
       // computed value (slice, bytes(buf)): heap descriptor [len][ptr]
       emit_expr(ref em, dat, ref nodes, ref slots, ref labels, ref patches,
@@ -3132,6 +3142,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
         lea_var_rcx(ref em, ref patches, slot_of(ref slots, bnode.name));
         lower_ld8(ref em, REG_ARG1, REG_IDX, -8);  // mov rsi,[rcx-8]
         lower_ld8(ref em, REG_RDX, REG_IDX, 0);  // mov rdx,[rcx]
+      } else if bnode.kind == N_FIELD {
+        lower_ld8(ref em, REG_ARG1, REG_ACC, -8);  // mov rsi,[rax-8]
+        lower_ld(ref em, REG_RDX, REG_ACC, 0);     // mov rdx,[rax]
       } else {
         lower_ld8(ref em, REG_ARG1, REG_ACC, 8);  // mov rsi,[rax+8]
         lower_ld(ref em, REG_RDX, REG_ACC, 0);                   // mov rdx,[rax]
