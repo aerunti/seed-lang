@@ -111,12 +111,17 @@ of superseded proposals and dated experiments live in Git history.
   alias for two files is refused. Unqualified names keep the existing flattened
   compatibility window and duplicate declarations are still global errors, so
   cross-module private-name isolation and qualified type access stay out.
-- E3/E4/E5 stay **frozen** at the documented subsets (E3.1–E3.4, E4.1, E5.1).
-  The pilots in `experiments/pilots` measured 0% (E3 generic form refused,
-  `unknown generic type argument 'T'`), +1 line for the shared `fold` and +4
-  lines for the captured closure; none reaches the ≥20% gate, and `mem_live`
-  returns to baseline. The potential E3 reduction (47→30) depends on the very
-  expansion the gate is meant to justify, so it waits for a concrete consumer.
+- E3/E4/E5 were re-measured against the real consumers in
+  `experiments/pilots/real` (FsOut, flat_tree, sortfield). **E3.2 is kept and
+  validated**: `pub struct Stack[T]` reused by two modules over `int` and
+  `FsOut` measures 53 → 32 production lines (−40%) with `mem_live` at the
+  baseline, so `pub` on struct/enum/const/let is accepted as the grammar
+  already said. Generic *functions* over the stack remain out
+  (`unknown generic type argument 'T'`) and no consumer needs them. **E4.1 and
+  E5.1 stay frozen**: the real flat_tree fold needs a closure in callback
+  position (refused) and the sortfield key closure is refused for string
+  parameters and for passing the value; the shipped sort already computes each
+  key once. Phase 4 (E4.2/E5.2/E3.5) still does not start.
 - C4.3 closes the iteration rule: a `for-in` body may not mutate the container
   it walks. `push`/`pop`/`remove_at`/`set` on that container, an indexed
   assignment (`l[i] = x`, `m[k] = v`) and assignment to the container are

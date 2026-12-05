@@ -2917,6 +2917,17 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       }
     } else if is_word(ref tokens, pos, src, "pub") {
       pos = pos + 1;
+      // The grammar and docs allow `pub` on the other top-level declarations;
+      // only functions record visibility, and type/const visibility is not
+      // enforced, so the marker is consumed and the declaration is parsed by
+      // the next branch. This is what lets a module export `pub struct S[T]`.
+      if is_word(ref tokens, pos, src, "struct") ||
+         is_word(ref tokens, pos, src, "resource") ||
+         is_word(ref tokens, pos, src, "enum") ||
+         is_word(ref tokens, pos, src, "const") ||
+         is_word(ref tokens, pos, src, "let") {
+        continue;
+      }
       if !is_word(ref tokens, pos, src, "fn") {
         fail_at(ref tokens, pos, "only 'pub fn' is exported");
       }

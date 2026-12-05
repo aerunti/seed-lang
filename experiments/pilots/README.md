@@ -1,8 +1,10 @@
 # Pilots E3/E4/E5 — measurement and decision
 
-Status: bounded E3/E4/E5 subsets stay **frozen**. The measured reduction does
-not reach the 20% gate in any pilot, and the one form that would reach it (a
-generic `Stack[T]`) is currently refused.
+Status: E3.2 is **validated** by the real-consumer run (`real/`): a
+`pub struct Stack[T]` reused by two modules measures 53 → 32 lines (−40%).
+E4.1 and E5.1 stay **frozen**: the real `flat_tree` fold and the sortfield key
+callback are refused by the bounded subsets. The stand-ins below document the
+method; the decision section was revised after the real run.
 
 Run: `SEEDC=... bash run_pilots.sh` (Linux) or with
 `SEED_TEST_TARGET=macos-arm64`. Every runnable pilot compares exact stdout and
@@ -40,16 +42,19 @@ Derived:
 
 ## Decision
 
-Freeze **E3.1–E3.4**, **E4.1** and **E5.1** as the final documented subsets. Do
-not start Phase 4 (E4.2/E5.2/E3.5) now:
+The stand-ins above established the method; the real-consumer run in
+[`real/`](real/README.md) revised the answer:
 
-1. No pilot reaches a ≥20% reduction with the current subsets.
-2. The only pilot above the gate (E3, −36%) depends on expanding generic struct
-   literals inside generic functions, i.e. exactly the expansion the gate is
-   meant to justify with a real consumer; none exists yet.
-3. `mem_live` is at the baseline in every runnable pilot, so the bounded forms
-   do not leak; freezing does not hide a correctness cost.
+- **E3.2 stays and is validated.** `pub struct Stack[T]` reused by two
+  modules over `int` and `FsOut` measures 53 -> 32 production lines (-40%),
+  with `mem_live` at baseline. `pub` on struct/enum/const/let was accepted by
+  the grammar and is now parsed; generic *functions* over the stack remain
+  out and no consumer needs them.
+- **E4.1 stays frozen.** The real `flat_tree` fold needs a closure in callback
+  position and is refused; the 22-line preorder/subtree_size pair stays.
+- **E5.1 stays frozen.** A sortfield key closure is refused twice (string
+  parameter, then passing the value), and the shipped sort already keys
+  once per line.
 
-Revisit only with a concrete library consumer (for example a container library
-that instantiates the same stack for several element types) and a measured
-before/after diff.
+Phase 4 (E4.2/E5.2/E3.5) still does not start; only E3.2 was validated by
+a real consumer rather than expanded on speculation.

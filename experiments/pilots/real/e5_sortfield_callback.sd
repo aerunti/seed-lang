@@ -1,0 +1,32 @@
+// Real E5 target, second blocker: even an int-key closure cannot reach a
+// reusable sort's callback parameter in E5.1.
+fn sort_by_key(xs: List[int], key: fn(int) -> int) -> List[int] {
+  let out = List[int]();
+  let i = 0;
+  while i < len(xs) {
+    let x = get(ref xs, i);
+    let k = key(x);
+    let j = len(out);
+    while j > 0 {
+      if key(get(ref out, j - 1)) > k {
+        j = j - 1;
+      } else {
+        break;
+      }
+    }
+    push(ref out, x);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  let xs = List[int]();
+  push(ref xs, 2);
+  push(ref xs, 1);
+  let bias = 0;
+  let key = fn(x: int) -> int {
+    return x + bias;
+  };
+  print(len(sort_by_key(xs, key)));
+}

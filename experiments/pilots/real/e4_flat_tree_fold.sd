@@ -1,0 +1,26 @@
+// Real E4 target: one fold pass replaces preorder + subtree_size. The step
+// needs the tree, so it must be a closure in callback position (E5.2).
+import "../../../../seed-libs/flat_tree/src/flat_tree.sd";
+
+fn fold_preorder(ref t: FlatTree, root: int, acc: int,
+                 step: fn(int, int) -> int) -> int {
+  let order = flat_tree_preorder(ref t, root);
+  let i = 0;
+  let total = acc;
+  while i < len(order) {
+    total = step(total, get(ref order, i));
+    i = i + 1;
+  }
+  return total;
+}
+
+fn main() {
+  let t = flat_tree_new();
+  let root = flat_tree_add(ref t, 1, 0, 0);
+  let a = flat_tree_add(ref t, 2, 0, 0);
+  flat_tree_link(ref t, root, a);
+  let visit = fn(acc: int, n: int) -> int {
+    return acc + n;
+  };
+  print(fold_preorder(ref t, root, 0, visit));
+}

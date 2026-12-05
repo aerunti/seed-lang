@@ -1,0 +1,22 @@
+pub struct Point {
+  x: int;
+  y: int;
+}
+
+pub enum Shade {
+  Light;
+  Dark;
+}
+
+pub const K = 3;
+pub let G = 4;
+
+fn main() {
+  let p = Point { x: K, y: G };
+  print(p.x + p.y);
+  let s = Shade.Dark;
+  match s {
+    Shade.Light => { print(0); }
+    Shade.Dark => { print(1); }
+  }
+}
