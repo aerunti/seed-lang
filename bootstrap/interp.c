@@ -804,6 +804,20 @@ static Value *call_builtin(Node *n, Frame *fr) {
         free(b.d);
         return v_void();
     }
+    case B_FILE_EXISTS: {
+        bool pfr;
+        Value *pv = eval_node(n->kids[0], fr, false, &pfr);
+        int64_t plen;
+        char *path = as_string_v(pv, &plen);
+        char *ps = xmalloc((size_t)plen + 1);
+        memcpy(ps, path, (size_t)plen); ps[plen] = 0;
+        if (pfr) destroy_value(pv);
+        FILE *fp = fopen(ps, "rb");
+        bool ok = fp != NULL;
+        if (fp) fclose(fp);
+        free(ps);
+        return v_bool(ok);
+    }
     default:
         rterr(n, "unknown builtin %d", n->fncount);
     }

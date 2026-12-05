@@ -1,0 +1,11 @@
+import "lib/targ_lib.sd";
+import "lib/portable_lib.sd";
+
+fn main() {
+  print(which());
+  print(common());
+  print(portable());
+  write_file("exists_probe.tmp", "x");
+  print(file_exists("exists_probe.tmp"));
+  print(file_exists("absent_probe.tmp"));
+}

@@ -1,0 +1,3 @@
+pub fn portable() -> int {
+  return 9;
+}

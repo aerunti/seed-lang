@@ -437,6 +437,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "int" || n == "u8" || n == "bytes" || n == "buffer" ||
     n == "open" || n == "try_open" || n == "try_close" ||
     n == "try_read_file" || n == "write" || n == "close" || n == "is_open" ||
+    n == "file_exists" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
@@ -582,6 +583,7 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "bytes" || name == "buffer" || name == "close" ||
      name == "try_close" || name == "try_read_file" ||
      name == "is_open" || name == "pop" || name == "print" ||
+     name == "file_exists" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
      name == "net_dup" ||
@@ -1729,6 +1731,12 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
               g_ck_fn + "'");
         }
       }
+      if node.name == "file_exists" && k == 1 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_STR {
+          die("seedc: check: file_exists expects a string path in '" +
+              g_ck_fn + "'");
+        }
+      }
       if node.name == "try_read_file_beneath" && k == 2 {
         if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_STR ||
            expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_STR {
@@ -1905,6 +1913,7 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           node.name == "try_read_file_beneath" ||
           node.name == "close" || node.name == "try_close" ||
           node.name == "is_open" || node.name == "read_dir" ||
+          node.name == "file_exists" ||
           node.name == "net_listen" || node.name == "net_accept" ||
           node.name == "net_listen6" || node.name == "net_connect" ||
           node.name == "net_connect6" || node.name == "net_read" ||
@@ -5357,6 +5366,10 @@ pub fn compile(src: string, out_path: string) {
     emit_rt_file_open_raw(ref em, ref labels, ref patches);
     bindl(ref em, ref labels, g_rt_file_open);
     emit_rt_file_open(ref em, ref labels, ref patches);
+    if g_use_file_exists == 1 {
+      bindl(ref em, ref labels, g_rt_file_exists);
+      emit_rt_file_exists(ref em, ref labels, ref patches);
+    }
     bindl(ref em, ref labels, g_rt_file_write);
     emit_rt_file_write(ref em, ref labels, ref patches);
   }

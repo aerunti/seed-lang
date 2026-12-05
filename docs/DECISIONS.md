@@ -98,6 +98,12 @@ of superseded proposals and dated experiments live in Git history.
   `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct
   copies are refused until a field-copy emitter lands; `mem_live` returns to the
   baseline.
+- C7.1 resolves an import by target without a new keyword: `import "a/b.sd"`
+  tries `a/b/<target>.sd` first, then `a/b.sd`, where the target is `linux`,
+  `windows`, `macos` or `bare`. The target file overrides the portable one.
+  Missing imports report the target and both tried paths; the same logical
+  module resolving to two different files is refused as ambiguous. Namespaces
+  (`import ... as`), qualified access and enforced `pub` remain C7.2.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its

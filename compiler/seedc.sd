@@ -311,6 +311,10 @@ let g_rt_str_retain_chars = 0;
 let g_rt_mem_release = 0;
 let g_rt_file_open_raw = 0;
 let g_rt_file_open = 0;
+let g_rt_file_exists = 0;
+// C7.1: emit the probe helper only when the program calls it, so programs that
+// never probe keep their byte-for-byte output.
+let g_use_file_exists = 0;
 let g_rt_file_write = 0;
 let g_rt_file_release_raw = 0;
 let g_rt_file_release = 0;
@@ -547,6 +551,9 @@ let g_needs_mmio = 0;      // program references peek/poke: map the window
 let g_fnmod = Map[string, int]();   // function name -> owner module id
 let g_fnpub = Map[string, int]();   // function name -> exported by its module
 let g_modseen = Map[string, int](); // resolved import path -> marker
+// C7.1: logical module (<base>.sd) -> file chosen by target resolution.
+let g_modres_names = List[string]();
+let g_modres_vals = List[string]();
 // The full types are separated from the tags used by the code emitter.
 let g_param_start = Map[string, int]();
 // Pillar B pass 5 (inlining): per-callee legality and shape tables, filled by

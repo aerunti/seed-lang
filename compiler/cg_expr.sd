@@ -2871,6 +2871,17 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     mem_release_site(ref em, ref labels, ref patches, cenc, RK_FILE);
     return;
   }
+  if node.name == "file_exists" && n == 1 {
+    if g_rt_file_exists == 0 {
+      g_rt_file_exists = nlabel(ref labels);
+    }
+    g_use_file_exists = 1;
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    lower_call(ref em, ref patches, g_rt_file_exists);
+    return;
+  }
   if node.name == "is_open" && n == 1 {
     let ion0 = get(ref nodes, get(ref kids, 0));
     if ion0.kind != N_VAR || !has(ref slots, ion0.name) {

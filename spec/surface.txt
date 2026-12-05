@@ -63,6 +63,7 @@ safe_builtins try_close
 safe_builtins try_open
 safe_builtins try_read_file
 safe_builtins exit
+safe_builtins file_exists
 unsafe_builtins bytes_ptr
 unsafe_builtins file_fd
 unsafe_builtins peek64

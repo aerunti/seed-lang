@@ -1698,6 +1698,16 @@ fn parse_enum(src: string, ref tokens: List[Token], ref pos: int) -> StructDef {
   return sd;
 }
 
+// C7.1: the target word for import resolution. The compiler sets one of these
+// flags before parsing; a target file named after the word overrides the
+// portable declaration.
+pub fn target_word() -> string {
+  if g_bare == 1 { return "bare"; }
+  if g_windows == 1 { return "windows"; }
+  if g_macos_arm64 == 1 || g_macos_x64 == 1 { return "macos"; }
+  return "linux";
+}
+
 fn path_is_sep(c: int) -> bool {
   // POSIX uses '/', Windows accepts both '/' and '\'. Import resolution has to
   // accept the separator the caller used, or `compiler\seedc.sd` loses its
@@ -1712,6 +1722,83 @@ fn path_is_drive(s: string) -> bool {
   if byte_at(s, 1) != 58 { return false; }
   if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return true; }
   return false;
+}
+
+// C7.1: a target override is `<base>/<target>.sd`; the portable declaration is
+// `<base>.sd`. The resolver prefers the override, falls back to the portable
+// file, and reports every tried path when neither exists. A module imported
+// twice must resolve to the same file, so a mixed explicit/implicit spelling
+// is refused instead of silently parsing two versions.
+fn import_read(path: string, ref found: bool) -> string {
+  // The bootstrap subset has no Result/match, so presence is probed first and
+  // the file is read only when it exists.
+  if !file_exists(path) {
+    found = false;
+    return "";
+  }
+  found = true;
+  return read_file(path);
+}
+
+fn import_base_of(full: string) -> string {
+  if len(full) >= 3 && full[len(full) - 3..len(full)] == ".sd" {
+    return full[0..len(full) - 3];
+  }
+  return full;
+}
+
+fn import_res_get(key: string) -> string {
+  let i = 0;
+  while i < len(g_modres_names) {
+    if get(ref g_modres_names, i) == key { return get(ref g_modres_vals, i); }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn import_res_set(key: string, val: string) {
+  let i = 0;
+  while i < len(g_modres_names) {
+    if get(ref g_modres_names, i) == key {
+      set(ref g_modres_vals, i, val);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_modres_names, key);
+  push(ref g_modres_vals, val);
+}
+
+fn import_resolve(ref tokens: List[Token], pos: int, src: string,
+                  rel: string, ref chosen: string) {
+  let full = path_norm(g_cur_dir + rel);
+  let base = import_base_of(full);
+  let tw = target_word();
+  let override = base + "/" + tw + ".sd";
+  let portable = base + ".sd";
+  let logical = base;
+  let got = false;
+  let msrc = import_read(override, ref got);
+  let used = override;
+  if !got {
+    msrc = import_read(portable, ref got);
+    used = portable;
+  }
+  if !got {
+    fail_at(ref tokens, pos, "cannot resolve import '" + rel + "' for target '" +
+            tw + "': tried '" + override + "' and '" + portable + "'");
+  }
+  let prev = import_res_get(logical);
+  if prev != "" {
+    if prev != used {
+      fail_at(ref tokens, pos, "ambiguous import '" + rel + "' for target '" +
+              tw + "': already resolved to '" + prev + "', now '" + used +
+              "'");
+    }
+  } else {
+    import_res_set(logical, used);
+  }
+  chosen = used;
 }
 
 pub fn dir_of(path: string) -> string {
@@ -2761,17 +2848,18 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       let rel = ttext(ref tokens, pos, src);
       pos = pos + 1;
       expect_punct(ref tokens, ref pos, src, ";");
-      let full = path_norm(g_cur_dir + rel);
+      let chosen = "";
+      import_resolve(ref tokens, pos, src, rel, ref chosen);
       // A repeated path is skipped, which also stops an import cycle from
       // recursing forever (the reference refuses cycles outright).
-      if !has(ref g_modseen, full) {
-        set(ref g_modseen, full, 1);
-        let msrc = read_file(full);
+      if !has(ref g_modseen, chosen) {
+        set(ref g_modseen, chosen, 1);
+        let msrc = read_file(chosen);
         let saved_dir = g_cur_dir;
         let saved_mod = g_cur_mod;
         g_cur_mod = g_mod_next;
         g_mod_next = g_mod_next + 1;
-        g_cur_dir = dir_of(full);
+        g_cur_dir = dir_of(chosen);
         parse_program(msrc, ref data, ref nodes, ref fns);
         g_cur_dir = saved_dir;
         g_cur_mod = saved_mod;

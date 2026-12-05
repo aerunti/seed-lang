@@ -1,0 +1,5 @@
+import "lib/nope_lib.sd";
+
+fn main() {
+  print(1);
+}

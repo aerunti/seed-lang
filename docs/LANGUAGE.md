@@ -426,6 +426,13 @@ fn main() {
 ```
 
 - The path is relative to the importing file.
+- **Target imports (C7.1):** `import "io/src/io.sd"` first tries
+  `io/src/io/<target>.sd`, where `<target>` is `linux`, `windows`, `macos` or
+  `bare`, and falls back to `io/src/io.sd`. The target file overrides the
+  portable declaration for that host; keep one portable file so the API stays
+  documented. If neither exists the compiler reports the target and every
+  tried path. The same logical module must resolve to one file: a mixed
+  explicit/implicit import that would pick two files is refused as ambiguous.
 - `pub` marks declarations visible outside the module. Without `pub`, the declaration is
   private to the module.
 - The prototype flattens names into the global namespace; duplicate names are an error.
@@ -434,8 +441,8 @@ fn main() {
   R0.5; the enforcement of `pub` and the module whitelist by `seed.toml` are left
   for R12. While they do not exist, the safety boundary is policy, not
   verification.
-- Qualified reference (`math.soma`) and transitive package resolution are
-  later work; they are not part of v0.1.
+- Qualified reference (`math.soma`), `import ... as alias` and transitive
+  package resolution are still later work (C7.2); they are not part of v0.1.
 
 ## 5. Statements
 
@@ -850,7 +857,7 @@ let p = Point { x: 1, y: 2 };
 ## 7. Core builtins
 
 Builtins are special functions; they are not methods and cannot be redefined.
-The language budget is **26 safe + 7 unsafe**, plus 2 diagnostic builtins
+The language budget is **27 safe + 7 unsafe**, plus 2 diagnostic builtins
 (`mem_live`/`mem_peak`) that do not count in the stable surface. The 35 target
 ABI names in §7.1.4 are counted separately in `spec/target-abi.txt`; their
 stubs are emitted only in programs that name them. A target name is not part of
@@ -879,6 +886,7 @@ the language and must have a portable fallback in the library that uses it.
 | `write(f, data)` | `(file, string\|bytes) -> int` | returns bytes written |
 | `close(f)` | `(file) -> void` | idempotent? **no**: second `close` is a defined error |
 | `is_open(f)` | `(file) -> bool` | observes the state |
+| `file_exists(path)` | `(string) -> bool` | host probe used by the import resolver; opens and closes the path |
 | `exit(code)` | `(int) -> void` | terminates the process |
 | `die(msg)` | `(string) -> void` | fatal error with message |
 | `join(t)` | `(task T) -> T` | waits for the task and moves the result; consumes the handle |
@@ -1305,7 +1313,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 |---|---:|---:|
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
-| Safe builtins | ≤ 26 | 26 |
+| Safe builtins | = 27 | 27 |
 | Target ABI names | ≤ 37 | 37 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |

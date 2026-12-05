@@ -802,6 +802,9 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
     if node.name == "is_open" && len(kids) == 1 {
       return 1;
     }
+    if node.name == "file_exists" && len(kids) == 1 {
+      return 1;
+    }
     if node.name == "args" {
       return TAG_LIST;
     }
