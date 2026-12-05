@@ -412,6 +412,19 @@ print(first[1]);
 of arrays, prints `2 2 3 10 2 2 2 3 5 true`, and keeps `mem_live` at the
 baseline.
 
+HTTP is exercised through a loopback adoption gate rather than the corpus: a
+Seed server imports the HTTP library with an alias and builds its response body
+from `List[List[int]]` plus `Map[string,List[int]]`.
+
+```sh
+make http-adoption      # 200, {"sum":13}
+```
+
+The server is [`tests/http_adoption/server.sd`](../tests/http_adoption/server.sd);
+`tests/http_adoption.sh` (Linux/macOS) and `tests/http_adoption.ps1` (Windows)
+start it, send one request and check the status and body. It runs inside
+`gates-broad` (Linux), `gates-broad-macos` and the Windows gates.
+
 ---
 
 ## 6. Files and errors: two paths, and the one that costs time

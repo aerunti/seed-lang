@@ -1,0 +1,68 @@
+// HTTP adoption: a one-request route server whose body is built from the new
+// containers (List[List[int]] and Map[string,List[int]]) and whose http module
+// is reached through an import alias.
+import "../../../seed-libs/http/src/http.sd" as h;
+
+fn body() -> string {
+  let grid = List[List[int]]();
+  let first = List[int]();
+  push(ref first, 1);
+  push(ref first, 2);
+  push(ref grid, first);
+  let second = List[int]();
+  push(ref second, 3);
+  push(ref second, 4);
+  push(ref grid, second);
+  let a = grid[0];
+  let b = grid[1];
+  let grid_sum = a[0] + a[1] + b[0] + b[1];
+
+  let by_name = Map[string,List[int]]();
+  let nums = List[int]();
+  push(ref nums, 1);
+  push(ref nums, 2);
+  set(ref by_name, "a", nums);
+  let row = by_name["a"];
+  let map_sum = row[0] + row[1];
+
+  return "{\"sum\":" + str(grid_sum + map_sum) + "}";
+}
+
+fn main() {
+  let arguments = args();
+  if len(arguments) != 1 {
+    die("expected server port");
+  }
+  let port = int(get(ref arguments, 0));
+  let address = buffer(4);
+  address[0] = 127;
+  address[3] = 1;
+  let routes = h.http_routes();
+  h.http_routes_add(ref routes, "/adopt", body());
+  match net_listen(address, port) {
+    Result.Err(error) => { die("HTTP adoption listen failed: " + error); }
+    Result.Ok(listener) => {
+      match net_accept(listener) {
+        Result.Err(error) => {
+          close(listener);
+          die("HTTP adoption accept failed: " + error);
+        }
+        Result.Ok(socket) => {
+          match h.http_serve_routes_connection(socket, ref routes, 1) {
+            Result.Err(error) => {
+              close(listener);
+              die("HTTP adoption serve failed: " + error);
+            }
+            Result.Ok(count) => {
+              if count != 1 {
+                close(listener);
+                die("HTTP adoption served an unexpected request count");
+              }
+            }
+          }
+        }
+      }
+      close(listener);
+    }
+  }
+}

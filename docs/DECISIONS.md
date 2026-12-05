@@ -143,6 +143,14 @@ of superseded proposals and dated experiments live in Git history.
   type. Returning `List[List[T]]` or `Map[K,List[T]]` by value is still refused
   (the nested-copy let rule), which is why `examples/92_json.sd` fills a `ref`
   container. `examples/92_json.sd` is the executed JSON-shaped adoption case.
+- Phase 5 HTTP is covered by a dedicated loopback gate instead of the corpus:
+  `tests/http_adoption/server.sd` imports `seed-libs/http` as `h`, builds the
+  response body from `List[List[int]]` and `Map[string,List[int]]`, and serves
+  one request; `tests/http_adoption.sh` checks `200` and `{"sum":13}` on
+  Linux/macOS and `tests/http_adoption.ps1` on Windows. It is registered in
+  `gates-broad` (Linux), `gates-broad-macos` and `gates.ps1`. The gate is
+  intentionally one-request/loopback: a full HTTP server lifecycle belongs to
+  `seed-libs`' own tests, and the corpus stays deterministic.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its

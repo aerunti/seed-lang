@@ -40,6 +40,13 @@ All notable changes to Seed are recorded here. The project is alpha; the
   object parsed into `Map[string,List[int]]`. `ref List[List[T]]` parameters now
   carry the correct element tag/stride (they previously failed in codegen with
   `unknown struct 'List[int]'`).
+- HTTP adoption gate: `tests/http_adoption/server.sd` imports the HTTP library
+  with an alias, builds the body from `List[List[int]]` and
+  `Map[string,List[int]]`, and serves one loopback response (`{"sum":13}`).
+  `tests/http_adoption.sh` runs it in `gates-broad`/`gates-broad-macos`, and
+  `tests/http_adoption.ps1` in the Windows gates. The macOS broad gate also
+  gained a small `timeout(1)` shim and skips the x86-only function-value/
+  closure intersection cases on arm64.
 - The E3/E4/E5 pilots were measured and the subsets frozen: no pilot reaches
   the 20% reduction gate, so E4.2/E5.2/E3.5 do not start without a concrete
   consumer.

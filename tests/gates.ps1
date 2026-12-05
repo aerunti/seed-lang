@@ -107,6 +107,9 @@ if (-not $SkipHttpSignal) {
     Invoke-Gate -Name 'HTTP signal integration' -Action {
         & (Join-Path $Root 'tests/windows_http_signal_integration.ps1')
     }
+    Invoke-Gate -Name 'HTTP adoption (containers + alias)' -Action {
+        & (Join-Path $Root 'tests/http_adoption.ps1') -Seedc (Join-Path $Root '.build/seedc.exe')
+    }
 }
 
 Invoke-Gate -Name 'shared library (PE DLL)' -Action {
