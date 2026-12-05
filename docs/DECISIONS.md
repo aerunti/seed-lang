@@ -128,6 +128,13 @@ of superseded proposals and dated experiments live in Git history.
   refused. Reductions that read with `get`/`m[k]` stay valid. Mutation through
   a user function that takes the container by `ref` is not detected; that
   needs an effect summary and is left out.
+- Phase 5 adoption finding (CSV/JSON): building `List[List[T]]` rows inside a
+  `while` loop (`push(ref rows, row); row = List[T]();`) is refused by the
+  existing "resource moved inside a loop" rule, even though the row is
+  reinitialized on every iteration. A row-building parser therefore has to be
+  unrolled or pre-sized today. This is the next adoption blocker for CSV/JSON
+  and is tracked separately from E3/E4/E5; `examples/90_adoption.sd` covers the
+  supported construction shape.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its
