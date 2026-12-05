@@ -809,6 +809,28 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       }
       let enc = slot * TAG_SCALE + TAG_MAP;
       set(ref slots, node.name, enc);
+      let vmv = get(ref nodes, value);
+      if vmv.kind == N_MAPNEW && vmv.name != "" && vmv.name != "int" {
+        let store_name = node.name + "$vals";
+        let sslot = next_slot;
+        slot_bump(ref next_slot, 2);
+        if next_slot > MAX_SLOTS {
+          die("seedc: Map value store does not fit in the frame");
+        }
+        let senc = sslot * TAG_SCALE + TAG_LIST;
+        push(ref g_list_names, store_name);
+        push(ref g_list_types, "List[" + vmv.name + "]");
+        set(ref g_ltag, store_name, TAG_LIST);
+        set(ref g_lel, store_name, 2);
+        set(ref slots, store_name, senc);
+        mem_list_type(senc, 0 - 2);
+        lower_movi(ref em, REG_ACC, 0, 0);
+        store_disp(ref em, slot_addr(senc));
+        store_disp(ref em, slot_addr(senc) - 8);
+        mem_hold_site(ref em, ref labels, ref patches, senc, RK_LIST);
+        push(ref g_res_slots, senc);
+        push(ref g_res_kinds, RK_LIST);
+      }
       emit_map_store(ref em, value, ref nodes, ref slots, ref patches,
                      ref labels, enc);
       mem_hold_site(ref em, ref labels, ref patches, enc, RK_MAP);
@@ -2544,7 +2566,8 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         if has_v {
           v_slot = next_slot * TAG_SCALE;
           slot_bump(ref next_slot, 1);
-          set(ref slots, get(ref node.fields, 0), v_slot);
+          let vf = node.fields;
+          set(ref slots, get(ref vf, 0), v_slot);
         }
         if next_slot > MAX_SLOTS {
           die("seedc: more than 512 local slots");

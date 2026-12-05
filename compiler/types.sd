@@ -578,6 +578,15 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_BUFFERNEW || node.kind == N_BYTESOF {
     return TAG_BYTES;
   }
+  if node.kind == N_CALL && (node.name == "get" || node.name == "value_at") &&
+     len(node.kids) > 0 {
+    let tk = node.kids;
+    let mb = get(ref nodes, get(ref tk, 0));
+    if mb.kind == N_VAR {
+      let mv = map_value_type(g_current_fn, mb.name);
+      if is_list_type(mv) { return TAG_LIST; }
+    }
+  }
   if node.kind == N_CALL && node.name == "read_file" {
     return TAG_STR;
   }

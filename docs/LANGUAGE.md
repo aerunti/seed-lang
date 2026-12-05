@@ -1240,6 +1240,12 @@ append_u8(ref b, 65);
   `mem_live` returns to the baseline. Assigning the field (`s.b = ...`) and
   copying the whole struct (`let s2 = s`) are refused in this slice; rebuild
   the struct instead.
+- **C2.4:** `Map[string,List[T]]` stores each value in a hidden per-map
+  `List[List[T]]` value store; the Map entry holds its index. `set` moves the
+  list into the store (the source is invalidated), `get`/`m[k]` returns a deep
+  copy, and map drop releases every stored row. Copying the Map, `for k, v`
+  over it and `value_at` are refused; replacing a key leaves the old row until
+  the scope ends (bounded semantics).
 
 - `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
   move out. `remove_at` compacts the list without changing the order of the

@@ -3358,6 +3358,13 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     let target = get(ref kids, 0);
     if is_map_expr(target, ref nodes, ref slots) {
       check_map_key(get(ref kids, 1), ref nodes, ref slots);
+      let tb0 = get(ref nodes, get(ref kids, 0));
+      if tb0.kind == N_VAR &&
+         is_list_type(map_value_type(g_current_fn, tb0.name)) {
+        emit_map_set(ref em, node, ref nodes, ref slots, ref labels,
+                     ref patches, ref flabels, rt, ref next_slot);
+        return;
+      }
       let value = get(ref nodes, get(ref kids, 2));
       if value.kind == N_STR || value.kind == N_BOOL || value.kind == N_FLOAT || value.kind == N_RUNE ||
          (value.kind == N_VAR &&

@@ -1167,6 +1167,24 @@ fn ck_set_elem(node: Node, ref nodes: List[Node],
   let tid = get(ref kids, 0);
   if is_map_expr(tid, ref nodes, ref slots) {
     check_map_key(get(ref kids, 1), ref nodes, ref slots);
+    let base0 = get(ref nodes, get(ref kids, 0));
+    if base0.kind == N_VAR {
+      let mv0 = map_value_type(g_ck_fn, base0.name);
+      if is_list_type(mv0) {
+        let v0 = get(ref nodes, get(ref kids, 2));
+        if v0.kind != N_VAR {
+          die("seedc: check: Map List values require an owned list variable");
+        }
+        if list_expr_type(get(ref kids, 2), ref nodes, ref slots) != mv0 {
+          die("seedc: check: Map value incompatible with its List type");
+        }
+        if ck_is_refparam(v0.name) {
+          die("seedc: check: cannot move out of a 'ref' parameter '" +
+              v0.name + "'");
+        }
+        return;
+      }
+    }
     let value = get(ref nodes, get(ref kids, 2));
     let vtag = expr_tag(get(ref kids, 2), ref nodes, ref slots);
     if value.kind == N_STR || value.kind == N_BOOL ||
@@ -2008,6 +2026,13 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       if node.name == "has" && k == 2 {
         check_map_key(get(ref kids, 1), ref nodes, ref slots);
       }
+      if node.name == "value_at" && k == 2 {
+        let vab = get(ref nodes, get(ref kids, 0));
+        if vab.kind == N_VAR && is_list_type(map_value_type(g_ck_fn, vab.name)) {
+          die("seedc: check: value_at of a Map with List values is not " +
+              "supported; use m[k] in '" + g_ck_fn + "'");
+        }
+      }
       if node.name == "get" && k == 2 &&
          is_map_expr(get(ref kids, 0), ref nodes, ref slots) {
         check_map_key(get(ref kids, 1), ref nodes, ref slots);
@@ -2711,6 +2736,24 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     // must not be refused for containing a view.
     ck_view_stored(get(ref kids, 0), ref nodes, ref slots);
     ck_expr(value, ref nodes, ref slots);
+    if vraw.kind == N_MAPNEW && vraw.name != "" && vraw.name != "int" {
+      if !is_list_type(vraw.name) {
+        die("seedc: check: Map value type must be int or List[T] in '" +
+            g_ck_fn + "'");
+      }
+      let mvi = vraw.name[5..len(vraw.name) - 1];
+      if is_list_type(mvi) || has(ref g_sindex, mvi) || mvi == "file" ||
+         mvi == "bytes" || mvi == "Buf" || mvi == "Map" {
+        die("seedc: check: Map List values support only scalar, string and " +
+            "f64 elements");
+      }
+      map_vtype_set(g_ck_fn + ":" + node.name, vraw.name);
+    }
+    if vraw.kind == N_VAR &&
+       map_vtype_get(g_ck_fn + ":" + vraw.name) != "" {
+      die("seedc: check: copying a Map with List values is not supported; " +
+          "rebuild it in '" + g_ck_fn + "'");
+    }
     ck_array_res_lits(value, ref nodes, ref slots);
     let rsidx0 = expr_struct(value, ref nodes, ref slots);
     if rsidx0 > 0 && enum_variants(rsidx0) > 0 &&
@@ -2880,6 +2923,11 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         die("seedc: check: assignment to a struct with a bytes field is " +
             "not supported; rebuild the struct in '" + g_ck_fn + "'");
       }
+    }
+    if target.kind == N_VAR &&
+       map_vtype_get(g_ck_fn + ":" + target.name) != "" {
+      die("seedc: check: copying a Map with List values is not supported in '" +
+          g_ck_fn + "'");
     }
     if target.kind == N_VAR && has(ref slots, target.name) &&
        ck_linear_tag(enc_tag(get(ref slots, target.name))) {
@@ -3450,7 +3498,12 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         }
         set(ref slots, node.name, TAG_STR);
         if len(node.fields) > 0 {
-          set(ref slots, get(ref node.fields, 0), 0);
+          if is_list_type(map_value_type(g_ck_fn, fmv.name)) {
+            die("seedc: check: for k, v over a Map with List values is not " +
+                "supported; use m[k] in '" + g_ck_fn + "'");
+          }
+          let zf = node.fields;
+          set(ref slots, get(ref zf, 0), 0);
         }
       } else if fitag == TAG_LIST {
         if !ck_copyable_tag(list_elem_tag(ref slots, get(ref kids, 0), ref nodes)) {

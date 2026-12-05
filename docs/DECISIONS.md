@@ -87,6 +87,12 @@ of superseded proposals and dated experiments live in Git history.
   evaluated first, then the outer index, then the inner index; both bounds are
   checked once and the store is direct (no copy). String/f64 writes, outer
   copies and `Map[K,List[T]]` remain refused.
+- C2.4 adds `Map[string,List[T]]` through a per-map hidden `List[List[T]]`
+  value store: the Map keeps its 16-byte entry ABI and stores the row index.
+  `set` moves the row into the store, `get`/`m[k]` materializes a deep copy, and
+  the store's recursive drop releases every row at scope exit. Map copies,
+  `for k, v` over such a map, `value_at`, and immediate release on replacement
+  are outside this bounded slice; the old row is released with the store.
 - C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
   construction and on `let c = s.b`, release on scope exit, and use by `len`,
   `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct

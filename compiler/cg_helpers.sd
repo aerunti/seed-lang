@@ -1173,6 +1173,36 @@ pub fn try_shape(sidx: int) -> int {
 
 
 // Returns empty when the form does not yet have a recoverable type.
+pub fn map_vtype_set(key: string, vt: string) {
+  let i = 0;
+  while i < len(g_map_vtype_names) {
+    if get(ref g_map_vtype_names, i) == key {
+      set(ref g_map_vtype_vals, i, vt);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_map_vtype_names, key);
+  push(ref g_map_vtype_vals, vt);
+}
+
+pub fn map_vtype_get(key: string) -> string {
+  let i = 0;
+  while i < len(g_map_vtype_names) {
+    if get(ref g_map_vtype_names, i) == key {
+      return get(ref g_map_vtype_vals, i);
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+pub fn map_value_type(fname: string, name: string) -> string {
+  let mv = map_vtype_get(fname + ":" + name);
+  if mv != "" { return mv; }
+  return "int";
+}
+
 pub fn list_type_by_name(name: string) -> string {
   let i = len(g_list_names);
   while i > g_list_local_start {
@@ -1193,6 +1223,14 @@ pub fn list_expr_type(id: int, ref nodes: List[Node],
   if node.kind == N_LISTNEW { return "List[" + node.name + "]"; }
   if node.kind == N_CALL && node.name == "args" { return "List[string]"; }
   if node.kind == N_CALL {
+    if (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
+      let lk = node.kids;
+      let mb = get(ref nodes, get(ref lk, 0));
+      if mb.kind == N_VAR {
+        let mv = map_value_type(g_current_fn, mb.name);
+        if is_list_type(mv) { return mv; }
+      }
+    }
     let rt = fn_ret_type(node.name);
     if is_list_type(rt) { return rt; }
   }

@@ -501,6 +501,24 @@ pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
     emit_list_copy(ref em, ref labels, ref patches, list_elem_tag(ref slots, id, ref nodes));
     return;
   }
+  if node.kind == N_CALL && node.name == "get" && len(node.kids) > 0 {
+    let gk = node.kids;
+    let gb = get(ref nodes, get(ref gk, 0));
+    if gb.kind == N_VAR {
+      let gmv = map_value_type(g_current_fn, gb.name);
+      if is_list_type(gmv) {
+        emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+        lower_mov(ref em, REG_ARG1, REG_ACC);
+        lea_rdi_disp(ref em, slot_addr(dest));
+        let ginner = gmv[5..len(gmv) - 1];
+        lower_movi(ref em, REG_RDX, 8 * type_words(ginner, 0), 0);
+        emit_list_copy(ref em, ref labels, ref patches, type_tag(ginner));
+        mem_list_type(dest, list_owned_sidx(gmv));
+        return;
+      }
+    }
+  }
   if node.kind == N_CALL || node.kind == N_TRY {
     emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
               ref flabels, rt, ref next_slot);
@@ -765,6 +783,48 @@ pub fn emit_map_set(ref em: Buf, node: Node, ref nodes: List[Node],
                 ref slots: Map[string, int], ref labels: List[int],
                 ref patches: List[int], ref flabels: Map[string, int],
                 rt: int, ref next_slot: int) {
+  let mk = node.kids;
+  let mbase = get(ref nodes, get(ref mk, 0));
+  if mbase.kind == N_VAR &&
+     is_list_type(map_value_type(g_current_fn, mbase.name)) {
+    let stname = mbase.name + "$vals";
+    let stid = add_node(ref nodes, n_var(stname));
+    let pk = List[int]();
+    push(ref pk, stid);
+    push(ref pk, get(ref mk, 2));
+    let pn = Node { kind: N_CALL, line: 0, col: 0, ival: 1, op: 0,
+                    name: "push", kids: pk, fields: List[string]() };
+    emit_list_push(ref em, pn, ref nodes, ref slots, ref labels, ref patches,
+                   ref flabels, rt, ref next_slot);
+    let senc = slot_of(ref slots, stname);
+    lea_var_rcx(ref em, ref patches, senc);
+    lower_ld(ref em, REG_ACC, REG_IDX, 0);
+    lower_movi(ref em, REG_RDX, 1, 0);
+    eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xd0);  // sub rax,rdx
+    let islot = next_slot;
+    slot_bump(ref next_slot, 1);
+    store_slot(ref em, islot * TAG_SCALE);
+    let idxname = "$mapidx" + str(islot);
+    set(ref slots, idxname, islot * TAG_SCALE);
+    let idxid = add_node(ref nodes, n_var(idxname));
+    let sk = List[int]();
+    push(ref sk, get(ref mk, 0));
+    push(ref sk, get(ref mk, 1));
+    push(ref sk, idxid);
+    let sn = Node { kind: N_CALL, line: 0, col: 0, ival: 1, op: 0,
+                    name: "set", kids: sk, fields: List[string]() };
+    emit_map_set_int(ref em, sn, ref nodes, ref slots, ref labels, ref patches,
+                     ref flabels, rt, ref next_slot);
+    return;
+  }
+  emit_map_set_int(ref em, node, ref nodes, ref slots, ref labels, ref patches,
+                   ref flabels, rt, ref next_slot);
+}
+
+fn emit_map_set_int(ref em: Buf, node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int], ref labels: List[int],
+                ref patches: List[int], ref flabels: Map[string, int],
+                rt: int, ref next_slot: int) {
   let kids = node.kids;
   let enc = map_target(ref nodes, node, ref slots);
   emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
@@ -848,6 +908,36 @@ pub fn emit_map_set(ref em: Buf, node: Node, ref nodes: List[Node],
 }
 
 pub fn emit_map_get(ref em: Buf, node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int], ref labels: List[int],
+                ref patches: List[int], ref flabels: Map[string, int],
+                rt: int, ref next_slot: int) {
+  let mk = node.kids;
+  let mbase = get(ref nodes, get(ref mk, 0));
+  if mbase.kind == N_VAR &&
+     is_list_type(map_value_type(g_current_fn, mbase.name)) {
+    emit_map_get_int(ref em, node, ref nodes, ref slots, ref labels, ref patches,
+                     ref flabels, rt, ref next_slot);
+    let islot = next_slot;
+    slot_bump(ref next_slot, 1);
+    store_slot(ref em, islot * TAG_SCALE);
+    let idxname = "$mapidx" + str(islot);
+    set(ref slots, idxname, islot * TAG_SCALE);
+    let stid = add_node(ref nodes, n_var(mbase.name + "$vals"));
+    let idxid = add_node(ref nodes, n_var(idxname));
+    let nk = List[int]();
+    push(ref nk, stid);
+    push(ref nk, idxid);
+    let nin = Node { kind: N_INDEX, line: 0, col: 0, ival: 0, op: 0,
+                     name: "", kids: nk, fields: List[string]() };
+    emit_list_get(ref em, nin, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+    return;
+  }
+  emit_map_get_int(ref em, node, ref nodes, ref slots, ref labels, ref patches,
+                   ref flabels, rt, ref next_slot);
+}
+
+fn emit_map_get_int(ref em: Buf, node: Node, ref nodes: List[Node],
                 ref slots: Map[string, int], ref labels: List[int],
                 ref patches: List[int], ref flabels: Map[string, int],
                 rt: int, ref next_slot: int) {

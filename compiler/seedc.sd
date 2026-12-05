@@ -644,6 +644,9 @@ let g_in_closure = 0;
 // E5.1: local closures. key = "<fn>:<var>" -> N_CLOSURE node id.
 let g_closure_defs = Map[string, int]();
 let g_clo_ret_depth = 0;
+// C2.4: per-variable Map value type ("int" or "List[...]"), key "<fn>:<var>".
+let g_map_vtype_names = List[string]();
+let g_map_vtype_vals = List[string]();
 
 // ------------------------------------------------- per-target descriptor (L4)
 import "target.sd";
