@@ -1,0 +1,28 @@
+fn make_grid() -> List[List[int]] {
+  let grid = List[List[int]]();
+  let first = List[int]();
+  push(ref first, 1);
+  push(ref first, 2);
+  push(ref grid, first);
+  let second = List[int]();
+  push(ref second, 3);
+  push(ref second, 4);
+  push(ref grid, second);
+  return grid;
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let grid = make_grid();
+    print(len(grid));
+    let first = grid[0];
+    let second = grid[1];
+    print(first[0]);
+    print(second[1]);
+    grid[0][0] = 9;
+    let again = grid[0];
+    print(again[0]);
+  }
+  print(mem_live() == before);
+}

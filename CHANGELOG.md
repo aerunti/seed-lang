@@ -40,6 +40,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   object parsed into `Map[string,List[int]]`. `ref List[List[T]]` parameters now
   carry the correct element tag/stride (they previously failed in codegen with
   `unknown struct 'List[int]'`).
+- `List[List[T]]` can now be returned by value (`let g = make_grid()`), with the
+  outer descriptor transferred and released normally. `value_at` over a
+  `Map[string,List[T]]` now materializes a deep copy of the row; returning such
+  a Map by value is refused with a diagnostic that says to use `ref`.
 - HTTP adoption gate: `tests/http_adoption/server.sd` imports the HTTP library
   with an alias, builds the body from `List[List[int]]` and
   `Map[string,List[int]]`, and serves one loopback response (`{"sum":13}`).

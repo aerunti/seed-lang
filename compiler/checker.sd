@@ -2130,9 +2130,12 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       }
       if node.name == "value_at" && k == 2 {
         let vab = get(ref nodes, get(ref kids, 0));
-        if vab.kind == N_VAR && is_list_type(map_value_type(g_ck_fn, vab.name)) {
-          die("seedc: check: value_at of a Map with List values is not " +
-              "supported; use m[k] in '" + g_ck_fn + "'");
+        if vab.kind == N_VAR &&
+           is_list_type(map_value_type(g_ck_fn, vab.name)) {
+          if expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+            die("seedc: check: value_at index must be an int in '" +
+                g_ck_fn + "'");
+          }
         }
       }
       if node.name == "get" && k == 2 &&
@@ -2800,7 +2803,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     }
     let vlt0 = list_expr_type(value, ref nodes, ref slots);
     if is_list_type(vlt0) && is_list_type(vlt0[5..len(vlt0) - 1]) &&
-       vraw.kind != N_LISTNEW {
+       vraw.kind != N_LISTNEW && vraw.kind != N_CALL && vraw.kind != N_TRY {
       die("seedc: check: copying a List of List is not supported; move " +
           "rows into the outer List with push");
     }
@@ -2855,6 +2858,14 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
        map_vtype_get(g_ck_fn + ":" + vraw.name) != "" {
       die("seedc: check: copying a Map with List values is not supported; " +
           "rebuild it in '" + g_ck_fn + "'");
+    }
+    if vraw.kind == N_CALL {
+      let crt0 = fn_ret_type(vraw.name);
+      let cvt0 = map_value_of(crt0);
+      if cvt0 != "" && is_list_type(cvt0) {
+        die("seedc: check: a Map with List values cannot be returned by " +
+            "value; pass it through a 'ref' parameter");
+      }
     }
     ck_array_res_lits(value, ref nodes, ref slots);
     let rsidx0 = expr_struct(value, ref nodes, ref slots);
@@ -3904,6 +3915,18 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     let expected = g_current_ret_tag;
     let actual = expr_tag(rv, ref nodes, ref slots);
     let rvr = get(ref nodes, rv);
+    if expected == TAG_MAP {
+      let rmv = "";
+      if rvr.kind == N_VAR {
+        rmv = map_vtype_get(g_ck_fn + ":" + rvr.name);
+      } else if rvr.kind == N_CALL {
+        rmv = map_value_of(fn_ret_type(rvr.name));
+      }
+      if is_list_type(rmv) {
+        die("seedc: check: a Map with List values cannot be returned by " +
+            "value; pass it through a 'ref' parameter");
+      }
+    }
     if rvr.kind == N_VAR && ck_is_refparam(rvr.name) &&
        (expected == TAG_BYTES || expected == TAG_FILE || expected == TAG_BUF ||
         expected == TAG_MAP) {

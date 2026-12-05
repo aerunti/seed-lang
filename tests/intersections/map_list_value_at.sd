@@ -1,0 +1,19 @@
+fn main() {
+  let before = mem_live();
+  {
+    let m = Map[string,List[int]]();
+    let first = List[int]();
+    push(ref first, 5);
+    push(ref first, 6);
+    set(ref m, "a", first);
+    let second = List[int]();
+    push(ref second, 7);
+    set(ref m, "b", second);
+    let v = value_at(ref m, 1);
+    print(len(v));
+    print(v[0]);
+    let copy = value_at(ref m, 0);
+    print(copy[1]);
+  }
+  print(mem_live() == before);
+}

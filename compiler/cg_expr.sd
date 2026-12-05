@@ -3409,6 +3409,28 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   if node.name == "value_at" && n == 2 {
+    let vk0 = node.kids;
+    let vb0 = get(ref nodes, get(ref vk0, 0));
+    if vb0.kind == N_VAR &&
+       is_list_type(map_value_type(g_current_fn, vb0.name)) {
+      emit_map_item(ref em, node, ref nodes, ref slots, ref labels,
+                    ref patches, ref flabels, rt, true, ref next_slot);
+      let islot0 = next_slot;
+      slot_bump(ref next_slot, 1);
+      store_slot(ref em, islot0 * TAG_SCALE);
+      let idxn0 = "$mapidx" + str(islot0);
+      set(ref slots, idxn0, islot0 * TAG_SCALE);
+      let stid0 = add_node(ref nodes, n_var(vb0.name + "$vals"));
+      let idxid0 = add_node(ref nodes, n_var(idxn0));
+      let nk0 = List[int]();
+      push(ref nk0, stid0);
+      push(ref nk0, idxid0);
+      let nin0 = Node { kind: N_INDEX, line: 0, col: 0, ival: 0, op: 0,
+                        name: "", kids: nk0, fields: List[string]() };
+      emit_list_get(ref em, nin0, ref nodes, ref slots, ref labels,
+                    ref patches, ref flabels, rt, ref next_slot);
+      return;
+    }
     emit_map_item(ref em, node, ref nodes, ref slots, ref labels,
                   ref patches, ref flabels, rt, true, ref next_slot);
     return;

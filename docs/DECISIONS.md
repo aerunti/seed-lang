@@ -81,8 +81,10 @@ of superseded proposals and dated experiments live in Git history.
   independent copy of the inner list in a frame descriptor (tracked as a
   `RK_LIST_FRAME` temp and released by the statement drain). Mutating the copy
   does not touch the outer list. Nested element assignment
-  (`grid[i][j] = ...`), outer copies, struct/resource inner elements and
-  `Map[K,List[T]]` remain refused.
+  (`grid[i][j] = ...`), outer copies/assignments, struct/resource inner
+  elements and `Map[K,List[T]]` remain refused. Returning a `List[List[T]]`
+  from a function is a transfer, so `let g = make_grid()` and `return grid`
+  are accepted; the outer copy rule still applies to existing bindings.
 - C2.3 adds `grid[i][j] = x` for `int`/`bool` inner elements. The value is
   evaluated first, then the outer index, then the inner index; both bounds are
   checked once and the store is direct (no copy). String/f64 writes, outer
@@ -90,9 +92,11 @@ of superseded proposals and dated experiments live in Git history.
 - C2.4 adds `Map[string,List[T]]` through a per-map hidden `List[List[T]]`
   value store: the Map keeps its 16-byte entry ABI and stores the row index.
   `set` moves the row into the store, `get`/`m[k]` materializes a deep copy, and
-  the store's recursive drop releases every row at scope exit. Map copies,
-  `for k, v` over such a map, `value_at`, and immediate release on replacement
-  are outside this bounded slice; the old row is released with the store.
+  the store's recursive drop releases every row at scope exit.
+  `value_at(ref m, i)` materializes a deep copy of the row at that insertion
+  index. Map copies, `for k, v` over such a map, returning the Map by value and
+  immediate release on replacement are outside this bounded slice; the old row
+  is released with the store.
 - C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
   construction and on `let c = s.b`, release on scope exit, and use by `len`,
   `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct
@@ -140,9 +144,11 @@ of superseded proposals and dated experiments live in Git history.
 - Nested values cross a function boundary through `ref`
   (`fn fill(ref rows: List[List[T]])`): the parameter now carries the `TAG_LIST`
   element tag and the two-word stride instead of calling `type_tag` on a list
-  type. Returning `List[List[T]]` or `Map[K,List[T]]` by value is still refused
-  (the nested-copy let rule), which is why `examples/92_json.sd` fills a `ref`
-  container. `examples/92_json.sd` is the executed JSON-shaped adoption case.
+  type. A function may also **return** `List[List[T]]` by value (transfer); a
+  `Map[string,List[T]]` still only crosses by `ref`, because its hidden value
+  store has no return channel. `examples/92_json.sd` demonstrates both
+  directions: the matrix is filled by `ref` and the `parse_matrix` helper is
+  reusable; `nested_list_return` covers the by-value return.
 - Phase 5 HTTP is covered by a dedicated loopback gate instead of the corpus:
   `tests/http_adoption/server.sd` imports `seed-libs/http` as `h`, builds the
   response body from `List[List[int]]` and `Map[string,List[int]]`, and serves

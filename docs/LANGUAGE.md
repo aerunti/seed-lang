@@ -1249,8 +1249,10 @@ append_u8(ref b, 65);
   mutating `r` does not change `grid`; `len(grid[i])` works too. **C2.3** adds
   `grid[i][j] = x` for `int`/`bool` inner elements: the value is evaluated
   first, then the outer index, then the inner index, each bounds-checked once.
-  Copying the outer list, assigning to it, `List[List[T]]` with
-  struct/resource elements and `Map[K,List[T]]` are refused in this slice.
+  A function may **return** a `List[List[T]]` (the transfer moves the outer
+  descriptor with its ownership), and `let g = make_grid()` binds it; assigning
+  or copying an existing outer list is still refused. `List[List[T]]` with
+  struct/resource elements remains refused.
 - **C1.1:** a struct or resource field of type `bytes` occupies two words and
   owns a heap buffer. `len`, `print`, `str` and `write` accept `s.b`, and
   `let c = s.b` performs a deep copy. The field is released on scope exit and
@@ -1260,9 +1262,10 @@ append_u8(ref b, 65);
 - **C2.4:** `Map[string,List[T]]` stores each value in a hidden per-map
   `List[List[T]]` value store; the Map entry holds its index. `set` moves the
   list into the store (the source is invalidated), `get`/`m[k]` returns a deep
-  copy, and map drop releases every stored row. Copying the Map, `for k, v`
-  over it and `value_at` are refused; replacing a key leaves the old row until
-  the scope ends (bounded semantics).
+  copy, and map drop releases every stored row. `value_at(ref m, i)` also
+  returns a deep copy of the row at that insertion index. Copying the Map,
+  `for k, v` over it and returning it by value are refused; replacing a key
+  leaves the old row until the scope ends (bounded semantics).
 
 - `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
   move out. `remove_at` compacts the list without changing the order of the

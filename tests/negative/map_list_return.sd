@@ -1,0 +1,12 @@
+fn make_map() -> Map[string,List[int]] {
+  let m = Map[string,List[int]]();
+  let row = List[int]();
+  push(ref row, 1);
+  set(ref m, "a", row);
+  return m;
+}
+
+fn main() {
+  let m = make_map();
+  print(len(m));
+}

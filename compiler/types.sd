@@ -137,6 +137,19 @@ pub fn is_map_type(t: string) -> bool {
   return t[0..4] == "Map[";
 }
 
+pub fn map_value_of(t: string) -> string {
+  if !is_map_type(t) { return ""; }
+  let inner = t[4..len(t) - 1];
+  let i = 0;
+  while i < len(inner) {
+    if byte_at(inner, i) == 44 {
+      return inner[i + 1..len(inner)];
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
 pub fn register_ep(names: List[string], starts: List[int],
                types: List[string]) {
   push(ref g_epn, len(names));

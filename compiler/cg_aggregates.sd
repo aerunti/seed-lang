@@ -501,7 +501,8 @@ pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
     emit_list_copy(ref em, ref labels, ref patches, list_elem_tag(ref slots, id, ref nodes));
     return;
   }
-  if node.kind == N_CALL && node.name == "get" && len(node.kids) > 0 {
+  if node.kind == N_CALL &&
+     (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
     let gk = node.kids;
     let gb = get(ref nodes, get(ref gk, 0));
     if gb.kind == N_VAR {
