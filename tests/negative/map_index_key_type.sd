@@ -1,0 +1,5 @@
+fn main() {
+  let m = Map[string,int]();
+  m[1] = 2;
+  print(m[1]);
+}

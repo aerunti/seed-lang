@@ -78,7 +78,7 @@ fn n_str(text: string, off: int) -> Node {
   return n;
 }
 
-fn n_var(name: string) -> Node {
+pub fn n_var(name: string) -> Node {
   let n = n0(N_VAR);
   n.name = name;
   return n;
@@ -95,7 +95,7 @@ fn n_bin(op: int, a: int, b: int) -> Node {
   return n;
 }
 
-fn add_node(ref nodes: List[Node], node: Node) -> int {
+pub fn add_node(ref nodes: List[Node], node: Node) -> int {
   push(ref nodes, node);
   return len(nodes) - 1;
 }

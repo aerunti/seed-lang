@@ -1084,7 +1084,7 @@ pub fn ck_list_element_borrow(id: int, ref nodes: List[Node],
     valid = get(ref nodes, get(ref bk, 0)).kind == N_VAR;
   }
   let etag = list_elem_tag(ref slots, get(ref ik, 0), ref nodes);
-  return valid && (etag == TAG_FILE || ck_linear_tag(etag));
+  return valid && (etag == 0 || etag == TAG_FILE || ck_linear_tag(etag));
 }
 
 fn ck_expr_mentions(id: int, name: string, ref nodes: List[Node]) -> bool {
@@ -1258,8 +1258,23 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       die("seedc: check: string has no byte indexing; iterate runes or slice");
     }
     if btag == TAG_MAP {
-      die("seedc: check: container index syntax is not supported; use " +
-          "get(ref ...)");
+      // C3: m[k] canonicalizes to get(ref m, k) once the checker knows the
+      // container type. The node already carries [container, key] exactly as
+      // the builtin call expects, so the rewrite reuses both child ids.
+      let mbase = get(ref nodes, get(ref kids, 0));
+      if mbase.kind != N_VAR {
+        die("seedc: check: map indexing requires a variable");
+      }
+      if len(kids) != 2 {
+        die("seedc: check: map indexing takes one key");
+      }
+      let gn = node;
+      gn.kind = N_CALL;
+      gn.name = "get";
+      gn.ival = 1;
+      set(ref nodes, id, gn);
+      ck_expr(id, ref nodes, ref slots);
+      return;
     }
     if btag == TAG_LIST {
       let base = get(ref nodes, get(ref kids, 0));
@@ -2039,6 +2054,15 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         if arg.kind != N_VAR {
           if ck_list_element_borrow(get(ref kids, i), ref nodes, ref slots) {
             let ik = arg.kids;
+            let pti = ck_param_tag(get(ref g_param_types,
+                                      get(ref g_param_start, node.name) + i));
+            let ati = expr_tag(get(ref kids, i), ref nodes, ref slots);
+            if pti == 0 || pti == 1 || pti == TAG_STR {
+              if ati != pti {
+                die("seedc: check: incompatible element type for ref " +
+                    "parameter of '" + node.name + "' in '" + g_ck_fn + "'");
+              }
+            }
             let base = get(ref nodes, get(ref ik, 0));
             if base.kind == N_FIELD {
               let bk = base.kids;
@@ -3427,6 +3451,29 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
   if node.kind == N_INDEXSET {
     if !ck_defined(node.name, ref slots) {
       ck_undef(node.name);
+    }
+    if enc_tag(slot_of(ref slots, node.name)) == TAG_MAP {
+      // C3: m[k] = v canonicalizes to set(ref m, k, v).
+      if node.ival != 1 {
+        die("seedc: check: nested Map index assignment is not supported");
+      }
+      let mk = node.kids;
+      let baseid = add_node(ref nodes, n_var(node.name));
+      let args = List[int]();
+      push(ref args, baseid);
+      push(ref args, get(ref mk, 0));
+      push(ref args, get(ref mk, 1));
+      let cn = Node { kind: N_CALL, line: node.line, col: node.col, ival: 1,
+                      op: 0, name: "set", kids: args,
+                      fields: List[string]() };
+      let cid = add_node(ref nodes, cn);
+      let ekids = List[int]();
+      push(ref ekids, cid);
+      set(ref nodes, id, Node { kind: N_EXPRSTMT, line: node.line,
+                                col: node.col, ival: 0, op: 0, name: "",
+                                kids: ekids, fields: List[string]() });
+      ck_stmt(id, ref nodes, ref slots);
+      return;
     }
     if enc_tag(slot_of(ref slots, node.name)) == TAG_PTR {
       ck_ptr_index();

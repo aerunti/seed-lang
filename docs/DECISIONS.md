@@ -52,6 +52,12 @@ of superseded proposals and dated experiments live in Git history.
   and the private epilogue label instead of a new ABI. Closures cannot be
   reassigned, passed, returned, stored, nested or recursive, and `macos-arm64`
   rejects them fail-closed.
+- C3.1 completes the first indexing extensions: `m[k]`/`m[k] = v` canonicalize
+  to `get`/`set` after the checker knows the container type, and a scalar List
+  element can be borrowed for a call with `ref l[i]`. The borrow is only for the
+  call, is bounds-checked once, and any other argument that mentions the same
+  List root is refused. `l[i].field` and nested index assignment stay outside
+  this slice.
 
 - Keep the core small. Add a feature only when a consumer needs it and its
   teaching, implementation and runtime costs are understood.

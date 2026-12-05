@@ -1,1 +1,0 @@
-fn main() { let m = Map[string,int](); print(m["a"]); }

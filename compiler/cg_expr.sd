@@ -3969,6 +3969,9 @@ fn emit_user_call(ref em: Buf, node: Node, ref nodes: List[Node],
       if atag == TAG_FILE {
         emit_list_file_borrow(ref em, anode, ref nodes, ref slots, ref labels,
                               ref patches, ref flabels, rt, ref next_slot);
+      } else if atag == 0 {
+        emit_list_elem_addr(ref em, anode, ref nodes, ref slots, ref labels,
+                            ref patches, ref flabels, rt, ref next_slot);
       } else {
         emit_list_get(ref em, anode, ref nodes, ref slots, ref labels, ref patches,
                       ref flabels, rt, ref next_slot);
@@ -4036,6 +4039,9 @@ fn emit_user_call(ref em: Buf, node: Node, ref nodes: List[Node],
       if etag2 == TAG_FILE {
         emit_list_file_borrow(ref em, enode, ref nodes, ref slots, ref labels,
                               ref patches, ref flabels, rt, ref next_slot);
+      } else if etag2 == 0 {
+        emit_list_elem_addr(ref em, enode, ref nodes, ref slots, ref labels,
+                            ref patches, ref flabels, rt, ref next_slot);
       } else {
         emit_list_get(ref em, enode, ref nodes, ref slots, ref labels, ref patches,
                       ref flabels, rt, ref next_slot);

@@ -1,0 +1,7 @@
+fn take(ref s: string) { print(s); }
+
+fn main() {
+  let xs = List[int]();
+  push(ref xs, 1);
+  take(ref xs[0]);
+}

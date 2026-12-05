@@ -1,0 +1,8 @@
+fn pair(ref a: int, b: int) { a = a + b; }
+
+fn main() {
+  let xs = List[int]();
+  push(ref xs, 1);
+  push(ref xs, 2);
+  pair(ref xs[0], xs[1]);
+}
