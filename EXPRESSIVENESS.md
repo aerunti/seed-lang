@@ -8,7 +8,7 @@
 
 Três partes: **I — diagnóstico** (o que é verboso por biblioteca, o que é verboso por linguagem), **II — propostas** de composição C1–C11 com o estado real verificado hoje, **III — execução e medição**.
 
-**Status operacional (2026-12-04):** a fonte de status vigente é `C:\dev\seed-lang\EXPRESSIVENESS.md` §12.1. A §12 abaixo é histórica. E1/E2 e E3.1–E3.4 foram concluídas; E4.1 (funções nomeadas como valores) e E5.1 (closures locais com captura por valor) estão implementadas no subconjunto escalar em x86-64. Os gates Linux x86-64, macOS arm64/x86-64, `make libs` e `docs/budget/surface-audit` passaram. Não há próxima fatia definida nesta rodada.
+**Status operacional (2026-12-04):** a fonte de status vigente é `C:\dev\seed-lang\EXPRESSIVENESS.md` §12.1. A §12 abaixo é histórica. E1/E2 e E3.1–E3.4 foram concluídas; E4.1 (funções nomeadas como valores) e E5.1 (closures locais com captura por valor) estão implementadas no subconjunto escalar em x86-64. A fase C3.1 também está concluída: `m[k]`/`m[k] = v` canonicalizam para `get`/`set` e `f(ref l[i])` empresta elemento escalar durante a chamada. Os gates Linux x86-64, macOS arm64/x86-64, `make libs` e `docs/budget/surface-audit` passaram. Próximas fatias do caminho crítico: C3.2 (`l[i].field` e atribuição aninhada), C2 (contêineres aninhados), C1 (`bytes` em campo) e C4/C7.
 
 A regra do projeto vale em tudo: **um conceito novo tem de remover mais do que acrescenta**, com consumidor real, testes semânticos e registro em `docs/DECISIONS.md`. A análise prioriza a implementação quando a documentação diverge. As contagens são de código-fonte; não foi executado um benchmark comparativo nem compilado o conjunto de microexemplos das cinco linguagens.
 
