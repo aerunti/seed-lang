@@ -1322,8 +1322,22 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       }
       let etag = list_elem_tag(ref slots, get(ref kids, 0), ref nodes);
       if etag == TAG_LIST {
-        die("seedc: check: reading a List element of a nested List is not " +
-            "supported in this slice; only push moves rows");
+        let bt0 = list_expr_type(get(ref kids, 0), ref nodes, ref slots);
+        if is_list_type(bt0) {
+          let inner0 = bt0[5..len(bt0) - 1];
+          if is_list_type(inner0) {
+            let ie0 = inner0[5..len(inner0) - 1];
+            if is_list_type(ie0) || has(ref g_sindex, ie0) ||
+               ie0 == "file" || ie0 == "bytes" || ie0 == "Buf" ||
+               ie0 == "Map" {
+              die("seedc: check: nested List reads support only scalar, " +
+                  "string and f64 elements");
+            }
+          }
+        }
+        // The read materializes a deep copy; see this as a copyable element so
+        // the shared resource check below does not fire.
+        etag = 0;
       }
       if !ck_copyable_tag(etag) {
         die("seedc: check: cannot index a List of resources");

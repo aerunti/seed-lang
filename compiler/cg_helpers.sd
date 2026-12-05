@@ -1205,6 +1205,14 @@ pub fn list_expr_type(id: int, ref nodes: List[Node],
     let t = get(ref ft, field_index(fs, node.name));
     if is_list_type(t) { return t; }
   }
+  if node.kind == N_INDEX {
+    let ik = node.kids;
+    let bt = list_expr_type(get(ref ik, 0), ref nodes, ref slots);
+    if is_list_type(bt) {
+      let inner = bt[5..len(bt) - 1];
+      if is_list_type(inner) { return inner; }
+    }
+  }
   if node.kind == N_TRY {
     // `?` on a Result/Option whose success payload is a List yields that List.
     let tk = node.kids;
@@ -1381,6 +1389,13 @@ pub fn list_elem_words(id: int, ref nodes: List[Node],
   }
   if node.kind == N_VAR && has(ref g_lel, node.name) {
     return get(ref g_lel, node.name);
+  }
+  if node.kind == N_INDEX {
+    let lt = list_expr_type(id, ref nodes, ref slots);
+    if is_list_type(lt) {
+      return type_words(lt[5..len(lt) - 1], 0);
+    }
+    return 1;
   }
   if node.kind == N_CALL {
     let rt = fn_ret_type(node.name);

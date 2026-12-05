@@ -926,6 +926,13 @@ pub fn list_elem_tag(ref slots: Map[string, int], id: int,
     }
     return type_tag(t2);
   }
+  if node.kind == N_INDEX {
+    let lt = list_expr_type(id, ref nodes, ref slots);
+    if is_list_type(lt) {
+      return type_tag(lt[5..len(lt) - 1]);
+    }
+    return 0;
+  }
   if node.kind == N_TRY {
     // `?` on a Result/Option whose success payload is a List.
     let tk = node.kids;

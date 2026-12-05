@@ -1,4 +1,0 @@
-fn main() {
-  let grid = List[List[int]]();
-  print(len(grid[0]));
-}

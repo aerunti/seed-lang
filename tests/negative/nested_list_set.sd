@@ -1,0 +1,7 @@
+fn main() {
+  let grid = List[List[int]]();
+  let a = List[int]();
+  push(ref a, 1);
+  push(ref grid, a);
+  grid[0][0] = 9;
+}

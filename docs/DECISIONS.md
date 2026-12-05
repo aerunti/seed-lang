@@ -74,6 +74,12 @@ of superseded proposals and dated experiments live in Git history.
   drop. Reading an element by value, copying/assigning the outer list, struct or
   resource inner elements and `Map[K,List[T]]` stay refused. This is the
   bounded slice before a deep-copy/Map design.
+- C2.2 adds deep-copy reads: `let r = grid[i]` and `len(grid[i])` materialize an
+  independent copy of the inner list in a frame descriptor (tracked as a
+  `RK_LIST_FRAME` temp and released by the statement drain). Mutating the copy
+  does not touch the outer list. Nested element assignment
+  (`grid[i][j] = ...`), outer copies, struct/resource inner elements and
+  `Map[K,List[T]]` remain refused.
 - C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
   construction and on `let c = s.b`, release on scope exit, and use by `len`,
   `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct

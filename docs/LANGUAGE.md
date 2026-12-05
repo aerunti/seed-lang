@@ -1224,12 +1224,14 @@ append_u8(ref b, 65);
   `int`/`bool` field. The write evaluates the right side before the index and
   bounds-checks the element once. String, bytes, List, Buf, Map, f64, struct and
   file fields of a list element remain refused.
-- **C2.1:** `List[List[T]]` is supported for `T` scalar, `string` or `f64`.
-  Rows are **moved** into the outer list (`push(ref grid, row)` invalidates
-  `row`) and the outer list drop releases every inner list; `mem_live` returns
-  to the baseline. Reading an element by value, copying the outer list,
-  assigning to it, `List[List[T]]` with struct/resource elements and
-  `Map[K,List[T]]` are refused in this slice.
+- **C2.1/C2.2:** `List[List[T]]` is supported for `T` scalar, `string` or
+  `f64`. Rows are **moved** into the outer list (`push(ref grid, row)`
+  invalidates `row`) and the outer list drop releases every inner list;
+  `mem_live` returns to the baseline. **C2.2** adds deep-copy reads:
+  `let r = grid[i]` materializes an independent copy of the inner list, so
+  mutating `r` does not change `grid`; `len(grid[i])` works too. Copying the
+  outer list, assigning to it, `grid[i][j] = ...`, `List[List[T]]` with
+  struct/resource elements and `Map[K,List[T]]` are refused in this slice.
 - **C1.1:** a struct or resource field of type `bytes` occupies two words and
   owns a heap buffer. `len`, `print`, `str` and `write` accept `s.b`, and
   `let c = s.b` performs a deep copy. The field is released on scope exit and
