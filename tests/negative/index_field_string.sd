@@ -1,0 +1,7 @@
+struct S { s: string; n: int; }
+
+fn main() {
+  let ps = List[S]();
+  push(ref ps, S { s: "x", n: 1 });
+  ps[0].s = "y";
+}

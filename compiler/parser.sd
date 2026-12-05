@@ -976,6 +976,7 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
     fail_at(ref tokens, pos, "expected statement");
   }
   let name = ttext(ref tokens, pos, src);
+  let stmt_start = pos;
 
   if name == "let" {
     pos = pos + 1;
@@ -1161,6 +1162,21 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
       } else {
         more = 0;
       }
+    }
+    if is_punct(ref tokens, pos, src, ".") {
+      // C3.2: a field suffix after an index chain is an assignment/read of a
+      // List element field. Reparse the whole postfix target from the name so
+      // the generic field path builds N_FIELD(N_INDEX(...), field).
+      pos = stmt_start;
+      let target = parse_unary(src, ref tokens, ref pos, ref data, ref nodes);
+      if is_punct(ref tokens, pos, src, "=") {
+        pos = pos + 1;
+        let value = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+        expect_punct(ref tokens, ref pos, src, ";");
+        return add_node(ref nodes, n2(N_ASSIGN, target, value));
+      }
+      expect_punct(ref tokens, ref pos, src, ";");
+      return add_node(ref nodes, n1(N_EXPRSTMT, target));
     }
     if is_punct(ref tokens, pos, src, "=") {
       pos = pos + 1;

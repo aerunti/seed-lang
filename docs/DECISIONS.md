@@ -58,6 +58,12 @@ of superseded proposals and dated experiments live in Git history.
   call, is bounds-checked once, and any other argument that mentions the same
   List root is refused. `l[i].field` and nested index assignment stay outside
   this slice.
+- C3.2 adds writes to an int/bool field of a struct List element
+  (`l[i].field = x`). The right side is evaluated before the index, matching
+  `l[i] = x`; the element address is bounds-checked once. String, bytes, List,
+  Buf, Map, f64, struct and file fields of a list element stay refused, and
+  nested index assignment for `List[List[T]]` waits for C2. Nested index
+  assignment for fixed arrays already worked and is covered by `index_field`.
 
 - Keep the core small. Add a feature only when a consumer needs it and its
   teaching, implementation and runtime costs are understood.

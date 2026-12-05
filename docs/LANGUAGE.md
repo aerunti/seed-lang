@@ -1217,6 +1217,10 @@ append_u8(ref b, 65);
   and no other argument of the same call may mention the same List root.
 - `m[k]` reads and `m[k] = v` writes a `Map`; both canonicalize to
   `get(ref m, k)` / `set(ref m, k, v)`.
+- For a `List` of structs, `l[i].field` reads and `l[i].field = x` writes an
+  `int`/`bool` field. The write evaluates the right side before the index and
+  bounds-checks the element once. String, bytes, List, Buf, Map, f64, struct and
+  file fields of a list element remain refused.
 - `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
   move out. `remove_at` compacts the list without changing the order of the
   remaining elements. `set` still requires a copyable element.

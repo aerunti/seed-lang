@@ -1463,6 +1463,36 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
     if target.kind == N_FIELD {
       let tkids = target.kids;
       let base = get(ref nodes, get(ref tkids, 0));
+      if base.kind == N_INDEX {
+        let btag = expr_tag(get(ref tkids, 0), ref nodes, ref slots);
+        if btag < 2 || btag >= TAG_BUF {
+          die("seedc: assignment to a field of a List element that is not a struct");
+        }
+        let sidx2 = btag - 1;
+        let sd2 = struct_def(sidx2);
+        let fts2 = sd2.ftypes;
+        let fos2 = sd2.foffs;
+        let fi2 = field_index(sidx2, target.name);
+        let ft2 = get(ref fts2, fi2);
+        let foff2 = get(ref fos2, fi2);
+        if ft2 == "string" || ft2 == "bytes" || ft2 == "Buf" ||
+           ft2 == "Map" || ft2 == "f64" || ft2 == "file" ||
+           is_list_type(ft2) || has(ref g_sindex, ft2) {
+          die("seedc: assignment to this field of a List element is not supported");
+        }
+        check_bool_field(ft2, value, ref nodes, ref slots);
+        // Right side first, then the index: the same order as `l[i] = x`.
+        emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+        emit_norm(ref em, width_of(ft2));
+        lower_push(ref em, REG_ACC);
+        emit_list_get(ref em, base, ref nodes, ref slots, ref labels,
+                      ref patches, ref flabels, rt, ref next_slot);
+        lower_mov(ref em, REG_IDX, REG_ACC);   // rcx = element address
+        lower_pop(ref em, REG_ACC);            // rax = value (RHS first)
+        store_rcx_off(ref em, 0 - 8 * foff2);
+        return;
+      }
       if base.kind != N_VAR {
         die("seedc: assignment to field of expression not supported");
       }

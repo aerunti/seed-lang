@@ -2935,21 +2935,37 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       ck_expr(get(ref kids, 0), ref nodes, ref slots);
       let tkids = target.kids;
       let base = get(ref nodes, get(ref tkids, 0));
-      if base.kind != N_VAR {
+      let fsidx = 0 - 1;
+      let elem_base = 0;
+      if base.kind == N_INDEX {
+        let btag = expr_tag(get(ref tkids, 0), ref nodes, ref slots);
+        if btag < 2 || btag >= TAG_BUF {
+          die("seedc: check: assignment to a field of a List element that " +
+              "is not a struct in '" + g_ck_fn + "'");
+        }
+        fsidx = btag - 1;
+        elem_base = 1;
+      } else if base.kind == N_VAR {
+        if par_outer(base.name) {
+          die("seedc: check: parallel loop cannot write to outer variable '" +
+              base.name + "'");
+        }
+        let senc = slot_of(ref slots, base.name);
+        if enc_tag(senc) < 2 {
+          die("seedc: check: assignment to field of value that is not a struct");
+        }
+        fsidx = enc_tag(senc) - 1;
+      } else {
         die("seedc: check: assignment to field of expression not supported");
       }
-      if par_outer(base.name) {
-        die("seedc: check: parallel loop cannot write to outer variable '" +
-            base.name + "'");
-      }
-      let senc = slot_of(ref slots, base.name);
-      if enc_tag(senc) < 2 {
-        die("seedc: check: assignment to field of value that is not a struct");
-      }
-      let fsidx = enc_tag(senc) - 1;
       let sd = struct_def(fsidx);
       let sftypes = sd.ftypes;
       let ft = get(ref sftypes, field_index(fsidx, target.name));
+      if elem_base == 1 && (ft == "string" || ft == "bytes" ||
+         ft == "Buf" || ft == "Map" || is_list_type(ft) || ft == "f64") {
+        die("seedc: check: assignment to a field of a List element is " +
+            "limited to int/bool in '" + g_ck_fn + "'");
+      }
       if ft == "file" {
         // Overwriting a handle field would drop the old descriptor from the
         // accounting without closing it (reproduced as a leaked fd with
