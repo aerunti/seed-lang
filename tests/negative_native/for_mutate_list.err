@@ -1,0 +1,1 @@
+seedc: check: 'push' mutates 'xs' inside its own for loop in 'main'

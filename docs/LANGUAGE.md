@@ -505,7 +505,10 @@ for i in 0..10 {
   `let` first. A `for k in m` over a `Map` yields the **keys** (`string`) in
   **insertion order**; `for k, v in m` also yields the value (`int` for the
   current `Map[string,int]`). Both bindings are fresh copies. The iterable is
-  evaluated once.
+  evaluated once. The body may not mutate the iterable it walks: `push`, `pop`,
+  `remove_at`, `set`, `l[i] = x` or assignment to the container are refused.
+  Mutation through a user function that takes the container by `ref` is not
+  detected in this slice.
   It is not possible to reassign the iterable nor to mutate the iterated `bytes`
   inside the body; to mutate, use an explicit index. This avoids semantics
   dependent on iteration order and a hidden O(n) copy.

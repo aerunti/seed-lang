@@ -531,6 +531,62 @@ fn par_root(id: int, ref nodes: List[Node]) -> string {
   return "";
 }
 
+// C4: the iterable of `for-in` must not be mutated by its own body. A call to a
+// mutating builtin, an indexed assignment or an assignment to the whole
+// container is refused. Mutation through a user function that takes the
+// container by `ref` is not detected here (documented limit).
+fn ck_for_root(id: int, rootv: string, rootf: string,
+               ref nodes: List[Node]) -> bool {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    return rootf == "" && n.name == rootv;
+  }
+  if n.kind == N_FIELD {
+    if rootf == "" { return false; }
+    let fk = n.kids;
+    let fb = get(ref nodes, get(ref fk, 0));
+    return fb.kind == N_VAR && fb.name == rootv && n.name == rootf;
+  }
+  if n.kind == N_INDEX || n.kind == N_SLICE {
+    let ik = n.kids;
+    return ck_for_root(get(ref ik, 0), rootv, rootf, ref nodes);
+  }
+  return false;
+}
+
+fn ck_for_scan(id: int, rootv: string, rootf: string,
+               ref nodes: List[Node]) {
+  let n = get(ref nodes, id);
+  let label = rootv;
+  if rootf != "" { label = rootv + "." + rootf; }
+  if n.kind == N_CALL && len(n.kids) > 0 &&
+     (n.name == "push" || n.name == "pop" || n.name == "remove_at" ||
+      n.name == "set") {
+    let ak = n.kids;
+    if ck_for_root(get(ref ak, 0), rootv, rootf, ref nodes) {
+      die("seedc: check: '" + n.name + "' mutates '" + label +
+          "' inside its own for loop in '" + g_ck_fn + "'");
+    }
+  }
+  if n.kind == N_INDEXSET && rootf == "" && n.name == rootv {
+    die("seedc: check: assignment mutates '" + label +
+        "' inside its own for loop in '" + g_ck_fn + "'");
+  }
+  if n.kind == N_ASSIGN && len(n.kids) > 0 {
+    let ak = n.kids;
+    if ck_for_root(get(ref ak, 0), rootv, rootf, ref nodes) {
+      die("seedc: check: assignment mutates '" + label +
+          "' inside its own for loop in '" + g_ck_fn + "'");
+    }
+  }
+  let nk = n.kids;
+  let i = 0;
+  while i < len(nk) {
+    ck_for_scan(get(ref nk, i), rootv, rootf, ref nodes);
+    i = i + 1;
+  }
+}
+
 fn par_first_idx(id: int, ref nodes: List[Node]) -> string {
   let n = get(ref nodes, id);
   if n.kind != N_INDEX {
@@ -3577,6 +3633,24 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
             list_elem_tag(ref slots, get(ref kids, 0), ref nodes));
       } else {
         set(ref slots, node.name, 0);
+      }
+      if fitag == TAG_LIST || fitag == TAG_MAP {
+        let itn = get(ref nodes, get(ref kids, 0));
+        let rv = "";
+        let rf = "";
+        if itn.kind == N_VAR {
+          rv = itn.name;
+        } else if itn.kind == N_FIELD {
+          let ifk = itn.kids;
+          let ifb = get(ref nodes, get(ref ifk, 0));
+          if ifb.kind == N_VAR {
+            rv = ifb.name;
+            rf = itn.name;
+          }
+        }
+        if rv != "" {
+          ck_for_scan(get(ref kids, 1), rv, rf, ref nodes);
+        }
       }
       set(ref g_par_decl, node.name, g_par_depth);
     } else {

@@ -117,6 +117,12 @@ of superseded proposals and dated experiments live in Git history.
   lines for the captured closure; none reaches the ≥20% gate, and `mem_live`
   returns to baseline. The potential E3 reduction (47→30) depends on the very
   expansion the gate is meant to justify, so it waits for a concrete consumer.
+- C4.3 closes the iteration rule: a `for-in` body may not mutate the container
+  it walks. `push`/`pop`/`remove_at`/`set` on that container, an indexed
+  assignment (`l[i] = x`, `m[k] = v`) and assignment to the container are
+  refused. Reductions that read with `get`/`m[k]` stay valid. Mutation through
+  a user function that takes the container by `ref` is not detected; that
+  needs an effect summary and is left out.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its
