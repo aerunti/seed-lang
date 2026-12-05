@@ -490,9 +490,9 @@ for i in 0..10 {
   `ref` struct** (`for v in h.l`); a temporary (`for v in make()`) would outlive
   the loop's lifetime rule, so it is refused with the advice to bind it with
   `let` first. A `for k in m` over a `Map` yields the **keys** (`string`) in
-  **insertion order**; there is no `for (k, v) in m` form — read the value with
-  `get(ref m, k)`. The iterable is evaluated once; the loop variable is a copy
-  (a read-only key for `Map`).
+  **insertion order**; `for k, v in m` also yields the value (`int` for the
+  current `Map[string,int]`). Both bindings are fresh copies. The iterable is
+  evaluated once.
   It is not possible to reassign the iterable nor to mutate the iterated `bytes`
   inside the body; to mutate, use an explicit index. This avoids semantics
   dependent on iteration order and a hidden O(n) copy.

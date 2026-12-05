@@ -3437,6 +3437,9 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         }
         die("seedc: check: for-in over a value iterates strings, arrays, Lists and Maps in this subset; to walk bytes use 'for i in 0..len(v)' with byte_at");
       }
+      if len(node.fields) > 0 && fitag != TAG_MAP {
+        die("seedc: check: a value binding needs a Map: use 'for k, v in map'");
+      }
       if fitag == TAG_STR {
         set(ref slots, node.name, TAG_RUNE);
       } else if fitag == TAG_MAP {
@@ -3446,6 +3449,9 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           die("seedc: check: for-in over a Map needs a Map variable");
         }
         set(ref slots, node.name, TAG_STR);
+        if len(node.fields) > 0 {
+          set(ref slots, get(ref node.fields, 0), 0);
+        }
       } else if fitag == TAG_LIST {
         if !ck_copyable_tag(list_elem_tag(ref slots, get(ref kids, 0), ref nodes)) {
           die("seedc: check: cannot iterate resources by value");

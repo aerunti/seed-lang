@@ -1,0 +1,11 @@
+fn main() {
+  let m = Map[string,int]();
+  set(ref m, "a", 1);
+  set(ref m, "b", 2);
+  let total = 0;
+  for k, v in m {
+    print(k);
+    total = total + v;
+  }
+  print(total);
+}

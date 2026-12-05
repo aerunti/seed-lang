@@ -66,8 +66,11 @@ of superseded proposals and dated experiments live in Git history.
   assignment for fixed arrays already worked and is covered by `index_field`.
 - C4.1 allows `for x in List[S]` when `S` is a non-owning struct (no List,
   string or resource field). The loop variable is a full copy; mutating it does
-  not mutate the list. Owning structs, enums and resources remain refused, and
-  `for k, v in Map` is still out.
+  not mutate the list. Owning structs, enums and resources remain refused.
+- C4.2 adds `for k, v in m` over `Map[string,int]`: the key and value are
+  copied into fresh loop slots in insertion order, read from the same 16-byte
+  entry layout `key_at`/`value_at` use. A value binding over a non-Map is
+  refused.
 - C2.1 adds `List[List[T]]` for scalar, string and f64 inner elements with
   move-only rows: `push(ref grid, row)` transfers row's descriptor (source set
   to the moved sentinel) and the outer list's walker releases each inner list on

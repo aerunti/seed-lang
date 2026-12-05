@@ -889,6 +889,15 @@ fn parse_for(src: string, ref tokens: List[Token], ref pos: int,
   pos = pos + 1;                                  // 'for'
   let var = take_ident(ref tokens, ref pos, src);
   reg_local(var);
+  let vvar = "";
+  if is_punct(ref tokens, pos, src, ",") {
+    if par == 1 {
+      fail_at(ref tokens, pos, "parallel for does not accept a value binding");
+    }
+    pos = pos + 1;
+    vvar = take_ident(ref tokens, ref pos, src);
+    reg_local(vvar);
+  }
   expect_ident(ref tokens, ref pos, src, "in");
   let start = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
   let kids = List[int]();
@@ -939,8 +948,12 @@ fn parse_for(src: string, ref tokens: List[Token], ref pos: int,
     // form 3 and skipped it entirely.
     mark_tasks_used();
   }
+  let flds = List[string]();
+  if vvar != "" {
+    push(ref flds, vvar);
+  }
   let n = Node { kind: N_FOR, line: 0, col: 0, ival: form, op: 0, name: var, kids: kids,
-                 fields: List[string]() };
+                 fields: flds };
   return add_node(ref nodes, n);
 }
 

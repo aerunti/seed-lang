@@ -2539,6 +2539,13 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         slot_bump(ref next_slot, 1);
         let idx_slot = next_slot * TAG_SCALE;
         slot_bump(ref next_slot, 1);
+        let has_v = len(node.fields) > 0;
+        let v_slot = 0;
+        if has_v {
+          v_slot = next_slot * TAG_SCALE;
+          slot_bump(ref next_slot, 1);
+          set(ref slots, get(ref node.fields, 0), v_slot);
+        }
         if next_slot > MAX_SLOTS {
           die("seedc: more than 512 local slots");
         }
@@ -2567,6 +2574,10 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xc2);  // sub rdx,rax
         lower_ld8(ref em, REG_ACC, REG_RDX, -8);  // mov rax,[rdx-8]
         store_slot(ref em, var_slot);
+        if has_v {
+          lower_ld(ref em, REG_ACC, REG_RDX, -16);  // value word
+          store_slot(ref em, v_slot);
+        }
         emit_block(ref em, fbody, ref nodes, ref slots, ref next_slot, epi,
                    ref labels, ref patches, ref flabels, rt);
         bindl(ref em, ref labels, minc);
