@@ -39,6 +39,7 @@ if ! bash "$ROOT/tools/seedbuild.sh" build "$ROOT/compiler/seedc.sd" \
 fi
 chmod 755 "$DEST/lib/seed/seedc"
 install -m 755 "$ROOT/tools/seed_project.sh" "$DEST/lib/seed/seed_project.sh"
+install -m 755 "$ROOT/tools/seed_test.sh" "$DEST/lib/seed/seed_test.sh"
 install -m 755 "$ROOT/tools/seeddeps.sh" "$DEST/lib/seed/seeddeps.sh"
 install -m 644 "$ROOT/tools/seed_units.sh" "$DEST/lib/seed/seed_units.sh"
 

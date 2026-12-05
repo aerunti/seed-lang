@@ -106,10 +106,13 @@ llm-refs:
 llm-baseline:
 	./tools/llm_baseline.sh
 
-.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native surface-exists shared-lib install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
+.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native test-runner surface-exists shared-lib install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs
 
 test-native:
 	bash tests/run_tests_native.sh
+
+test-runner:
+	bash tests/seed_test_runner.sh
 
 test-native-macos:
 	SEED_TEST_TARGET=macos-arm64 bash tests/run_tests_native.sh

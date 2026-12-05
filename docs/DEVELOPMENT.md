@@ -208,6 +208,13 @@ tree on 2026-12-01; [BENCHMARKS.md](BENCHMARKS.md) has that record, the previous
 records and the reproduction steps. The in-tree `make bench-*` targets remain
 removed, so a new record requires restoring the harness first.
 
+## Testing
+
+Project tests are convention-based: `tests/*.sd` (exit 0) or `tests/<case>/`
+with `test.sd`, `args` and `expected.*`, run by `seed test`. Library tests live
+in `seed-libs` and must print exactly `ok`. [TESTING.md](TESTING.md) documents
+the case format, TAP output, filtering and the `test` assertion package.
+
 ## Contribution rules
 
 1. Keep the language contract, checker, stage-0 behavior and tests aligned.

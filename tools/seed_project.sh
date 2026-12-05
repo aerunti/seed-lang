@@ -21,7 +21,7 @@ usage:
   seed check [PROJECT]
   seed build [PROJECT]
   seed run [PROJECT] [-- ARG...]
-  seed test [PROJECT]
+  seed test [PROJECT] [--filter REGEX] [--format tap|plain] [--list] [--timeout N]
   seed pkg resolve|install|verify [PROJECT]
 
 Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock.
@@ -251,11 +251,18 @@ project_command() {
     run)
       if [ $# -gt 0 ] && [ "$1" != -- ] && [ -d "$1" ]; then project_arg="$1"; shift; fi
       ;;
+    test)
+      # `seed test [PROJECT] [flags...]`: a leading non-flag is the project;
+      # the remaining arguments go to the runner.
+      if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then project_arg="$1"; shift; fi
+      ;;
     *)
       if [ $# -gt 0 ]; then project_arg="$1"; shift; fi
       ;;
   esac
-  [ $# -eq 0 ] || { [ "$command" = run ] && [ "${1:-}" = "--" ]; } || usage
+  if [ "$command" != "test" ]; then
+    [ $# -eq 0 ] || { [ "$command" = run ] && [ "${1:-}" = "--" ]; } || usage
+  fi
   if [ "$command" = run ] && [ "${1:-}" = -- ]; then shift; fi
   find_project "${project_arg:-.}"
   read_package_name
@@ -306,28 +313,9 @@ project_command() {
       "$output" "$@"
       ;;
     test)
-      [ $# -eq 0 ] || usage
-      local testfile
-      for testfile in "$PROJECT"/tests/*.sd; do
-        [ -e "$testfile" ] || continue
-        [ ! -L "$testfile" ] || die "test symlinks are not allowed: $testfile"
-        rel="${testfile#"$PROJECT"/}"
-        SNAPSHOT=""
-        make_snapshot "$rel"
-        output="$SNAPSHOT/.seed-test"
-        (cd "$SNAPSHOT" && "$SEEDC_BIN" "$rel" .seed-test) || die "test compile failed: $rel"
-        chmod 755 "$output"
-        if timeout 120 "$output"; then
-          printf 'seed: test ok (%s)\n' "$rel"
-        else
-          rc=$?
-          rm -rf -- "$SNAPSHOT"; SNAPSHOT=""
-          die "test failed ($rc): $rel"
-        fi
-        rm -rf -- "$SNAPSHOT"; SNAPSHOT=""
-        test_count=$((test_count + 1))
-      done
-      printf 'seed: tests passed (%s)\n' "$test_count"
+      local runner="$HERE/seed_test.sh"
+      [ -f "$runner" ] || die "test runner not found: $runner"
+      bash "$runner" --project "$PROJECT" --seedc "$SEEDC_BIN" --format plain "$@"
       ;;
     *) usage ;;
   esac
