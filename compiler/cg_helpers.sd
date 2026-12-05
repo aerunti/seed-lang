@@ -1450,6 +1450,12 @@ pub fn list_elem_words(id: int, ref nodes: List[Node],
     return 1;
   }
   if node.kind == N_CALL {
+    if (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
+      let lt = list_expr_type(id, ref nodes, ref slots);
+      if is_list_type(lt) {
+        return type_words(lt[5..len(lt) - 1], 0);
+      }
+    }
     let rt = fn_ret_type(node.name);
     if is_list_type(rt) {
       let inner = rt[5..len(rt) - 1];

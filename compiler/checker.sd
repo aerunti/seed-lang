@@ -37,7 +37,10 @@ fn ck_move_key(name: string) -> string {
 
 fn ck_moved_at(scope: int, name: string) -> bool {
   let k = g_ck_fn + "#" + str(scope) + "#" + name;
-  return has(ref g_ck_moved, k) || has(ref g_ck_maybe, k);
+  if has(ref g_ck_moved, k) && get(ref g_ck_moved, k) == 1 {
+    return true;
+  }
+  return has(ref g_ck_maybe, k) && get(ref g_ck_maybe, k) == 1;
 }
 
 // A variable is unusable if it was moved in the current scope or in any
@@ -99,6 +102,40 @@ fn ck_trunc_names(start: int) {
   while len(g_ck_rec_names) > start {
     pop(ref g_ck_rec_names);
   }
+}
+
+// Assigning a fresh value to a moved variable reinitializes it: the ledger
+// entry is cleared in the current scope and the move is dropped from the join
+// record, so a loop that moves a row and then rebinds it is accepted while a
+// loop that moves without rebinding still fails.
+fn ck_clear_move(name: string) {
+  set(ref g_ck_moved, ck_move_key(name), 0);
+  let kept = List[string]();
+  let i = 0;
+  while i < len(g_ck_rec_names) {
+    if get(ref g_ck_rec_names, i) != name {
+      push(ref kept, get(ref g_ck_rec_names, i));
+    }
+    i = i + 1;
+  }
+  g_ck_rec_names = kept;
+}
+
+// True while any move recorded at or after `start` is still live (the variable
+// was not rebound since). Used by the loop join instead of a raw list length.
+fn ck_active_moves(start: int) -> bool {
+  let i = start;
+  while i < len(g_ck_rec_names) {
+    let k = ck_move_key(get(ref g_ck_rec_names, i));
+    if has(ref g_ck_moved, k) && get(ref g_ck_moved, k) == 1 {
+      return true;
+    }
+    if has(ref g_ck_maybe, k) && get(ref g_ck_maybe, k) == 1 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
 }
 
 // Moves of an arm-local binding must not reach the match join: the binding
@@ -3011,6 +3048,9 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     }
     ck_view_stored(value, ref nodes, ref slots);
     ck_expr(value, ref nodes, ref slots);
+    if target.kind == N_VAR && ck_var_moved(target.name) {
+      ck_clear_move(target.name);
+    }
     // Storing a borrow outlives the call (DECISIONS Â§4): the destination would
     // release memory the caller still owns.
     let aval = get(ref nodes, value);
@@ -3461,7 +3501,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     if wdead || wonce {
       wmay2 = 0;
     }
-    if wmay2 == 1 && len(g_ck_rec_names) > wstart {
+    if wmay2 == 1 && ck_active_moves(wstart) {
       die("seedc: check: resource moved inside a loop in '" + g_ck_fn + "'");
     }
     ck_scope_leave(wold);
@@ -3688,7 +3728,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     if ck_loop_once(fbody, ref nodes) {
       fmay2 = 0;
     }
-    if fdead == 0 && fmay2 == 1 && len(g_ck_rec_names) > fstart {
+    if fdead == 0 && fmay2 == 1 && ck_active_moves(fstart) {
       die("seedc: check: resource moved inside a loop in '" + g_ck_fn + "'");
     }
     ck_scope_leave(fold);

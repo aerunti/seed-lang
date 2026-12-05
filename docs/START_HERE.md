@@ -380,6 +380,23 @@ error. Reading `grid[i]` or `m[k]` copies, writing `grid[i][j] = x` is direct.
 [`examples/90_adoption.sd`](../examples/90_adoption.sd), executed by the corpus
 on every target.
 
+A row-building loop is the CSV shape. Moving the row into the outer list and
+rebinding it is accepted; moving without rebinding is still an error:
+
+```sd
+let rows = List[List[string]]();
+let row = List[string]();
+while ... {
+  push(ref row, cell);
+  push(ref rows, row);       // the row moves into rows
+  row = List[string]();      // fresh row for the next iteration
+}
+```
+
+[`examples/91_csv.sd`](../examples/91_csv.sd) parses three CSV rows, reads
+cells through the nested copy, builds a `Map[string,List[string]]`, and prints
+`ana bo cy 5 15 true` with `mem_live` at the baseline.
+
 ---
 
 ## 6. Files and errors: two paths, and the one that costs time

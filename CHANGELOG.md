@@ -28,6 +28,13 @@ All notable changes to Seed are recorded here. The project is alpha; the
 - `for-in` refuses mutation of the container it walks (`push`, `pop`,
   `remove_at`, `set`, `l[i] = x`, assignment); reads with `get`/`m[k]` stay
   valid.
+- A loop that moves a value and rebinds it (`push(ref rows, row); row =
+  List[T]();`) is accepted; the join now checks live moves instead of the raw
+  move ledger, so CSV/JSON row builders work. Moving without rebinding still
+  fails.
+- `Map[string,List[string]]` reads use the correct two-word element tag and
+  stride; `examples/91_csv.sd` adds the executed CSV adoption case (rows,
+  indexed reads, map of rows, `mem_live` baseline).
 - The E3/E4/E5 pilots were measured and the subsets frozen: no pilot reaches
   the 20% reduction gate, so E4.2/E5.2/E3.5 do not start without a concrete
   consumer.

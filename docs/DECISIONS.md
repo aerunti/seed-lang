@@ -128,13 +128,15 @@ of superseded proposals and dated experiments live in Git history.
   refused. Reductions that read with `get`/`m[k]` stay valid. Mutation through
   a user function that takes the container by `ref` is not detected; that
   needs an effect summary and is left out.
-- Phase 5 adoption finding (CSV/JSON): building `List[List[T]]` rows inside a
-  `while` loop (`push(ref rows, row); row = List[T]();`) is refused by the
-  existing "resource moved inside a loop" rule, even though the row is
-  reinitialized on every iteration. A row-building parser therefore has to be
-  unrolled or pre-sized today. This is the next adoption blocker for CSV/JSON
-  and is tracked separately from E3/E4/E5; `examples/90_adoption.sd` covers the
-  supported construction shape.
+- Phase 5 adoption (CSV): building `List[List[T]]` rows inside a loop is now
+  accepted when the moved row is rebound before the next use
+  (`push(ref rows, row); row = List[T]();`). The loop join checks live moves,
+  and assigning a fresh value clears the move in the current scope; moving
+  without rebinding still fails. `examples/91_csv.sd` parses a small CSV into
+  rows, indexes them and builds a `Map[string,List[string]]`, all with
+  `mem_live` at baseline. C2.4 also fixes the element tag/width of
+  `Map[string,List[string]]` reads (`get`/`value_at`), which previously used a
+  one-word stride for two-word string elements.
 
 
 - Keep the core small. Add a feature only when a consumer needs it and its

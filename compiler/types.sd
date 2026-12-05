@@ -921,6 +921,12 @@ pub fn list_elem_tag(ref slots: Map[string, int], id: int,
     return get(ref g_ltag, node.name);
   }
   if node.kind == N_CALL {
+    if (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
+      let lt = list_expr_type(id, ref nodes, ref slots);
+      if is_list_type(lt) {
+        return type_tag(lt[5..len(lt) - 1]);
+      }
+    }
     let rt = fn_ret_type(node.name);
     if is_list_type(rt) {
       return type_tag(rt[5..len(rt) - 1]);
