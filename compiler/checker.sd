@@ -3412,8 +3412,17 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           if fel != "int" && fel != "string" && fel != "bool" &&
              fel != "rune" && fel != "u8" && fel != "u32" && fel != "i32" &&
              fel != "u64" && fel != "file" && fel != "f64" {
-            die("seedc: check: for-in over a List of multi-word elements is " +
-                "not supported yet");
+            if has(ref g_sindex, fel) && width_of(fel) == 0 &&
+               !ck_linear_struct(fel) {
+              let feidx = struct_sidx(fel);
+              if enum_variants(feidx) > 0 || struct_has_drop(feidx) {
+                die("seedc: check: for-in over a List of owning struct " +
+                    "elements is not supported yet in '" + g_ck_fn + "'");
+              }
+            } else {
+              die("seedc: check: for-in over a List of multi-word elements " +
+                  "is not supported yet");
+            }
           }
         }
         set(ref slots, node.name,

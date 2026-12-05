@@ -1,0 +1,1 @@
+seedc: check: for-in over a List of owning struct elements is not supported yet in 'main'

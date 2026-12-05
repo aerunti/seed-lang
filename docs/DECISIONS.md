@@ -64,6 +64,10 @@ of superseded proposals and dated experiments live in Git history.
   Buf, Map, f64, struct and file fields of a list element stay refused, and
   nested index assignment for `List[List[T]]` waits for C2. Nested index
   assignment for fixed arrays already worked and is covered by `index_field`.
+- C4.1 allows `for x in List[S]` when `S` is a non-owning struct (no List,
+  string or resource field). The loop variable is a full copy; mutating it does
+  not mutate the list. Owning structs, enums and resources remain refused, and
+  `for k, v in Map` is still out.
 
 - Keep the core small. Add a feature only when a consumer needs it and its
   teaching, implementation and runtime costs are understood.

@@ -2398,12 +2398,20 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           lenc = slot_of(ref slots, lv.name);
         }
         let ewords = list_elem_words(iter, ref nodes, ref slots);
-        if ewords != 1 {
+        let etag = list_elem_tag(ref slots, iter, ref nodes);
+        let est = etag >= 2 && etag < TAG_BUF;
+        if ewords != 1 && !est {
           die("seedc: for-in over a List of multi-word elements is not supported yet");
         }
-        let etag = list_elem_tag(ref slots, iter, ref nodes);
+        if est {
+          let esidx = etag - 1;
+          if struct_has_drop(esidx) ||
+             ck_linear_struct(struct_def(esidx).name) {
+            die("seedc: for-in over a List of owning struct elements is not supported yet");
+          }
+        }
         let var_slot = next_slot * TAG_SCALE + etag;
-        slot_bump(ref next_slot, 1);
+        slot_bump(ref next_slot, ewords);
         let idx_slot = next_slot * TAG_SCALE;
         slot_bump(ref next_slot, 1);
         let base_slot = next_slot * TAG_SCALE;
@@ -2439,14 +2447,33 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         lower_ld(ref em, REG_IDX, REG_IDX, 0);   // mov rcx,[rcx] len
         eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xcb);  // cmp rbx,rcx
         lower_jcond(ref em, ref patches, CC_GE, lstop);        // jge lstop
-        // element address = base + 8 + idx*8
+        // element address = base + 8*words + idx*8*words
         load_slot(ref em, base_slot);
         lower_mov(ref em, REG_IDX, REG_ACC);   // mov rcx,base
         load_slot(ref em, idx_slot);
-        eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44);  // lea rax,[rcx+rax*8+8]
-        eb(ref em, 0xc1); eb(ref em, 0x08);
-        lower_ld(ref em, REG_ACC, REG_ACC, 0);   // mov rax,[rax]
-        store_slot(ref em, var_slot);
+        if est {
+          if 8 * ewords <= 127 {
+            eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); // imul rax,rax,imm8
+            eb(ref em, 8 * ewords);
+          } else {
+            eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0); // imul rax,rax,imm32
+            e32(ref em, 8 * ewords);
+          }
+          eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc8);   // add rax,rcx
+          eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 8 * ewords); // add rax,bytes
+          lower_mov(ref em, REG_IDX, REG_ACC);   // rcx = element end address
+          let ew = 0;
+          while ew < ewords {
+            lower_ld(ref em, REG_ACC, REG_IDX, 0 - 8 * ew);
+            store_disp(ref em, slot_addr(var_slot) - 8 * ew);
+            ew = ew + 1;
+          }
+        } else {
+          eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44);  // lea rax,[rcx+rax*8+8]
+          eb(ref em, 0xc1); eb(ref em, 0x08);
+          lower_ld(ref em, REG_ACC, REG_ACC, 0);   // mov rax,[rax]
+          store_slot(ref em, var_slot);
+        }
         emit_block(ref em, fbody, ref nodes, ref slots, ref next_slot, epi,
                    ref labels, ref patches, ref flabels, rt);
         bindl(ref em, ref labels, linc);

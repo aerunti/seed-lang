@@ -1,0 +1,11 @@
+struct Q { xs: List[int]; }
+
+fn main() {
+  let qs = List[Q]();
+  let xs = List[int]();
+  push(ref xs, 1);
+  push(ref qs, Q { xs: xs });
+  for q in qs {
+    print(len(q.xs));
+  }
+}

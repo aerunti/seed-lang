@@ -482,14 +482,17 @@ for i in 0..10 {
 - `for x in valor` iterates elements: `string` yields `rune`, `bytes` yields `u8`,
   array yields a **copy** of the element (the array must be of copyable
   elements), and a `List` variable yields a **copy** of a one-word element
-  (`int`, `bool`, `rune`, a numeric width, `string`); a `List` of struct
-  elements is refused because the binding would be multi-word, and the iterable
-  must be a **variable** or a **List field of a local or `ref` struct**
-  (`for v in h.l`); a temporary (`for v in make()`) would outlive the loop's
-  lifetime rule, so it is refused with the advice to bind it with `let` first. A
-  `for k in m` over a `Map` yields the **keys** (`string`) in **insertion order**;
-  there is no `for (k, v) in m` form — read the value with `get(ref m, k)`. The
-  iterable is evaluated once; the iterated variable is read-only.
+  (`int`, `bool`, `rune`, a numeric width, `string`). A `List` of non-owning
+  structs (no List/string/resource field) also yields a **copy** of the whole
+  element; mutating the loop variable does not mutate the list. Owning struct
+  elements, resources and enums remain refused because the binding would need
+  ownership. The iterable must be a **variable** or a **List field of a local or
+  `ref` struct** (`for v in h.l`); a temporary (`for v in make()`) would outlive
+  the loop's lifetime rule, so it is refused with the advice to bind it with
+  `let` first. A `for k in m` over a `Map` yields the **keys** (`string`) in
+  **insertion order**; there is no `for (k, v) in m` form — read the value with
+  `get(ref m, k)`. The iterable is evaluated once; the loop variable is a copy
+  (a read-only key for `Map`).
   It is not possible to reassign the iterable nor to mutate the iterated `bytes`
   inside the body; to mutate, use an explicit index. This avoids semantics
   dependent on iteration order and a hidden O(n) copy.
