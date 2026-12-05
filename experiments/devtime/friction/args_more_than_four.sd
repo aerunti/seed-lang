@@ -1,0 +1,12 @@
+// Friction probe: this compiler snapshot's args() truncates after four entries.
+// Run with six arguments; the spec-level expectation is 6, the observed value
+// on 2026-12-05 was 4 (see friction/README.md).
+fn main() {
+  let a = args();
+  print(len(a));
+  let i = 0;
+  while i < len(a) {
+    print(get(ref a, i));
+    i = i + 1;
+  }
+}

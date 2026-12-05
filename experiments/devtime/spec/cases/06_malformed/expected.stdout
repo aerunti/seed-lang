@@ -1,0 +1,7 @@
+total=10
+valid=3
+malformed=7
+level=INFO count=3
+1	shape only
+1	valid one
+1	valid two

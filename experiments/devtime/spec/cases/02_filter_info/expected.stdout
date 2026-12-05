@@ -1,0 +1,7 @@
+total=10
+valid=10
+malformed=0
+level=INFO count=5
+3	request received
+1	shutting down
+1	starting service

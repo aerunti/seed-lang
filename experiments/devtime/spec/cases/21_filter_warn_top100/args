@@ -1,0 +1,6 @@
+--file
+app.log
+--level
+WARN
+--top
+100

@@ -202,11 +202,17 @@ task and mutation controls as well as a runtime measurement.
 
 ## Benchmark records
 
-The comparative and broad harnesses were retired from the tree on 2026-11-25.
-The comparative harness was recovered from workspace history and re-run out of
-tree on 2026-12-01; [BENCHMARKS.md](BENCHMARKS.md) has that record, the previous
-records and the reproduction steps. The in-tree `make bench-*` targets remain
-removed, so a new record requires restoring the harness first.
+The runtime comparative and broad harnesses were retired from the tree on
+2026-11-25. The comparative harness was recovered from workspace history and
+re-run out of tree on 2026-12-01; [BENCHMARKS.md](BENCHMARKS.md) has that
+record, the previous records and the reproduction steps.
+
+A different, in-tree bench measures **development time** (time to deliver a
+frozen specification) rather than runtime: `experiments/devtime/` with
+`make bench-devtime` (Seed) and `make bench-devtime-all` (C, Go, Rust, Seed).
+Its 2026-12-05 record and the friction points it found are in
+[BENCHMARKS.md](BENCHMARKS.md#development-time-record-2026-12-05) and
+`experiments/devtime/FRICTION.md`.
 
 ## Testing
 

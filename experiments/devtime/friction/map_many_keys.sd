@@ -1,0 +1,12 @@
+// Friction probe: Map[string,int] is a fixed block of 8192 entries. The 8193rd
+// set is a defined runtime error ("seedc: Map overflow"), not a silent
+// collision. Note: docs/LANGUAGE.md still says 2048; see FRICTION.md.
+fn main() {
+  let m = Map[string,int]();
+  let i = 0;
+  while i < 8193 {
+    set(ref m, str(i), i);
+    i = i + 1;
+  }
+  print(len(m));
+}

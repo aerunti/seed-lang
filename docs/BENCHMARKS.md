@@ -6,11 +6,16 @@ toolchain and host that produced the numbers. This page has the current record
 (2026-12-01) and the historical records it supersedes. Read the protocol and
 the caveats before quoting a ratio.
 
-> **Harness status.** The `make bench-*` targets and the in-tree
+> **Harness status.** The runtime `make bench-*` targets and the in-tree
 > `experiments/comparative` corpus were removed on 2026-11-25. The 2026-12-01
 > record below was produced with the retired comparative harness recovered from
-> workspace history and run out of tree; the repository no longer ships the
+> workspace history and run out of tree; the repository no longer ships that
 > runner. Re-running it requires restoring that harness first.
+>
+> A separate **development-time** bench was added in tree on 2026-12-05:
+> `experiments/devtime/` with `make bench-devtime` and `make bench-devtime-all`.
+> It measures time to deliver a specification, not runtime; see the record
+> below.
 
 ## Current record: 2026-12-01
 
@@ -302,6 +307,78 @@ The JSON implementation used source spans for unescaped strings and a
 pre-sized string table. Directory time was near parity with C. The broad JSON
 stacks used each language's parser/library, and the network rows compare named
 server stacks rather than language runtimes in isolation.
+
+## Development-time record: 2026-12-05
+
+This record measures a different quantity from the runtime tables above: the
+wall-clock time for the same executor to deliver the same frozen specification
+in C, Go, Rust and Seed, including build, tests and documentation. The bench is
+in tree at `experiments/devtime/` (`make bench-devtime` and
+`make bench-devtime-all`); the protocol is
+[`experiments/devtime/PROTOCOL.md`](../experiments/devtime/PROTOCOL.md) and the
+full record with per-session notes is
+[`experiments/devtime/RESULTS.md`](../experiments/devtime/RESULTS.md). Do not
+compare these numbers with runtime milliseconds.
+
+Host: `evolua`, Debian 13, 8 vCPU, 62 GiB RAM. Executor: DeepSeek V4.1 Flash
+1017, one fresh session per language, no network. Specification: the `logstats`
+CLI with 22 acceptance cases and a 100k-line check. Seed was measured at
+`cf38a5f` (`feat/expressiveness`); the same artifact compiled and passed all 22
+cases on the canonical `4c16f1e`.
+
+### Time to delivery
+
+| metric | Rust | C | Go | Seed |
+| --- | ---: | ---: | ---: | ---: |
+| **wall time to delivery** | **5m17s** | 5m54s | 5m43s | **10m05s** |
+| build attempts | 4 | 2 | 2 | 4 |
+| compile errors | 0 | 0 | 0 | 2 |
+| cold build | 662 ms | 143 ms | 3.73 s | 17 ms |
+| warm build | 638 ms | 143 ms | 54 ms | 3 ms |
+| acceptance suite (22) | 221 ms | 237 ms | 243 ms | 214 ms |
+| 100k-line run | 12 ms | 9 ms | 14 ms | 282 ms |
+| implementation LOC | 290 | 447 | 313 | 481 |
+| own test LOC | 150 | 219 | 332 | 116 |
+| README lines | 54 | 58 | 57 | 65 |
+
+### What the numbers say
+
+- **Rust, C and Go were within 6% of each other.** For this size of task the
+  executor had no compile friction in any of them; the time went to reading the
+  spec, implementing and verifying.
+- **Seed took ~72% longer.** The cause was not compilation — Seed has the
+  fastest build (17 ms cold, 3 ms warm) — but library and tooling gaps:
+  `args()` truncates at four entries, the `Map` is documented at 2048 keys
+  (the build accepts 8192), there is no safe stderr, and two subset rules
+  refused the first attempt. The details and repros are in
+  [`experiments/devtime/FRICTION.md`](../experiments/devtime/FRICTION.md).
+- **The Seed binary was 20–30× slower on 100k lines** (282 ms vs 9–14 ms)
+  because the implementation avoided `Map` after reading the documented
+  2048-key cap, and aggregated by sorting instead. The 500 distinct messages
+  in the case fit the real cap (8192), so this is a documentation-driven
+  design cost, not a runtime failure at this volume.
+- **C paid for manual memory and a hand-written hash map** (447 LOC); Go and
+  Rust were the most concise. Test volume varied from 116 lines (Seed) to 332
+  (Go, table-driven).
+
+### Development-time protocol
+
+A new record requires a fresh session per language, the same prompt and
+timebox, and an external wall clock; a session only counts after the 22 cases
+and the 100k-line check pass. `harness/measure.sh <lang>` records cold/warm
+build, suite time, runtime and LOC. The seed entry is built from the repository
+compiler and the sibling `../seed-libs`; see
+[`experiments/devtime/README.md`](../experiments/devtime/README.md).
+
+### Caveats
+
+- **n = 1 per language.** The numbers are indicative, not statistically robust.
+- **LLM time is not human time.** It measures implementation and tooling
+  difficulty under one executor, not developer productivity.
+- The C session was slightly penalised by a bug in the original synchronization
+  harness (fixed afterwards); the Seed entry is an alpha-branch snapshot.
+- There was no network access; the executor's prior familiarity with each
+  language is an uncontrolled variable.
 
 ## Reading a result
 

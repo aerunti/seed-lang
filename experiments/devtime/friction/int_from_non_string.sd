@@ -1,0 +1,7 @@
+// Friction probe: int() accepts only a string in this subset; converting a u8
+// from byte_at() needs explicit arithmetic.
+fn main() {
+  let s = "A";
+  let n = int(byte_at(s, 0));
+  print(n);
+}

@@ -1,0 +1,19 @@
+total=100000
+valid=100000
+malformed=0
+level=DEBUG count=25000
+200	message 10
+200	message 102
+200	message 106
+level=INFO count=25000
+200	message 0
+200	message 100
+200	message 104
+level=WARN count=25000
+200	message 1
+200	message 101
+200	message 105
+level=ERROR count=25000
+200	message 103
+200	message 107
+200	message 11

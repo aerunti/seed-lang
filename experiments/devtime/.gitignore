@@ -1,0 +1,6 @@
+impl/*/logstats
+impl/*/target/
+impl/*/.gocache/
+impl/*/.gopath/
+impl/c/*.o
+impl/seed/*.bin

@@ -1,0 +1,13 @@
+// Friction probe: set() of a struct element in a List requires a variable or a
+// literal; a call expression such as get(ref b, 0) is refused by the checker.
+struct E {
+  v: int;
+}
+
+fn main() {
+  let a = List[E]();
+  let b = List[E]();
+  push(ref a, E { v: 1 });
+  push(ref b, E { v: 2 });
+  set(ref a, 0, get(ref b, 0));
+}

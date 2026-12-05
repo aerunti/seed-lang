@@ -1,0 +1,5 @@
+// Friction probe: die() is the only way to write to stderr, and it exits 1.
+// A usage error that must exit 2 needs the unsafe syscall workaround.
+fn main() {
+  die("friction: stderr via die");
+}

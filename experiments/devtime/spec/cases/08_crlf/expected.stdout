@@ -1,0 +1,7 @@
+total=3
+valid=2
+malformed=1
+level=INFO count=1
+1	first
+level=ERROR count=1
+1	second

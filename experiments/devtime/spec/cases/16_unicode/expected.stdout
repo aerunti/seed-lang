@@ -1,0 +1,10 @@
+total=8
+valid=8
+malformed=0
+level=INFO count=5
+2	
+2	ação concluída
+1	 leading space
+level=WARN count=3
+2	ünïcode
+1	ação concluída

@@ -1,0 +1,4 @@
+// Friction probe: exit(2) sets the status but writes nothing to stderr.
+fn main() {
+  exit(2);
+}

@@ -1,0 +1,7 @@
+total=2
+valid=2
+malformed=0
+level=INFO count=1
+1	one
+level=WARN count=1
+1	two

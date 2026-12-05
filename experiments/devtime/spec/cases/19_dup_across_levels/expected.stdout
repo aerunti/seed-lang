@@ -1,0 +1,8 @@
+total=4
+valid=4
+malformed=0
+level=WARN count=2
+1	boom
+1	other
+level=ERROR count=2
+2	boom

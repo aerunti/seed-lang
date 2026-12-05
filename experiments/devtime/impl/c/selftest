@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Self-tests for logstats. Run: bash test.sh
+# Covers aggregation, tie ordering, malformed lines, empty file, level filter,
+# --top larger than the number of messages, missing file, usage errors,
+# CRLF handling, missing final newline and empty messages.
+set -u
+cd "$(dirname "$0")"
+
+echo "building..."
+bash build.sh || { echo "BUILD FAILED"; exit 1; }
+
+BIN="$PWD/logstats"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+PASS=0
+FAIL=0
+
+ok()  { PASS=$((PASS+1)); echo "PASS $1"; }
+bad() { FAIL=$((FAIL+1)); echo "FAIL $1: $2"; }
+
+# expect_stdout NAME EXPECTED_FILE -- ARGS...
+expect_stdout() {
+    local name=$1 exp=$2; shift 2
+    [ "$1" = "--" ] && shift
+    local out="$TMP/out" err="$TMP/err"
+    ( cd "$TMP" && "$BIN" "$@" >"$out" 2>"$err" )
+    local rc=$?
+    if [ $rc -ne 0 ]; then bad "$name" "exit $rc"; return; fi
+    if [ -s "$err" ]; then bad "$name" "stderr not empty"; return; fi
+    if cmp -s "$exp" "$out"; then ok "$name"; else bad "$name" "stdout differs"; diff -u "$exp" "$out" | head -20; fi
+}
+
+# expect_fail NAME CODE -- ARGS...
+expect_fail() {
+    local name=$1 code=$2; shift 2
+    [ "$1" = "--" ] && shift
+    local out="$TMP/out" err="$TMP/err"
+    ( cd "$TMP" && "$BIN" "$@" >"$out" 2>"$err" )
+    local rc=$?
+    if [ $rc -ne "$code" ]; then bad "$name" "exit $rc want $code"; return; fi
+    if [ -s "$out" ]; then bad "$name" "stdout not empty"; return; fi
+    if [ ! -s "$err" ]; then bad "$name" "stderr empty"; return; fi
+    ok "$name"
+}
+
+# --- fixtures -------------------------------------------------------------
+cat >"$TMP/basic.log" <<'EOF'
+2026-01-01 10:00:00 INFO starting service
+2026-01-01 10:00:01 DEBUG cache warm
+2026-01-01 10:00:02 INFO request received
+2026-01-01 10:00:03 WARN slow response
+2026-01-01 10:00:04 ERROR connection refused
+2026-01-01 10:00:05 INFO request received
+2026-01-01 10:00:06 DEBUG cache warm
+2026-01-01 10:00:07 INFO request received
+2026-01-01 10:00:08 ERROR connection refused
+2026-01-01 10:00:09 INFO shutting down
+EOF
+
+cat >"$TMP/ties.log" <<'EOF'
+2026-03-01 00:00:00 INFO beta
+2026-03-01 00:00:01 INFO beta
+2026-03-01 00:00:02 INFO alpha
+2026-03-01 00:00:03 INFO alpha
+2026-03-01 00:00:04 INFO gamma
+2026-03-01 00:00:05 INFO gamma
+EOF
+
+cat >"$TMP/bad.log" <<'EOF'
+
+not a log line
+2019-13-99 99:99:99 INFO shape only
+2026-01-01 10:00:00 info lowercase level
+2026-01-01 10:00:00 TRACE bad level
+2026-01-01 10:00:00  INFO double space
+2026-01-01 10:00:00 INFO valid one
+ 2026-01-01 10:00:00 INFO leading space
+2026-01-01 10:00:00 INFO valid two
+2026-01-01 10:00:00 INFO	tab is part of the message
+EOF
+
+: >"$TMP/empty.log"
+
+printf '2026-05-01 01:02:03 INFO first\r\n2026-05-01 01:02:04 ERROR second\r\n2026-05-01 01:02:05 TRACE malformed\r\n' >"$TMP/crlf.log"
+
+printf '2026-06-01 00:00:00 INFO one\n2026-06-01 00:00:01 WARN two' >"$TMP/nonl.log"
+
+printf '2026-02-01 00:00:00 INFO\n2026-02-01 00:00:01 INFO \n2026-02-01 00:00:02 WARN x\n' >"$TMP/emptymsg.log"
+
+# --- aggregation ----------------------------------------------------------
+cat >"$TMP/exp" <<'EOF'
+total=10
+valid=10
+malformed=0
+level=DEBUG count=2
+2	cache warm
+level=INFO count=5
+3	request received
+1	shutting down
+1	starting service
+level=WARN count=1
+1	slow response
+level=ERROR count=2
+2	connection refused
+EOF
+expect_stdout "aggregation" "$TMP/exp" -- --file basic.log
+
+# --- tie ordering by bytes ------------------------------------------------
+cat >"$TMP/exp" <<'EOF'
+total=6
+valid=6
+malformed=0
+level=INFO count=6
+2	alpha
+2	beta
+2	gamma
+EOF
+expect_stdout "tie-order" "$TMP/exp" -- --file ties.log
+
+# --- malformed lines ------------------------------------------------------
+cat >"$TMP/exp" <<'EOF'
+total=10
+valid=3
+malformed=7
+level=INFO count=3
+1	shape only
+1	valid one
+1	valid two
+EOF
+expect_stdout "malformed" "$TMP/exp" -- --file bad.log
+
+# --- empty file -----------------------------------------------------------
+cat >"$TMP/exp" <<'EOF'
+total=0
+valid=0
+malformed=0
+EOF
+expect_stdout "empty-file" "$TMP/exp" -- --file empty.log
+
+# --- level filter (present) ----------------------------------------------
+cat >"$TMP/exp" <<'EOF'
+total=10
+valid=10
+malformed=0
+level=INFO count=5
+3	request received
+1	shutting down
+1	starting service
+EOF
+expect_stdout "filter-info" "$TMP/exp" -- --file basic.log --level INFO
+
+# --- level filter (absent level still printed) ---------------------------
+cat >"$TMP/exp" <<'EOF'
+total=10
+valid=10
+malformed=0
+level=ERROR count=2
+2	connection refused
+EOF
+expect_stdout "filter-error" "$TMP/exp" -- --file basic.log --level ERROR
+printf 'total=10\nvalid=10\nmalformed=0\nlevel=WARN count=1\n1\tslow response\n' >"$TMP/exp"
+expect_stdout "filter-warn-top100" "$TMP/exp" -- --file basic.log --level WARN --top 100
+
+# absent level on a file without it
+printf 'total=0\nvalid=0\nmalformed=0\nlevel=ERROR count=0\n' >"$TMP/exp"
+expect_stdout "filter-absent" "$TMP/exp" -- --file empty.log --level ERROR
+
+# --- --top larger than number of messages --------------------------------
+cat >"$TMP/exp" <<'EOF'
+total=6
+valid=6
+malformed=0
+level=INFO count=6
+2	alpha
+2	beta
+2	gamma
+EOF
+expect_stdout "top-larger" "$TMP/exp" -- --file ties.log --top 1000000
+
+# --- --top 1 --------------------------------------------------------------
+printf 'total=10\nvalid=10\nmalformed=0\nlevel=DEBUG count=2\n2\tcache warm\nlevel=INFO count=5\n3\trequest received\nlevel=WARN count=1\n1\tslow response\nlevel=ERROR count=2\n2\tconnection refused\n' >"$TMP/exp"
+expect_stdout "top-1" "$TMP/exp" -- --file basic.log --top 1
+
+# --- CRLF ----------------------------------------------------------------
+printf 'total=3\nvalid=2\nmalformed=1\nlevel=INFO count=1\n1\tfirst\nlevel=ERROR count=1\n1\tsecond\n' >"$TMP/exp"
+expect_stdout "crlf" "$TMP/exp" -- --file crlf.log
+
+# --- no final newline ----------------------------------------------------
+printf 'total=2\nvalid=2\nmalformed=0\nlevel=INFO count=1\n1\tone\nlevel=WARN count=1\n1\ttwo\n' >"$TMP/exp"
+expect_stdout "no-final-newline" "$TMP/exp" -- --file nonl.log
+
+# --- empty messages ------------------------------------------------------
+printf 'total=3\nvalid=3\nmalformed=0\nlevel=INFO count=2\n2\t\nlevel=WARN count=1\n1\tx\n' >"$TMP/exp"
+expect_stdout "empty-message" "$TMP/exp" -- --file emptymsg.log
+
+# --- missing file (io error) --------------------------------------------
+expect_fail "missing-file" 1 -- --file nope.log
+
+# --- usage errors --------------------------------------------------------
+expect_fail "no-args" 2 --
+expect_fail "bad-top-zero" 2 -- --file basic.log --top 0
+expect_fail "bad-top-text" 2 -- --file basic.log --top x
+expect_fail "bad-top-too-big" 2 -- --file basic.log --top 1000001
+expect_fail "bad-level" 2 -- --file basic.log --level info
+expect_fail "unknown-flag" 2 -- --file basic.log --verbose
+expect_fail "extra-positional" 2 -- --file basic.log extra
+expect_fail "repeated-top" 2 -- --file basic.log --top 1 --top 2
+expect_fail "missing-file-value" 2 -- --file
+
+# --- help ----------------------------------------------------------------
+out="$TMP/out"; ( cd "$TMP" && "$BIN" --help >"$out" 2>"$TMP/err" )
+if head -n 1 "$out" | grep -q '^usage:' && [ ! -s "$TMP/err" ]; then
+    ok "help"
+else
+    bad "help" "first line is not usage:"
+fi
+
+echo "== $PASS passed, $FAIL failed =="
+[ "$FAIL" -eq 0 ]

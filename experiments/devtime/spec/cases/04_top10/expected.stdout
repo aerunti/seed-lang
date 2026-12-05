@@ -1,0 +1,13 @@
+total=10
+valid=10
+malformed=0
+level=DEBUG count=2
+2	cache warm
+level=INFO count=5
+3	request received
+1	shutting down
+1	starting service
+level=WARN count=1
+1	slow response
+level=ERROR count=2
+2	connection refused
