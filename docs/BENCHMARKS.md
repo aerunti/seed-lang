@@ -143,6 +143,26 @@ build cost disappears beside the measurement.
   indistinguishable from the default (69.4 ms vs 69.3 ms median), so this record
   is not hiding a faster mode behind a flag.
 
+## Adoption example: `90_adoption` (2026-12-05)
+
+A small end-to-end check for the Phase 5 surface (nested `List`, `Map` of
+`List`, `bytes` field, target override, alias import). Measured on the Linux
+x86-64 gate host with the native compiler in this tree, three runs each:
+
+| Metric | Value |
+|---|---:|
+| Source lines (`examples/90_adoption.sd`) | 42 |
+| Compile time (`seedc examples/90_adoption.sd out`) | 3 ms, 3 ms, 3 ms |
+| ELF size | 18,456 bytes |
+| Run time (whole program) | < 2 ms |
+| `mem_live()` after the block | baseline (`true`) |
+
+The example prints `1 5 1 9 2 8 4 seed seed true` on Linux, Windows and
+macOS; the corpus compares the ELF sha on Linux and stdout on the other
+targets. This is a smoke measurement of the new surface, not a benchmark of
+container throughput; the existing records above remain the performance
+baseline.
+
 ## Protocol
 
 - The answer is computed independently before anything runs: `reference.sh`

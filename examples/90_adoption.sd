@@ -1,0 +1,43 @@
+// Phase 5 adoption: nested containers, a bytes field and target/alias imports.
+import "lib/adoption_lib.sd" as adopt;
+import "lib/adoption_extra.sd";
+
+struct Blob {
+  data: bytes;
+  n: int;
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    print(adopt.tag());
+    print(adoption_extra.extra_one());
+
+    let grid = List[List[int]]();
+    let row = List[int]();
+    push(ref row, 1);
+    push(ref row, 2);
+    push(ref grid, row);
+    grid[0][1] = 9;
+    let copy = grid[0];
+    print(copy[0]);
+    print(copy[1]);
+
+    let by_name = Map[string,List[int]]();
+    let nums = List[int]();
+    push(ref nums, 7);
+    push(ref nums, 8);
+    set(ref by_name, "k", nums);
+    let got = by_name["k"];
+    print(len(got));
+    print(got[1]);
+
+    let raw = bytes("seed");
+    let blob = Blob { data: raw, n: 4 };
+    print(len(blob.data));
+    print(str(blob.data));
+    let copy_bytes = blob.data;
+    print(str(copy_bytes));
+  }
+  print(mem_live() == before);
+}

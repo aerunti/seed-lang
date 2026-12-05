@@ -3,6 +3,35 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [0.1.6-alpha] - 2026-12-05
+
+### Added
+
+- Nested containers: `List[List[T]]` (rows move into the outer list, reads
+  deep-copy, `grid[i][j] = x` writes in place) and `Map[string,List[T]]`
+  through a per-map value store (`set` moves, `get`/`m[k]` copies, drop is
+  recursive).
+- `bytes` fields in structs and resources: two words, deep copy on
+  construction and `let c = s.b`, release on scope exit; field assignment and
+  whole-struct copies are still refused.
+- Import resolution by target: `import "a/b.sd"` tries `a/b/<target>.sd`
+  (`linux`, `windows`, `macos`, `bare`) before `a/b.sd`, with target/tried-path
+  diagnostics and an ambiguity refusal.
+- `import "a/b.sd" as alias` and `alias.pub_fn(args)`; `pub` is enforced for
+  qualified calls, and the default alias is the file stem.
+- `for k, v in Map[string,int]` yields the value in insertion order.
+- `file_exists(path)` (safe builtins 26 -> 27), used by the import resolver and
+  emitted only when called.
+
+### Changed
+
+- `for-in` refuses mutation of the container it walks (`push`, `pop`,
+  `remove_at`, `set`, `l[i] = x`, assignment); reads with `get`/`m[k]` stay
+  valid.
+- The E3/E4/E5 pilots were measured and the subsets frozen: no pilot reaches
+  the 20% reduction gate, so E4.2/E5.2/E3.5 do not start without a concrete
+  consumer.
+
 ## [0.1.5-alpha] - 2026-12-02
 
 ### Added

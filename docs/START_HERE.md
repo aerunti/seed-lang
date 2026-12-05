@@ -332,6 +332,54 @@ values do not concatenate (`§8`), so you accumulate into a `Buf` and take
 
 `clone(x)` is the explicit deep copy for `List`, `bytes` and structs.
 
+### Nested containers, `bytes` fields and module names
+
+The three additions that unblock real data code are a list of lists, a map whose
+values are lists, and a `bytes` field that owns its buffer:
+
+```sd
+import "lib/adoption_lib.sd" as adopt;   // target file wins over the portable one
+import "lib/adoption_extra.sd";          // alias defaults to the file stem
+
+struct Blob {
+  data: bytes;
+  n: int;
+}
+
+fn main() {
+  let grid = List[List[int]]();
+  let row = List[int]();
+  push(ref row, 1);
+  push(ref row, 2);
+  push(ref grid, row);       // the row moves into the grid
+  grid[0][1] = 9;            // direct write, bounds checked once
+  let copy = grid[0];        // reading materializes a deep copy
+  print(copy[1]);            // 9
+
+  let by_name = Map[string,List[int]]();
+  let nums = List[int]();
+  push(ref nums, 7);
+  push(ref nums, 8);
+  set(ref by_name, "k", nums);
+  let got = by_name["k"];    // fresh copy; mutating it does not change the map
+  print(got[1]);             // 8
+
+  let raw = bytes("seed");
+  let blob = Blob { data: raw, n: 4 };
+  print(str(blob.data));     // seed
+  print(adopt.tag());        // 1 when a <target>.sd file exists
+  print(adoption_extra.extra_one());
+}
+```
+
+`push(ref grid, row)` transfers the row; using `row` afterwards is a compile
+error. Reading `grid[i]` or `m[k]` copies, writing `grid[i][j] = x` is direct.
+`import "a/b.sd"` looks for `a/b/<target>.sd` first (`linux`, `windows`,
+`macos`, `bare`) and falls back to `a/b.sd`; `as` names the module and
+`adopt.tag()` only reaches `pub` declarations. The full program is
+[`examples/90_adoption.sd`](../examples/90_adoption.sd), executed by the corpus
+on every target.
+
 ---
 
 ## 6. Files and errors: two paths, and the one that costs time
