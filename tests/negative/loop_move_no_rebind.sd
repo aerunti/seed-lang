@@ -1,0 +1,10 @@
+fn main() {
+  let rows = List[List[int]]();
+  let row = List[int]();
+  push(ref row, 1);
+  let n = 0;
+  while n < 2 {
+    push(ref rows, row);
+    n = n + 1;
+  }
+}
