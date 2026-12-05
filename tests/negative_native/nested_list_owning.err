@@ -1,0 +1,1 @@
+seedc: check: List[List[T]] supports only scalar, string and f64 elements in this slice

@@ -68,6 +68,13 @@ of superseded proposals and dated experiments live in Git history.
   string or resource field). The loop variable is a full copy; mutating it does
   not mutate the list. Owning structs, enums and resources remain refused, and
   `for k, v in Map` is still out.
+- C2.1 adds `List[List[T]]` for scalar, string and f64 inner elements with
+  move-only rows: `push(ref grid, row)` transfers row's descriptor (source set
+  to the moved sentinel) and the outer list's walker releases each inner list on
+  drop. Reading an element by value, copying/assigning the outer list, struct or
+  resource inner elements and `Map[K,List[T]]` stay refused. This is the
+  bounded slice before a deep-copy/Map design.
+
 
 - Keep the core small. Add a feature only when a consumer needs it and its
   teaching, implementation and runtime costs are understood.

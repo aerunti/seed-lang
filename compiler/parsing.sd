@@ -187,15 +187,15 @@ pub fn parse_type(src: string, ref tokens: List[Token], ref pos: int) -> string 
   let t = take_type(ref tokens, ref pos, src);
   if t == "List" && is_punct(ref tokens, pos, src, "[") {
     pos = pos + 1;
-    let et = take_type(ref tokens, ref pos, src);
+    let et = parse_type(src, ref tokens, ref pos);
     expect_punct(ref tokens, ref pos, src, "]");
     return "List[" + et + "]";
   }
   if t == "Map" && is_punct(ref tokens, pos, src, "[") {
     pos = pos + 1;
-    let kt = take_type(ref tokens, ref pos, src);
+    let kt = parse_type(src, ref tokens, ref pos);
     expect_punct(ref tokens, ref pos, src, ",");
-    let vt = take_type(ref tokens, ref pos, src);
+    let vt = parse_type(src, ref tokens, ref pos);
     expect_punct(ref tokens, ref pos, src, "]");
     return "Map[" + kt + "," + vt + "]";
   }

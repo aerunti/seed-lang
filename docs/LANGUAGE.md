@@ -1224,6 +1224,13 @@ append_u8(ref b, 65);
   `int`/`bool` field. The write evaluates the right side before the index and
   bounds-checks the element once. String, bytes, List, Buf, Map, f64, struct and
   file fields of a list element remain refused.
+- **C2.1:** `List[List[T]]` is supported for `T` scalar, `string` or `f64`.
+  Rows are **moved** into the outer list (`push(ref grid, row)` invalidates
+  `row`) and the outer list drop releases every inner list; `mem_live` returns
+  to the baseline. Reading an element by value, copying the outer list,
+  assigning to it, `List[List[T]]` with struct/resource elements and
+  `Map[K,List[T]]` are refused in this slice.
+
 - `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
   move out. `remove_at` compacts the list without changing the order of the
   remaining elements. `set` still requires a copyable element.

@@ -477,7 +477,7 @@ fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
         expect_punct(ref tokens, ref pos, src, ")");
         return add_node(ref nodes, n0(N_MAPNEW));
       }
-      let elem = take_type(ref tokens, ref pos, src);
+      let elem = parse_type(src, ref tokens, ref pos);
       expect_punct(ref tokens, ref pos, src, "]");
       expect_punct(ref tokens, ref pos, src, "(");
       let list_args = List[int]();
@@ -2623,7 +2623,7 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       } else if gkind == TK_IDENT && ttext(ref tokens, pos, src) == "List" {
         pos = pos + 1;
         expect_punct(ref tokens, ref pos, src, "[");
-        let et = take_type(ref tokens, ref pos, src);
+        let et = parse_type(src, ref tokens, ref pos);
         expect_punct(ref tokens, ref pos, src, "]");
         expect_punct(ref tokens, ref pos, src, "(");
         expect_punct(ref tokens, ref pos, src, ")");

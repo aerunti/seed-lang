@@ -1,0 +1,6 @@
+struct P { a: int; }
+
+fn main() {
+  let grid = List[List[P]]();
+  print(len(grid));
+}

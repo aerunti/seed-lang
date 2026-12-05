@@ -2,6 +2,7 @@ pub fn list_owned_sidx(t: string) -> int {
   if !is_list_type(t) { return 0; }
   let inner = t[5..len(t) - 1];
   if inner == "file" { return 0 - 1; }
+  if is_list_type(inner) { return 0 - 2; }   // C2.1: elements are List descriptors
   if has(ref g_sindex, inner) { return struct_sidx(inner); }
   return 0;
 }
@@ -140,6 +141,7 @@ pub fn emit_list_walks(ref em: Buf, ref labels: List[int], ref patches: List[int
     let sidx = get(ref g_list_walk_sidx, i);
     let hold = get(ref g_list_walk_hold, i) == 1;
     let width = 8;
+    if sidx == 0 - 2 { width = 16; }
     if sidx > 0 { width = 8 * struct_size(sidx); }
     bindl(ref em, ref labels, get(ref g_list_walk_labels, i));
     // Same per-thread floor/panic and spill discipline as the copy helper:
@@ -177,6 +179,11 @@ pub fn emit_list_walks(ref em: Buf, ref labels: List[int], ref patches: List[int
     lower_ld(ref em, REG_ARG0, REG_FP, 0 - 48);
     if sidx == 0 - 1 {
       if !hold { lower_call(ref em, ref patches, g_rt_file_release); }
+    } else if sidx == 0 - 2 {
+      // C2.1: each element is a List descriptor (len at cursor, data at -8).
+      // Release/hold the inner list with the plain (scalar/string) element
+      // rule; nested owning elements are refused by the checker.
+      mem_list_lifetime(ref em, ref labels, ref patches, 0, hold);
     } else {
       mem_struct_lifetime(ref em, ref labels, ref patches, sidx, hold);
     }

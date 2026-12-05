@@ -1107,6 +1107,30 @@ fn ck_push_elem(node: Node, ref nodes: List[Node],
     return;
   }
   let etag = list_elem_tag(ref slots, tid, ref nodes);
+  if etag == TAG_LIST {
+    // C2.1: an outer List moves inner List descriptors; it never copies them.
+    let lt0 = list_expr_type(tid, ref nodes, ref slots);
+    let inner0 = lt0[5..len(lt0) - 1];
+    let li0 = inner0[5..len(inner0) - 1];
+    if is_list_type(li0) || has(ref g_sindex, li0) || li0 == "file" ||
+       li0 == "bytes" || li0 == "Buf" || li0 == "Map" {
+      die("seedc: check: List[List[T]] supports only scalar, string and " +
+          "f64 elements in this slice");
+    }
+    let vid0 = get(ref kids, 1);
+    let value0 = get(ref nodes, vid0);
+    if list_expr_type(vid0, ref nodes, ref slots) != inner0 {
+      die("seedc: check: push of a nested List with a different element type");
+    }
+    if value0.kind != N_VAR {
+      die("seedc: check: push of a nested List requires an owned list variable");
+    }
+    if ck_is_refparam(value0.name) {
+      die("seedc: check: cannot move out of a 'ref' parameter '" +
+          value0.name + "'");
+    }
+    return;
+  }
   if !ck_copyable_tag(etag) && !ck_linear_tag(etag) && etag != TAG_FILE {
     die("seedc: check: List resource elements are not supported by native push");
   }
@@ -1223,6 +1247,14 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     die("seedc: check: a closure is only supported as a 'let' initializer in " +
         "this slice ('" + g_ck_fn + "')");
   }
+  if node.kind == N_LISTNEW && is_list_type(node.name) {
+    let li0 = node.name[5..len(node.name) - 1];
+    if is_list_type(li0) || has(ref g_sindex, li0) || li0 == "file" ||
+       li0 == "bytes" || li0 == "Buf" || li0 == "Map" {
+      die("seedc: check: List[List[T]] supports only scalar, string and " +
+          "f64 elements in this slice");
+    }
+  }
   if node.kind == N_LISTNEW && len(kids) > 0 {
     if len(kids) != 1 || expr_tag(get(ref kids, 0), ref nodes, ref slots) != 0 {
       die("seedc: check: List constructor capacity must be one int");
@@ -1289,6 +1321,10 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         }
       }
       let etag = list_elem_tag(ref slots, get(ref kids, 0), ref nodes);
+      if etag == TAG_LIST {
+        die("seedc: check: reading a List element of a nested List is not " +
+            "supported in this slice; only push moves rows");
+      }
       if !ck_copyable_tag(etag) {
         die("seedc: check: cannot index a List of resources");
       }
@@ -1973,7 +2009,8 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       }
       if node.name == "push" && k == 2 &&
          (ck_linear_tag(list_elem_tag(ref slots, get(ref kids, 0), ref nodes)) ||
-          list_elem_tag(ref slots, get(ref kids, 0), ref nodes) == TAG_FILE) {
+          list_elem_tag(ref slots, get(ref kids, 0), ref nodes) == TAG_FILE ||
+          list_elem_tag(ref slots, get(ref kids, 0), ref nodes) == TAG_LIST) {
         let moved = get(ref nodes, get(ref kids, 1));
         if moved.kind == N_VAR { ck_rec_move(moved.name); }
       }
@@ -2620,6 +2657,12 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       set(ref g_fn_local_sig, ckey, intern_sig(sig));
       return;
     }
+    let vlt0 = list_expr_type(value, ref nodes, ref slots);
+    if is_list_type(vlt0) && is_list_type(vlt0[5..len(vlt0) - 1]) &&
+       vraw.kind != N_LISTNEW {
+      die("seedc: check: copying a List of List is not supported; move " +
+          "rows into the outer List with push");
+    }
     if vraw.kind == N_SPAWN {
       if len(node.fields) > 0 {
         die("seedc: check: a task handle cannot be annotated; write " +
@@ -2804,6 +2847,13 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     if target.kind == N_VAR &&
        has(ref g_closure_defs, g_ck_fn + ":" + target.name) {
       die("seedc: check: a closure cannot be reassigned in '" + g_ck_fn + "'");
+    }
+    if target.kind == N_VAR && has(ref g_ltag, target.name) &&
+       get(ref g_ltag, target.name) == TAG_LIST &&
+       has(ref slots, target.name) &&
+       enc_tag(get(ref slots, target.name)) == TAG_LIST {
+      die("seedc: check: assignment to a List of List is not supported; " +
+          "move rows into the outer List with push");
     }
     if target.kind == N_VAR && has(ref slots, target.name) &&
        ck_linear_tag(enc_tag(get(ref slots, target.name))) {
