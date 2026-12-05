@@ -1,0 +1,39 @@
+// E4 pilot: three folds share one traversal that takes a named step value.
+fn add(a: int, b: int) -> int {
+  return a + b;
+}
+
+fn mul(a: int, b: int) -> int {
+  return a * b;
+}
+
+fn max(a: int, b: int) -> int {
+  if a > b {
+    return a;
+  }
+  return b;
+}
+
+fn fold(xs: List[int], init: int, step: fn(int, int) -> int) -> int {
+  let acc = init;
+  let i = 0;
+  while i < len(xs) {
+    acc = step(acc, xs[i]);
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let xs = List[int]();
+    push(ref xs, 2);
+    push(ref xs, 3);
+    push(ref xs, 4);
+    print(fold(xs, 0, add));
+    print(fold(xs, 1, mul));
+    print(fold(xs, 0, max));
+  }
+  print(mem_live() == before);
+}

@@ -1,0 +1,36 @@
+// E3 pilot target: one stack over T, reused for int and string.
+struct Stack[T] {
+  items: List[T];
+}
+
+fn stack_new[T]() -> Stack[T] {
+  return Stack[T] { items: List[T]() };
+}
+
+fn stack_push[T](ref s: Stack[T], v: T) {
+  push(ref s.items, v);
+}
+
+fn stack_pop[T](ref s: Stack[T]) -> T {
+  return pop(ref s.items);
+}
+
+fn stack_len[T](ref s: Stack[T]) -> int {
+  return len(s.items);
+}
+
+fn main() {
+  let before = mem_live();
+  let a = stack_new[int]();
+  stack_push[int](ref a, 10);
+  stack_push[int](ref a, 20);
+  print(stack_len[int](ref a));
+  print(stack_pop[int](ref a));
+  print(stack_len[int](ref a));
+  let b = stack_new[string]();
+  stack_push[string](ref b, "x");
+  stack_push[string](ref b, "y");
+  print(stack_len[string](ref b));
+  print(stack_pop[string](ref b));
+  print(mem_live() == before);
+}
