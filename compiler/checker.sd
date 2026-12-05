@@ -3593,6 +3593,33 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     }
     let ckenc = slot_of(ref slots, node.name);
     if enc_tag(ckenc) == TAG_LIST {
+      if node.ival == 2 {
+        let nlt = list_type_by_name(node.name);
+        if !is_list_type(nlt) {
+          die("seedc: check: nested List assignment needs a List variable");
+        }
+        let ninner = nlt[5..len(nlt) - 1];
+        if !is_list_type(ninner) {
+          die("seedc: check: nested List assignment needs List[List[T]]");
+        }
+        let nie = ninner[5..len(ninner) - 1];
+        if nie != "int" && nie != "bool" {
+          die("seedc: check: nested List write supports only int/bool " +
+              "elements");
+        }
+        let nk = node.kids;
+        ck_expr(get(ref nk, 0), ref nodes, ref slots);
+        ck_expr(get(ref nk, 1), ref nodes, ref slots);
+        ck_expr(get(ref nk, 2), ref nodes, ref slots);
+        if expr_tag(get(ref nk, 0), ref nodes, ref slots) != 0 ||
+           expr_tag(get(ref nk, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: nested List indices must be integers");
+        }
+        if expr_tag(get(ref nk, 2), ref nodes, ref slots) != type_tag(nie) {
+          die("seedc: check: nested List value incompatible with the element");
+        }
+        return;
+      }
       if node.ival != 1 { die("seedc: check: nested List index assignment is not supported"); }
       ck_expr(get(ref kids, 1), ref nodes, ref slots);
       ck_expr(get(ref kids, 0), ref nodes, ref slots);

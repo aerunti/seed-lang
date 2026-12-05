@@ -80,6 +80,10 @@ of superseded proposals and dated experiments live in Git history.
   does not touch the outer list. Nested element assignment
   (`grid[i][j] = ...`), outer copies, struct/resource inner elements and
   `Map[K,List[T]]` remain refused.
+- C2.3 adds `grid[i][j] = x` for `int`/`bool` inner elements. The value is
+  evaluated first, then the outer index, then the inner index; both bounds are
+  checked once and the store is direct (no copy). String/f64 writes, outer
+  copies and `Map[K,List[T]]` remain refused.
 - C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
   construction and on `let c = s.b`, release on scope exit, and use by `len`,
   `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct

@@ -1229,8 +1229,10 @@ append_u8(ref b, 65);
   invalidates `row`) and the outer list drop releases every inner list;
   `mem_live` returns to the baseline. **C2.2** adds deep-copy reads:
   `let r = grid[i]` materializes an independent copy of the inner list, so
-  mutating `r` does not change `grid`; `len(grid[i])` works too. Copying the
-  outer list, assigning to it, `grid[i][j] = ...`, `List[List[T]]` with
+  mutating `r` does not change `grid`; `len(grid[i])` works too. **C2.3** adds
+  `grid[i][j] = x` for `int`/`bool` inner elements: the value is evaluated
+  first, then the outer index, then the inner index, each bounds-checked once.
+  Copying the outer list, assigning to it, `List[List[T]]` with
   struct/resource elements and `Map[K,List[T]]` are refused in this slice.
 - **C1.1:** a struct or resource field of type `bytes` occupies two words and
   owns a heap buffer. `len`, `print`, `str` and `write` accept `s.b`, and

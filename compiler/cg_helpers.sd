@@ -1173,6 +1173,20 @@ pub fn try_shape(sidx: int) -> int {
 
 
 // Returns empty when the form does not yet have a recoverable type.
+pub fn list_type_by_name(name: string) -> string {
+  let i = len(g_list_names);
+  while i > g_list_local_start {
+    i = i - 1;
+    if get(ref g_list_names, i) == name { return get(ref g_list_types, i); }
+  }
+  i = g_list_global_end;
+  while i > 0 {
+    i = i - 1;
+    if get(ref g_list_names, i) == name { return get(ref g_list_types, i); }
+  }
+  return "";
+}
+
 pub fn list_expr_type(id: int, ref nodes: List[Node],
                   ref slots: Map[string, int]) -> string {
   let node = get(ref nodes, id);
