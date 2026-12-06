@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # N9 P3 — cold bootstrap chain, Milestone A: no Python anywhere in it.
 #   cc -> seed0 -> S1 -> S2 -> S3; S2 and S3 must be byte-identical.
-#   Then the full compiler corpus (74 positive + 93 negative) is compiled through
+#   Then the full compiler corpus (75 positive + 95 negative) is compiled through
 #   the chain's fixed-point compiler: positives must build and run; negatives
 #   must be refused with a diagnostic (a crash, a timeout or a partial
 #   artifact is not a rejection).

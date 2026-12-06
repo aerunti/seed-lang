@@ -11,7 +11,7 @@
 # Out-of-subset negatives
 # (move/file/spawn/unsafe/enum/match/ptr/try/parallel) test rules the
 # native checker does not have yet; the native negative corpus stays the
-# 93 compiler-corpus negatives (checkgate.sh) plus the in-subset cases below, whose
+# 95 compiler-corpus negatives (checkgate.sh) plus the in-subset cases below, whose
 # expectations in tests/negative_native/ name the same rule in the
 # checker's documented phrasing.
 set -u
