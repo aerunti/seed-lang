@@ -2873,7 +2873,7 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     if vraw.kind == N_VAR &&
        map_vtype_get(g_ck_fn + ":" + vraw.name) != "" {
       die("seedc: check: copying a Map with List values is not supported; " +
-          "rebuild it in '" + g_ck_fn + "'");
+          "rebuild it with 'for k, v in m' + 'set' in '" + g_ck_fn + "'");
     }
     if vraw.kind == N_CALL {
       let crt0 = fn_ret_type(vraw.name);
@@ -3055,8 +3055,8 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     }
     if target.kind == N_VAR &&
        map_vtype_get(g_ck_fn + ":" + target.name) != "" {
-      die("seedc: check: copying a Map with List values is not supported in '" +
-          g_ck_fn + "'");
+      die("seedc: check: copying a Map with List values is not supported; " +
+          "rebuild it with 'for k, v in m' + 'set' in '" + g_ck_fn + "'");
     }
     if target.kind == N_VAR && has(ref slots, target.name) &&
        ck_linear_tag(enc_tag(get(ref slots, target.name))) {

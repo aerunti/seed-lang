@@ -135,7 +135,8 @@ All notable changes to Seed are recorded here. The project is alpha; the
 - `for k, v in Map[string,List[T]]` yields the key and a deep copy of the row,
   in insertion order. The row binding is one owned list reused across
   iterations and released at loop exit, so `break`/`continue` do not leak;
-  copying the Map by value is still refused.
+  copying the Map by value is still refused, and the diagnostic points at the
+  supported deep-copy idiom `for k, v in m { set(ref copy, k, v); }`.
 - HTTP adoption gate: `tests/http_adoption/server.sd` imports the HTTP library
   with an alias, builds the body from `List[List[int]]` and
   `Map[string,List[int]]`, and serves one loopback response (`{"sum":13}`).

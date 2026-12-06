@@ -97,7 +97,9 @@ of superseded proposals and dated experiments live in Git history.
   index, and `for k, v` yields the key plus a deep copy of the row (the binding
   is one owned list overwritten per iteration and released at loop exit, so
   `break`/`continue` are safe). Copying the Map and returning it by value are
-  outside this bounded slice; the old row is released with the store.
+  outside this bounded slice; the diagnostic points at rebuilding with
+  `for k, v in m { set(ref copy, k, v); }`, which is also a deep copy because
+  `v` is materialized per iteration. The old row is released with the store.
 - C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
   construction and on `let c = s.b`, release on scope exit, and use by `len`,
   `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct

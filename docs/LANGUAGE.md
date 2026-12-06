@@ -1267,8 +1267,10 @@ append_u8(ref b, 65);
   copy, and map drop releases every stored row. `value_at(ref m, i)` also
   returns a deep copy of the row at that insertion index, and `for k, v` yields
   the key plus a deep copy of the row (one owned binding reused across
-  iterations). Copying the Map and returning it by value are refused; replacing
-  a key leaves the old row until the scope ends (bounded semantics).
+  iterations). Copying the Map and returning it by value are refused; to
+  duplicate a list-valued Map, rebuild it with `for k, v in m { set(ref copy, k, v); }`
+  (each `v` is already a copy). Replacing a key leaves the old row until the
+  scope ends (bounded semantics).
 
 - `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
   move out. `remove_at` compacts the list without changing the order of the
