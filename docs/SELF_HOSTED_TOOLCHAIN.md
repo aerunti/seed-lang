@@ -1,0 +1,236 @@
+# Plano: toolchain auto-hospedado (C só para o `seed0`, depois Seed)
+
+Status: plano de engenharia (2026-12-06). Depende de
+[SCRIPTING.md](SCRIPTING.md): executar Seed como script é o pré-requisito.
+Objetivo final: **nenhum `.sh` ou `.ps1` no toolchain**. C apenas para gerar o
+`seed0`; a partir dele, compilador, ferramentas, build, testes e release são
+Seed.
+
+## 1. Contrato de bootstrap
+
+```
+cc + bootstrap/*.c  ->  seed0            (C, única etapa não-Seed)
+seed0 compiler/seedc.sd  ->  seedc       (Seed)
+seedc tools/seed/*.sd  ->  seed, seed-build, seed-test, seed-release  (Seed)
+seedc script.sd  ->  binário do usuário  (runtime de script)
+```
+
+Regras:
+
+- `bootstrap/` e o compilador C (`cc`/`clang`/MSVC) são a **única** dependência
+  de linguagem para o cold start.
+- O cold path não pode depender de `.sh`: hoje `tools/seedbuild.sh` orquestra
+  `seed0 -> seedc`; a parte fria deve virar uma invocação direta
+  (`seed0 compiler/seedc.sd .build/seedc`) no Makefile/C ou um `build0` C.
+- Depois de `seedc`, todo o tooling do repositório é Seed.
+- Ferramentas **externas** continuam permitidas como subprocessos (cc, git,
+  openssl, codesign, tar, gh, objdump, ...). O que desaparece é a **orquestração
+  em shell/PowerShell**, não o compilador C nem utilitários do sistema.
+- O `Makefile` pode permanecer como dispatcher fino ou ser substituído por
+  `seed build`; isso é uma fase separada (Fase 7), não um requisito para
+  remover `.sh`/`.ps1`.
+
+> Se “Seed apenas” significar também zero ferramentas externas, isso exigiria
+> reimplementar git, tar/zip, TLS, assinatura e leitura de ELF/Mach-O/PE. Está
+> fora do escopo; o contrato acima é o que torna o objetivo viável.
+
+## 2. Inventário atual (2026-12-06)
+
+| Repositório | Arquivos `.sh`/`.ps1` | Linhas |
+|---|---:|---:|
+| `seed-lang` | 120 | 20.873 |
+| `seed-libs` | 25 | 2.796 |
+| **Total** | **145** | **23.669** |
+
+Distribuição no `seed-lang`: 64 em `tests/`, 25 em `tools/`, 6 em
+`experiments/r8`, 6 no harness do devtime, 4 em `bootstrap/tests`, 4 em
+`site/scripts`, 2 em `tests/lib`. Os maiores: `windows_corpus.ps1` (94 KB),
+`seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
+`r8/run.sh` (27 KB), `seeddeps.sh` (24 KB).
+
+Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
+`sed` (225), `grep` (210), `rm` (186), `cmp` (142), `head` (120), `mktemp`
+(109), `cc` (105), `openssl` (89), `cp` (82), `codesign` (60), `awk` (57),
+`python3` (55), `sha256sum` (32), `readelf` (21), `otool` (20), `git` (14),
+`objdump` (10), `zip` (8), `lipo` (7), `tar` (6), `gh` (via release).
+
+## 3. Classificação e ordem de migração
+
+| Classe | Exemplos | Dificuldade | Fase |
+|---|---|---|---|
+| Ferramentas estáticas | `concept_budget`, `surface_audit`, `doc_consistency`, `surface_coverage` | baixa | 1 |
+| Projeto/instalação | `seed_project.sh/.ps1`, `seed_install.*`, `seeddeps.sh`, `seed_units.*` | média | 1 |
+| Build/cache | `seedbuild.sh/.ps1`, `seed_stage1`, `native_compiler` | média | 1–2 |
+| Test runners nativos | `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`, `intersections`, `codegen_*` | alta (processos, diff, timeouts) | 2 |
+| Testes de rede/TLS/HTTP | `seedc_net`, `http_*`, `tls_*`, `net_*` | alta (servidores, sockets, OpenSSL) | 2/5 |
+| macOS | `macos_*`, `shared_lib_macos`, `release_toolchain` | alta (codesign/otool/lipo) | 3 |
+| Windows | `windows_corpus.ps1`, `gates.ps1`, `machine.ps1`, `release_windows.ps1`, twins `.ps1` | muito alta (Win32, PE, assinatura) | 4 |
+| seed-libs | `run-tests.*`, `units.sh`, testes de pacote | média/alta | 5 |
+| Experimentos/site | `experiments/r8`, `devtime/harness`, `site/scripts` | baixa/média | 6 |
+
+## 4. Capacidades que precisam existir em Seed
+
+Pré-requisitos da trilha de scripting (Fase 0 de `SCRIPTING.md`), mais o que o
+toolchain exige:
+
+1. **Processos**: `run`, `capture`, `spawn`, pipes, timeout/kill, exit code,
+   stdout/stderr separados, ambiente e cwd por processo.
+2. **Filesystem**: mkdir/rm/rename/copy/symlink/stat/chmod/temp, path e glob.
+3. **Texto/bytes**: split, trim, starts/ends, regex? (substituir `grep/sed/awk`
+   nos casos simples), comparação binária (`cmp`), diff de texto.
+4. **Hash**: SHA-256 (já em `seed-libs/crypto`) para cache/goldens; evitar
+   `sha256sum`/`shasum` externos.
+5. **JSON/TOML**: `seed-libs/json`; parser TOML de `seeddeps` (já em Seed).
+6. **Rede**: `seed-libs/net/http/tls` para substituir servidores/clientes
+   Python/OpenSSL onde possível; OpenSSL continua como interop externo.
+7. **Concorrência**: tasks do Seed ou pool de processos para `-j`/paralelo.
+8. **Assinatura/empacotamento**: invocar `codesign`, `signtool`, `tar`, `zip`,
+   `lipo`, `objdump`/`readelf`/`otool` como processos.
+9. **Windows**: FFI/Win32 para registro, recursos PE, version info, ícones,
+   Authenticode (`release_windows.ps1`); ou delegar a `signtool`/`rc`.
+10. **Sinais/traps**: para matar processos e limpar temporários.
+
+## 5. Estratégia de migração (strangler)
+
+Para cada script:
+
+1. criar `tools/seed/<nome>.sd` com a mesma interface e saída;
+2. rodar **diferencial**: script antigo × script Seed com os mesmos inputs,
+   comparando stdout, stderr, exit code, efeitos no filesystem e performance;
+3. trocar o Makefile/CI para chamar `seed <nome>` (ou `seed run tools/seed/...`);
+4. manter o `.sh`/`.ps1` até a matriz dos três SOs ficar verde;
+5. apagar o script antigo e o gêmeo `.ps1`;
+6. adicionar um caso em `tests/scripting/` e atualizar docs.
+
+Portão mecânico no final:
+
+```sh
+# deve falhar se existir qualquer .sh/.ps1 no toolchain
+find tools tests bootstrap -name '*.sh' -o -name '*.ps1'
+```
+
+(`bootstrap/` só pode conter C/Makefile; nenhum `.sh`.)
+
+## 6. Fases
+
+### Fase 0 — Scripting (pré-requisito)
+
+Entregar de `SCRIPTING.md`: shebang, `seed run FILE.sd`, cache, `args()`
+completo, stdin/env/cwd/stderr, processo e fs mínimos. Sem isso, nenhum script
+pode ser portado.
+
+Aceite: `./script.sd` e `seed run script.sd` em Linux, macOS e Windows (via
+`sdrun`), com args/stdin/env/exit/imports.
+
+### Fase 1 — Núcleo do toolchain em Seed (Linux)
+
+- CLI `seed` compilada de Seed (não shell) com `new/init/check/build/run/test/
+  doc/pkg/script`.
+- `seed_project`, `seed_install`, `seeddeps`, `seed_units` em Seed.
+- `seedbuild` frio direto por `seed0`; cache quente em Seed.
+- Ferramentas estáticas: `concept_budget`, `surface_audit`,
+  `doc_consistency`, `surface_coverage`.
+- Remover os `.sh` correspondentes e os `.ps1` gêmeos.
+
+Aceite: `seed new/check/build/run/test/doc` no Linux sem shell; `make toolchain`
+usa `seed0` direto; `make docs`/`surface` verdes.
+
+### Fase 2 — Test runners Linux
+
+- `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`,
+  `intersections`, `codegen_*`, `boot`, `strict`, `r8`.
+- Comparação binária/goldens, timeouts, paralelismo.
+- Testes de rede/TLS nativos.
+
+Aceite: `make gates` e `make libs` sem `.sh` no caminho; 365 casos + fuzz +
+mutação verdes; self-host em ponto fixo.
+
+### Fase 3 — macOS arm64
+
+- Preparar `macmini`, `make toolchain CC=clang`, gates arm64.
+- `macos_*`, `shared_lib_macos`, `release_toolchain` em Seed; `codesign`,
+  `otool`, `lipo` via processo.
+- Cache/signing de binários de script.
+
+Aceite: matriz macOS sem `.sh`/`.ps1`; `macos-arm64-gates` e `libs` verdes.
+
+### Fase 4 — Windows
+
+- `seed.exe` compilado de Seed; `sdrun`/associação; sem `.ps1`.
+- `windows_corpus.ps1` (94 KB), `gates.ps1`, `machine.ps1`,
+  `release_windows.ps1`, `windows_corpus`, `shared_lib.ps1`, `sxs_majors.ps1`.
+- Win32 FFI para registro/recursos/assinatura; ou `signtool`/`rc` externos.
+- Paths/quoting/CRLF/console.
+
+Aceite: corpus Windows completo sem `.ps1`; instalador/release funcionam.
+
+### Fase 5 — seed-libs
+
+- `run-tests.sh/.ps1`, `tests/lib/units.sh`, testes HTTP/TLS/net/crypto.
+- Servidores Python de teste substituídos por `seed-libs/http` onde possível;
+  OpenSSL apenas para interop.
+- `make libs` sem shell.
+
+Aceite: 42/44 pacotes nos três SOs; interop TLS.
+
+### Fase 6 — Experimentos, site e restos
+
+- `experiments/r8/run.sh`, `experiments/devtime/harness/*`, `site/scripts/*`.
+- Substituir Makefile por `seed build` (opcional, Fase 7).
+
+### Fase 7 — Makefile e CI (opcional, mas coerente)
+
+- `seed build`, `seed test`, `seed gate` substituem alvos Make.
+- CI YAML (não é `.sh`/`.ps1`) chama o binário `seed`.
+- Gate de repositório: zero `.sh`/`.ps1`.
+
+## 7. Teste e aceitação
+
+Matriz por script migrado:
+
+- mesmo input, mesmo output/exit/arquivos;
+- Linux `evolua` (x86_64), macOS `macmini` (arm64), Windows local;
+- caminhos com espaço/Unicode, CRLF/BOM, env, cwd, stdin;
+- timeout/sinal/interrupção;
+- performance: startup do script e tempo total do gate sem regressão >10%;
+- cache de compilação de scripts com hit/miss.
+
+Aceitação global:
+
+1. zero `.sh`/`.ps1` em `tools/`, `tests/`, `bootstrap/`, `experiments/`,
+   `site/` e `seed-libs/`;
+2. cold bootstrap: `cc` + `bootstrap/` → `seed0` → `seedc` → `seed`, sem shell;
+3. `make gates`, `make libs`, `make docs`, gates macOS e corpus Windows verdes;
+4. self-host em ponto fixo; versões/tag assinadas;
+5. docs atualizados e `CHANGELOG` com a migração.
+
+## 8. Riscos
+
+| Risco | Mitigação |
+|---|---|
+| Windows: Win32/PE/assinatura no PowerShell | FFI Win32 ou `signtool`/`rc` externos; fase isolada |
+| Diferenças de shell (globs, pipes, quoting) | biblioteca de processo/glob; testes com espaços/aspas |
+| Python embutido nos testes | substituir por Seed HTTP/TLS; manter Python só como interop opcional |
+| Performance de centenas de scripts | cache de compilação + binário `seed` persistente |
+| Cold bootstrap circular | fronteira C/seed0 explícita; sem cache no cold path |
+| Regressão silenciosa nos gates | diferencial obrigatório antes de apagar o script |
+| macOS assinatura/Gatekeeper | codesign ad-hoc, teste em imagem limpa |
+| Makefile ainda chama shell | portão `grep` nos alvos + fase 7 |
+| Scripts inseguros/quoting | `ArgumentList`, validação, cache 0700 |
+
+## 9. Ordem imediata
+
+1. Executar a Fase 0 de `SCRIPTING.md` (script mode Linux).
+2. Portar `tools/concept_budget.sh` como primeiro diferencial (baixo risco).
+3. Portar `surface_audit`/`doc_consistency`/`surface_coverage`.
+4. Portar `seed_project.sh` → `seed_project.sd` e o CLI `seed`.
+5. Portar `seedbuild` (quente) e remover a dependência de `seedbuild.sh` no
+   cold path.
+6. Seguir a tabela da seção 3.
+
+## 10. Não objetivos
+
+- Eliminar o compilador C (`seed0`) ou o `cc` do bootstrap.
+- Eliminar ferramentas externas de sistema (git, openssl, codesign, tar).
+- Reimplementar Bash/pipelines dentro da linguagem.
+- Garantir compatibilidade binária de cache entre versões.

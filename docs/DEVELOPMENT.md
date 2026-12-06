@@ -228,6 +228,14 @@ them together with the Markdown guides into `build/doc`, and
 `seed doc --check` validates public docs, required sections, links and guides.
 See [DOCS.md](DOCS.md) and `tools/seed_doc.sd`.
 
+## Self-hosted toolchain
+
+The goal is C only for `seed0`, then Seed for the whole toolchain: compiler,
+project commands, build, tests and release, with no `.sh`/`.ps1`. The roadmap
+and the migration order are in
+[SELF_HOSTED_TOOLCHAIN.md](SELF_HOSTED_TOOLCHAIN.md); script execution is the
+prerequisite described in [SCRIPTING.md](SCRIPTING.md).
+
 ## Contribution rules
 
 1. Keep the language contract, checker, stage-0 behavior and tests aligned.
