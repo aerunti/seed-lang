@@ -67,9 +67,10 @@ Estado original que bloqueava a trilha (2026-12-06):
 | fs mutável | `mkdir(path)`, `remove(path)` (arquivo ou diretório vazio), `rename(old,new)` e `stat(path)` (−1 ausente, 0 arquivo, 1 diretório, 2 outro) nos três |
 | processo | `process_run(argv)`, `process_capture(argv)` e `process_status()` no **Linux** (fork/execve/pipe/wait4); macOS e Windows fail-closed com mensagem de compilação |
 
-Limitações atuais: processo externo, `fs` mutável e o runner em Seed dependem
-do restante da Fase 4/5. O modo script funciona no PowerShell 5.1; o modo
-projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
+Limitações atuais: `process` no macOS/Windows (fail-closed; `posix_spawn` e
+`CreateProcessW` pendentes), timeout/kill/sinais e o runner em Seed dependem do
+restante da Fase 4/5. O modo script funciona no PowerShell 5.1; o modo projeto
+no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 | `read_line()` | documentado como ausente; `/dev/stdin` funciona só no Linux |
 | `getenv`/`cwd`/`chdir` | ausentes (não estão no target ABI) |
 | `mkdir`/`rm`/`rename`/`stat` | ausentes; só `read_dir`, `read_file`, `write_file` |
