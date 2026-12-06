@@ -78,5 +78,6 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_wrapper.ps1') -Destination
 $launcherPath = Join-Path $binDir 'seed.cmd'
 $launcher = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'seed_launcher.cmd'))
 [System.IO.File]::WriteAllText($launcherPath, ($launcher -replace "`r?`n", "`r`n"))
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'sdrun.cmd') -Destination (Join-Path $binDir 'sdrun.cmd') -Force
 
 Write-Host "seed_install: installed into $Destination (bin/seed.cmd, lib/seed/seedc.exe)"

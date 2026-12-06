@@ -1930,21 +1930,22 @@ pub fn dir_of(path: string) -> string {
 // '/', which Windows file APIs accept as well.
 pub fn path_norm(p: string) -> string {
   let parts = List[string]();
-  let cur = "";
+  // Slice whole segments at separators. Building the segment one byte at a time
+  // used `p[i..i+1]`, which cuts a multi-byte UTF-8 character (a path under
+  // `dir ç/` panicked before the source was even read).
+  let start = 0;
   let i = 0;
   while i < len(p) {
     if path_is_sep(byte_at(p, i)) {
-      if cur != "" {
-        push(ref parts, cur);
+      if i > start {
+        push(ref parts, p[start..i]);
       }
-      cur = "";
-    } else {
-      cur = cur + p[i..i + 1];
+      start = i + 1;
     }
     i = i + 1;
   }
-  if cur != "" {
-    push(ref parts, cur);
+  if start < len(p) {
+    push(ref parts, p[start..len(p)]);
   }
   let stack = List[string]();
   let k = 0;

@@ -228,9 +228,17 @@ seed cache clean --all
 seed hello.sd -o /tmp/hello   # compile only, no cache
 ```
 
-On Windows, `seed hello.sd` and `seed run hello.sd` use
-`tools/seed_run.ps1` and the same cache. `sdrun.cmd` and `.sd` file association
-are not installed yet; `env(name)` is currently fail-closed on Windows.
+On Windows, `seed hello.sd`, `seed run hello.sd` and `sdrun hello.sd` use
+`tools/seed_run.ps1` and the same cache. To associate `.sd` with the runner for
+the current user (not done by the installer):
+
+```powershell
+$seed = Join-Path $env:LOCALAPPDATA 'Programs\Seed\bin\sdrun.cmd'
+cmd /c assoc .sd=SeedScript
+cmd /c ftype SeedScript="$seed" "%1"
+```
+
+`env(name)` is currently fail-closed on Windows.
 
 For compiler-only options such as `--check`, invoke the installed compiler:
 `$HOME/.local/lib/seed/seedc --check hello.sd` on Linux/macOS, or

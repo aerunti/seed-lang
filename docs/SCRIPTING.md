@@ -61,7 +61,8 @@ Estado original que bloqueava a trilha (2026-12-06):
 | stdin | `read_line()` com LF/CRLF/EOF (string vazia no EOF) |
 | stderr | `eprintln(string)` |
 | ambiente | `env(name)` no Linux/macOS; no Windows falha com mensagem explícita |
-| testes | Linux 21/21 (`tests/scripting/run.sh`), Windows 20/20 (`run.ps1`, PowerShell 5.1), corpus nativo 365/365 |
+| testes | Linux 22/22 (`tests/scripting/run.sh`), Windows 21/21 (`run.ps1`, PowerShell 5.1), macOS 22/22; corpus nativo 365/365 |
+| caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
 
 Limitações atuais: `env` no Windows, `cwd/chdir`, processo externo e o runner
 em Seed dependem das fases 2–4. O modo script funciona no PowerShell 5.1; o
@@ -280,11 +281,13 @@ Entregáveis:
 3. cache em `%LOCALAPPDATA%\Seed\bin`; `.exe`; quoting de args com espaços —
    **feito**;
 4. stdin/out/err e exit code — **feito** (`read_line`, `eprintln`);
-5. associação `.sd` documentada — pendente; `sdrun.cmd` ainda não existe;
-6. testes no Windows local — **20/20**.
+5. `sdrun.cmd` instalado; associação `.sd` documentada (não forçada) —
+   **feito**;
+6. testes no Windows local — **21/21**.
 
-Aceite: `seed run hello.sd`, args, stdin, exit code e cache; paths com espaço —
-**verificado**. `env` está fail-closed no Windows por enquanto.
+Aceite: `sdrun hello.sd`, `seed run`, args, stdin, exit code e cache; paths
+com espaço e BOM/CRLF — **verificado**. `env` está fail-closed no Windows por
+enquanto.
 
 ### Fase 4 — Paridade de script (`process`, `fs`, `os`)
 

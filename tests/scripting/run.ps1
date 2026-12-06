@@ -181,6 +181,13 @@ exit `$LASTEXITCODE
     Copy-Item -LiteralPath $hello -Destination $spaceFile -Force
     Eq 'space path' ((Invoke-Runner @($spaceFile)) | Out-String).Trim() 'hello-script'
 
+    # 11b. BOM + CRLF source
+    $bomFile = Join-Path $Tmp 'bom.sd'
+    $bomText = [IO.File]::ReadAllText($hello) -replace "`r?`n", "`r`n"
+    $bomBytes = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes($bomText)
+    [IO.File]::WriteAllBytes($bomFile, $bomBytes)
+    Eq 'bom crlf' ((Invoke-Runner @($bomFile)) | Out-String).Trim() 'hello-script'
+
     # 12. cache stat and TTL clean
     $stat = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner cache stat | Out-String)
     if ($stat -match 'scripts=([1-9][0-9]*)') { Ok } else { Bad "cache stat: $stat" }

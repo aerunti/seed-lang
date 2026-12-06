@@ -15,8 +15,11 @@ All notable changes to Seed are recorded here. The project is alpha; the
 - `read_line()` (fd 0, LF/CRLF, empty at EOF) and `eprintln(string)` (fd 2) as
   runtime builtins; `env(name)` on POSIX (including macOS arm64, where the
   synthetic argv block now copies the entry `envp`).
-- `tests/scripting/` with `run.sh` (21 checks) and `run.ps1` (20 checks),
-  green on Linux, Windows (PowerShell 5.1) and macOS arm64.
+- `tests/scripting/` with `run.sh` (22 checks) and `run.ps1` (21 checks),
+  green on Linux, Windows (PowerShell 5.1) and macOS arm64, including a
+  Unicode directory and a BOM+CRLF source.
+- `sdrun.cmd` and a launcher that falls back to Windows PowerShell 5.1 when
+  pwsh is absent.
 - `make toolchain CC=clang` on macOS arm64 now emits a native Mach-O `seedc`
   (and `seedc-self`) instead of only the cross ELF artifact.
 
@@ -29,6 +32,8 @@ All notable changes to Seed are recorded here. The project is alpha; the
   next to the source; `-o OUT` keeps compile-only behavior.
 - `seed_project.ps1`/`seed_wrapper.ps1` run under Windows PowerShell 5.1 as
   well as pwsh 7 for script mode.
+- `path_norm` slices import paths at separators instead of one byte at a time,
+  so a script under a Unicode directory (`dir ç/`) compiles.
 
 ## [0.1.6-alpha] - 2026-12-05
 

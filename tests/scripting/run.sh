@@ -122,6 +122,12 @@ mkdir -p "$TMP/dir with space"
 cp "$HERE/hello.sd" "$TMP/dir with space/hello.sd"
 eq "space path" "$(bash "$RUN" "$TMP/dir with space/hello.sd")" "hello-script"
 
+# 11b. BOM + CRLF source in a Unicode directory
+mkdir -p "$TMP/dir ç"
+printf '\xef\xbb\xbf' > "$TMP/dir ç/bom.sd"
+sed 's/$/\r/' "$HERE/hello.sd" >> "$TMP/dir ç/bom.sd"
+eq "bom crlf path" "$(bash "$RUN" "$TMP/dir ç/bom.sd")" "hello-script"
+
 # 12. cache stat and TTL clean
 n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
 [ "${n:-0}" -ge 1 ] && ok || bad "cache stat: $n"
