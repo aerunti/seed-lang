@@ -232,11 +232,17 @@ if [ ! -x "$ROOT/.build/seeddeps" ]; then
     || fail "cannot compile seeddeps"
   chmod +x "$ROOT/.build/seeddeps"
 fi
-(cd "$PROJ" && SEEDC_BIN="$NAT" \
+if [ ! -x "$ROOT/.build/seed_project" ]; then
+  "$NAT" "$ROOT/tools/seed/seed_project.sd" "$ROOT/.build/seed_project" \
+    || fail "cannot compile seed_project"
+  chmod +x "$ROOT/.build/seed_project"
+fi
+(cd "$PROJ" && SEED_ROOT="$ROOT" SEEDC="$NAT" \
    SEEDDEPS="$ROOT/.build/seeddeps" \
-   SEED_UNITS_SD="$ROOT/tools/seed/seed_units.sd" \
-   SEED_PROJECT_CACHE="$TMP/project-cache" \
-   bash "$ROOT/tools/seed_project.sh" build .) \
+   SEED_TEST_RUNNER="$ROOT/tools/seed_test.sh" \
+   SEED_RUNNER="$ROOT/tools/seed_run.sh" \
+   SEED_DOC_TOOL="$ROOT/tools/seed_doc.sd" \
+   "$ROOT/.build/seed_project" build .) \
   2>"$TMP/project.log" || fail "library project build failed"
 readelf -h "$PROJ/build/libmath.so" 2>/dev/null | grep -q 'Type:.*DYN' \
   || fail "the library project did not produce an ET_DYN libmath.so"

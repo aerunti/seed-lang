@@ -30,12 +30,22 @@ printf '%s\n' "\$*" >> "$TMP/compile.log"
 exec "$SEEDC_BIN" "\$@"
 EOS
 chmod +x "$TMP/seedc-log"
+
+APP="$TMP/seed_project"
+"$SEEDC_BIN" "$ROOT/tools/seed/seed_project.sd" "$APP" \
+  || die "cannot compile tools/seed/seed_project.sd"
+chmod +x "$APP"
+
 export SEEDC_BIN="$TMP/seedc-log"
 export SEED_BIN="$TMP/cache"
 
 cat > "$TMP/bin/seed" <<EOS
 #!/bin/bash
-exec bash "$ROOT/tools/seed_project.sh" "\$@"
+export SEED_ROOT="$ROOT"
+export SEED_RUNNER="$ROOT/tools/seed_run.sh"
+export SEED_TEST_RUNNER="$ROOT/tools/seed_test.sh"
+export SEED_DOC_TOOL="$ROOT/tools/seed_doc.sd"
+exec "$APP" "\$@"
 EOS
 chmod +x "$TMP/bin/seed"
 

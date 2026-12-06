@@ -1,0 +1,4 @@
+//! Project entry point.
+fn main() {
+  print("hello from Seed");
+}

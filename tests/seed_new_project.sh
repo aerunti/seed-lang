@@ -9,19 +9,27 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SEEDC=${SEEDC:-$ROOT/.build/seedc}
 SEEDDEPS=${SEEDDEPS:-$ROOT/.build/seeddeps}
 SEED_UNITS_SD=${SEED_UNITS_SD:-$ROOT/tools/seed/seed_units.sd}
+SEED_APP=${SEED_APP:-$ROOT/.build/seed_project}
 [ -x "$SEEDC" ] || { echo "seed_new_project: compiler not found: $SEEDC" >&2; exit 1; }
 if [ ! -x "$SEEDDEPS" ]; then
   "$SEEDC" "$ROOT/tools/seed/seeddeps.sd" "$SEEDDEPS" \
     || { echo "seed_new_project: cannot compile seeddeps" >&2; exit 1; }
   chmod +x "$SEEDDEPS"
 fi
+if [ ! -x "$SEED_APP" ]; then
+  "$SEEDC" "$ROOT/tools/seed/seed_project.sd" "$SEED_APP" \
+    || { echo "seed_new_project: cannot compile seed_project" >&2; exit 1; }
+  chmod +x "$SEED_APP"
+fi
+export SEED_ROOT="$ROOT" SEEDC="$SEEDC" SEEDDEPS="$SEEDDEPS"
+export SEED_TEST_RUNNER="$ROOT/tools/seed_test.sh" SEED_RUNNER="$ROOT/tools/seed_run.sh"
+export SEED_DOC_TOOL="$ROOT/tools/seed_doc.sd"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-new-project.XXXXXXXX")
 trap 'rm -rf -- "$TMP"' EXIT
 PROJ="$TMP/docsproj"
 
-SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SD="$SEED_UNITS_SD" \
-  bash "$ROOT/tools/seed_project.sh" new docsproj "$PROJ" > "$TMP/new.out" 2> "$TMP/new.err"
+"$SEED_APP" new docsproj "$PROJ" > "$TMP/new.out" 2> "$TMP/new.err"
 rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed new failed ($rc)" >&2; cat "$TMP/new.err" >&2; exit 1; }
 
@@ -42,14 +50,12 @@ grep -q 'Unreleased' "$PROJ/docs/CHANGELOG.md" || { echo "seed_new_project: CHAN
 grep -q 'seed doc --check' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks doc check" >&2; exit 1; }
 grep -q 'docs/DOCS.md' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks DOCS.md" >&2; exit 1; }
 
-SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SD="$SEED_UNITS_SD" \
-  bash "$ROOT/tools/seed_project.sh" test "$PROJ" > "$TMP/test.out" 2> "$TMP/test.err"
+"$SEED_APP" test "$PROJ" > "$TMP/test.out" 2> "$TMP/test.err"
 rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed test failed ($rc)" >&2; cat "$TMP/test.err" >&2; exit 1; }
 grep -q 'tests passed (1)' "$TMP/test.out" || { echo "seed_new_project: unexpected test summary" >&2; cat "$TMP/test.out" >&2; exit 1; }
 
-SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SD="$SEED_UNITS_SD" \
-  bash "$ROOT/tools/seed_project.sh" doc "$PROJ" --check --strict > "$TMP/doc.out" 2> "$TMP/doc.err"
+"$SEED_APP" doc "$PROJ" --check --strict > "$TMP/doc.out" 2> "$TMP/doc.err"
 rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed doc --check failed ($rc)" >&2; cat "$TMP/doc.err" >&2; exit 1; }
 grep -q 'seed doc:' "$TMP/doc.out" || { echo "seed_new_project: missing doc summary" >&2; cat "$TMP/doc.out" >&2; exit 1; }

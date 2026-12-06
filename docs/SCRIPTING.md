@@ -170,8 +170,8 @@ grupo/terminal; não há handler para `kill <pid-do-pai>` encaminhar ao filho.
 
 ### 5.4 Toolchain
 
-- `tools/seed_project.sh`/`.ps1`: subcomando `run` aceita arquivo `.sd`;
-  configura cache, compila com o alvo correto, executa.
+- `tools/seed/seed_project.sd`/`tools/seed_project.ps1`: subcomando `run` aceita
+  arquivo `.sd`; configura cache, compila com o alvo correto, executa.
 - `tools/seed_run.sh`/`.ps1` (ou funções no dispatcher): implementação do modo
   script, reutilizável por `seed` e `sdrun`.
 - `tools/seed_wrapper.ps1`/wrapper POSIX: encaminhar `run` e o modo arquivo.

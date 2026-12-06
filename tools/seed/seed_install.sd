@@ -98,15 +98,15 @@ fn posix_wrapper(version: string) -> string {
   w = w + "self=$(readlink -f \"$0\" 2>/dev/null || printf '%s' \"$0\")\n";
   w = w + "libdir=$(dirname \"$self\")/../lib/seed\n";
   w = w + "compiler=\"$libdir/seedc\"\n";
-  w = w + "helper=\"$libdir/seed_project.sh\"\n";
+  w = w + "helper=\"$libdir/seed_project\"\n";
   w = w + "if [ ! -x \"$compiler\" ]; then echo \"seed: compiler not found at $compiler\" >&2; exit 1; fi\n";
   w = w + "if [ ! -x \"$helper\" ]; then echo \"seed: project tools not found at $helper\" >&2; exit 1; fi\n";
-  w = w + "export SEEDC_BIN=\"$compiler\" SEEDDEPS=\"$libdir/seeddeps\" SEED_UNITS_SD=\"$libdir/seed_units.sd\" SEED0_BIN=\"$libdir/seed0\"\n";
+  w = w + "export SEEDC_BIN=\"$compiler\" SEEDDEPS=\"$libdir/seeddeps\" SEED_UNITS_SD=\"$libdir/seed_units.sd\" SEED0_BIN=\"$libdir/seed0\" SEED_ROOT=\"$libdir\" SEED_TEST_RUNNER=\"$libdir/seed_test.sh\" SEED_RUNNER=\"$libdir/seed_run.sh\" SEED_DOC_TOOL=\"$libdir/seed_doc.sd\"\n";
   w = w + "if [ $# -eq 0 ]; then echo \"usage: seed <command> ... | seed FILE.sd [-- args...] [-o OUT]\" >&2; exit 2; fi\n";
   w = w + "case \"$1\" in\n";
   w = w + "  --version|-V) echo \"seed " + version + "\"; exit 0 ;;\n";
-  w = w + "  --help|-h|help) exec bash \"$helper\" --help ;;\n";
-  w = w + "  new|init|check|build|run|test|doc|pkg|cache) exec bash \"$helper\" \"$@\" ;;\n";
+  w = w + "  --help|-h|help) exec \"$helper\" --help ;;\n";
+  w = w + "  new|init|check|build|run|test|doc|pkg|cache) exec \"$helper\" \"$@\" ;;\n";
   w = w + "esac\n";
   w = w + "src=\"\"; out=\"\"; script_args=()\n";
   w = w + "while [ $# -gt 0 ]; do\n";
@@ -197,7 +197,6 @@ fn build_windows(dest: string, cache: string) -> string {
 
 fn install_posix(dest: string, version: string, seedc: string) {
   let lib = dest + "/lib/seed";
-  install_file(G_ROOT + "/tools/seed_project.sh", lib + "/seed_project.sh", "755");
   install_file(G_ROOT + "/tools/seed_run.sh", lib + "/seed_run.sh", "755");
   install_file(G_ROOT + "/tools/seed_test.sh", lib + "/seed_test.sh", "755");
   install_file(G_ROOT + "/tools/seed_doc.sd", lib + "/seed_doc.sd", "644");
@@ -223,6 +222,24 @@ fn install_posix(dest: string, version: string, seedc: string) {
     push(ref deps, "macos-arm64");
   }
   check("seeddeps compile", deps);
+  let pa = List[string]();
+  push(ref pa, seedc);
+  push(ref pa, G_ROOT + "/tools/seed/seed_project.sd");
+  push(ref pa, lib + "/seed_project");
+  if os == "Darwin" && arch == "arm64" { push(ref pa, "macos-arm64"); }
+  check("seed_project compile", pa);
+  let pch = List[string]();
+  push(ref pch, "chmod");
+  push(ref pch, "755");
+  push(ref pch, lib + "/seed_project");
+  check("chmod seed_project", pch);
+  make_dir(lib + "/templates");
+  let cp = List[string]();
+  push(ref cp, "cp");
+  push(ref cp, "-R");
+  push(ref cp, G_ROOT + "/tools/seed/templates/project");
+  push(ref cp, lib + "/templates/project");
+  check("templates install", cp);
   let ch = List[string]();
   push(ref ch, "chmod");
   push(ref ch, "755");

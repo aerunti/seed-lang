@@ -1,17 +1,40 @@
-// seed_project.sd — project app (first slice: check/build/run).
+// seed_project.sd — project app.
 import "vendor/project.sd";
 import "vendor/build.sd";
 import "vendor/process.sd";
 
 let G_ROOT = ".";
 let G_PROJECT = ".";
+let G_TMP = "";
 
 fn usage() {
-  die("usage: seed_project check|build|run [PROJECT] [-- ARGS]");
+  die("usage: seed_project check|build|run|test|doc|pkg|cache|new|init ...");
 }
 
 fn out(msg: string) {
   print(msg);
+}
+
+fn err(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
 }
 
 fn seedc_bin() -> string {
@@ -20,6 +43,12 @@ fn seedc_bin() -> string {
   s = env("SEEDC_BIN");
   if len(s) > 0 { return s; }
   return G_ROOT + "/.build/seedc";
+}
+
+fn deps_bin() -> string {
+  let s = env("SEEDDEPS");
+  if len(s) > 0 { return s; }
+  return G_ROOT + "/.build/seeddeps";
 }
 
 fn find_project(arg: string) {
@@ -34,19 +63,190 @@ fn build_name() -> string {
   return n;
 }
 
+fn cap_shell(args: List[string]) -> string {
+  return proc_capture_shell(args);
+}
+
+fn sha_file(path: string) -> string {
+  let a = List[string]();
+  push(ref a, "sha256sum");
+  push(ref a, path);
+  let text = trim(cap_shell(a));
+  let sp = 0;
+  while sp < len(text) && byte_at(text, sp) != 32 { sp = sp + 1; }
+  return text[0 .. sp];
+}
+
+fn sha_text(text: string) -> string {
+  let tmp = G_TMP + "/key";
+  write_file(tmp, text);
+  return sha_file(tmp);
+}
+
+fn units_helper() -> List[string] {
+  let out = List[string]();
+  let seed0 = env("SEED0_BIN");
+  if len(seed0) == 0 { seed0 = env("SEED0"); }
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  let units = env("SEED_UNITS_SD");
+  if len(units) == 0 {
+    units = G_ROOT + "/seed_units.sd";
+    if !file_exists(units) { units = G_ROOT + "/tools/seed/seed_units.sd"; }
+  }
+  if file_exists(seed0) && file_exists(units) {
+    push(ref out, seed0);
+    push(ref out, units);
+  }
+  return out;
+}
+
+fn quiet_status(args: List[string]) -> int {
+  let ignored = proc_capture_shell(args);
+  if len(ignored) >= 0 { return proc_status(); }
+  return proc_status();
+}
+
+fn check_units(entry: string) -> int {
+  let a = units_helper();
+  if len(a) == 0 { return 0; }
+  push(ref a, "--");
+  push(ref a, G_PROJECT + "/src");
+  push(ref a, base(entry));
+  return quiet_status(a);
+}
+
+fn units_list(entry: string) -> List[string] {
+  let out = List[string]();
+  let out0 = List[string]();
+  let seed0 = env("SEED0_BIN");
+  if len(seed0) == 0 { seed0 = env("SEED0"); }
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  let units = env("SEED_UNITS_SD");
+  if len(units) == 0 {
+    units = G_ROOT + "/seed_units.sd";
+    if !file_exists(units) { units = G_ROOT + "/tools/seed/seed_units.sd"; }
+  }
+  if file_exists(seed0) && file_exists(units) {
+    let a = List[string]();
+    push(ref a, seed0);
+    push(ref a, units);
+    push(ref a, "--");
+    push(ref a, G_PROJECT + "/src");
+    push(ref a, base(entry));
+    let text = cap_shell(a);
+    let ls = split_lines(text);
+    let i = 0;
+    while i < len(ls) {
+      if len(ls[i]) > 0 { push(ref out, ls[i]); }
+      i = i + 1;
+    }
+  }
+  if len(out) == 0 { push(ref out, base(entry)); }
+  return out;
+}
+
+fn split_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn project_cache() -> string {
+  let c = env("SEED_PROJECT_CACHE");
+  if len(c) > 0 { return c; }
+  let x = env("XDG_CACHE_HOME");
+  if len(x) > 0 { return x + "/seed/projects"; }
+  return env("HOME") + "/.cache/seed/projects";
+}
+
+fn build_key(entry: string, mode: string) -> string {
+  let m = "seed-project-build-v1\n";
+  m = m + sha_file(seedc_bin()) + "  seedc\n";
+  let lock = G_PROJECT + "/seed.lock";
+  if file_exists(lock) { m = m + sha_file(lock) + "  seed.lock\n"; }
+  m = m + entry + "\n";
+  let units = units_list(entry);
+  let i = 0;
+  while i < len(units) {
+    let rel = units[i];
+    let path = G_PROJECT + "/src/" + rel;
+    if file_exists(path) {
+      m = m + rel + " " + sha_file(path) + "\n";
+    } else {
+      m = m + rel + " missing\n";
+    }
+    i = i + 1;
+  }
+  if len(mode) > 0 { m = m + "mode " + mode + "\n"; }
+  return sha_text(m);
+}
+
+fn fetch_cached(key: string, target: string) -> bool {
+  let cache = project_cache();
+  let src = cache + "/" + key;
+  if !file_exists(src) { return false; }
+  let a = List[string]();
+  push(ref a, "cp");
+  push(ref a, src);
+  push(ref a, target);
+  if proc_run_shell(a) != 0 { return false; }
+  return true;
+}
+
+fn store_cached(key: string, target: string) {
+  let cache = project_cache();
+  let b = List[string]();
+  push(ref b, "mkdir");
+  push(ref b, "-p");
+  push(ref b, cache);
+  proc_run_shell(b);
+  let a = List[string]();
+  push(ref a, "cp");
+  push(ref a, target);
+  push(ref a, cache + "/" + key);
+  proc_run_shell(a);
+}
+
 fn build_bin() {
   let name = build_name();
   let kind = project_kind(G_PROJECT);
   let entry = project_entry(G_PROJECT);
   if !file_exists(entry) { die("project entry not found: " + entry); }
+  if check_units(entry) != 0 { die("check failed: " + entry); }
   let outdir = G_PROJECT + "/build";
   if !file_exists(outdir) { mkdir(outdir); }
   let seedc = seedc_bin();
+  let version = "";
+  let mode = "";
+  let target = outdir + "/" + name;
   if kind == "lib" {
-    let version = project_version(G_PROJECT);
-    let out = outdir + "/lib" + name + ".so." + version;
-    let mode = "lib=" + name + "@" + version;
-    if build_compile(seedc, entry, out, mode) != 0 { die("build failed: " + entry); }
+    version = project_version(G_PROJECT);
+    mode = "lib=" + name + "@" + version;
+    target = outdir + "/lib" + name + ".so." + version;
+  }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(cap_shell(mt));
+  let key = build_key(entry, mode);
+  let hit = fetch_cached(key, target);
+  if hit {
+    err("seed: build cache hit (" + key[0 .. 12] + ")");
+  } else {
+    err("seed: build cache miss (" + key[0 .. 12] + ")");
+    if build_compile(seedc, entry, target, mode) != 0 { die("build failed: " + entry); }
+    store_cached(key, target);
+  }
+  if kind == "lib" {
     let major = "";
     let i = 0;
     while i < len(version) && byte_at(version, i) != 46 {
@@ -67,17 +267,221 @@ fn build_bin() {
     push(ref b, "lib" + name + ".so." + major);
     push(ref b, link);
     proc_run_shell(b);
-    out("seed: built " + out + " (soname lib" + name + ".so." + major + ")");
+    err("seed: built " + target + " (soname lib" + name + ".so." + major + ")");
   } else {
-    let target = outdir + "/" + name;
-    if build_compile(seedc, entry, target, "") != 0 { die("build failed: " + entry); }
     let c = List[string]();
     push(ref c, "chmod");
     push(ref c, "755");
     push(ref c, target);
     proc_run_shell(c);
-    out("seed: built " + target);
+    err("seed: built " + target);
   }
+}
+
+fn base(path: string) -> string {
+  let i = len(path) - 1;
+  while i >= 0 && byte_at(path, i) != 47 { i = i - 1; }
+  return path[i + 1 .. len(path)];
+}
+
+fn init_name(path: string) -> string {
+  let b = base(path);
+  let out = "";
+  let i = 0;
+  while i < len(b) {
+    let c = byte_at(b, i);
+    if c >= 65 && c <= 90 {
+      out = out + str(rune(c + 32));
+    } else if c == 45 {
+      out = out + "_";
+    } else {
+      out = out + b[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn templates_dir() -> string {
+  let t = env("SEED_TEMPLATES");
+  if len(t) > 0 { return t; }
+  t = G_ROOT + "/templates/project";
+  if file_exists(t + "/seed.toml") { return t; }
+  t = G_ROOT + "/tools/seed/templates/project";
+  if file_exists(t + "/seed.toml") { return t; }
+  return G_ROOT + "/lib/seed/templates/project";
+}
+
+fn touch_dir(path: string) {
+  if !file_exists(path) { mkdir(path); }
+}
+
+fn copy_templates(name: string, dest: string) {
+  let src = templates_dir();
+  if !file_exists(src + "/seed.toml") { die("project templates not found: " + src); }
+  touch_dir(dest);
+  touch_dir(dest + "/src");
+  touch_dir(dest + "/tests");
+  touch_dir(dest + "/docs");
+  let rels = List[string]();
+  push(ref rels, "AGENTS.md");
+  push(ref rels, "README.md");
+  push(ref rels, "seed.toml");
+  push(ref rels, "seed.lock");
+  push(ref rels, "src/main.sd");
+  push(ref rels, "tests/smoke.sd");
+  push(ref rels, "docs/CHANGELOG.md");
+  push(ref rels, "docs/DECISIONS.md");
+  push(ref rels, "docs/DOCS.md");
+  push(ref rels, "docs/PRD.md");
+  push(ref rels, "docs/RELEASE.md");
+  push(ref rels, "docs/ROADMAP.md");
+  push(ref rels, "docs/SPECS.md");
+  let i = 0;
+  while i < len(rels) {
+    let rel = rels[i];
+    let text = read_file(src + "/" + rel);
+    text = replace_all(text, "@NAME@", name);
+    write_file(dest + "/" + rel, text);
+    i = i + 1;
+  }
+}
+
+fn replace_all(s: string, from: string, to: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let found = 0;
+    if i + len(from) <= len(s) {
+      let j = 0;
+      while j < len(from) && byte_at(s, i + j) == byte_at(from, j) { j = j + 1; }
+      if j == len(from) { found = 1; }
+    }
+    if found == 1 {
+      append_bytes(ref out, to);
+      i = i + len(from);
+    } else {
+      append_u8(ref out, byte_at(s, i));
+      i = i + 1;
+    }
+  }
+  return str(bytes(out));
+}
+fn cmd_new(name: string, dest: string) {
+  if !project_valid_name(name) {
+    die("invalid package name '" + name + "' (use lowercase letters, digits and underscores)");
+  }
+  if file_exists(dest) { die("destination already exists: " + dest); }
+  copy_templates(name, dest);
+  out("seed: created project " + name + " at " + dest);
+}
+
+fn cmd_init(dest: string) {
+  let name = init_name(dest);
+  if !project_valid_name(name) {
+    die("project directory must yield a package name [a-z][a-z0-9_]*");
+  }
+  copy_templates(name, dest);
+  out("seed: initialized project at " + dest);
+}
+
+fn cmd_doc(project: string, ref rest: List[string]) -> int {
+  let out_rel = "build/doc";
+  let check = 0;
+  let strict = 0;
+  let private = 0;
+  let i = 0;
+  while i < len(rest) {
+    let x = rest[i];
+    if x == "--out" && i + 1 < len(rest) {
+      out_rel = rest[i + 1];
+      i = i + 2;
+    } else if x == "--check" {
+      check = 1;
+      i = i + 1;
+    } else if x == "--strict" {
+      strict = 1;
+      i = i + 1;
+    } else if x == "--private" {
+      private = 1;
+      i = i + 1;
+    } else {
+      i = i + 1;
+    }
+  }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  let tmp = trim(proc_capture_shell(mt));
+  let seedc = seedc_bin();
+  let a = List[string]();
+  push(ref a, seedc);
+  let doc = env("SEED_DOC_TOOL");
+  if len(doc) == 0 {
+    doc = G_ROOT + "/seed_doc.sd";
+    if !file_exists(doc) { doc = G_ROOT + "/tools/seed_doc.sd"; }
+  }
+  push(ref a, doc);
+  push(ref a, tmp + "/seed_doc");
+  if proc_run_shell(a) != 0 { die("doc tool compile failed"); }
+  let ch = List[string]();
+  push(ref ch, "chmod");
+  push(ref ch, "755");
+  push(ref ch, tmp + "/seed_doc");
+  proc_run_shell(ch);
+  let conf = "project=.\nout=" + out_rel + "\ncheck=" + str(check) +
+             "\nstrict=" + str(strict) + "\nprivate=" + str(private) + "\n";
+  write_file(tmp + "/doc.conf", conf);
+  let old = cwd();
+  chdir(project);
+  let d = List[string]();
+  push(ref d, tmp + "/seed_doc");
+  push(ref d, tmp + "/doc.conf");
+  let rc = proc_run_shell(d);
+  chdir(old);
+  return rc;
+}
+
+fn cmd_test(project: string, ref rest: List[string]) -> int {
+  let a = List[string]();
+  let runner = env("SEED_TEST_RUNNER");
+  if len(runner) == 0 {
+    runner = G_ROOT + "/seed_test.sh";
+    if !file_exists(runner) { runner = G_ROOT + "/tools/seed_test.sh"; }
+  }
+  push(ref a, "bash");
+  push(ref a, runner);
+  push(ref a, "--project");
+  push(ref a, project);
+  push(ref a, "--seedc");
+  push(ref a, seedc_bin());
+  push(ref a, "--format");
+  push(ref a, "plain");
+  let i = 0;
+  while i < len(rest) {
+    push(ref a, rest[i]);
+    i = i + 1;
+  }
+  return proc_run_shell(a);
+}
+
+fn cmd_pkg(project: string, sub: string, ref rest: List[string]) -> int {
+  let deps = deps_bin();
+  if !file_exists(deps) { die("dependency tool not found: " + deps); }
+  let a = List[string]();
+  push(ref a, deps);
+  push(ref a, sub);
+  push(ref a, project);
+  if (sub == "install" || sub == "verify") && len(env("SEED_STORE")) > 0 {
+    push(ref a, "--store");
+    push(ref a, env("SEED_STORE"));
+  }
+  let i = 0;
+  while i < len(rest) {
+    push(ref a, rest[i]);
+    i = i + 1;
+  }
+  return proc_run_shell(a);
 }
 
 fn main() {
@@ -87,31 +491,119 @@ fn main() {
   if len(a) == 0 { usage(); }
   let cmd = a[0];
   if cmd == "--help" || cmd == "-h" { usage(); }
+  if len(cmd) > 3 && cmd[len(cmd) - 3 .. len(cmd)] == ".sd" {
+    let runner = env("SEED_RUNNER");
+    if len(runner) == 0 {
+      runner = G_ROOT + "/seed_run.sh";
+      if !file_exists(runner) { runner = G_ROOT + "/tools/seed_run.sh"; }
+    }
+    let s = List[string]();
+    push(ref s, "bash");
+    push(ref s, runner);
+    push(ref s, cmd);
+    let k = 1;
+    while k < len(a) { push(ref s, a[k]); k = k + 1; }
+    exit(proc_run_shell(s));
+  }
+  if cmd == "new" {
+    if len(a) < 2 || len(a) > 3 { usage(); }
+    let name = a[1];
+    let dest = name;
+    if len(a) == 3 { dest = a[2]; }
+    cmd_new(name, dest);
+    return;
+  }
+  if cmd == "init" {
+    if len(a) > 2 { usage(); }
+    let dest = ".";
+    if len(a) == 2 { dest = a[1]; }
+    cmd_init(dest);
+    return;
+  }
   let i = 1;
-  if cmd == "check" || cmd == "build" || cmd == "run" {
-    if i < len(a) && a[i] != "--" { find_project(a[i]); i = i + 1; }
-    else { find_project("."); }
-    if cmd == "check" {
-      let entry = project_entry(G_PROJECT);
-      if build_check(seedc_bin(), entry) != 0 { die("check failed: " + entry); }
-      out("seed: check ok (" + entry + ")");
-      return;
+  let project_arg = "";
+  if cmd == "run" && i < len(a) && len(a[i]) > 3 && a[i][len(a[i]) - 3 .. len(a[i])] == ".sd" {
+    let script = a[i];
+    i = i + 1;
+    if i < len(a) && a[i] == "--" { i = i + 1; }
+    let s = List[string]();
+    let runner = env("SEED_RUNNER");
+    if len(runner) == 0 {
+      runner = G_ROOT + "/seed_run.sh";
+      if !file_exists(runner) { runner = G_ROOT + "/tools/seed_run.sh"; }
     }
-    if cmd == "build" {
-      build_bin();
-      return;
+    push(ref s, "bash");
+    push(ref s, runner);
+    push(ref s, script);
+    while i < len(a) { push(ref s, a[i]); i = i + 1; }
+    exit(proc_run_shell(s));
+  }
+  if cmd == "test" || cmd == "doc" {
+    if i < len(a) && a[i] != "--" && a[i] != "-" {
+      if a[i] != "" && a[i][0 .. 1] != "-" { project_arg = a[i]; i = i + 1; }
     }
-    if cmd == "run" {
-      if project_kind(G_PROJECT) == "lib" {
-        die("a library project has no main; build it with 'seed build'");
-      }
-      build_bin();
-      let outbin = G_PROJECT + "/build/" + build_name();
-      let rest = List[string]();
-      if i < len(a) && a[i] == "--" { i = i + 1; }
-      while i < len(a) { push(ref rest, a[i]); i = i + 1; }
-      exit(build_run(outbin, ref rest));
+  } else if cmd != "cache" && cmd != "pkg" {
+    if i < len(a) && a[i] != "--" { project_arg = a[i]; i = i + 1; }
+  }
+  if cmd == "pkg" {
+    if i >= len(a) { usage(); }
+    let sub = a[i];
+    i = i + 1;
+    if i < len(a) && a[i] != "--" { project_arg = a[i]; i = i + 1; }
+    if len(project_arg) == 0 { project_arg = "."; }
+    find_project(project_arg);
+    let rest = List[string]();
+    while i < len(a) { push(ref rest, a[i]); i = i + 1; }
+    exit(cmd_pkg(G_PROJECT, sub, ref rest));
+  }
+  if cmd == "cache" {
+    let c = List[string]();
+    let runner = env("SEED_RUNNER");
+    if len(runner) == 0 {
+      runner = G_ROOT + "/seed_run.sh";
+      if !file_exists(runner) { runner = G_ROOT + "/tools/seed_run.sh"; }
     }
+    push(ref c, "bash");
+    push(ref c, runner);
+    push(ref c, "cache");
+    while i < len(a) { push(ref c, a[i]); i = i + 1; }
+    exit(proc_run_shell(c));
+  }
+  if len(project_arg) == 0 { project_arg = "."; }
+  find_project(project_arg);
+  let rest = List[string]();
+  while i < len(a) { push(ref rest, a[i]); i = i + 1; }
+  if cmd == "check" {
+    let entry = project_entry(G_PROJECT);
+    if check_units(entry) != 0 { die("check failed: " + entry); }
+    if build_check(seedc_bin(), entry) != 0 { die("check failed: " + entry); }
+    out("seed: check ok (" + entry + ")");
+    return;
+  }
+  if cmd == "build" {
+    build_bin();
+    return;
+  }
+  if cmd == "run" {
+    if project_kind(G_PROJECT) == "lib" {
+      die("a library project has no main; build it with 'seed build'");
+    }
+    build_bin();
+    let target = G_PROJECT + "/build/" + build_name();
+    let args2 = List[string]();
+    let j = 0;
+    while j < len(rest) {
+      if rest[j] == "--" && j == 0 { j = j + 1; continue; }
+      push(ref args2, rest[j]);
+      j = j + 1;
+    }
+    exit(build_run(target, ref args2));
+  }
+  if cmd == "test" {
+    exit(cmd_test(G_PROJECT, ref rest));
+  }
+  if cmd == "doc" {
+    exit(cmd_doc(G_PROJECT, ref rest));
   }
   usage();
 }

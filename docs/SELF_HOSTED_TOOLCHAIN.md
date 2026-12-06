@@ -3,7 +3,7 @@
 Status: **pré-requisito entregue** (2026-12-06). `seed run FILE.sd`,
 `seed FILE.sd` e o cache de binários funcionam em Linux, macOS arm64 e Windows;
 `tests/scripting` está verde nos três. A migração dos scripts começa na Fase 1
-abaixo — o dispatcher `seed_project.sh` ainda é shell e é o primeiro alvo.
+abaixo — `seed_project` já é Seed no POSIX; o `.ps1` é o próximo alvo Windows.
 Depende de [SCRIPTING.md](SCRIPTING.md): executar Seed como script era o
 pré-requisito.
 Objetivo final: **nenhum `.sh`, `.ps1` ou `.py` no toolchain**. C apenas para
@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 111 | 20.468 |
+| `seed-lang` | 110 | 19.712 |
 | `seed-libs` | 25 | 2.796 |
-| **Total** | **136** | **23.264** |
+| **Total** | **135** | **22.508** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -76,9 +76,9 @@ necessário como oráculo independente, ele vira dependência **externa opcional
 documentada, não script versionado.
 
 Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
-`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 14 em
+`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 13 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
-`seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
+`seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB),
 `tests/compiler/run.sh` (27 KB), `tests/seeddeps.sh` (26 KB).
 
 ### 2.1 Migrados (diferencial)
@@ -96,9 +96,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
 | `tools/seed_install.sh`, `tools/seed_install.ps1` | `tools/seed/seed_install.sd` | `make install` e `install-check` verdes; o instalador POSIX gera o wrapper e o Windows instala `seed0.exe`, `seed_units.sd` e o wrapper PowerShell; release Linux refeito pelo caminho Seed |
 | `tools/native_compiler.sh` | `tools/seed/native_compiler.sd` | os gates `codegen-*`, `arena-reclaim` e `task-allocator` usam o helper Seed; cache em `.build/seedc-native` e `SEEDC_NATIVE`/`SEED_NATIVE_*` preservados |
 | `tools/seeddeps.sh` | `tools/seed/seeddeps.sd` | `tests/seeddeps.sh` verde (9/9): resolve, install/verify, symlink/ancestral, lock divergente, store adulterado, limite de 64 arquivos e install-bin; a orquestração vive em `seed-libs/store` e o app só chama `store_main()`; `seed_project`, installer e shared-lib usam o binário compilado |
-| `tools/seed_project.sh` (etapa 3, em andamento) | `tools/seed/seed_project.sd` (`check`/`build`/`run`) | app fino sobre `seed-libs/project` e `seed-libs/build`; validado em projeto `bin` e biblioteca `lib` com SONAME/symlinks; `new/init/test/doc/pkg/cache` e o `.ps1` continuam no shell até a próxima etapa |
+| `tools/seed_project.sh` | `tools/seed/seed_project.sd` | app fino sobre `seed-libs/project`, `seed-libs/build` e `seed-libs/store`; `make install-check`, `seed_new_project`, `shared_lib`, `docs`, `budget` e `compiler-control` verdes pelo binário Seed; o `.ps1` continua até a fase Windows |
 
-O gate final hoje lista **111** scripts `.sh`/`.ps1` no `seed-lang` (136 com
+O gate final hoje lista **110** scripts `.sh`/`.ps1` no `seed-lang` (135 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -112,7 +112,7 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 | Classe | Exemplos | Dificuldade | Fase |
 |---|---|---|---|
 | Ferramentas estáticas | `concept_budget`, `surface_audit`, `doc_consistency`, `surface_coverage` | baixa | 1 |
-| Projeto/instalação | `seed_project.sh/.ps1`, `seeddeps.sd`, `seed_install.sd`, `seed_units.sd` | média | 1 |
+| Projeto/instalação | `seed_project.ps1`, `seeddeps.sd`, `seed_install.sd`, `seed_units.sd`, `seed_project.sd` | média | 1 |
 | Build/cache | `seedbuild.ps1`, `seed_compile.sd`, `native_compiler.sd` | média | 1-2 |
 | Test runners nativos | `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`, `intersections`, `codegen_*` | alta (processos, diff, timeouts) | 2 |
 | Testes de rede/TLS/HTTP | `seedc_net`, `http_*`, `tls_*`, `net_*` | alta (servidores, sockets, OpenSSL) | 2/5 |
