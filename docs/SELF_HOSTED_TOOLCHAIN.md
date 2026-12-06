@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 98 | 18.719 |
+| `seed-lang` | 97 | 18.719 |
 | `seed-libs` | 25 | 2.800 |
-| **Total** | **123** | **21.519** |
+| **Total** | **122** | **21.519** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -75,7 +75,7 @@ dois `.py` versionados são portados para Seed. Peers de interop podem usar
 necessário como oráculo independente, ele vira dependência **externa opcional**
 documentada, não script versionado.
 
-Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 83 em `tests/` (inclui
+Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 82 em `tests/` (inclui
 `tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 11 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB),
@@ -109,8 +109,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 83 em `tests/` (inclui
 | `tests/parked.sh` | `tools/seed/seed_parked.sd` | bytes+bytes, `str(f64)` e file builtin em bare continuam recusados com as mensagens gravadas |
 | `tests/codegen_branch.sh` | `tools/seed/seed_codegen_branch.sd` | ~30 asserções de bytes (cmp vs setcc, arithi, rotação, máscara, promoção e suas recusas, bounds fact, OR compartilhado, range unsigned) + saída |
 | `tests/frameless.sh` | `tools/seed/seed_frameless.sd` | frameless golden e a falha de recursão com `seedc: stack overflow` |
+| `tests/codegen_bce.sh` | `tools/seed/seed_codegen_bce.sd` | 14 pares provável/recusado (mesma saída e status, contagem de bounds tests, sign tests no fato fraco) e 4 escapes por `ref` |
 
-O gate final hoje lista **98** scripts `.sh`/`.ps1` no `seed-lang` (123 com
+O gate final hoje lista **97** scripts `.sh`/`.ps1` no `seed-lang` (122 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -227,6 +228,7 @@ usa `seed0` direto; `make docs`/`surface` verdes.
   `tools/seed/seed_parked.sd`).
 - `codegen-branch` e `frameless` — **feitos** (`tools/seed/seed_codegen_branch.sd`,
   `tools/seed/seed_frameless.sd`).
+- `codegen-bce` — **feito** (`tools/seed/seed_codegen_bce.sd`).
 - `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`,
   `intersections`, `codegen_*`, `boot`, `strict`, `compiler`.
 - Comparação binária/goldens, timeouts, paralelismo.
