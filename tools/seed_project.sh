@@ -22,6 +22,7 @@ usage:
   seed build [PROJECT]
   seed run [PROJECT] [-- ARG...]
   seed test [PROJECT] [--filter REGEX] [--format tap|plain] [--list] [--timeout N]
+  seed doc [PROJECT] [--out DIR] [--check] [--strict] [--private] [--open]
   seed pkg resolve|install|verify [PROJECT]
 
 Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock.
@@ -59,7 +60,7 @@ write_project() {
   [ ! -e "$dir/src/main.sd" ] || die "$dir/src/main.sd already exists"
   [ ! -e "$dir/tests/smoke.sd" ] || die "$dir/tests/smoke.sd already exists"
   for existing in AGENTS.md README.md docs/PRD.md docs/SPECS.md docs/ROADMAP.md \
-                  docs/CHANGELOG.md docs/DECISIONS.md docs/RELEASE.md; do
+                  docs/CHANGELOG.md docs/DECISIONS.md docs/RELEASE.md docs/DOCS.md; do
     [ ! -e "$dir/$existing" ] || die "$dir/$existing already exists"
   done
   mkdir -p -- "$dir/src" "$dir/tests" "$dir/docs"
@@ -71,6 +72,7 @@ version = "0.1.0"
 [dependencies]
 EOF
   cat > "$dir/src/main.sd" <<'EOF'
+//! Project entry point.
 fn main() {
   print("hello from Seed");
 }
@@ -111,6 +113,7 @@ Keep these current; they are part of the deliverable, not optional notes.
 - `docs/ROADMAP.md` — now / next / later and version targets.
 - `docs/CHANGELOG.md` — user-visible changes, Keep a Changelog style.
 - `docs/DECISIONS.md` — architecture decision records (append-only).
+- `docs/DOCS.md` — code documentation standard and `seed doc` usage.
 - `docs/RELEASE.md` — the pre-tag checklist.
 
 ## 3. Before every commit
@@ -120,6 +123,7 @@ Keep these current; they are part of the deliverable, not optional notes.
    must pass. Do not commit red tests.
 3. Update the documentation affected by the change: README, SPECS, PRD,
    ROADMAP, CHANGELOG, DECISIONS and this file when the workflow changes.
+   Run `seed doc --check` after changing code docs or guides.
 4. Keep `seed.lock` in the commit. Never commit build artifacts, caches,
    generated binaries, secrets or local scratch files.
 5. One logical change per commit, with the *why* in the message.
@@ -129,6 +133,7 @@ Keep these current; they are part of the deliverable, not optional notes.
 Never create a tag unless all of these are true:
 
 - the tree is clean and `seed test` plus the e2e suite are green;
+- `seed doc --check --strict` passes;
 - `docs/CHANGELOG.md` has a dated section for the version;
 - the version in `seed.toml` matches the tag;
 - README, SPECS, PRD, ROADMAP and AGENTS are current;
@@ -188,6 +193,7 @@ docs/            PRD, specs, roadmap, changelog, decisions, release checklist
 - [docs/ROADMAP.md](docs/ROADMAP.md) — roadmap and milestones
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) — changes by version
 - [docs/DECISIONS.md](docs/DECISIONS.md) — architecture decisions
+- [docs/DOCS.md](docs/DOCS.md) — code documentation standard
 - [docs/RELEASE.md](docs/RELEASE.md) — pre-tag checklist
 
 Agents must read [AGENTS.md](AGENTS.md) first.
@@ -205,6 +211,88 @@ a case test. See the Seed `docs/TESTING.md`.
 ## License
 
 Add a license before distributing this project.
+EOF
+
+  write_project_doc "$dir/docs/DOCS.md" "$name" <<'EOF'
+# Documentation standard
+
+## Code comments
+
+- `///` documents the next top-level item: `fn`, `struct`, `enum`, `resource`,
+  `const` or `let`.
+- `//!` documents the module and goes at the top of the file.
+- Markdown is allowed inside both.
+- Document every `pub` item, every struct field and every enum variant.
+
+### Required sections
+
+| Item | Sections |
+|---|---|
+| function with parameters | `# Arguments` |
+| function with a non-void return | `# Returns` |
+| function returning `Result`/`Option` | `# Errors` |
+| `unsafe fn` | `# Safety` |
+| resource, or move/ownership that is not obvious | `# Ownership` |
+| non-trivial algorithm | `# Complexity` |
+| deprecated item | `@deprecated X.Y.Z: name the replacement` |
+
+### Links and examples
+
+Link API items by name in square brackets and backticks:
+
+```text
+[`add`] [`Point`] [`module::add`]
+```
+
+Link guides with normal Markdown: `[the PRD](../docs/PRD.md)`.
+- Examples use a fenced `sd` block and must be real code, not pseudocode.
+
+```sd
+/// Adds two integers.
+///
+/// # Arguments
+/// - `a`: left operand.
+/// - `b`: right operand.
+///
+/// # Returns
+/// The sum.
+pub fn add(a: int, b: int) -> int {
+  return a + b;
+}
+```
+
+## Generate the site
+
+```sh
+seed doc                  # writes build/doc
+seed doc --check          # validates docs, sections, links and guides
+seed doc --check --strict # warnings are errors; use before a tag
+seed doc --out docs/html  # publish the generated site
+seed doc --open           # generate and open index.html
+```
+
+`seed doc` requires Python 3 (the generator is `tools/seed_doc.py`). The output
+is deterministic and works offline.
+
+## Output
+
+```
+build/doc/index.html          landing: summary, guides, API index, search
+build/doc/api/<module>.html   items with stable anchors (#fn-add, #struct-Point)
+build/doc/guide/<name>.html   rendered Markdown guides
+build/doc/search-index.json   client-side search data
+build/doc/static/doc.css|js   offline assets
+```
+
+`docs/html/` is a generated artifact. Publish it from CI or a release job; do
+not edit it by hand. Commit it only for a release, with the generated banner.
+
+## Rules
+
+- API facts live in `///`; product/why/roadmap live in the `.md` guides.
+- Do not duplicate signatures in `SPECS.md`; link to the generated API.
+- Run `seed doc --check` before every commit that changes code docs or guides.
+- Run `seed doc --check --strict` before creating a tag.
 EOF
 
   write_project_doc "$dir/docs/PRD.md" "$name" <<'EOF'
@@ -420,6 +508,7 @@ A tag is a promise. Do not create one until every item below is true.
 - [ ] `docs/ROADMAP.md` marks what shipped.
 - [ ] `docs/CHANGELOG.md` has a dated `[X.Y.Z]` section.
 - [ ] `docs/DECISIONS.md` records decisions made since the last tag.
+- [ ] `seed doc --check --strict` passes for code docs and guides.
 - [ ] `AGENTS.md` workflow still matches the repository.
 
 ## 3. Version and compatibility
@@ -631,16 +720,16 @@ project_command() {
     run)
       if [ $# -gt 0 ] && [ "$1" != -- ] && [ -d "$1" ]; then project_arg="$1"; shift; fi
       ;;
-    test)
-      # `seed test [PROJECT] [flags...]`: a leading non-flag is the project;
-      # the remaining arguments go to the runner.
+    test|doc)
+      # `seed test` / `seed doc` take an optional leading project; the rest of
+      # the arguments go to the runner or the doc tool.
       if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then project_arg="$1"; shift; fi
       ;;
     *)
       if [ $# -gt 0 ]; then project_arg="$1"; shift; fi
       ;;
   esac
-  if [ "$command" != "test" ]; then
+  if [ "$command" != "test" ] && [ "$command" != "doc" ]; then
     [ $# -eq 0 ] || { [ "$command" = run ] && [ "${1:-}" = "--" ]; } || usage
   fi
   if [ "$command" = run ] && [ "${1:-}" = -- ]; then shift; fi
@@ -697,6 +786,13 @@ project_command() {
       [ -f "$runner" ] || die "test runner not found: $runner"
       bash "$runner" --project "$PROJECT" --seedc "$SEEDC_BIN" --format plain "$@"
       ;;
+    doc)
+      local doc_tool="$HERE/seed_doc.py" py
+      [ -f "$doc_tool" ] || die "doc tool not found: $doc_tool"
+      py="$(command -v python3 || command -v python || true)"
+      [ -n "$py" ] || die "python 3 is required for 'seed doc'"
+      "$py" "$doc_tool" --project "$PROJECT" "$@"
+      ;;
     *) usage ;;
   esac
 }
@@ -719,7 +815,7 @@ case "$command" in
     write_project "$(project_name_from_dir "$dir")" "$dir"
     printf 'seed: initialized project at %s\n' "$dir"
     ;;
-  check|build|run|test) project_command "$command" "$@" ;;
+  check|build|run|test|doc) project_command "$command" "$@" ;;
   pkg)
     sub="${1:-}"; [ -n "$sub" ] || usage; shift
     project_arg="${1:-.}"; [ $# -le 1 ] || usage

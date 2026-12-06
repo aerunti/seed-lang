@@ -221,6 +221,13 @@ with `test.sd`, `args` and `expected.*`, run by `seed test`. Library tests live
 in `seed-libs` and must print exactly `ok`. [TESTING.md](TESTING.md) documents
 the case format, TAP output, filtering and the `test` assertion package.
 
+## Code documentation
+
+Seed source uses `///` (item) and `//!` (module) comments. `seed doc` renders
+them together with the Markdown guides into `build/doc`, and
+`seed doc --check` validates public docs, required sections, links and guides.
+See [DOCS.md](DOCS.md) and `tools/seed_doc.py`.
+
 ## Contribution rules
 
 1. Keep the language contract, checker, stage-0 behavior and tests aligned.

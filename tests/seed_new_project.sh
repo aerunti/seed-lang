@@ -22,7 +22,8 @@ rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed new failed ($rc)" >&2; cat "$TMP/new.err" >&2; exit 1; }
 
 for file in AGENTS.md README.md docs/PRD.md docs/SPECS.md docs/ROADMAP.md \
-            docs/CHANGELOG.md docs/DECISIONS.md docs/RELEASE.md seed.toml seed.lock; do
+            docs/CHANGELOG.md docs/DECISIONS.md docs/RELEASE.md docs/DOCS.md \
+            seed.toml seed.lock; do
   [ -f "$PROJ/$file" ] || { echo "seed_new_project: missing $file" >&2; exit 1; }
 done
 
@@ -34,11 +35,23 @@ grep -q 'seed test' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks 
 grep -q 'e2e' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks e2e rule" >&2; exit 1; }
 grep -q 'DRAFT' "$PROJ/docs/PRD.md" || { echo "seed_new_project: PRD lacks draft rule" >&2; exit 1; }
 grep -q 'Unreleased' "$PROJ/docs/CHANGELOG.md" || { echo "seed_new_project: CHANGELOG lacks Unreleased" >&2; exit 1; }
+grep -q 'seed doc --check' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks doc check" >&2; exit 1; }
+grep -q 'docs/DOCS.md' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks DOCS.md" >&2; exit 1; }
 
 SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
   bash "$ROOT/tools/seed_project.sh" test "$PROJ" > "$TMP/test.out" 2> "$TMP/test.err"
 rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed test failed ($rc)" >&2; cat "$TMP/test.err" >&2; exit 1; }
 grep -q 'tests passed (1)' "$TMP/test.out" || { echo "seed_new_project: unexpected test summary" >&2; cat "$TMP/test.out" >&2; exit 1; }
+
+if command -v python3 >/dev/null 2>&1; then
+  SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
+    bash "$ROOT/tools/seed_project.sh" doc "$PROJ" --check --strict > "$TMP/doc.out" 2> "$TMP/doc.err"
+  rc=$?
+  [ "$rc" -eq 0 ] || { echo "seed_new_project: seed doc --check failed ($rc)" >&2; cat "$TMP/doc.err" >&2; exit 1; }
+  grep -q 'seed doc:' "$TMP/doc.out" || { echo "seed_new_project: missing doc summary" >&2; cat "$TMP/doc.out" >&2; exit 1; }
+else
+  echo "seed_new_project: python3 not found, skipping seed doc"
+fi
 
 echo "seed new project: ok"

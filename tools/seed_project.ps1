@@ -59,6 +59,7 @@ usage:
   seed build [PROJECT]
   seed run [PROJECT] [-- ARG...]
   seed test [PROJECT]
+  seed doc [PROJECT] [--out DIR] [--check] [--strict] [--private] [--open]
   seed pkg resolve|install|verify [PROJECT]
 
 Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock.
@@ -379,7 +380,7 @@ function New-ProjectFiles {
     foreach ($existing in @('seed.toml', 'seed.lock', 'src/main.sd', 'tests/smoke.sd',
                             'AGENTS.md', 'README.md', 'docs/PRD.md', 'docs/SPECS.md',
                             'docs/ROADMAP.md', 'docs/CHANGELOG.md', 'docs/DECISIONS.md',
-                            'docs/RELEASE.md')) {
+                            'docs/RELEASE.md', 'docs/DOCS.md')) {
         if (Test-Path -LiteralPath (Join-Path $Directory $existing)) {
             Fail "$Directory/$existing already exists"
         }
@@ -396,7 +397,7 @@ version = "0.1.0"
 [dependencies]
 "@
     [System.IO.File]::WriteAllText((Join-Path $Directory 'seed.toml'), $toml + "`n")
-    [System.IO.File]::WriteAllText((Join-Path $Directory 'src/main.sd'), "fn main() {`n  print(`"hello from Seed`");`n}`n")
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'src/main.sd'), "//! Project entry point.`nfn main() {`n  print(`"hello from Seed`");`n}`n")
     [System.IO.File]::WriteAllText((Join-Path $Directory 'tests/smoke.sd'), "fn main() {`n  print(`"smoke test passed`");`n}`n")
 
     Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'AGENTS.md' -Text @'
@@ -429,6 +430,7 @@ Keep these current; they are part of the deliverable, not optional notes.
 - `docs/ROADMAP.md` — now / next / later and version targets.
 - `docs/CHANGELOG.md` — user-visible changes, Keep a Changelog style.
 - `docs/DECISIONS.md` — architecture decision records (append-only).
+- `docs/DOCS.md` — code documentation standard and `seed doc` usage.
 - `docs/RELEASE.md` — the pre-tag checklist.
 
 ## 3. Before every commit
@@ -438,6 +440,7 @@ Keep these current; they are part of the deliverable, not optional notes.
    must pass. Do not commit red tests.
 3. Update the documentation affected by the change: README, SPECS, PRD,
    ROADMAP, CHANGELOG, DECISIONS and this file when the workflow changes.
+   Run `seed doc --check` after changing code docs or guides.
 4. Keep `seed.lock` in the commit. Never commit build artifacts, caches,
    generated binaries, secrets or local scratch files.
 5. One logical change per commit, with the *why* in the message.
@@ -447,6 +450,7 @@ Keep these current; they are part of the deliverable, not optional notes.
 Never create a tag unless all of these are true:
 
 - the tree is clean and `seed test` plus the e2e suite are green;
+- `seed doc --check --strict` passes;
 - `docs/CHANGELOG.md` has a dated section for the version;
 - the version in `seed.toml` matches the tag;
 - README, SPECS, PRD, ROADMAP and AGENTS are current;
@@ -506,6 +510,7 @@ docs/            PRD, specs, roadmap, changelog, decisions, release checklist
 - [docs/ROADMAP.md](docs/ROADMAP.md) — roadmap and milestones
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) — changes by version
 - [docs/DECISIONS.md](docs/DECISIONS.md) — architecture decisions
+- [docs/DOCS.md](docs/DOCS.md) — code documentation standard
 - [docs/RELEASE.md](docs/RELEASE.md) — pre-tag checklist
 
 Agents must read [AGENTS.md](AGENTS.md) first.
@@ -523,6 +528,81 @@ a case test. See the Seed `docs/TESTING.md`.
 ## License
 
 Add a license before distributing this project.
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/DOCS.md' -Text @'
+# Documentation standard
+
+## Code comments
+
+- `///` documents the next top-level item: `fn`, `struct`, `enum`, `resource`,
+  `const` or `let`.
+- `//!` documents the module and goes at the top of the file.
+- Markdown is allowed inside both.
+- Document every `pub` item, every struct field and every enum variant.
+
+### Required sections
+
+| Item | Sections |
+|---|---|
+| function with parameters | `# Arguments` |
+| function with a non-void return | `# Returns` |
+| function returning `Result`/`Option` | `# Errors` |
+| `unsafe fn` | `# Safety` |
+| resource, or move/ownership that is not obvious | `# Ownership` |
+| non-trivial algorithm | `# Complexity` |
+| deprecated item | `@deprecated X.Y.Z: name the replacement` |
+
+### Links and examples
+
+Link API items by name in square brackets and backticks:
+
+```text
+[`add`] [`Point`] [`module::add`]
+```
+
+Link guides with normal Markdown: `[the PRD](../docs/PRD.md)`.
+- Examples use a fenced `sd` block and must be real code, not pseudocode.
+
+```sd
+/// Adds two integers.
+pub fn add(a: int, b: int) -> int {
+  return a + b;
+}
+```
+
+## Generate the site
+
+```sh
+seed doc                  # writes build/doc
+seed doc --check          # validates docs, sections, links and guides
+seed doc --check --strict # warnings are errors; use before a tag
+seed doc --out docs/html  # publish the generated site
+seed doc --open           # generate and open index.html
+```
+
+`seed doc` requires Python 3 (the generator is `tools/seed_doc.py`). The output
+is deterministic and works offline.
+
+## Output
+
+```
+build/doc/index.html          landing: summary, guides, API index, search
+build/doc/api/<module>.html   items with stable anchors (#fn-add, #struct-Point)
+build/doc/guide/<name>.html   rendered Markdown guides
+build/doc/search-index.json   client-side search data
+build/doc/static/doc.css|js   offline assets
+```
+
+`docs/html/` is a generated artifact. Publish it from CI or a release job; do
+not edit it by hand. Commit it only for a release, with the generated banner.
+
+## Rules
+
+- API facts live in `///`; product/why/roadmap live in the `.md` guides.
+- Do not duplicate signatures in `SPECS.md`; link to the generated API.
+- Run `seed doc --check` before every commit that changes code docs or guides.
+- Run `seed doc --check --strict` before creating a tag.
 '@
 
     Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/PRD.md' -Text @'
@@ -738,6 +818,7 @@ A tag is a promise. Do not create one until every item below is true.
 - [ ] `docs/ROADMAP.md` marks what shipped.
 - [ ] `docs/CHANGELOG.md` has a dated `[X.Y.Z]` section.
 - [ ] `docs/DECISIONS.md` records decisions made since the last tag.
+- [ ] `seed doc --check --strict` passes for code docs and guides.
 - [ ] `AGENTS.md` workflow still matches the repository.
 
 ## 3. Version and compatibility
@@ -976,7 +1057,16 @@ function Invoke-ProjectCommand {
 
     $projectArgument = $null
     $runArguments = @()
+    $docArguments = @()
     switch ($Command) {
+        'doc' {
+            $rest = @($Arguments)
+            if ($rest.Count -gt 0 -and -not $rest[0].StartsWith('-')) {
+                $projectArgument = $rest[0]
+                $rest = @($rest | Select-Object -Skip 1)
+            }
+            $docArguments = $rest
+        }
         'run' {
             $rest = @($Arguments)
             if ($rest.Count -gt 0 -and $rest[0] -ne '--' -and (Test-Path -LiteralPath $rest[0] -PathType Container)) {
@@ -1047,6 +1137,19 @@ function Invoke-ProjectCommand {
             if ($result.Stdout) { Write-Host -NoNewline $result.Stdout }
             if ($result.Stderr) { [Console]::Error.Write($result.Stderr) }
             exit $result.ExitCode
+        }
+        'doc' {
+            $docTool = Join-Path $ProjectScriptRoot 'seed_doc.py'
+            if (-not (Test-Path -LiteralPath $docTool -PathType Leaf)) { Fail "doc tool not found: $docTool" }
+            $python = $null
+            foreach ($name in @('python3', 'python', 'py')) {
+                $candidate = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($candidate) { $python = $candidate.Source; break }
+            }
+            if (-not $python) { Fail "python 3 is required for 'seed doc'" }
+            $docArgs = @($docTool, '--project', $project) + $docArguments
+            & $python @docArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
         'test' {
             $tests = @(Get-ChildItem -LiteralPath (Join-Path $project 'tests') -Filter '*.sd' -File -ErrorAction SilentlyContinue | Sort-Object Name)
@@ -1149,6 +1252,9 @@ switch ($command) {
     'test' {
         Assert-Compiler
         Invoke-ProjectCommand -Command 'test' -Arguments $rest
+    }
+    'doc' {
+        Invoke-ProjectCommand -Command 'doc' -Arguments $rest
     }
     'pkg' {
         Assert-Compiler
