@@ -20,6 +20,8 @@ SEED_MUTATION_BIN := $(abspath $(BUILD_DIR)/seed_mutation)
 SEED_FUZZ_BIN := $(abspath $(BUILD_DIR)/seed_fuzz)
 SEED_LIMITS_BIN := $(abspath $(BUILD_DIR)/seed_limits)
 SEED_INTERSECTIONS_BIN := $(abspath $(BUILD_DIR)/seed_intersections)
+SEED_TRUNCATION_BIN := $(abspath $(BUILD_DIR)/seed_truncation)
+SEED_PARKED_BIN := $(abspath $(BUILD_DIR)/seed_parked)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -147,7 +149,19 @@ $(SEED_INTERSECTIONS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools
 	chmod +x $(SEED_INTERSECTIONS_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_INTERSECTIONS_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN)
+$(SEED_TRUNCATION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_truncation.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_truncation.sd $(SEED_TRUNCATION_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_TRUNCATION_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_TRUNCATION_BIN))
+
+$(SEED_PARKED_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_parked.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_parked.sd $(SEED_PARKED_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_PARKED_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_PARKED_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
@@ -171,8 +185,8 @@ parallel-for:
 beginner-kit:
 	bash tests/beginner_kit.sh
 
-parked:
-	bash tests/parked.sh
+parked: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_PARKED_BIN)
 
 surface-coverage: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tools/seed/surface_coverage.sd
@@ -262,8 +276,8 @@ intersections: toolchain seed-tools
 runtime-limits:
 	bash tests/runtime_limits.sh
 
-truncation:
-	bash tests/truncation.sh
+truncation: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_TRUNCATION_BIN)
 
 mutation: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_MUTATION_BIN)

@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 102 | 18.719 |
+| `seed-lang` | 100 | 18.719 |
 | `seed-libs` | 25 | 2.800 |
-| **Total** | **127** | **21.519** |
+| **Total** | **125** | **21.519** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -75,7 +75,7 @@ dois `.py` versionados são portados para Seed. Peers de interop podem usar
 necessário como oráculo independente, ele vira dependência **externa opcional**
 documentada, não script versionado.
 
-Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 87 em `tests/` (inclui
+Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 85 em `tests/` (inclui
 `tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 11 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB),
@@ -105,8 +105,10 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 87 em `tests/` (inclui
 | `tests/fuzz_native.sh` | `tools/seed/seed_fuzz.sd` + `tests/fuzz_*.awk` | 4000 entradas determinísticas contra `seedc` e `seed0`: só recusa limpa ou aceitação, sem crash/timeout; gerador awk versionado |
 | `tests/limits.sh` | `tools/seed/seed_limits.sd` | gera os mesmos casos (1000 parênteses, 4000 termos, 800 índices; 1200/5000 recusados com `seedc: stack overflow`); controle de saída errada incluído |
 | `tests/intersections.sh` | `tools/seed/seed_intersections.sd` | 66 casos pairwise com goldens; skip de function values no macOS arm64 |
+| `tests/truncation.sh` | `tools/seed/seed_truncation.sd` | 752 fontes truncadas em offsets determinísticos: só recusa (rc 1) ou aceitação; controle com SIGSEGV |
+| `tests/parked.sh` | `tools/seed/seed_parked.sd` | bytes+bytes, `str(f64)` e file builtin em bare continuam recusados com as mensagens gravadas |
 
-O gate final hoje lista **102** scripts `.sh`/`.ps1` no `seed-lang` (127 com
+O gate final hoje lista **100** scripts `.sh`/`.ps1` no `seed-lang` (125 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -219,6 +221,8 @@ usa `seed0` direto; `make docs`/`surface` verdes.
   `tools/seed/seed_fuzz.sd`).
 - `limits` e `intersections` — **feitos** (`tools/seed/seed_limits.sd`,
   `tools/seed/seed_intersections.sd`).
+- `truncation` e `parked` — **feitos** (`tools/seed/seed_truncation.sd`,
+  `tools/seed/seed_parked.sd`).
 - `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`,
   `intersections`, `codegen_*`, `boot`, `strict`, `compiler`.
 - Comparação binária/goldens, timeouts, paralelismo.

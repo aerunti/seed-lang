@@ -1,0 +1,315 @@
+// seed_truncation.sd — truncation robustness.
+//
+// A source cut at any byte must be refused with a message or accepted as a
+// complete program; a signal or a timeout is a failure. The control runs a
+// shell that kills itself with SIGSEGV and requires the classifier to reject it.
+//
+// Env: SEEDC (prebuilt), COLD_CHAIN_ONLY, SEED_TEST_TARGET, SEED_ROOT.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_TARGET = "";
+let G_MACOS = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn sign(path: string) {
+  if G_MACOS == 0 { return; }
+  let a = List[string]();
+  push(ref a, "codesign");
+  push(ref a, "--force");
+  push(ref a, "--sign");
+  push(ref a, "-");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn size_of(path: string) -> int {
+  let a = List[string]();
+  push(ref a, "stat");
+  push(ref a, "-c");
+  push(ref a, "%s");
+  push(ref a, path);
+  let v = trim(proc_capture_shell(a));
+  if len(v) == 0 {
+    let b = List[string]();
+    push(ref b, "stat");
+    push(ref b, "-f");
+    push(ref b, "%z");
+    push(ref b, path);
+    v = trim(proc_capture_shell(b));
+  }
+  return to_int(v, 0);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn setup_compiler() -> bool {
+  let seedc = G_TMP + "/seedc";
+  let pre = env("SEEDC");
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    let cp = List[string]();
+    push(ref cp, "cp");
+    push(ref cp, pre);
+    push(ref cp, seedc);
+    proc_run_shell(cp);
+    chmod_x(seedc);
+    print("truncation: using prebuilt compiler");
+    return true;
+  }
+  print("truncation: building the compiler from the cold chain");
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  if !file_exists(seed0) {
+    if run_secs("make -C " + q(G_ROOT + "/bootstrap") + " seed0", 600) != 0 {
+      print("truncation: FAIL -- stage-0 build failed");
+      return false;
+    }
+  }
+  let cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " compiler/seedc.sd -- " +
+            "compiler/seedc.sd " + q(seedc);
+  if len(G_TARGET) > 0 { cmd = cmd + " " + q(G_TARGET); }
+  cmd = cmd + " 2>" + q(G_TMP + "/self.err");
+  if run_secs(cmd, 600) != 0 {
+    print("truncation: FAIL -- seedc did not compile under seed0");
+    print("  " + read_or_empty(G_TMP + "/self.err"));
+    return false;
+  }
+  chmod_x(seedc);
+  sign(seedc);
+  return true;
+}
+
+fn check_one(compiler: string, src: string) -> bool {
+  remove(G_TMP + "/t.elf");
+  let cmd = q(compiler) + " " + q(src) + " " + q(G_TMP + "/t.elf") +
+            " >/dev/null 2>&1";
+  let rc = run_secs(cmd, 20);
+  if rc == 0 || rc == 1 { return true; }
+  print("truncation: FAIL -- rc=" + str(rc) + " (signal or timeout) on " + src);
+  return false;
+}
+
+fn examples() -> List[string] {
+  let out = List[string]();
+  match read_dir(G_ROOT + "/examples") {
+    Result.Ok(text) => {
+      let ls = lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = ls[i];
+        let tab = 0;
+        while tab < len(l) && byte_at(l, tab) != 9 { tab = tab + 1; }
+        let name = l;
+        if tab < len(l) { name = l[0 .. tab]; }
+        if ends_sd(name) { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      print("truncation: cannot read examples: " + e);
+      exit(1);
+    }
+  }
+  return out;
+}
+
+fn ends_sd(name: string) -> bool {
+  if len(name) < 3 { return false; }
+  return name[len(name) - 3 .. len(name)] == ".sd";
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_TARGET = env("SEED_TEST_TARGET");
+  if G_TARGET == "macos-arm64" || G_TARGET == "macos-x86-64" { G_MACOS = 1; }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("truncation: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+
+  // Control: a shell killed by SIGSEGV must not be classified as a refusal.
+  let rc = run_secs("kill -SEGV $$", 20);
+  if rc == 0 || rc == 1 {
+    print("truncation: FAIL -- control: a compiler killed by a signal was accepted");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("truncation: ok -- control: a dying compiler is detected");
+
+  if !setup_compiler() { remove_tree(G_TMP); exit(1); }
+  let seedc = G_TMP + "/seedc";
+  let names = examples();
+  let fail = 0;
+  let cases = 0;
+  let i = 0;
+  while i < len(names) {
+    let src = G_ROOT + "/examples/" + names[i];
+    let n = size_of(src);
+    if n > 12 {
+      let offs = List[string]();
+      push(ref offs, "1");
+      push(ref offs, "3");
+      push(ref offs, "7");
+      push(ref offs, "12");
+      push(ref offs, str(n / 3));
+      push(ref offs, str(n / 2));
+      push(ref offs, str(n - 7));
+      push(ref offs, str(n - 1));
+      let oi = 0;
+      while oi < len(offs) {
+        let off = offs[oi];
+        let o = to_int(off, 0);
+        if o >= 1 && o < n {
+          run_secs("head -c " + off + " " + q(src) + " >" + q(G_TMP + "/cut.sd"), 60);
+          cases = cases + 1;
+          if !check_one(seedc, G_TMP + "/cut.sd") { fail = 1; }
+        }
+        oi = oi + 1;
+      }
+    }
+    i = i + 1;
+  }
+
+  remove_tree(G_TMP);
+  if fail != 0 { print("truncation: FAIL"); exit(1); }
+  print("truncation: ok (" + str(cases) + " truncated sources, all refused or accepted, none crashed)");
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
