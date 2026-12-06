@@ -25,9 +25,18 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # seedbuild, but every corpus artifact needs the same treatment.
 HOST_TARGET=""
 BUILD_TARGET=""
+LIR_CAPABLE=1
 case "$(uname -s)/$(uname -m)" in
-  Darwin/arm64) HOST_TARGET="macos-arm64"; BUILD_TARGET="--target macos-arm64" ;;
-  Darwin/x86_64) HOST_TARGET="macos-x86-64"; BUILD_TARGET="--target macos-x86-64" ;;
+  Darwin/arm64)
+    HOST_TARGET="macos-arm64"
+    BUILD_TARGET="--target macos-arm64"
+    LIR_CAPABLE=0
+    ;;
+  Darwin/x86_64)
+    HOST_TARGET="macos-x86-64"
+    BUILD_TARGET="--target macos-x86-64"
+    LIR_CAPABLE=0
+    ;;
 esac
 sign_bin() {
   if [ -z "$HOST_TARGET" ]; then return 0; fi
@@ -311,7 +320,7 @@ fi
 # copy) must equal the recorded oracle dump byte-for-byte. Skipped when
 # COMPILER_CORPUS restricts the corpus (the gate control), as for the stage-0
 # anchor. The mutation control proves the comparison can fail.
-if [ -z "${COMPILER_CORPUS:-}" ]; then
+if [ "$LIR_CAPABLE" = 1 ] && [ -z "${COMPILER_CORPUS:-}" ]; then
   lir_src="$ROOT/tests/compiler/lir3.sd"
   lir_gold="$ROOT/tests/compiler/goldens/lir3.oracle.dump"
   if [ "${COMPILER_FORCE_STAGE0:-0}" = "1" ]; then
@@ -339,11 +348,18 @@ if [ -z "${COMPILER_CORPUS:-}" ]; then
   fi
 fi
 
+# The LIR dump and the dump-shaped pass contracts below belong to the x86-64
+# walker; the macOS sibling writer emits Mach-O without an LIR dump. The
+# corpus, the negatives and the stage-0 anchor above still run there.
+if [ "$LIR_CAPABLE" = 0 ]; then
+  echo "compiler: LIR parity and opt contract skipped on $HOST_TARGET (x86-64 walker only)"
+fi
+
 # Pillar B (docs/DEVELOPMENT.md): the opt-in pass contract. Both modes
 # are exercised on every compiler run; the fold must fire (ELF differs) and must
 # not change the program (stdout equal), and defined runtime failures must
 # stay runtime in both modes.
-if [ "$status" -eq 0 ]; then
+if [ "$LIR_CAPABLE" = 1 ] && [ "$status" -eq 0 ]; then
   opt_src="$ROOT/tests/compiler/optf.sd"
   opt_gold="$ROOT/tests/compiler/goldens/optf.out"
   timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt0.elf" $HOST_TARGET || status=$?
