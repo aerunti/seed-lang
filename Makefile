@@ -90,8 +90,8 @@ parked:
 surface-coverage:
 	sh tools/surface_coverage.sh
 
-surface-audit:
-	bash tools/surface_audit.sh --strict
+surface-audit: toolchain
+	SEEDC_BIN=$(SEEDC_BIN) SEED_LIBS="$(SEED_LIBS)" bash tools/seed_project.sh run tools/seed/surface_audit.sd -- --strict
 
 diagnostics:
 	bash tests/diagnostics.sh

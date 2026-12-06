@@ -1,0 +1,393 @@
+// surface_audit.sd — who consumes each target ABI name, in Seed.
+//
+// The language budget is concept_budget.sd. This gate looks at the other half:
+// spec/target-abi.txt. A target name with no library and no test is dead
+// surface; a test-only name is a candidate to delete or to move into a real
+// consumer. Default mode fails only on a structural error; --strict also fails
+// on UNUSED.
+//
+// Inputs: SEED_LIBS (default ../seed-libs), SEED_TARGET_ABI, SEED_SURFACE and
+// SEED_AUDIT_STRICT. Run from the repository root.
+
+fn sa_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn sa_starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn sa_ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn sa_index_of(s: string, p: string, from: int) -> int {
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    let same = 1;
+    while j < len(p) {
+      if byte_at(s, i + j) != byte_at(p, j) { same = 0; }
+      j = j + 1;
+    }
+    if same == 1 { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn sa_cmp(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    let x = byte_at(a, i);
+    let y = byte_at(b, i);
+    if x < y { return 0 - 1; }
+    if x > y { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn sa_contains(ref xs: List[string], x: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if get(ref xs, i) == x { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn sa_sorted_unique(ref xs: List[string]) -> List[string] {
+  let a = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    push(ref a, get(ref xs, i));
+    i = i + 1;
+  }
+  i = 1;
+  while i < len(a) {
+    let v = get(ref a, i);
+    let j = i - 1;
+    while j >= 0 && sa_cmp(get(ref a, j), v) > 0 {
+      set(ref a, j + 1, get(ref a, j));
+      j = j - 1;
+    }
+    set(ref a, j + 1, v);
+    i = i + 1;
+  }
+  let out = List[string]();
+  i = 0;
+  while i < len(a) {
+    if len(out) == 0 || get(ref out, len(out) - 1) != get(ref a, i) {
+      push(ref out, get(ref a, i));
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn sa_head(s: string) -> string {
+  let i = 0;
+  while i < len(s) && byte_at(s, i) != 32 { i = i + 1; }
+  return s[0 .. i];
+}
+
+fn sa_tail(s: string) -> string {
+  let i = 0;
+  while i < len(s) && byte_at(s, i) != 32 { i = i + 1; }
+  if i >= len(s) { return ""; }
+  return s[i + 1 .. len(s)];
+}
+
+fn sa_name_chars(s: string) -> int {
+  if len(s) == 0 { return 0; }
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 ||
+         (b >= 48 && b <= 57)) {
+      return 0;
+    }
+    i = i + 1;
+  }
+  return 1;
+}
+
+fn sa_category_head(s: string) -> bool {
+  if len(s) == 0 { return false; }
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if !((b >= 97 && b <= 122) || b == 95) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn sa_target_names(target: string) -> List[string] {
+  let out = List[string]();
+  let lines = sa_lines(target);
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    if sa_starts(line, "std.") {
+      let sp = sa_index_of(line, " ", 0);
+      if sp >= 0 { push(ref out, line[sp + 1 .. len(line)]); }
+    }
+    i = i + 1;
+  }
+  return sa_sorted_unique(ref out);
+}
+
+fn sa_language_names(surface: string) -> List[string] {
+  let out = List[string]();
+  let lines = sa_lines(surface);
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    let h = sa_head(line);
+    if len(h) > 0 && sa_category_head(h) && sa_index_of(line, " ", 0) >= 0 {
+      push(ref out, line[len(h) + 1 .. len(line)]);
+    }
+    i = i + 1;
+  }
+  return sa_sorted_unique(ref out);
+}
+
+fn sa_join_path(a: string, b: string) -> string {
+  if len(a) == 0 { return b; }
+  if byte_at(a, len(a) - 1) == 47 { return a + b; }
+  return a + "/" + b;
+}
+
+fn sa_walk(dir: string, ref out: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let lines = sa_lines(text);
+      let i = 0;
+      while i < len(lines) {
+        let line = get(ref lines, i);
+        let t1 = sa_index_of(line, "\t", 0);
+        if t1 >= 0 {
+          let t2 = sa_index_of(line, "\t", t1 + 1);
+          if t2 >= 0 {
+            let name = line[0 .. t1];
+            let kind = line[t2 + 1 .. len(line)];
+            let path = sa_join_path(dir, name);
+            if kind == "d" {
+              if name != ".git" { sa_walk(path, ref out); }
+            } else if kind == "f" && (sa_ends(name, ".sd") ||
+                                      sa_ends(name, ".sh")) {
+              push(ref out, path);
+            }
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => { }
+  }
+}
+
+fn sa_load(root: string, ref paths: List[string], ref texts: List[string]) {
+  let files = List[string]();
+  sa_walk(root, ref files);
+  let i = 0;
+  while i < len(files) {
+    let f = get(ref files, i);
+    if file_exists(f) {
+      push(ref paths, f);
+      push(ref texts, read_file(f));
+    }
+    i = i + 1;
+  }
+}
+
+// The shell counts `grep -E "(^|[^A-Za-z0-9_])NAME\("` per file.
+fn sa_has_call(text: string, name: string) -> bool {
+  let needle = name + "(";
+  let i = 0;
+  while i < len(text) {
+    let at = sa_index_of(text, needle, i);
+    if at < 0 { return false; }
+    if at == 0 { return true; }
+    let b = byte_at(text, at - 1);
+    if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) ||
+         b == 95) {
+      return true;
+    }
+    i = at + 1;
+  }
+  return false;
+}
+
+fn sa_count(ref paths: List[string], ref texts: List[string],
+            name: string) -> int {
+  let n = 0;
+  let i = 0;
+  while i < len(paths) {
+    if sa_has_call(get(ref texts, i), name) { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn sa_count_tests(ref paths: List[string], ref texts: List[string],
+                   name: string) -> int {
+  let n = 0;
+  let i = 0;
+  while i < len(paths) {
+    if sa_index_of(get(ref paths, i), "/tests/", 0) >= 0 &&
+       sa_has_call(get(ref texts, i), name) {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn sa_count_libs(ref paths: List[string], ref texts: List[string],
+                  name: string) -> int {
+  let n = 0;
+  let i = 0;
+  while i < len(paths) {
+    if sa_index_of(get(ref paths, i), "/tests/", 0) < 0 &&
+       sa_has_call(get(ref texts, i), name) {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn sa_padl(s: string, w: int) -> string {
+  let out = s;
+  while len(out) < w { out = " " + out; }
+  return out;
+}
+
+fn sa_padr(s: string, w: int) -> string {
+  let out = s;
+  while len(out) < w { out = out + " "; }
+  return out;
+}
+
+fn sa_input(env_name: string, fallback: string) -> string {
+  let v = env(env_name);
+  if len(v) == 0 { return fallback; }
+  return v;
+}
+
+fn main() {
+  let libs_root = sa_input("SEED_LIBS", "../seed-libs");
+  let target_path = sa_input("SEED_TARGET_ABI", "spec/target-abi.txt");
+  let surface_path = sa_input("SEED_SURFACE", "spec/surface.txt");
+  let strict = 0;
+  let av = args();
+  let ai = 0;
+  while ai < len(av) {
+    if get(ref av, ai) == "--strict" { strict = 1; }
+    ai = ai + 1;
+  }
+  let e = env("SEED_AUDIT_STRICT");
+  if len(e) > 0 && e != "0" { strict = 1; }
+
+  if !file_exists(target_path) {
+    eprintln("surface-audit: no " + target_path);
+    exit(1);
+  }
+  if !file_exists(surface_path) {
+    eprintln("surface-audit: no " + surface_path);
+    exit(1);
+  }
+
+  let names = sa_target_names(read_file(target_path));
+  if len(names) == 0 {
+    eprintln("surface-audit: target list is empty (extractor broke)");
+    exit(1);
+  }
+  let lang = sa_language_names(read_file(surface_path));
+  let cross = List[string]();
+  let i = 0;
+  while i < len(names) {
+    if sa_contains(ref lang, get(ref names, i)) {
+      push(ref cross, get(ref names, i));
+    }
+    i = i + 1;
+  }
+  if len(cross) > 0 {
+    eprintln("surface-audit: FAIL - name(s) in both language and target ABI:");
+    i = 0;
+    while i < len(cross) {
+      eprintln("  " + get(ref cross, i));
+      i = i + 1;
+    }
+    exit(1);
+  }
+
+  let lp = List[string]();
+  let lt = List[string]();
+  sa_load(libs_root, ref lp, ref lt);
+  let ep = List[string]();
+  let et = List[string]();
+  sa_load("examples", ref ep, ref et);
+  let tp = List[string]();
+  let tt = List[string]();
+  sa_load("tests", ref tp, ref tt);
+
+  print(sa_padr("name", 34) + " " + sa_padl("libs", 8) + " " +
+        sa_padl("tests", 8) + "  status");
+  let unused = 0;
+  let test_only = 0;
+  i = 0;
+  while i < len(names) {
+    let name = get(ref names, i);
+    let libs = sa_count_libs(ref lp, ref lt, name);
+    let tests = sa_count_tests(ref lp, ref lt, name) +
+                sa_count(ref ep, ref et, name) + sa_count(ref tp, ref tt, name);
+    let status = "ok";
+    if libs == 0 && tests == 0 {
+      status = "UNUSED";
+      unused = unused + 1;
+    } else if libs == 0 {
+      status = "TEST-ONLY";
+      test_only = test_only + 1;
+    }
+    print(sa_padr(name, 34) + " " + sa_padl(str(libs), 8) + " " +
+          sa_padl(str(tests), 8) + "  " + status);
+    i = i + 1;
+  }
+  print("surface-audit: " + str(unused) + " unused, " + str(test_only) +
+        " test-only, " + str(len(names)) + " target names");
+  if strict == 1 && unused != 0 {
+    eprintln("surface-audit: FAIL (strict) - delete or consume the UNUSED names above");
+    exit(1);
+  }
+  print("surface-audit: ok (run --strict to fail on UNUSED)");
+}
