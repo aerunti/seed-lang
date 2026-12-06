@@ -227,8 +227,13 @@ cat >"$PROJ/seed.lock" <<'EOF'
 {"dependencies":{},"package":{"name":"math","version":"0.1.0"}}
 EOF
 cp "$TMP/libmath.sd" "$PROJ/src/math.sd"
+if [ ! -x "$ROOT/.build/seeddeps" ]; then
+  "$NAT" "$ROOT/tools/seed/seeddeps.sd" "$ROOT/.build/seeddeps" \
+    || fail "cannot compile seeddeps"
+  chmod +x "$ROOT/.build/seeddeps"
+fi
 (cd "$PROJ" && SEEDC_BIN="$NAT" \
-   SEEDDEPS="$ROOT/tools/seeddeps.sh" \
+   SEEDDEPS="$ROOT/.build/seeddeps" \
    SEED_UNITS_SD="$ROOT/tools/seed/seed_units.sd" \
    SEED_PROJECT_CACHE="$TMP/project-cache" \
    bash "$ROOT/tools/seed_project.sh" build .) \

@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 112 | 21.010 |
+| `seed-lang` | 111 | 20.468 |
 | `seed-libs` | 25 | 2.796 |
-| **Total** | **137** | **23.806** |
+| **Total** | **136** | **23.264** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -76,10 +76,10 @@ necessário como oráculo independente, ele vira dependência **externa opcional
 documentada, não script versionado.
 
 Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
-`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 15 em
+`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 14 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
-`tests/compiler/run.sh` (27 KB), `seeddeps.sh` (24 KB).
+`tests/compiler/run.sh` (27 KB), `tests/seeddeps.sh` (26 KB).
 
 ### 2.1 Migrados (diferencial)
 
@@ -95,8 +95,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
 | `tools/seed_units.sh`, `tools/seed_units.ps1` | `tools/seed/seed_units.sd` | fecho de imports idêntico ao shell (ok, escape, absoluto, vazio, ausente); `seedbuild.sd` importa a mesma implementação; `seed_project`, installers e gates usam o `seed0` |
 | `tools/seed_install.sh`, `tools/seed_install.ps1` | `tools/seed/seed_install.sd` | `make install` e `install-check` verdes; o instalador POSIX gera o wrapper e o Windows instala `seed0.exe`, `seed_units.sd` e o wrapper PowerShell; release Linux refeito pelo caminho Seed |
 | `tools/native_compiler.sh` | `tools/seed/native_compiler.sd` | os gates `codegen-*`, `arena-reclaim` e `task-allocator` usam o helper Seed; cache em `.build/seedc-native` e `SEEDC_NATIVE`/`SEED_NATIVE_*` preservados |
+| `tools/seeddeps.sh` | `tools/seed/seeddeps.sd` | `tests/seeddeps.sh` verde (9/9): resolve, install/verify, symlink/ancestral, lock divergente, store adulterado, limite de 64 arquivos e install-bin; `seed_project`, installer e shared-lib usam o binário compilado |
 
-O gate final hoje lista **112** scripts `.sh`/`.ps1` no `seed-lang` (137 com
+O gate final hoje lista **111** scripts `.sh`/`.ps1` no `seed-lang` (136 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -110,7 +111,7 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 | Classe | Exemplos | Dificuldade | Fase |
 |---|---|---|---|
 | Ferramentas estáticas | `concept_budget`, `surface_audit`, `doc_consistency`, `surface_coverage` | baixa | 1 |
-| Projeto/instalação | `seed_project.sh/.ps1`, `seeddeps.sh`, `seed_install.sd`, `seed_units.sd` | média | 1 |
+| Projeto/instalação | `seed_project.sh/.ps1`, `seeddeps.sd`, `seed_install.sd`, `seed_units.sd` | média | 1 |
 | Build/cache | `seedbuild.ps1`, `seed_compile.sd`, `native_compiler.sd` | média | 1-2 |
 | Test runners nativos | `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`, `intersections`, `codegen_*` | alta (processos, diff, timeouts) | 2 |
 | Testes de rede/TLS/HTTP | `seedc_net`, `http_*`, `tls_*`, `net_*` | alta (servidores, sockets, OpenSSL) | 2/5 |
@@ -184,8 +185,9 @@ Aceite: `./script.sd` e `seed run script.sd` em Linux, macOS e Windows (via
 
 - CLI `seed` compilada de Seed (não shell) com `new/init/check/build/run/test/
   doc/pkg/script`.
-- `seed_project`, `seeddeps` em Seed; `seed_units` e `seed_install` — **feitos**
-  (`tools/seed/seed_units.sd`, `tools/seed/seed_install.sd`).
+- `seed_project` em Seed; `seeddeps`, `seed_units` e `seed_install` — **feitos**
+  (`tools/seed/seeddeps.sd`, `tools/seed/seed_units.sd`,
+  `tools/seed/seed_install.sd`).
 - `seedbuild` frio direto por `seed0`; cache quente em Seed — **feito**
   (`tools/seed/seedbuild.sd`; `tools/seedbuild.sh` removido).
 - Ferramentas estáticas: `concept_budget`, `surface_audit`,

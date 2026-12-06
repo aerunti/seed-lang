@@ -7,10 +7,14 @@ set -o pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SEEDC=${SEEDC:-$ROOT/.build/seedc}
-SEEDDEPS=${SEEDDEPS:-$ROOT/tools/seeddeps.sh}
+SEEDDEPS=${SEEDDEPS:-$ROOT/.build/seeddeps}
 SEED_UNITS_SD=${SEED_UNITS_SD:-$ROOT/tools/seed/seed_units.sd}
 [ -x "$SEEDC" ] || { echo "seed_new_project: compiler not found: $SEEDC" >&2; exit 1; }
-[ -f "$SEEDDEPS" ] || { echo "seed_new_project: seeddeps not found: $SEEDDEPS" >&2; exit 1; }
+if [ ! -x "$SEEDDEPS" ]; then
+  "$SEEDC" "$ROOT/tools/seed/seeddeps.sd" "$SEEDDEPS" \
+    || { echo "seed_new_project: cannot compile seeddeps" >&2; exit 1; }
+  chmod +x "$SEEDDEPS"
+fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-new-project.XXXXXXXX")
 trap 'rm -rf -- "$TMP"' EXIT

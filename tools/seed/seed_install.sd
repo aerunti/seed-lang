@@ -101,7 +101,7 @@ fn posix_wrapper(version: string) -> string {
   w = w + "helper=\"$libdir/seed_project.sh\"\n";
   w = w + "if [ ! -x \"$compiler\" ]; then echo \"seed: compiler not found at $compiler\" >&2; exit 1; fi\n";
   w = w + "if [ ! -x \"$helper\" ]; then echo \"seed: project tools not found at $helper\" >&2; exit 1; fi\n";
-  w = w + "export SEEDC_BIN=\"$compiler\" SEEDDEPS=\"$libdir/seeddeps.sh\" SEED_UNITS_SD=\"$libdir/seed_units.sd\" SEED0_BIN=\"$libdir/seed0\"\n";
+  w = w + "export SEEDC_BIN=\"$compiler\" SEEDDEPS=\"$libdir/seeddeps\" SEED_UNITS_SD=\"$libdir/seed_units.sd\" SEED0_BIN=\"$libdir/seed0\"\n";
   w = w + "if [ $# -eq 0 ]; then echo \"usage: seed <command> ... | seed FILE.sd [-- args...] [-o OUT]\" >&2; exit 2; fi\n";
   w = w + "case \"$1\" in\n";
   w = w + "  --version|-V) echo \"seed " + version + "\"; exit 0 ;;\n";
@@ -195,16 +195,39 @@ fn build_windows(dest: string, cache: string) -> string {
   return seedc;
 }
 
-fn install_posix(dest: string, version: string) {
+fn install_posix(dest: string, version: string, seedc: string) {
   let lib = dest + "/lib/seed";
   install_file(G_ROOT + "/tools/seed_project.sh", lib + "/seed_project.sh", "755");
   install_file(G_ROOT + "/tools/seed_run.sh", lib + "/seed_run.sh", "755");
   install_file(G_ROOT + "/tools/seed_test.sh", lib + "/seed_test.sh", "755");
   install_file(G_ROOT + "/tools/seed_doc.sd", lib + "/seed_doc.sd", "644");
   install_file(G_ROOT + "/tools/seed_doc_markdown.sd", lib + "/seed_doc_markdown.sd", "644");
-  install_file(G_ROOT + "/tools/seeddeps.sh", lib + "/seeddeps.sh", "755");
+  install_file(G_ROOT + "/tools/seed/seeddeps.sd", lib + "/seeddeps.sd", "644");
   install_file(G_ROOT + "/bootstrap/seed0", lib + "/seed0", "755");
   install_file(G_ROOT + "/tools/seed/seed_units.sd", lib + "/seed_units.sd", "644");
+  let deps = List[string]();
+  push(ref deps, seedc);
+  push(ref deps, G_ROOT + "/tools/seed/seeddeps.sd");
+  push(ref deps, lib + "/seeddeps");
+  let ua = List[string]();
+  push(ref ua, "/bin/sh");
+  push(ref ua, "-c");
+  push(ref ua, "uname -s");
+  let os = trim(process_capture(ua));
+  let ub = List[string]();
+  push(ref ub, "/bin/sh");
+  push(ref ub, "-c");
+  push(ref ub, "uname -m");
+  let arch = trim(process_capture(ub));
+  if os == "Darwin" && arch == "arm64" {
+    push(ref deps, "macos-arm64");
+  }
+  check("seeddeps compile", deps);
+  let ch = List[string]();
+  push(ref ch, "chmod");
+  push(ref ch, "755");
+  push(ref ch, lib + "/seeddeps");
+  check("chmod seeddeps", ch);
   write_file(dest + "/bin/seed", posix_wrapper(version));
   let ch = List[string]();
   push(ref ch, "chmod");
@@ -268,10 +291,10 @@ fn main() {
     build_windows(dest, G_CACHE);
     install_windows(dest, "unknown");
   } else {
-    build_posix(dest, G_CACHE);
+    let seedc = build_posix(dest, G_CACHE);
     let version = trim(read_file(G_ROOT + "/VERSION"));
     if len(version) == 0 { version = "unknown"; }
-    install_posix(dest, version);
+    install_posix(dest, version, seedc);
   }
   let msg = "seed_install: installed into " + dest;
   if is_windows() {

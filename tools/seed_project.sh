@@ -5,7 +5,29 @@ set -o pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SEEDC_BIN="${SEEDC_BIN:-$HERE/../compiler/seedc-native}"
-SEEDDEPS="${SEEDDEPS:-$HERE/seeddeps.sh}"
+SEEDDEPS="${SEEDDEPS:-}"
+if [ -z "$SEEDDEPS" ]; then
+  for candidate in "$HERE/seeddeps" "$HERE/../.build/seeddeps"; do
+    if [ -x "$candidate" ]; then SEEDDEPS="$candidate"; break; fi
+  done
+fi
+if [ -z "$SEEDDEPS" ]; then SEEDDEPS="$HERE/../.build/seeddeps"; fi
+if [ ! -x "$SEEDDEPS" ]; then
+  SEEDDEPS_SD=""
+  for candidate in "$HERE/seeddeps.sd" "$HERE/seed/seeddeps.sd" \
+      "$HERE/../tools/seed/seeddeps.sd"; do
+    if [ -f "$candidate" ]; then SEEDDEPS_SD="$candidate"; break; fi
+  done
+  [ -n "$SEEDDEPS_SD" ] || { echo "seed: dependency source not found" >&2; exit 1; }
+  target=""
+  case "$(uname -s)/$(uname -m)" in
+    Darwin/arm64) target="macos-arm64" ;;
+  esac
+  "$SEEDC_BIN" "$SEEDDEPS_SD" "$SEEDDEPS.tmp.$$" $target \
+    || { echo "seed: cannot compile $SEEDDEPS_SD" >&2; exit 1; }
+  chmod +x "$SEEDDEPS.tmp.$$" || { echo "seed: cannot chmod $SEEDDEPS" >&2; exit 1; }
+  mv -f "$SEEDDEPS.tmp.$$" "$SEEDDEPS" || { echo "seed: cannot install $SEEDDEPS" >&2; exit 1; }
+fi
 UNITS_SD="${SEED_UNITS_SD:-}"
 if [ -z "$UNITS_SD" ]; then
   for candidate in "$HERE/seed_units.sd" "$HERE/seed/seed_units.sd"; do
@@ -45,7 +67,7 @@ EOF
 }
 
 [ -x "$SEEDC_BIN" ] || die "compiler not found: $SEEDC_BIN"
-[ -f "$SEEDDEPS" ] || die "dependency tool not found: $SEEDDEPS"
+[ -x "$SEEDDEPS" ] || die "dependency tool not found: $SEEDDEPS"
 [ -f "$UNITS_SD" ] || die "module scanner not found: $UNITS_SD"
 [ -x "$SEED0_BIN" ] || die "stage-0 interpreter not found (set SEED0_BIN)"
 seed_units() {
@@ -555,7 +577,7 @@ A tag is a promise. Do not create one until every item below is true.
 - [ ] Open the next `Unreleased` section.
 EOF
 
-  (cd "$dir" && bash "$SEEDDEPS" resolve "$PWD") || die "could not create seed.lock"
+  (cd "$dir" && "$SEEDDEPS" resolve "$PWD") || die "could not create seed.lock"
 }
 
 find_project() {
@@ -609,10 +631,10 @@ project_entry() {
 
 prepare_project() {
   [ -f "$PROJECT/seed.lock" ] || die "seed.lock is missing; run 'seed pkg resolve' first"
-  STORE="${SEED_STORE:-$(bash "$SEEDDEPS" --print-store --user)}"
-  bash "$SEEDDEPS" install "$PROJECT" --store "$STORE" >/dev/null \
+  STORE="${SEED_STORE:-$("$SEEDDEPS" --print-store --user)}"
+  "$SEEDDEPS" install "$PROJECT" --store "$STORE" >/dev/null \
     || die "dependencies do not match seed.lock; run 'seed pkg resolve'"
-  bash "$SEEDDEPS" verify "$PROJECT" --store "$STORE" >/dev/null \
+  "$SEEDDEPS" verify "$PROJECT" --store "$STORE" >/dev/null \
     || die "dependency store verification failed"
 }
 
@@ -903,13 +925,13 @@ case "$command" in
     project_arg="${1:-.}"; [ $# -le 1 ] || usage
     find_project "$project_arg"
     case "$sub" in
-      resolve) bash "$SEEDDEPS" resolve "$PROJECT" ;;
+      resolve) "$SEEDDEPS" resolve "$PROJECT" ;;
       install)
-        store="${SEED_STORE:-$(bash "$SEEDDEPS" --print-store --user)}"
-        bash "$SEEDDEPS" install "$PROJECT" --store "$store" ;;
+        store="${SEED_STORE:-$("$SEEDDEPS" --print-store --user)}"
+        "$SEEDDEPS" install "$PROJECT" --store "$store" ;;
       verify)
-        store="${SEED_STORE:-$(bash "$SEEDDEPS" --print-store --user)}"
-        bash "$SEEDDEPS" verify "$PROJECT" --store "$store" ;;
+        store="${SEED_STORE:-$("$SEEDDEPS" --print-store --user)}"
+        "$SEEDDEPS" verify "$PROJECT" --store "$store" ;;
       *) usage ;;
     esac
     ;;

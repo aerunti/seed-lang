@@ -262,4 +262,4 @@ The project tool supports one entry point (`src/main.sd`), local path
 dependencies, and standalone test programs. It has no registry, version
 solver, workspace, package publishing, custom build scripts or test framework.
 The manifest and lock format are intentionally small; see
-[`tools/seeddeps.sh`](../tools/seeddeps.sh) for the accepted dependency rules.
+[`tools/seed/seeddeps.sd`](../tools/seed/seeddeps.sd) for the accepted dependency rules.

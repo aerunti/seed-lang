@@ -560,7 +560,7 @@ A shared-library default is accepted only when all of these hold:
 - [TOOLS.md](TOOLS.md) — local dependencies, lock and store behavior.
 - `compiler/lir.sd`, `compiler/encode.sd`, `compiler/target*.sd` — the module
   and image layers this plan extends.
-- `tools/seeddeps.sh`, `tools/seed_project.ps1` — the source store and the
+- `tools/seed/seeddeps.sd`, `tools/seed_project.ps1` - the source store and the
   Windows local-path staging.
 - [seed-libs/README.md](https://github.com/aerunti/seed-libs/blob/main/README.md)
   — package layout, platform limits and the library side of the boundary.

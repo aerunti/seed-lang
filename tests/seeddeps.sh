@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# N0.3 — dependency/store integrity of tools/seeddeps.sh with no Python.
+# N0.3 - dependency/store integrity of tools/seed/seeddeps.sd with no Python.
 # Covers the exit criteria that the shell twin had not exercised: a symlinked
 # ancestor of a dependency (not only a symlink inside it), a lock that diverged
 # from the manifest, a tampered store, `.` path refusal and the file limit.
@@ -7,12 +7,18 @@ set -u
 set -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEPS="$ROOT/tools/seeddeps.sh"
+SEEDC=${SEEDC:-$ROOT/.build/seedc}
+[ -x "$SEEDC" ] || make -C "$ROOT" toolchain >/dev/null 2>&1 \
+  || { echo "seeddeps: compiler not found: $SEEDC" >&2; exit 1; }
 if ! TMP="$(mktemp -d)"; then
   echo "seeddeps: failed to create a temporary directory" >&2
   exit 1
 fi
 trap 'rm -rf "$TMP"' EXIT
+DEPS="$TMP/seeddeps"
+"$SEEDC" "$ROOT/tools/seed/seeddeps.sd" "$DEPS" \
+  || { echo "seeddeps: cannot compile tools/seed/seeddeps.sd" >&2; exit 1; }
+chmod +x "$DEPS"
 
 pass=0
 fail=0
