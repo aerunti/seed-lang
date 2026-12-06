@@ -1346,7 +1346,7 @@ R1 added **one type form** (type with parameters) for the std,
 raising the budget of forms from 5 to 6; R2 added **enum**, raising it
 to 7. The consumer is `seedc`, and the reasoning is in the `R1_DECISION` and
 `R2_DECISION` records. The gate
-[`../tools/doc_consistency.sh`](../tools/doc_consistency.sh) keeps this
+[`../tools/seed/doc_consistency.sd`](../tools/seed/doc_consistency.sd) keeps this
 table, the grammar and `spec/budget.json` coherent.
 
 ## 11. Complete example

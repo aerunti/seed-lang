@@ -88,8 +88,9 @@ Distribuição no `seed-lang`: 64 em `tests/`, 25 em `tools/`, 6 em
 | `tools/concept_budget.sh` | `tools/seed/concept_budget.sd` | stdout/stderr/exit idênticos ao shell no Linux (sucesso e over-budget); mesmo stdout no macOS arm64 e Windows; `make budget` chama o Seed |
 | `tools/surface_audit.sh` | `tools/seed/surface_audit.sd` | stdout/stderr/exit idênticos no Linux (com/sem `SEED_LIBS`, `--strict`); Windows idêntico; macOS igual exceto o padding do `wc -l` do shell; `make surface-audit` chama o Seed |
 | `tools/surface_coverage.sh` | `tools/seed/surface_coverage.sd` | stdout/stderr/exit idênticos no Linux (sucesso e nome faltante), macOS e Windows; `make surface-coverage` chama o Seed |
+| `tools/doc_consistency.sh` | `tools/seed/doc_consistency.sd` | saída idêntica no sucesso e numa falha de superfície; os sete controles de mutação continuam load-bearing; `make docs` chama o Seed |
 
-O total cai de 145 para 142 scripts `.sh`/`.ps1`; os dois `.py` continuam
+O total cai de 145 para 141 scripts `.sh`/`.ps1`; os dois `.py` continuam
 pendentes.
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -179,8 +180,8 @@ Aceite: `./script.sd` e `seed run script.sd` em Linux, macOS e Windows (via
   doc/pkg/script`.
 - `seed_project`, `seed_install`, `seeddeps`, `seed_units` em Seed.
 - `seedbuild` frio direto por `seed0`; cache quente em Seed.
-- Ferramentas estáticas: `concept_budget`, `surface_audit` e
-  `surface_coverage` (feitos); `doc_consistency`.
+- Ferramentas estáticas: `concept_budget`, `surface_audit`,
+  `surface_coverage` e `doc_consistency` (feitos).
 - `seed` e as ferramentas rodam do cache de binários
   (`<cache>/seed/bin/scripts`, TTL 24 h); recompilam só quando o conteúdo
   muda, nunca a cada execução.
@@ -291,8 +292,7 @@ Aceitação global:
    mode validado nos três alvos.
 2. ~~Portar `tools/concept_budget.sh` como primeiro diferencial.~~ Feito:
    `tools/seed/concept_budget.sd` substitui o shell com saída idêntica.
-3. ~~Portar `surface_audit`/`surface_coverage`~~ Feito; `doc_consistency`
-   segue.
+3. ~~Portar `surface_audit`/`surface_coverage`/`doc_consistency`~~ Feito.
 4. Portar `seed_project.sh` → `seed_project.sd` e o CLI `seed`.
 5. Portar `seedbuild` (quente) e remover a dependência de `seedbuild.sh` no
    cold path.

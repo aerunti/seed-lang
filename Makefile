@@ -237,8 +237,8 @@ control-native:
 budget: toolchain
 	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tools/seed/concept_budget.sd
 
-docs:
-	bash tools/doc_consistency.sh
+docs: toolchain
+	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tools/seed/doc_consistency.sd
 
 # Development-time bench (experiments/devtime): builds the Seed entry and runs
 # the 22 acceptance cases plus the 100k-line check. Not a runtime benchmark.

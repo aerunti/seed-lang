@@ -132,7 +132,7 @@ if [ "${SEED_SURFACE_CONTROL:-1}" = "1" ]; then
     grep -qx "std\\.[a-z]* $lname" "$TARGET" && continue
     case "$lname" in
       # assert/read are named in LANGUAGE §7.1 only to declare them OUT of the
-      # subset (they are not in the table, and tools/doc_consistency.sh enforces
+      # subset (they are not in the table, and tools/seed/doc_consistency.sd enforces
       # that); exit landed and is in surface.txt, so it never takes this branch.
       assert|read|f32|f64) continue ;;
     esac

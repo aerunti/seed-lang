@@ -19,6 +19,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   executed program or a bare-metal case; replaces `tools/surface_coverage.sh`
   and runs from `make surface-coverage`. Differential matches on Linux, macOS
   arm64 and Windows, including the missing-name failure path.
+- `tools/seed/doc_consistency.sd`: the normative docs gate (LANGUAGE §10,
+  grammar, §7.1 builtin table and r8 corpora) with the seven mutation controls;
+  replaces `tools/doc_consistency.sh` and runs from `make docs`. Its output
+  matches the shell on success and on a surface-count failure.
 - Script mode: `seed run FILE.sd [args...]` and `seed FILE.sd` compile a
   standalone `.sd` into the seed binary cache and exec it; a `#!` line is
   skipped by the lexer without shifting diagnostics. Linux (`seed_run.sh`) and
