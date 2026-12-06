@@ -2,9 +2,9 @@
 
 Status: plano de engenharia (2026-12-06). Depende de
 [SCRIPTING.md](SCRIPTING.md): executar Seed como script é o pré-requisito.
-Objetivo final: **nenhum `.sh` ou `.ps1` no toolchain**. C apenas para gerar o
-`seed0`; a partir dele, compilador, ferramentas, build, testes e release são
-Seed.
+Objetivo final: **nenhum `.sh`, `.ps1` ou `.py` no toolchain**. C apenas para
+gerar o `seed0`; a partir dele, compilador, ferramentas, build, testes e release
+são Seed.
 
 ## 1. Contrato de bootstrap
 
@@ -42,6 +42,35 @@ Regras:
 | `seed-libs` | 25 | 2.796 |
 | **Total** | **145** | **23.669** |
 
+Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
+
+- `seed-lang/tools/win64_dis.py` (204 linhas): decodificador x86-64 mínimo para
+  auditar as codificações Windows geradas pelo Seed; só `sys`/`struct`.
+  Referenciado apenas em `REBUILD_ROADMAP.md`/`REQUIREMENTS.md` como helper
+  opcional, não como gate.
+- `seed-libs/crypto/tests/ghash_clmul_model.py` (81 linhas): modelo de
+  referência do GHASH/CLMUL (aritmética de 128 bits) para validar a
+  representação antes do lowering x86; só `random`. Não é chamado por nenhum
+  script do repositório.
+
+Além disso, **Python inline** aparece em **23 scripts**: 6 no `seed-lang`
+(15 linhas de comando; `tests/seedc_net.sh` sozinho tem 7, e
+`experiments/r8/nodeps.sh` só *verifica* que Python não está no PATH) e 17 no
+`seed-libs` (38 linhas), concentrado em:
+
+- peers/servidores de teste HTTP/TLS/UDP/DNS (`tests/seedc_net.sh`,
+  `tests/macos_arm64_tls.sh`, `tests/macos_x86_64_corpus.sh`,
+  `seed-libs/http/tests/*`, `net/tests/net_dns_wire.sh`,
+  `tls/tests/tls_interop.sh`);
+- alocação de portas e geração de certificados;
+- geração de input do harness (`experiments/devtime/harness/perf.sh`).
+
+Política: o Python **inline** sai junto com os `.sh`/`.ps1` que o contêm. Os
+dois `.py` versionados são portados para Seed. Peers de interop podem usar
+`openssl s_server`/`s_client` e servidores Seed; se algum peer Python continuar
+necessário como oráculo independente, ele vira dependência **externa opcional**
+documentada, não script versionado.
+
 Distribuição no `seed-lang`: 64 em `tests/`, 25 em `tools/`, 6 em
 `experiments/r8`, 6 no harness do devtime, 4 em `bootstrap/tests`, 4 em
 `site/scripts`, 2 em `tests/lib`. Os maiores: `windows_corpus.ps1` (94 KB),
@@ -66,6 +95,8 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 | macOS | `macos_*`, `shared_lib_macos`, `release_toolchain` | alta (codesign/otool/lipo) | 3 |
 | Windows | `windows_corpus.ps1`, `gates.ps1`, `machine.ps1`, `release_windows.ps1`, twins `.ps1` | muito alta (Win32, PE, assinatura) | 4 |
 | seed-libs | `run-tests.*`, `units.sh`, testes de pacote | média/alta | 5 |
+| Python versionado | `tools/win64_dis.py`, `crypto/tests/ghash_clmul_model.py` | média | 1/5 |
+| Python inline | peers HTTP/TLS/UDP/DNS, portas, certificados | alta | 5 |
 | Experimentos/site | `experiments/r8`, `devtime/harness`, `site/scripts` | baixa/média | 6 |
 
 ## 4. Capacidades que precisam existir em Seed
@@ -105,8 +136,8 @@ Para cada script:
 Portão mecânico no final:
 
 ```sh
-# deve falhar se existir qualquer .sh/.ps1 no toolchain
-find tools tests bootstrap -name '*.sh' -o -name '*.ps1'
+# deve falhar se existir qualquer .sh/.ps1/.py no toolchain
+find tools tests bootstrap experiments site -name '*.sh' -o -name '*.ps1' -o -name '*.py'
 ```
 
 (`bootstrap/` só pode conter C/Makefile; nenhum `.sh`.)
@@ -169,9 +200,22 @@ Aceite: corpus Windows completo sem `.ps1`; instalador/release funcionam.
 - `run-tests.sh/.ps1`, `tests/lib/units.sh`, testes HTTP/TLS/net/crypto.
 - Servidores Python de teste substituídos por `seed-libs/http` onde possível;
   OpenSSL apenas para interop.
+- Remover o Python inline: alocação de portas, certificados, UDP/DNS peers e
+  servidores HTTP/TLS passam a helpers Seed ou `openssl s_server`.
+- Portar `crypto/tests/ghash_clmul_model.py` para um modelo Seed (par de u64)
+  ou substituí-lo por vetores determinísticos da própria lib de crypto.
 - `make libs` sem shell.
 
-Aceite: 42/44 pacotes nos três SOs; interop TLS.
+Aceite: 42/44 pacotes nos três SOs; interop TLS; zero Python inline nos
+runners.
+
+### Fase 5.1 — Python versionado
+
+- `tools/win64_dis.py` → `tools/seed/win64_dis.sd` (decodificador x86-64,
+  `sys`/`struct` viram args/bytes/bit ops).
+- `crypto/tests/ghash_clmul_model.py` → modelo Seed com `u64`/par de lanes.
+- `REQUIREMENTS.md`: remover a linha “Python 3 opcional” depois dos ports.
+- Diferencial: mesmos bytes de entrada → mesma saída textual; falhas iguais.
 
 ### Fase 6 — Experimentos, site e restos
 
@@ -182,7 +226,7 @@ Aceite: 42/44 pacotes nos três SOs; interop TLS.
 
 - `seed build`, `seed test`, `seed gate` substituem alvos Make.
 - CI YAML (não é `.sh`/`.ps1`) chama o binário `seed`.
-- Gate de repositório: zero `.sh`/`.ps1`.
+- Gate de repositório: zero `.sh`/`.ps1`/`.py`.
 
 ## 7. Teste e aceitação
 
@@ -197,8 +241,8 @@ Matriz por script migrado:
 
 Aceitação global:
 
-1. zero `.sh`/`.ps1` em `tools/`, `tests/`, `bootstrap/`, `experiments/`,
-   `site/` e `seed-libs/`;
+1. zero `.sh`/`.ps1`/`.py` em `tools/`, `tests/`, `bootstrap/`,
+   `experiments/`, `site/` e `seed-libs/`;
 2. cold bootstrap: `cc` + `bootstrap/` → `seed0` → `seedc` → `seed`, sem shell;
 3. `make gates`, `make libs`, `make docs`, gates macOS e corpus Windows verdes;
 4. self-host em ponto fixo; versões/tag assinadas;
