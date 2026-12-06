@@ -19,6 +19,17 @@ eq() { if [ "$2" = "$3" ]; then ok; else bad "$1: expected [$3], got [$2]"; fi; 
 
 [ -x "$SEEDC_BIN" ] || die "compiler not found: $SEEDC_BIN (set SEEDC_BIN)"
 
+TARGET=""
+[ "$(uname -s)" = "Darwin" ] && TARGET="macos-arm64"
+build_app() { # build_app SRC OUT
+  "$SEEDC_BIN" "$1" "$2" $TARGET || return 1
+  chmod +x "$2"
+  if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$2" >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
 mkdir -p "$TMP/cache" "$TMP/bin" || die "cannot create $TMP"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -30,19 +41,13 @@ EOS
 chmod +x "$TMP/seedc-log"
 
 APP="$TMP/seed_project"
-"$SEEDC_BIN" "$ROOT/tools/seed/seed_project.sd" "$APP" \
-  || die "cannot compile tools/seed/seed_project.sd"
-chmod +x "$APP"
+build_app "$ROOT/tools/seed/seed_project.sd" "$APP" || die "cannot compile seed_project"
 
 RUN="$TMP/seed_run"
-"$SEEDC_BIN" "$ROOT/tools/seed/seed_run.sd" "$RUN" \
-  || die "cannot compile tools/seed/seed_run.sd"
-chmod +x "$RUN"
+build_app "$ROOT/tools/seed/seed_run.sd" "$RUN" || die "cannot compile seed_run"
 
 TEST_BIN="$TMP/seed_test"
-"$SEEDC_BIN" "$ROOT/tools/seed/seed_test.sd" "$TEST_BIN" \
-  || die "cannot compile tools/seed/seed_test.sd"
-chmod +x "$TEST_BIN"
+build_app "$ROOT/tools/seed/seed_test.sd" "$TEST_BIN" || die "cannot compile seed_test"
 
 export SEEDC_BIN="$TMP/seedc-log"
 export SEED_BIN="$TMP/cache"
@@ -276,7 +281,7 @@ fi
 # 13. seed_compile CLI: the build itself is covered by `make ffi`; here the
 # argument and error contract is checked without paying a cold compiler build.
 SC="$TMP/seed_compile"
-if "$SEEDC_BIN" "$ROOT/tools/seed/seed_compile.sd" "$SC" >"$TMP/seed_compile.build" 2>&1; then
+if build_app "$ROOT/tools/seed/seed_compile.sd" "$SC" >"$TMP/seed_compile.build" 2>&1; then
   chmod +x "$SC"
   "$SC" >/dev/null 2>&1; eq "seed_compile no args" "$?" "2"
   "$SC" -x >/dev/null 2>&1; eq "seed_compile dash source" "$?" "2"

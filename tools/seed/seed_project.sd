@@ -455,12 +455,15 @@ fn cmd_doc(project: string, ref rest: List[string]) -> int {
   }
   push(ref a, doc);
   push(ref a, tmp + "/seed_doc");
+  let dt = host_target();
+  if len(dt) > 0 { push(ref a, dt); }
   if proc_run_shell(a) != 0 { die("doc tool compile failed"); }
   let ch = List[string]();
   push(ref ch, "chmod");
   push(ref ch, "755");
   push(ref ch, tmp + "/seed_doc");
   proc_run_shell(ch);
+  maybe_sign(tmp + "/seed_doc");
   let conf = "project=.\nout=" + out_rel + "\ncheck=" + str(check) +
              "\nstrict=" + str(strict) + "\nprivate=" + str(private) + "\n";
   write_file(tmp + "/doc.conf", conf);

@@ -8,11 +8,16 @@ set -o pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SEEDC="${SEEDC:-$ROOT/.build/seedc}"
 RUNNER="${SEED_APP:-$ROOT/.build/seed_test}"
+TARGET=""
+[ "$(uname -s)" = "Darwin" ] && TARGET="macos-arm64"
 [ -x "$SEEDC" ] || { echo "seed_test_runner: compiler not found: $SEEDC" >&2; exit 1; }
 if [ ! -x "$RUNNER" ]; then
-  "$SEEDC" "$ROOT/tools/seed/seed_test.sd" "$RUNNER" \
+  "$SEEDC" "$ROOT/tools/seed/seed_test.sd" "$RUNNER" $TARGET \
     || { echo "seed_test_runner: cannot compile the runner" >&2; exit 1; }
   chmod +x "$RUNNER"
+  if [ -n "$TARGET" ] && command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$RUNNER" >/dev/null 2>&1 || true
+  fi
 fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-test-runner.XXXXXXXX")

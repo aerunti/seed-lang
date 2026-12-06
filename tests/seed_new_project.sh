@@ -12,20 +12,30 @@ SEED_UNITS_SD=${SEED_UNITS_SD:-$ROOT/tools/seed/seed_units.sd}
 SEED_APP=${SEED_APP:-$ROOT/.build/seed_project}
 SEED_TEST_BIN=${SEED_TEST_BIN:-$ROOT/.build/seed_test}
 [ -x "$SEEDC" ] || { echo "seed_new_project: compiler not found: $SEEDC" >&2; exit 1; }
+TARGET=""
+[ "$(uname -s)" = "Darwin" ] && TARGET="macos-arm64"
+sign_bin() {
+  if [ -n "$TARGET" ] && command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$1" >/dev/null 2>&1 || true
+  fi
+}
 if [ ! -x "$SEEDDEPS" ]; then
-  "$SEEDC" "$ROOT/tools/seed/seeddeps.sd" "$SEEDDEPS" \
+  "$SEEDC" "$ROOT/tools/seed/seeddeps.sd" "$SEEDDEPS" $TARGET \
     || { echo "seed_new_project: cannot compile seeddeps" >&2; exit 1; }
   chmod +x "$SEEDDEPS"
+  sign_bin "$SEEDDEPS"
 fi
 if [ ! -x "$SEED_APP" ]; then
-  "$SEEDC" "$ROOT/tools/seed/seed_project.sd" "$SEED_APP" \
+  "$SEEDC" "$ROOT/tools/seed/seed_project.sd" "$SEED_APP" $TARGET \
     || { echo "seed_new_project: cannot compile seed_project" >&2; exit 1; }
   chmod +x "$SEED_APP"
+  sign_bin "$SEED_APP"
 fi
 if [ ! -x "$SEED_TEST_BIN" ]; then
-  "$SEEDC" "$ROOT/tools/seed/seed_test.sd" "$SEED_TEST_BIN" \
+  "$SEEDC" "$ROOT/tools/seed/seed_test.sd" "$SEED_TEST_BIN" $TARGET \
     || { echo "seed_new_project: cannot compile seed_test" >&2; exit 1; }
   chmod +x "$SEED_TEST_BIN"
+  sign_bin "$SEED_TEST_BIN"
 fi
 export SEED_ROOT="$ROOT" SEEDC="$SEEDC" SEEDDEPS="$SEEDDEPS"
 export SEED_TEST_RUNNER="$SEED_TEST_BIN" SEED_RUNNER="$ROOT/.build/seed_run"
