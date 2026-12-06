@@ -150,6 +150,15 @@ rm_dir=0
 recreate=0
 rm_dir2=0"
 
+# 11e. process run/capture (Linux for now; macOS/Windows are fail-closed)
+if [ "$(uname -s)" = "Linux" ]; then
+  eq "process run/capture" "$(bash "$RUN" "$HERE/process.sd")" "out=hello-capture
+capture_status=0
+run=7
+run_status=7
+missing=127"
+fi
+
 # 12. cache stat and TTL clean
 n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
 [ "${n:-0}" -ge 1 ] && ok || bad "cache stat: $n"

@@ -2025,6 +2025,31 @@ fn ma_syscall_known(n: int) {
     ma_mov_reg(1, 6);
     ma_mov_u64(16, 500, 8);
     ma_svc();
+  } else if n == 57 {  // fork
+    ma_mov_u64(16, 2, 8);
+    ma_svc();
+  } else if n == 59 {  // execve
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_u64(16, 59, 8);
+    ma_svc();
+  } else if n == 61 {  // wait4
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_reg(3, 10);
+    ma_mov_u64(16, 7, 8);
+    ma_svc();
+  } else if n == 22 {  // pipe
+    ma_mov_reg(0, 7);
+    ma_mov_u64(16, 42, 8);
+    ma_svc();
+  } else if n == 33 {  // dup2
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(16, 90, 8);
+    ma_svc();
   } else if n == 202 {  // futex: cooperative scheduler
     ma_futex();
   } else {

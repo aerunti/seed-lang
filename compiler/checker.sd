@@ -182,6 +182,7 @@ fn par_file_builtin(n: string) -> bool {
     n == "read_line" || n == "env" ||
     n == "cwd" || n == "chdir" ||
     n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
+    n == "process_run" || n == "process_capture" ||
     n == "sleep_ms";
 }
 
@@ -480,6 +481,8 @@ fn is_ck_builtin(n: string) -> bool {
     n == "file_exists" || n == "read_line" ||
     n == "env" || n == "cwd" || n == "chdir" ||
     n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
+    n == "process_run" || n == "process_capture" ||
+    n == "process_status" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
@@ -684,6 +687,7 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "file_exists" ||
      name == "env" || name == "chdir" ||
      name == "mkdir" || name == "remove" || name == "stat" ||
+     name == "process_run" || name == "process_capture" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
      name == "net_dup" ||
@@ -717,7 +721,7 @@ fn ck_builtin_arity(name: string, k: int) {
     want = 5;
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
-            name == "read_line" || name == "cwd" ||
+            name == "read_line" || name == "cwd" || name == "process_status" ||
      name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
      name == "task_mark" {
     want = 0;
@@ -4992,6 +4996,12 @@ pub fn compile(src: string, out_path: string) {
     append_u8(ref data, 0);
     z = z + 1;
   }
+  g_process_status_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
   g_true_off = len(data);
   append_bytes(ref data, "true\n");
   g_false_off = len(data);
@@ -5488,6 +5498,15 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("stat", ref nodes) == 1 {
     g_rt_stat = nlabel(ref labels);
   }
+  if program_calls("process_run", ref nodes) == 1 {
+    g_rt_process_run = nlabel(ref labels);
+  }
+  if program_calls("process_capture", ref nodes) == 1 {
+    g_rt_process_capture = nlabel(ref labels);
+  }
+  if program_calls("process_status", ref nodes) == 1 {
+    g_rt_process_status = nlabel(ref labels);
+  }
   if g_use_read_file_beneath == 1 {
     g_rt_read_file_beneath = nlabel(ref labels);
   }
@@ -5629,6 +5648,18 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("stat", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_stat);
     emit_rt_stat(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_run", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_run);
+    emit_rt_process_run(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_capture", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_capture);
+    emit_rt_process_capture(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_status", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_status);
+    emit_rt_process_status(ref em, ref labels, ref patches);
   }
   if g_use_read_file_beneath == 1 {
     bindl(ref em, ref labels, g_rt_read_file_beneath);

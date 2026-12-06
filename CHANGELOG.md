@@ -35,6 +35,11 @@ All notable changes to Seed are recorded here. The project is alpha; the
   `rename(old, new)` and `stat` (-1 missing, 0 file, 1 directory, 2 other) on
   Linux, macOS arm64 and Windows; `tests/scripting/fs.sd` covers create, rename,
   remove, re-create and the missing stat.
+- Process execution on Linux: `process_run(argv)` (inherited stdio, exit code),
+  `process_capture(argv)` (stdout) and `process_status()`, built on
+  `fork`/`execve`/`pipe`/`wait4`; `tests/scripting/process.sd` covers capture,
+  a non-zero exit and a missing binary (127). macOS and Windows are fail-closed
+  at check time until `posix_spawn`/`CreateProcessW` land.
 - `tests/scripting/` with `run.sh` (22 checks) and `run.ps1` (21 checks),
   green on Linux, Windows (PowerShell 5.1) and macOS arm64, including a
   Unicode directory and a BOM+CRLF source.

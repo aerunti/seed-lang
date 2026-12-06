@@ -1,0 +1,19 @@
+#!/usr/bin/env seed
+fn main() {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "printf hello-capture");
+  let out = process_capture(a);
+  print("out=" + out);
+  print("capture_status=" + str(process_status()));
+  let b = List[string]();
+  push(ref b, "/bin/sh");
+  push(ref b, "-c");
+  push(ref b, "exit 7");
+  print("run=" + str(process_run(b)));
+  print("run_status=" + str(process_status()));
+  let c = List[string]();
+  push(ref c, "/seed-no-such-binary-xyz");
+  print("missing=" + str(process_run(c)));
+}
