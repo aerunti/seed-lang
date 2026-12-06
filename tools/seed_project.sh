@@ -21,11 +21,14 @@ usage:
   seed check [PROJECT]
   seed build [PROJECT]
   seed run [PROJECT] [-- ARG...]
+  seed run FILE.sd [--] [ARG...]
   seed test [PROJECT] [--filter REGEX] [--format tap|plain] [--list] [--timeout N]
   seed doc [PROJECT] [--out DIR] [--check] [--strict] [--private] [--open]
   seed pkg resolve|install|verify [PROJECT]
+  seed cache stat|clean [--all]
 
-Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock.
+Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock. A FILE.sd runs
+through the compiled-script cache under SEED_BIN (default ~/.cache/seed/bin).
 EOF
   exit "$status"
 }
@@ -716,6 +719,19 @@ run_check() {
 project_command() {
   local command="$1" project_arg="" entry rel output test_count=0 rc
   shift
+  # `seed run FILE.sd [args...]` is script mode, not a project. `--` is an
+  # optional separator so `seed run file.sd -- -x` forwards a leading dash.
+  if [ "$command" = "run" ] && [ $# -ge 1 ]; then
+    case "$1" in
+      *.sd)
+        [ -f "$1" ] || die "no such script: $1"
+        local script="$1"
+        shift
+        [ "${1:-}" != "--" ] || shift
+        exec bash "$HERE/seed_run.sh" "$script" "$@"
+        ;;
+    esac
+  fi
   case "$command" in
     run)
       if [ $# -gt 0 ] && [ "$1" != -- ] && [ -d "$1" ]; then project_arg="$1"; shift; fi
@@ -839,6 +855,16 @@ project_command() {
 command="${1:-}"
 [ "$command" != "--help" ] && [ "$command" != "-h" ] && [ "$command" != "help" ] || usage 0
 [ -n "$command" ] || usage
+# A first positional argument that is a .sd file is script mode, even when the
+# dispatcher is called directly (not through the installed `seed` wrapper).
+case "$command" in
+  *.sd)
+    [ -f "$command" ] || die "no such script: $command"
+    shift
+    [ "${1:-}" != "--" ] || shift
+    exec bash "$HERE/seed_run.sh" "$command" "$@"
+    ;;
+esac
 shift
 case "$command" in
   new)
@@ -855,6 +881,9 @@ case "$command" in
     printf 'seed: initialized project at %s\n' "$dir"
     ;;
   check|build|run|test|doc) project_command "$command" "$@" ;;
+  cache)
+    exec bash "$HERE/seed_run.sh" cache "$@"
+    ;;
   pkg)
     sub="${1:-}"; [ -n "$sub" ] || usage; shift
     project_arg="${1:-.}"; [ $# -le 1 ] || usage

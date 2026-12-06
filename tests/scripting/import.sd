@@ -1,0 +1,5 @@
+#!/usr/bin/env seed
+import "helper.sd";
+fn main() {
+  print(greet("script"));
+}

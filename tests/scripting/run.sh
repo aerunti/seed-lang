@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Script-mode acceptance: shebang, argv, stdin, env, stderr/exit, imports,
+# the compiled-binary cache (hit/touch/edit/concurrency/TTL) and paths with
+# spaces. POSIX only; tests/scripting/run.ps1 covers Windows.
+set -u
+set -o pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+SEEDC_BIN="${SEEDC_BIN:-$ROOT/.build/seedc}"
+RUN="$ROOT/tools/seed_run.sh"
+TMP="${TMPDIR:-/tmp}/seed-scripting.$$"
+FAILS=0
+CHECKS=0
+
+die() { printf 'scripting: %s\n' "$*" >&2; exit 1; }
+ok() { CHECKS=$((CHECKS + 1)); }
+bad() { CHECKS=$((CHECKS + 1)); FAILS=$((FAILS + 1)); printf 'FAIL: %s\n' "$*" >&2; }
+eq() { if [ "$2" = "$3" ]; then ok; else bad "$1: expected [$3], got [$2]"; fi; }
+
+[ -x "$SEEDC_BIN" ] || die "compiler not found: $SEEDC_BIN (set SEEDC_BIN)"
+[ -f "$RUN" ] || die "runner not found: $RUN"
+
+mkdir -p "$TMP/cache" "$TMP/bin" || die "cannot create $TMP"
+trap 'rm -rf "$TMP"' EXIT
+
+cat > "$TMP/seedc-log" <<EOS
+#!/bin/bash
+printf '%s\n' "\$*" >> "$TMP/compile.log"
+exec "$SEEDC_BIN" "\$@"
+EOS
+chmod +x "$TMP/seedc-log"
+export SEEDC_BIN="$TMP/seedc-log"
+export SEED_BIN="$TMP/cache"
+
+cat > "$TMP/bin/seed" <<EOS
+#!/bin/bash
+exec bash "$ROOT/tools/seed_project.sh" "\$@"
+EOS
+chmod +x "$TMP/bin/seed"
+
+compiles() { if [ -f "$TMP/compile.log" ]; then wc -l < "$TMP/compile.log"; else printf 0; fi; }
+reset_cache() { rm -rf "$TMP/cache"; mkdir -p "$TMP/cache"; rm -f "$TMP/compile.log"; }
+
+# 1. shebang through the installed-style dispatcher
+cp "$HERE/hello.sd" "$TMP/hello.sd"
+chmod +x "$TMP/hello.sd"
+out=$(cd "$TMP" && PATH="$TMP/bin:$PATH" ./hello.sd)
+eq "hello via shebang" "$out" "hello-script"
+
+# 2. seed run
+out=$(bash "$RUN" "$HERE/hello.sd")
+eq "hello via seed run" "$out" "hello-script"
+
+# 3. argv: 0, spaces, 64 cap
+reset_cache
+eq "args 0" "$(bash "$RUN" "$HERE/args.sd" | head -n 1)" "0"
+mapfile -t got < <(bash "$RUN" "$HERE/args.sd" alpha "beta gamma" delta)
+eq "args count" "${got[0]}" "3"
+eq "args spaced" "${got[2]}" "beta gamma"
+eq "args 64 cap" "$(bash "$RUN" "$HERE/args.sd" $(seq 1 70) | head -n 1)" "64"
+
+# 4. stdin (LF and CRLF)
+out=$(printf 'one\ntwo\n' | bash "$RUN" "$HERE/stdin.sd")
+eq "stdin lf" "$out" "first=one
+second=two
+eof_len=0"
+out=$(printf 'one\r\ntwo\r\n' | bash "$RUN" "$HERE/stdin.sd")
+eq "stdin crlf" "$out" "first=one
+second=two
+eof_len=0"
+
+# 5. env
+out=$(HOME=/tmp/seed-home bash "$RUN" "$HERE/env.sd")
+eq "env" "$out" "home=/tmp/seed-home
+missing=[]"
+
+# 6. stderr and exit code
+err=$(bash "$RUN" "$HERE/exit.sd" 2>&1 >/dev/null); rc=$?
+eq "exit code" "$rc" "7"
+eq "stderr" "$err" "diagnostic"
+
+# 7. imports
+eq "import" "$(bash "$RUN" "$HERE/import.sd")" "hi script"
+
+# 8. error keeps the real line number with a shebang on line 1
+msg=$(bash "$RUN" "$HERE/error.sd" 2>&1 >/dev/null || true)
+case "$msg" in
+  *"line 3"*) ok ;;
+  *) bad "diagnostic line: $msg" ;;
+esac
+
+# 9. cache: compile once, reuse, touch keeps, edit invalidates
+reset_cache
+cp "$HERE/hello.sd" "$TMP/cachetest.sd"
+bash "$RUN" "$TMP/cachetest.sd" >/dev/null
+eq "cache first compile" "$(compiles)" "1"
+bash "$RUN" "$TMP/cachetest.sd" >/dev/null
+eq "cache hit" "$(compiles)" "1"
+sleep 1.1
+touch "$TMP/cachetest.sd"
+bash "$RUN" "$TMP/cachetest.sd" >/dev/null
+eq "cache touch" "$(compiles)" "1"
+printf '\n// cache edit\n' >> "$TMP/cachetest.sd"
+bash "$RUN" "$TMP/cachetest.sd" >/dev/null
+eq "cache edit" "$(compiles)" "2"
+
+# 10. concurrent first runs compile once
+reset_cache
+bash "$RUN" "$HERE/hello.sd" >/dev/null &
+p1=$!
+bash "$RUN" "$HERE/hello.sd" >/dev/null &
+p2=$!
+wait "$p1" "$p2"
+eq "cache concurrency" "$(compiles)" "1"
+
+# 11. path with a space
+mkdir -p "$TMP/dir with space"
+cp "$HERE/hello.sd" "$TMP/dir with space/hello.sd"
+eq "space path" "$(bash "$RUN" "$TMP/dir with space/hello.sd")" "hello-script"
+
+# 12. cache stat and TTL clean
+n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
+[ "${n:-0}" -ge 1 ] && ok || bad "cache stat: $n"
+SEED_SCRIPT_TTL=1 bash -c "sleep 2; bash '$RUN' cache clean" >/dev/null 2>&1
+n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
+eq "cache ttl clean" "${n:-x}" "0"
+
+printf 'scripting: %d checks, %d failures\n' "$CHECKS" "$FAILS"
+[ "$FAILS" -eq 0 ]

@@ -54,6 +54,14 @@ pub fn lex(src: string, ref tokens: List[Token]) {
      byte_at(src, 2) == 191 {
     i = 3;
   }
+  // A script may start with a shebang (`#!/usr/bin/env seed`). It is not
+  // source text: skip to the newline but keep the line count, so diagnostics
+  // still name the real line in the file.
+  if i + 1 < len(src) && byte_at(src, i) == 35 && byte_at(src, i + 1) == 33 {
+    while i < len(src) && byte_at(src, i) != 10 {
+      i = i + 1;
+    }
+  }
   while i < len(src) {
     let b = byte_at(src, i);
     if b == 10 {

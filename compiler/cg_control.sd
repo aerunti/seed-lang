@@ -1667,6 +1667,20 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
   }
   if node.kind == N_PRINT {
     let arg = get(ref kids, 0);
+    let out_fd = FD_STDOUT;
+    let out_check = 1;
+    if node.ival == 1 {
+      // eprintln: stderr, string only. Writing a diagnostic to stderr must not
+      // go through the stdout error path, which would recurse on failure.
+      out_fd = FD_STDERR;
+      out_check = 0;
+      if g_bare == 1 {
+        die("seedc: eprintln is not available on the bare target");
+      }
+      if !is_str_expr(arg, ref nodes, ref slots) {
+        die("seedc: eprintln expects a string in '" + g_ck_fn + "'");
+      }
+    }
     if expr_struct(arg, ref nodes, ref slots) > 0 {
       die("seedc: print of struct not supported in the subset");
     }
@@ -1733,18 +1747,22 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       }
       lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
       os_service(SYS_WRITE);
-      lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+      lower_movi(ref em, REG_ARG0, out_fd, 0);
       lower_ld(ref em, REG_ARG1, REG_DIV, 0);  // mov rsi,[rbx]
       lower_ld8(ref em, REG_RDX, REG_DIV, 8);  // mov rdx,[rbx+8]
       os_enter(ref em);
-      emit_stdout_check(ref em, ref labels, ref patches);
+      if out_check == 1 {
+        emit_stdout_check(ref em, ref labels, ref patches);
+      }
       lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
       os_service(SYS_WRITE);
-      lower_movi(ref em, REG_ARG0, FD_STDOUT, 0);
+      lower_movi(ref em, REG_ARG0, out_fd, 0);
       plea_data(ref em, ref patches, g_nl_off);
       lower_movi(ref em, REG_RDX, 1, 0);
       os_enter(ref em);
-      emit_stdout_check(ref em, ref labels, ref patches);
+      if out_check == 1 {
+        emit_stdout_check(ref em, ref labels, ref patches);
+      }
       return;
     }
     let arg_node = get(ref nodes, arg);

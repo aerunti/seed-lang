@@ -1,0 +1,4 @@
+#!/usr/bin/env seed
+fn main() {
+  print("hello-script");
+}

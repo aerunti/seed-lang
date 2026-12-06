@@ -7,6 +7,13 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Windows PowerShell 5.1 has no $IsWindows; PowerShell 7 sets it. Define the
+# same switch so one script runs under both.
+if (-not (Test-Path variable:IsWindows)) {
+    $IsWindows = ($env:OS -eq 'Windows_NT') -or
+        ([System.Environment]::OSVersion.Platform -eq 'Win32NT')
+}
+
 $self = $MyInvocation.MyCommand.Path
 $libdir = Join-Path (Split-Path -Parent $self) '../lib/seed'
 $compiler = Join-Path $libdir 'seedc.exe'
@@ -34,7 +41,7 @@ $version = if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
 
 $argv = @($args)
 if ($argv.Count -eq 0) {
-    [Console]::Error.WriteLine('usage: seed <command> ... | seed FILE.sd [-o OUT]')
+    [Console]::Error.WriteLine('usage: seed <command> ... | seed FILE.sd [-- args...] [-o OUT]')
     exit 2
 }
 
@@ -52,10 +59,12 @@ switch ($argv[0]) {
     'test' { & $helper @argv; exit $LASTEXITCODE }
     'doc' { & $helper @argv; exit $LASTEXITCODE }
     'pkg' { & $helper @argv; exit $LASTEXITCODE }
+    'cache' { & $helper @argv; exit $LASTEXITCODE }
 }
 
 $source = $null
 $output = $null
+$scriptArgs = @()
 $index = 0
 while ($index -lt $argv.Count) {
     $argument = $argv[$index]
@@ -75,34 +84,38 @@ while ($index -lt $argv.Count) {
             break
         }
         '^-(h|help)$' {
-            [Console]::Error.WriteLine('usage: seed FILE.sd [-o OUT]')
+            [Console]::Error.WriteLine('usage: seed FILE.sd [-- args...] [-o OUT]')
             exit 0
         }
         '^-' {
-            [Console]::Error.WriteLine("seed: unknown option $argument")
-            exit 2
+            if ($null -eq $source) {
+                [Console]::Error.WriteLine("seed: unknown option $argument")
+                exit 2
+            }
+            $scriptArgs += $argument
+            $index++
         }
         default {
             if ($null -eq $source) {
                 $source = $argument
             } else {
-                [Console]::Error.WriteLine('seed: more than one input')
-                exit 2
+                $scriptArgs += $argument
             }
             $index++
         }
     }
 }
 if ($null -eq $source) {
-    [Console]::Error.WriteLine('usage: seed FILE.sd [-o OUT]')
+    [Console]::Error.WriteLine('usage: seed FILE.sd [-- args...] [-o OUT]')
     exit 2
 }
 if ($null -eq $output) {
-    $output = if ($IsWindows) {
-        [System.IO.Path]::ChangeExtension($source, '.exe')
-    } else {
-        $source -replace '\.sd$', ''
-    }
+    # No -o: run through the compiled-script cache instead of leaving a binary
+    # next to the source. `-o` keeps the compile-only behavior.
+    $runner = Join-Path $libdir 'seed_run.ps1'
+    $all = @($source) + $scriptArgs
+    & $runner @all
+    exit $LASTEXITCODE
 }
 
 $compileArguments = @($source, $output)

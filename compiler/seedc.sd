@@ -108,7 +108,10 @@ const MAP_SLOTS = 16385;   // 1 count slot + MAP_MAXC * (key, value)
 // own, and never reached SYS_EXIT.
 const TASK_POOL = 256;         // pending tasks per thread
 const TASK_POOL_BYTES = 2064;  // 8*(TASK_POOL+1), rounded to a 16-byte multiple
-const TASK_POOL_OFF = 512;     // desk offset: sync pool, then the async pool
+// The argv block (saved argv, 64 element words, 64 string descriptors) sits
+// below the pools, so the pools move past it. 4096 keeps every per-desk offset
+// 16-aligned and leaves room for the 64-argument contract.
+const TASK_POOL_OFF = 4096;    // desk offset: sync pool, then the async pool
 // Darwin x86-64 keeps a task's desk in a heap block owned by the record, not on
 // the pthread stack: a bytes result's owner points at that desk after the join,
 // and the pthread stack dies with the thread. Same layout as the stub frame.
@@ -328,6 +331,8 @@ let g_rt_write_file = 0;
 let g_rt_read_file = 0;
 let g_rt_read_file_soft = 0;
 let g_rt_read_file_beneath = 0;
+let g_rt_read_line = 0;
+let g_rt_env = 0;
 let g_use_read_file_beneath = 0;
 let g_rt_read_dir_soft = 0;
 let g_use_read_dir = 0;

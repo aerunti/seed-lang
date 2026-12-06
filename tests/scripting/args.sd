@@ -1,0 +1,10 @@
+#!/usr/bin/env seed
+fn main() {
+  let a = args();
+  print(len(a));
+  let i = 0;
+  while i < len(a) {
+    print(get(ref a, i));
+    i = i + 1;
+  }
+}

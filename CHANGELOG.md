@@ -3,6 +3,29 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [Unreleased] - 2026-12-06
+
+### Added
+
+- Script mode: `seed run FILE.sd [args...]` and `seed FILE.sd` compile a
+  standalone `.sd` into the seed binary cache and exec it; a `#!` line is
+  skipped by the lexer without shifting diagnostics. Linux (`seed_run.sh`) and
+  Windows (`seed_run.ps1`) share the content-addressed cache, the 24h idle TTL,
+  `seed cache stat|clean` and the concurrency lock.
+- `read_line()` (fd 0, LF/CRLF, empty at EOF) and `eprintln(string)` (fd 2) as
+  runtime builtins; `env(name)` on POSIX.
+- `tests/scripting/` with `run.sh` (21 checks) and `run.ps1` (20 checks).
+
+### Changed
+
+- `args()` carries up to 64 elements on every target (was 4): a loop in the
+  POSIX entry stub and a raised cap in the Windows decoder; the task pool offset
+  moves to 4096 to make room for the argv descriptors.
+- The installed `seed FILE.sd` now runs the script instead of leaving a binary
+  next to the source; `-o OUT` keeps compile-only behavior.
+- `seed_project.ps1`/`seed_wrapper.ps1` run under Windows PowerShell 5.1 as
+  well as pwsh 7 for script mode.
+
 ## [0.1.6-alpha] - 2026-12-05
 
 ### Added

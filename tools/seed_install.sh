@@ -39,6 +39,7 @@ if ! bash "$ROOT/tools/seedbuild.sh" build "$ROOT/compiler/seedc.sd" \
 fi
 chmod 755 "$DEST/lib/seed/seedc"
 install -m 755 "$ROOT/tools/seed_project.sh" "$DEST/lib/seed/seed_project.sh"
+install -m 755 "$ROOT/tools/seed_run.sh" "$DEST/lib/seed/seed_run.sh"
 install -m 755 "$ROOT/tools/seed_test.sh" "$DEST/lib/seed/seed_test.sh"
 install -m 644 "$ROOT/tools/seed_doc.sd" "$DEST/lib/seed/seed_doc.sd"
 install -m 644 "$ROOT/tools/seed_doc_markdown.sd" "$DEST/lib/seed/seed_doc_markdown.sd"
@@ -55,25 +56,29 @@ helper="$libdir/seed_project.sh"
 if [ ! -x "$compiler" ]; then echo "seed: compiler not found at $compiler" >&2; exit 1; fi
 if [ ! -x "$helper" ]; then echo "seed: project tools not found at $helper" >&2; exit 1; fi
 export SEEDC_BIN="$compiler" SEEDDEPS="$libdir/seeddeps.sh" SEED_UNITS_SH="$libdir/seed_units.sh"
-if [ $# -eq 0 ]; then echo "usage: seed <command> ... | seed FILE.sd [-o OUT]" >&2; exit 2; fi
+if [ $# -eq 0 ]; then echo "usage: seed <command> ... | seed FILE.sd [-- args...] [-o OUT]" >&2; exit 2; fi
 case "$1" in
   --version|-V) echo "seed VERSION_PLACEHOLDER"; exit 0 ;;
   --help|-h|help) exec bash "$helper" --help ;;
-  new|init|check|build|run|test|doc|pkg) exec bash "$helper" "$@" ;;
+  new|init|check|build|run|test|doc|pkg|cache) exec bash "$helper" "$@" ;;
 esac
-# Backward-compatible single-file compilation: seed FILE.sd [-o OUT].
-src=""; out=""
+# Single-file mode: `seed FILE.sd [args...]` runs through the script cache;
+# `seed FILE.sd -o OUT` keeps the compile-only behavior.
+src=""; out=""; script_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) [ $# -ge 2 ] || { echo "seed: -o needs a path" >&2; exit 2; }; out="$2"; shift 2 ;;
     -o*) out="${1#-o}"; shift ;;
-    -h|--help) echo "usage: seed FILE.sd [-o OUT]" >&2; exit 0 ;;
-    -*) echo "seed: unknown option $1" >&2; exit 2 ;;
-    *) if [ -z "$src" ]; then src="$1"; else echo "seed: more than one input" >&2; exit 2; fi; shift ;;
+    -h|--help) echo "usage: seed FILE.sd [-- args...] [-o OUT]" >&2; exit 0 ;;
+    -*) if [ -z "$src" ]; then echo "seed: unknown option $1" >&2; exit 2; fi
+        script_args+=("$1"); shift ;;
+    *) if [ -z "$src" ]; then src="$1"; else script_args+=("$1"); fi; shift ;;
   esac
 done
-[ -n "$src" ] || { echo "usage: seed FILE.sd [-o OUT]" >&2; exit 2; }
-[ -n "$out" ] || out="${src%.sd}"
+[ -n "$src" ] || { echo "usage: seed FILE.sd [-- args...] [-o OUT]" >&2; exit 2; }
+if [ -z "$out" ]; then
+  exec bash "$libdir/seed_run.sh" "$src" ${script_args[@]+"${script_args[@]}"}
+fi
 "$compiler" "$src" "$out" || exit $?
 chmod +x "$out" 2>/dev/null || true
 WRAPPER

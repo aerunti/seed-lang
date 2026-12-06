@@ -1,0 +1,5 @@
+#!/usr/bin/env seed
+fn main() {
+  eprintln("diagnostic");
+  exit(7);
+}

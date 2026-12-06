@@ -3652,8 +3652,8 @@ pub fn win_args(ref em: Buf) {
   w_bind(ref em, loop_args);
   eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xfc); // cmp r12,r15
   w_jcc(ref em, 0x8d, done_args);                       // jge: no more argv
-  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xfc); eb(ref em, 5);
-  w_jcc(ref em, 0x83, done_args);                       // cap at four user args
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xfc); eb(ref em, 65);
+  w_jcc(ref em, 0x83, done_args);                       // cap at 64 user args
   // WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, cursor, remaining, NULL, NULL)
   eb(ref em, 0xb9); e32(ref em, CP_UTF8);               // mov ecx,65001
   eb(ref em, 0x31); eb(ref em, 0xd2);                   // xor edx,edx
@@ -3691,15 +3691,15 @@ pub fn win_args(ref em: Buf) {
   eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc4); // i++
   w_jmp(ref em, loop_args);
   w_bind(ref em, done_args);
-  // List descriptor points at its four element words; length is min(argc-1,4).
+  // List descriptor points at its element words; length is min(argc-1,64).
   w_lea(ref em, 0x48, 0x05, g_elem_off - 8);             // rax=&elem[-1]
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
   w_add_patch(len(em), 2, g_ldesc_off - 8); e32(ref em, 0);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0); // rax=i
   eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc8); // i-1
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 4);
-  w_jcc(ref em, 0x8e, no_args);                        // length <= 4
-  eb(ref em, 0xb8); e32(ref em, 4);                    // clamp to four
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 64);
+  w_jcc(ref em, 0x8e, no_args);                        // length <= 64
+  eb(ref em, 0xb8); e32(ref em, 64);                   // clamp to 64
   w_bind(ref em, no_args);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
   w_add_patch(len(em), 2, g_ldesc_off); e32(ref em, 0);

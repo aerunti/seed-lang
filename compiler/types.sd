@@ -603,6 +603,12 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "read_file" {
     return TAG_STR;
   }
+  if node.kind == N_CALL && node.name == "read_line" {
+    return TAG_STR;
+  }
+  if node.kind == N_CALL && node.name == "env" {
+    return TAG_STR;
+  }
   if node.kind == N_CALL && node.name == "aesni_encrypt_blocks" {
     return 1;
   }
@@ -807,6 +813,12 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
       return expr_tag(get(ref kids, 0), ref nodes, ref slots);
     }
     if node.name == "str" || node.name == "key_at" {
+      return TAG_STR;
+    }
+    if node.name == "read_line" {
+      return TAG_STR;
+    }
+    if node.name == "env" {
       return TAG_STR;
     }
     if node.name == "open" && len(kids) == 2 {

@@ -220,6 +220,165 @@ pub fn emit_rt_read_file_soft(ref em: Buf, ref labels: List[int],
   emit_rt_read_file_body(ref em, ref labels, ref patches, 1);
 }
 
+// read_line(): read one line from stdin (fd 0) into a fresh string. The
+// newline is not part of the result and a CRLF ending is reduced to LF. EOF
+// returns the empty string, which is also a blank line - callers that need to
+// tell them apart can check the process input contract instead.
+pub fn emit_rt_read_line(ref em: Buf, ref labels: List[int],
+                         ref patches: List[int]) {
+  let loop = nlabel(ref labels);
+  let strip = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  let have = nlabel(ref labels);
+  let no_cr = nlabel(ref labels);
+  let line_cap = 4095;
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);    // sub rsp,4096
+  e32(ref em, 4096);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe4);    // mov r12,rsp (buffer)
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13 (len)
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfd);    // cmp r13,4095
+  e32(ref em, line_cap);
+  pjcc(ref em, ref patches, 0x83, done);                   // jae done
+  eb(ref em, 0x31); eb(ref em, 0xff);                      // xor edi,edi (fd 0)
+  eb(ref em, 0x4b); eb(ref em, 0x8d); eb(ref em, 0x34);    // lea rsi,[r12+r13]
+  eb(ref em, 0x2c);
+  eb(ref em, 0xba); e32(ref em, 1);                        // mov edx,1
+  if g_windows == 1 { os_service(SYS_READ); }
+  else { os_num(ref em, SYS_READ); }
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x8e, done);                   // jle done (EOF/error)
+  eb(ref em, 0x43); eb(ref em, 0x80); eb(ref em, 0x3c);    // cmp byte [r12+r13],10
+  eb(ref em, 0x2c); eb(ref em, 0x0a);
+  pjcc(ref em, ref patches, 0x84, strip);                  // je strip
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc5);    // inc r13
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, strip);
+  bindl(ref em, ref labels, done);
+  // A CR before the LF is part of a CRLF ending, not of the line.
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe8);    // mov rax,r13
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x84, no_cr);                  // jz no_cr
+  eb(ref em, 0x41); eb(ref em, 0x80); eb(ref em, 0x7c);    // cmp byte [r12+rax-1],13
+  eb(ref em, 0x04); eb(ref em, 0xff); eb(ref em, 0x0d);
+  pjcc(ref em, ref patches, 0x85, no_cr);                  // jne no_cr
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xcd);    // dec r13
+  bindl(ref em, ref labels, no_cr);
+  // Allocate at least one char so the owner header write is always in range.
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);    // mov rdi,r13
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xff);    // cmp rdi,1
+  eb(ref em, 0x01);
+  pjcc(ref em, ref patches, 0x83, have);                   // jae have
+  eb(ref em, 0xbf); e32(ref em, 1);                        // mov edi,1
+  bindl(ref em, ref labels, have);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);    // mov qword [rax-8],1
+  eb(ref em, 0xf8); e32(ref em, 1);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);    // mov r12,rax (chars)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);    // mov rdi,rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);    // mov rsi,rsp
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov rcx,r13
+  eb(ref em, 0xfc);                                        // cld
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                      // rep movsb
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,STR_DESC_BYTES
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x20);    // mov [rax],r12
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);    // mov [rax+8],r13
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);    // add rsp,4096
+  e32(ref em, 4096);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// env(name): copy the environment value into the arena. POSIX walks envp,
+// which follows the argv array: envp = argv + 8*(argc+1). A missing variable
+// returns the empty string; callers that need presence use file_exists-style
+// patterns or a future Option-returning variant.
+pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
+                   ref patches: List[int]) {
+  let loop = nlabel(ref labels);
+  let next = nlabel(ref labels);
+  let sloop = nlabel(ref labels);
+  let found = nlabel(ref labels);
+  let missing = nlabel(ref labels);
+  let build = nlabel(ref labels);
+  let have = nlabel(ref labels);
+  let nounull = nlabel(ref labels);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x27);    // mov r12,[rdi] (name)
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x6f);    // mov r13,[rdi+8] (len)
+  eb(ref em, 0x08);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x35);    // mov r14,[rip+argv]
+  let e0 = len(em); e32(ref em, 0); add_patch(ref patches, e0, 2, g_argv_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05);    // mov rax,[rip+argc]
+  let e1 = len(em); e32(ref em, 0); add_patch(ref patches, e1, 2, g_argc_off);
+  eb(ref em, 0x4d); eb(ref em, 0x8d); eb(ref em, 0x74);    // lea r14,[r14+rax*8+8]
+  eb(ref em, 0xc6); eb(ref em, 0x08);
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x06);    // mov rax,[r14]
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);    // mov rdi,rax
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe6);    // mov rsi,r12
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov rcx,r13
+  eb(ref em, 0xfc);                                        // cld
+  eb(ref em, 0xf3); eb(ref em, 0xa6);                      // repe cmpsb
+  pjcc(ref em, ref patches, 0x85, next);                   // jne next
+  eb(ref em, 0x42); eb(ref em, 0x80); eb(ref em, 0x3c);    // cmp byte [rax+r13],'='
+  eb(ref em, 0x28); eb(ref em, 0x3d);
+  pjcc(ref em, ref patches, 0x85, next);                   // jne next
+  eb(ref em, 0x4e); eb(ref em, 0x8d); eb(ref em, 0x64);    // lea r12,[rax+r13+1]
+  eb(ref em, 0x28); eb(ref em, 0x01);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13
+  bindl(ref em, ref labels, sloop);
+  eb(ref em, 0x43); eb(ref em, 0x80); eb(ref em, 0x3c);    // cmp byte [r12+r13],0
+  eb(ref em, 0x2c); eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, found);                  // je found
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc5);    // inc r13
+  pjmp(ref em, ref patches, sloop);
+  bindl(ref em, ref labels, found);
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, next);
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xc6);    // add r14,8
+  eb(ref em, 0x08);
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, missing);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13
+  bindl(ref em, ref labels, build);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);    // mov rdi,r13
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xff);    // cmp rdi,1
+  eb(ref em, 0x01);
+  pjcc(ref em, ref patches, 0x83, have);                   // jae have
+  eb(ref em, 0xbf); e32(ref em, 1);                        // mov edi,1
+  bindl(ref em, ref labels, have);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);    // mov qword [rax-8],1
+  eb(ref em, 0xf8); e32(ref em, 1);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc6);    // mov r14,rax (chars)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);    // mov rdi,rax
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe6);    // mov rsi,r12
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov rcx,r13
+  eb(ref em, 0xfc);                                        // cld
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                      // rep movsb
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xed);    // test r13,r13
+  pjcc(ref em, ref patches, 0x85, nounull);                // jnz nounull
+  eb(ref em, 0x41); eb(ref em, 0xc6); eb(ref em, 0x06);    // mov byte [r14],0
+  eb(ref em, 0x00);
+  bindl(ref em, ref labels, nounull);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,STR_DESC_BYTES
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30);    // mov [rax],r14
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);    // mov [rax+8],r13
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_POOL_B);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0xc3);                                        // ret
+}
+
 pub fn emit_rt_read_file_beneath(ref em: Buf, ref labels: List[int],
                                  ref patches: List[int]) {
   if g_windows == 1 {

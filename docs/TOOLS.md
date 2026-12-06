@@ -204,21 +204,33 @@ stages them directly; it does not use the content-addressed store. Dependency
 paths must stay inside the project, and `seed.lock` records the same file
 hashes as the Linux tool.
 
-## Single-file compatibility
+## Scripts and single-file mode
 
-The original compiler wrapper remains available:
+A `.sd` file runs directly:
 
 ```sh
-seed hello.sd            # writes ./hello
-seed hello.sd -o /tmp/hello
+./hello.sd               # shebang: #!/usr/bin/env seed
+seed hello.sd            # installed wrapper
+seed run hello.sd a b    # explicit script mode, args forwarded
 ```
 
-On Windows the same command writes `hello.exe`:
+The first run compiles into the seed binary cache and the following runs exec
+the cached binary. The cache is `<cache>/seed/bin/scripts`, with `SEED_BIN`
+overriding the root (`${XDG_CACHE_HOME:-$HOME/.cache}/seed` on POSIX,
+`%LOCALAPPDATA%\Seed` on Windows). Entries are content-addressed over the
+source, its relative imports, the compiler, the target and the flags; a `touch`
+does not rebuild, and an idle entry is collected after 24 hours
+(`SEED_SCRIPT_TTL` seconds; `0` disables expiry).
 
-```powershell
-seed hello.sd
-seed hello.sd -o .\hello.exe
+```sh
+seed cache stat
+seed cache clean --all
+seed hello.sd -o /tmp/hello   # compile only, no cache
 ```
+
+On Windows, `seed hello.sd` and `seed run hello.sd` use
+`tools/seed_run.ps1` and the same cache. `sdrun.cmd` and `.sd` file association
+are not installed yet; `env(name)` is currently fail-closed on Windows.
 
 For compiler-only options such as `--check`, invoke the installed compiler:
 `$HOME/.local/lib/seed/seedc --check hello.sd` on Linux/macOS, or

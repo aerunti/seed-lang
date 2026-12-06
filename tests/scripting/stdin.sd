@@ -1,0 +1,9 @@
+#!/usr/bin/env seed
+fn main() {
+  let first = read_line();
+  let second = read_line();
+  let eof = read_line();
+  print("first=" + first);
+  print("second=" + second);
+  print("eof_len=" + str(len(eof)));
+}

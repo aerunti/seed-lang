@@ -179,6 +179,7 @@ fn par_file_builtin(n: string) -> bool {
     n == "net_wait_readable" || n == "net_dup" || n == "net_accept_wait" ||
     n == "net_accept_wait_signal" ||
     n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
+    n == "read_line" || n == "env" ||
     n == "sleep_ms";
 }
 
@@ -474,7 +475,8 @@ fn is_ck_builtin(n: string) -> bool {
     n == "int" || n == "u8" || n == "bytes" || n == "buffer" ||
     n == "open" || n == "try_open" || n == "try_close" ||
     n == "try_read_file" || n == "write" || n == "close" || n == "is_open" ||
-    n == "file_exists" ||
+    n == "file_exists" || n == "read_line" ||
+    n == "env" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
@@ -677,6 +679,7 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "try_close" || name == "try_read_file" ||
      name == "is_open" || name == "pop" || name == "print" ||
      name == "file_exists" ||
+     name == "env" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
      name == "net_dup" ||
@@ -709,6 +712,7 @@ fn ck_builtin_arity(name: string, k: int) {
     want = 5;
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
+            name == "read_line" ||
      name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
      name == "task_mark" {
     want = 0;
@@ -4948,18 +4952,18 @@ pub fn compile(src: string, out_path: string) {
   // These were hand-maintained absolute offsets (32/64/136) that happened to match
   // the layout; adding one word in front of them silently broke argv and the
   // entry stub's zeroing. They are derived now, so the layout can move.
-  g_elem_off = g_argv_off + 8;      // 4 argv element pointers (32 B)
-  g_sdesc_off = g_elem_off + 32;    // 4 string descriptors (96 B)
-  g_ldesc_off = g_sdesc_off + 4 * STR_DESC_BYTES + 8; // gap for list data pointer at -8
+  g_elem_off = g_argv_off + 8;      // 64 argv element pointers (512 B)
+  g_sdesc_off = g_elem_off + 64 * 8; // 64 string descriptors (2560 B)
+  g_ldesc_off = g_sdesc_off + 64 * STR_DESC_BYTES + 8; // gap for list data pointer at -8
   z = 0;
   while z < g_ldesc_off - g_argv_off + 16 {
-    // argv string owner_base fields stay zero; the four static descriptors
+    // argv string owner_base fields stay zero; the 64 static descriptors
     // (argv args[i] and panic messages) get category 1 (immortal).
     let here = g_argv_off + z;
     let cat = 0;
     if here >= g_sdesc_off + 32 {
       let rel = here - g_sdesc_off - 32;
-      if rel % STR_DESC_BYTES == 0 && rel / STR_DESC_BYTES < 4 {
+      if rel % STR_DESC_BYTES == 0 && rel / STR_DESC_BYTES < 64 {
         cat = 1;
       }
     }
@@ -5432,6 +5436,12 @@ pub fn compile(src: string, out_path: string) {
   g_rt_write_file = nlabel(ref labels);
   g_rt_read_file = nlabel(ref labels);
   g_rt_read_file_soft = nlabel(ref labels);
+  if program_calls("read_line", ref nodes) == 1 {
+    g_rt_read_line = nlabel(ref labels);
+  }
+  if program_calls("env", ref nodes) == 1 {
+    g_rt_env = nlabel(ref labels);
+  }
   if g_use_read_file_beneath == 1 {
     g_rt_read_file_beneath = nlabel(ref labels);
   }
@@ -5541,6 +5551,14 @@ pub fn compile(src: string, out_path: string) {
     emit_rt_read_file(ref em, ref labels, ref patches);
     bindl(ref em, ref labels, g_rt_read_file_soft);
     emit_rt_read_file_soft(ref em, ref labels, ref patches);
+  }
+  if program_calls("read_line", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_read_line);
+    emit_rt_read_line(ref em, ref labels, ref patches);
+  }
+  if program_calls("env", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_env);
+    emit_rt_env(ref em, ref labels, ref patches);
   }
   if g_use_read_file_beneath == 1 {
     bindl(ref em, ref labels, g_rt_read_file_beneath);
@@ -6842,162 +6860,73 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0d);      // mov [rip+argv],rcx
   let q2 = len(em); e32(ref em, 0); add_patch(ref patches, q2, 2, g_argv_off);
   }
-  let slen = nlabel(ref labels);
-  let sdone = nlabel(ref labels);
-  let snone = nlabel(ref labels);
-  let snone3 = nlabel(ref labels);
-  let snone4 = nlabel(ref labels);
+  // Build args() as a List[string] from the loader's argv[1..]. A loop keeps
+  // the contract at 64 elements instead of unrolling four copies; the cap is
+  // documented and matches the Windows decoder. List layout: data pointer at
+  // ldesc-8, length at ldesc, elements point at the static descriptors.
+  let arg_cap = 64;
+  let arg_zero = nlabel(ref labels);
+  let arg_store = nlabel(ref labels);
+  let arg_end = nlabel(ref labels);
+  let arg_loop = nlabel(ref labels);
+  let arg_str = nlabel(ref labels);
+  let arg_strdone = nlabel(ref labels);
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
-  let sz = len(em); e32(ref em, 0); add_patch(ref patches, sz, 2, g_argc_off);
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,2
-  eb(ref em, 0x02);
-  pjcc(ref em, ref patches, 0x82, snone);                    // jb snone
-  if g_macos_x64 == 1 {
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);    // mov rcx,[rip+argv]
-    let a1 = len(em); e32(ref em, 0); add_patch(ref patches, a1, 2, g_argv_off);
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x41); eb(ref em, 0x08);
-  } else {
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+16]
-  eb(ref em, 0x24); eb(ref em, 0x10);
-  }
+  let a0 = len(em); e32(ref em, 0); add_patch(ref patches, a0, 2, g_argc_off);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,1
+  eb(ref em, 0x01);
+  pjcc(ref em, ref patches, 0x86, arg_zero);                 // jbe arg_zero
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe9);      // sub rcx,1
+  eb(ref em, 0x01);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,64
+  eb(ref em, arg_cap);
+  pjcc(ref em, ref patches, 0x86, arg_store);                // jbe arg_store
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);      // mov rcx,64
+  e32(ref em, arg_cap);
+  pjmp(ref em, ref patches, arg_store);
+  bindl(ref em, ref labels, arg_zero);
+  eb(ref em, 0x31); eb(ref em, 0xc9);                        // xor ecx,ecx
+  bindl(ref em, ref labels, arg_store);
+  // The list may be empty, but its data pointer is always initialized.
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05);      // lea rax,[rip+ldesc-8]
+  let a1 = len(em); e32(ref em, 0); add_patch(ref patches, a1, 2, g_ldesc_off - 8);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea r9,[rip+elem-8]
+  let a2 = len(em); e32(ref em, 0); add_patch(ref patches, a2, 2, g_elem_off - 8);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x08);      // mov [rax],r9
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0d);      // mov [rip+ldesc],rcx
+  let a3 = len(em); e32(ref em, 0); add_patch(ref patches, a3, 2, g_ldesc_off);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);      // test rcx,rcx
+  pjcc(ref em, ref patches, 0x84, arg_end);                  // jz arg_end
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x35);      // mov rsi,[rip+argv]
+  let a4 = len(em); e32(ref em, 0); add_patch(ref patches, a4, 2, g_argv_off);
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc]
-  let q3 = len(em); e32(ref em, 0); add_patch(ref patches, q3, 2, g_sdesc_off);
+  let a5 = len(em); e32(ref em, 0); add_patch(ref patches, a5, 2, g_sdesc_off);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x05);      // lea r8,[rip+elem]
+  let a6 = len(em); e32(ref em, 0); add_patch(ref patches, a6, 2, g_elem_off);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                        // xor edx,edx
+  bindl(ref em, ref labels, arg_loop);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xca);      // cmp rdx,rcx
+  pjcc(ref em, ref patches, 0x83, arg_end);                  // jae arg_end
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsi+rdx*8+8]
+  eb(ref em, 0xd6); eb(ref em, 0x08);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
-  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
-  bindl(ref em, ref labels, slen);
-  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
-  eb(ref em, 0x00);
-  pjcc(ref em, ref patches, 0x84, sdone);
-  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
-  pjmp(ref em, ref patches, slen);
-  bindl(ref em, ref labels, sdone);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);      // xor r9,r9
+  bindl(ref em, ref labels, arg_str);
+  eb(ref em, 0x42); eb(ref em, 0x80); eb(ref em, 0x3c);      // cmp byte [rax+r9],0
+  eb(ref em, 0x08); eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, arg_strdone);              // je arg_strdone
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc1);      // inc r9
+  pjmp(ref em, ref patches, arg_str);
+  bindl(ref em, ref labels, arg_strdone);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x4f);      // mov [rdi+8],r9
   eb(ref em, 0x08);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem]
-  let q4 = len(em); e32(ref em, 0); add_patch(ref patches, q4, 2, g_elem_off);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc-8]
-  let q5 = len(em); e32(ref em, 0); add_patch(ref patches, q5, 2, g_ldesc_off - 8);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x15);      // lea rdx,[rip+elem-8]
-  let q6 = len(em); e32(ref em, 0); add_patch(ref patches, q6, 2, g_elem_off - 8);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x11);      // mov [rcx],rdx
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x41);      // mov qword [rcx+8],1
-  eb(ref em, 0x08); e32(ref em, 1);
-  // second argument (argv[2]), if argc >= 3
-  let slen2 = nlabel(ref labels);
-  let sdone2 = nlabel(ref labels);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
-  let s2 = len(em); e32(ref em, 0); add_patch(ref patches, s2, 2, g_argc_off);
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,3
-  eb(ref em, 0x03);
-  pjcc(ref em, ref patches, 0x82, snone);                    // jb snone
-  if g_macos_x64 == 1 {
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);    // mov rcx,[rip+argv]
-    let a2 = len(em); e32(ref em, 0); add_patch(ref patches, a2, 2, g_argv_off);
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x41); eb(ref em, 0x10);
-  } else {
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+24]
-  eb(ref em, 0x24); eb(ref em, 0x18);
-  }
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc2]
-  let s3 = len(em); e32(ref em, 0); add_patch(ref patches, s3, 2, g_sdesc_off + STR_DESC_BYTES);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
-  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
-  bindl(ref em, ref labels, slen2);
-  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
-  eb(ref em, 0x00);
-  pjcc(ref em, ref patches, 0x84, sdone2);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x3c);      // mov [r8+rdx*8],rdi
+  eb(ref em, 0xd0);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7);      // add rdi,40
+  eb(ref em, 0x28);
   eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
-  pjmp(ref em, ref patches, slen2);
-  bindl(ref em, ref labels, sdone2);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
-  eb(ref em, 0x08);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem+8]
-  let s4 = len(em); e32(ref em, 0); add_patch(ref patches, s4, 2, g_elem_off + 8);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc]
-  let s5 = len(em); e32(ref em, 0); add_patch(ref patches, s5, 2, g_ldesc_off);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],2
-  e32(ref em, 2);
-  // third argument (argv[3]), if argc >= 4 â€” seedc mode words
-  let slen3 = nlabel(ref labels);
-  let sdone3 = nlabel(ref labels);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
-  let s6 = len(em); e32(ref em, 0); add_patch(ref patches, s6, 2, g_argc_off);
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,4
-  eb(ref em, 0x04);
-  pjcc(ref em, ref patches, 0x82, snone3);                   // jb snone3
-  if g_macos_x64 == 1 {
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);    // mov rcx,[rip+argv]
-    let a3 = len(em); e32(ref em, 0); add_patch(ref patches, a3, 2, g_argv_off);
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x41); eb(ref em, 0x18);
-  } else {
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+32]
-  eb(ref em, 0x24); eb(ref em, 0x20);
-  }
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc3]
-  let s7 = len(em); e32(ref em, 0); add_patch(ref patches, s7, 2, g_sdesc_off + 2 * STR_DESC_BYTES);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
-  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
-  bindl(ref em, ref labels, slen3);
-  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
-  eb(ref em, 0x00);
-  pjcc(ref em, ref patches, 0x84, sdone3);
-  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
-  pjmp(ref em, ref patches, slen3);
-  bindl(ref em, ref labels, sdone3);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
-  eb(ref em, 0x08);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem+16]
-  let s8 = len(em); e32(ref em, 0); add_patch(ref patches, s8, 2, g_elem_off + 16);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc]
-  let s9 = len(em); e32(ref em, 0); add_patch(ref patches, s9, 2, g_ldesc_off);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],3
-  e32(ref em, 3);
-  bindl(ref em, ref labels, snone3);
-  // fourth argument (argv[4]), if argc >= 5 â€” a second seedc mode word
-  let slen4 = nlabel(ref labels);
-  let sdone4 = nlabel(ref labels);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
-  let t1 = len(em); e32(ref em, 0); add_patch(ref patches, t1, 2, g_argc_off);
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,5
-  eb(ref em, 0x05);
-  pjcc(ref em, ref patches, 0x82, snone4);                   // jb snone4
-  if g_macos_x64 == 1 {
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);    // mov rcx,[rip+argv]
-    let a4 = len(em); e32(ref em, 0); add_patch(ref patches, a4, 2, g_argv_off);
-    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x41); eb(ref em, 0x20);
-  } else {
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsp+40]
-  eb(ref em, 0x24); eb(ref em, 0x28);
-  }
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc4]
-  let t2 = len(em); e32(ref em, 0); add_patch(ref patches, t2, 2, g_sdesc_off + 3 * STR_DESC_BYTES);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);      // mov rcx,rax
-  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);      // xor rdx,rdx
-  bindl(ref em, ref labels, slen4);
-  eb(ref em, 0x80); eb(ref em, 0x3c); eb(ref em, 0x11);      // cmp byte [rcx+rdx],0
-  eb(ref em, 0x00);
-  pjcc(ref em, ref patches, 0x84, sdone4);
-  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
-  pjmp(ref em, ref patches, slen4);
-  bindl(ref em, ref labels, sdone4);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57);      // mov [rdi+8],rdx
-  eb(ref em, 0x08);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+elem+24]
-  let t3 = len(em); e32(ref em, 0); add_patch(ref patches, t3, 2, g_elem_off + 24);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x39);      // mov [rcx],rdi
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea rcx,[rip+ldesc]
-  let t4 = len(em); e32(ref em, 0); add_patch(ref patches, t4, 2, g_ldesc_off);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);      // mov qword [rcx],4
-  e32(ref em, 4);
-  bindl(ref em, ref labels, snone4);
-  bindl(ref em, ref labels, snone);
+  pjmp(ref em, ref patches, arg_loop);
+  bindl(ref em, ref labels, arg_end);
   }
   if g_needs_mmio == 1 && g_macos_arm64 == 0 {
     // Boot-time fixed window [0x1000,0x5000) for unsafe peek/poke.

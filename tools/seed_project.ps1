@@ -19,6 +19,13 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Windows PowerShell 5.1 has no $IsWindows; PowerShell 7 sets it. Define the
+# same switch so one script runs under both.
+if (-not (Test-Path variable:IsWindows)) {
+    $IsWindows = ($env:OS -eq 'Windows_NT') -or
+        ([System.Environment]::OSVersion.Platform -eq 'Win32NT')
+}
+
 $ProjectScriptRoot = $PSScriptRoot
 $UnitsScript = if ($env:SEED_UNITS_PS1) { $env:SEED_UNITS_PS1 } else { Join-Path $ProjectScriptRoot 'seed_units.ps1' }
 . $UnitsScript
@@ -58,11 +65,14 @@ usage:
   seed check [PROJECT]
   seed build [PROJECT]
   seed run [PROJECT] [-- ARG...]
+  seed run FILE.sd [--] [ARG...]
   seed test [PROJECT]
   seed doc [PROJECT] [--out DIR] [--check] [--strict] [--private] [--open]
   seed pkg resolve|install|verify [PROJECT]
+  seed cache stat|clean [--all]
 
-Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock.
+Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock. A FILE.sd runs
+through the compiled-script cache under SEED_BIN (default %LOCALAPPDATA%\Seed\bin).
 '@
     [Console]::Error.WriteLine($text)
     exit $Status
@@ -1055,6 +1065,24 @@ function Invoke-ProjectCommand {
         [string[]]$Arguments = @()
     )
 
+    # `seed run FILE.sd [args...]` is script mode, not a project. `--` is an
+    # optional separator so a leading dash can be forwarded to the script.
+    if ($Command -eq 'run' -and $Arguments.Count -ge 1 -and
+        $Arguments[0] -match '\.sd$' -and
+        (Test-Path -LiteralPath $Arguments[0] -PathType Leaf)) {
+        $scriptArgs = @()
+        if ($Arguments.Count -gt 1) {
+            $scriptArgs = @($Arguments | Select-Object -Skip 1)
+            if ($scriptArgs.Count -gt 0 -and $scriptArgs[0] -eq '--') {
+                $scriptArgs = @($scriptArgs | Select-Object -Skip 1)
+            }
+        }
+        $runner = Join-Path $ProjectScriptRoot 'seed_run.ps1'
+        $all = @($Arguments[0]) + $scriptArgs
+        & $runner @all
+        exit $LASTEXITCODE
+    }
+
     $projectArgument = $null
     $runArguments = @()
     $docArguments = @()
@@ -1288,6 +1316,12 @@ switch ($command) {
     'run' {
         Assert-Compiler
         Invoke-ProjectCommand -Command 'run' -Arguments $rest
+    }
+    'cache' {
+        $runner = Join-Path $ProjectScriptRoot 'seed_run.ps1'
+        $all = @('cache') + $rest
+        & $runner @all
+        exit $LASTEXITCODE
     }
     'test' {
         Assert-Compiler

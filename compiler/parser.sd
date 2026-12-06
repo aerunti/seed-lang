@@ -223,8 +223,9 @@ fn parse_closure(src: string, ref tokens: List[Token], ref pos: int,
   }
   let kids = List[int]();
   push(ref kids, body);
-  return add_node(ref nodes, Node { kind: N_CLOSURE, line: 0, col: 0, ival: 0,
-                                    op: 0, name: "", kids: kids, fields: flds });
+  let closure = Node { kind: N_CLOSURE, line: 0, col: 0, ival: 0,
+                       op: 0, name: "", kids: kids, fields: flds };
+  return add_node(ref nodes, closure);
 }
 
 fn parse_primary(src: string, ref tokens: List[Token], ref pos: int,
@@ -1212,6 +1213,16 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
     expect_punct(ref tokens, ref pos, src, ";");
     return add_node(ref nodes, n1(N_PRINT, expr));
   }
+  if name == "eprintln" {
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, "(");
+    let expr = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ")");
+    expect_punct(ref tokens, ref pos, src, ";");
+    let out = n1(N_PRINT, expr);
+    out.ival = 1;                       // stderr
+    return add_node(ref nodes, out);
+  }
   if is_punct(ref tokens, pos + 1, src, "[") {
     let vname = name;
     pos = pos + 2;
@@ -1253,9 +1264,10 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
         ci = ci + 1;
       }
       push(ref kids, value);
-      return add_node(ref nodes, Node { kind: N_INDEXSET, line: 0, col: 0,
-                      ival: len(chain), op: 0, name: vname, kids: kids,
-                      fields: List[string]() });
+      let iset = Node { kind: N_INDEXSET, line: 0, col: 0, ival: len(chain),
+                        op: 0, name: vname, kids: kids,
+                        fields: List[string]() };
+      return add_node(ref nodes, iset);
     }
     fail_at(ref tokens, pos, "index only in assignment");
   }

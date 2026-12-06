@@ -68,6 +68,7 @@ if (-not (Test-Path -LiteralPath $seedc -PathType Leaf)) {
 }
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_project.ps1') -Destination (Join-Path $libDir 'seed_project.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_run.ps1') -Destination (Join-Path $libDir 'seed_run.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_units.ps1') -Destination (Join-Path $libDir 'seed_units.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_doc.sd') -Destination (Join-Path $libDir 'seed_doc.sd') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_doc_markdown.sd') -Destination (Join-Path $libDir 'seed_doc_markdown.sd') -Force

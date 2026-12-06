@@ -1,6 +1,8 @@
 # Plano: Seed como linguagem de script (Linux, macOS, Windows)
 
-Status: plano de engenharia (2026-12-06). Não implementado ainda.
+Status: **Fase 0 e o cache da Fase 1 implementados e testados em Linux e
+Windows** (2026-12-06). Próximo: validar no macOS (`macmini`) e portar o
+runner para Seed depois da API de processos.
 Objetivo: permitir que um arquivo `.sd` seja executado diretamente, com a
 ergonomia de um `.sh`/`.py`, nos três alvos.
 
@@ -32,7 +34,9 @@ Não entra (nesta trilha):
   O shell continua expandindo antes de chamar o script; pipes viram API de
   processo (Fase 3).
 
-## 2. Estado atual medido (2026-12-06)
+## 2. Estado medido
+
+Estado original que bloqueava a trilha (2026-12-06):
 
 | Item | Resultado |
 |---|---|
@@ -43,6 +47,25 @@ Não entra (nesta trilha):
 | `seed run arquivo.sd` | imprime o `usage` (só aceita projeto) |
 | `seed arquivo.sd` | compila (sem shebang) mas não executa |
 | `args()` com 6 argumentos | retorna **4** |
+
+### 2.1 Entregue (2026-12-06)
+
+| Item | Estado |
+|---|---|
+| shebang no lexer | `compiler/lexer.sd` pula a linha 1; diagnósticos mantêm a linha real |
+| `args()` | 64 elementos; loop na entrada (POSIX) e decodificador Windows; testado 0/6/64 e espaços |
+| `seed run FILE.sd` | `tools/seed_run.sh` / `tools/seed_run.ps1`, também no dispatcher e no wrapper instalado |
+| `seed FILE.sd` | executa pelo cache; `-o OUT` mantém a compilação |
+| cache | `<cache>/seed/bin/scripts`, nome por conteúdo, índice `.meta`, hit por `stat`, `touch` sem recompilar, TTL ocioso, lock |
+| `seed cache` | `stat` e `clean [--all]` |
+| stdin | `read_line()` com LF/CRLF/EOF (string vazia no EOF) |
+| stderr | `eprintln(string)` |
+| ambiente | `env(name)` no Linux/macOS; no Windows falha com mensagem explícita |
+| testes | Linux 21/21 (`tests/scripting/run.sh`), Windows 20/20 (`run.ps1`, PowerShell 5.1), corpus nativo 365/365 |
+
+Limitações atuais: `env` no Windows, `cwd/chdir`, processo externo e o runner
+em Seed dependem das fases 2–4. O modo script funciona no PowerShell 5.1; o
+modo projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 | `read_line()` | documentado como ausente; `/dev/stdin` funciona só no Linux |
 | `getenv`/`cwd`/`chdir` | ausentes (não estão no target ABI) |
 | `mkdir`/`rm`/`rename`/`stat` | ausentes; só `read_dir`, `read_file`, `write_file` |
@@ -116,11 +139,11 @@ Não entra (nesta trilha):
 
 ### 5.2 Runtime/std mínimo
 
-- `read_line() -> Option[string]` e/ou `stdin_read_all() -> string` (fd 0),
-  buffered; Linux/macOS/Windows.
-- `env(name) -> Option[string]` e `env_all() -> List[string]`; capturar `envp`
-  no startup (Linux/macOS) e `GetEnvironmentVariable` no Windows.
-- `eprint`/`eprintln` seguros (reaproveitar `io_eprint`).
+- `read_line() -> string` (fd 0, buffered; LF/CRLF; vazio no EOF) e
+  `stdin_read_all()` se necessário; Linux/macOS/Windows.
+- `env(name) -> string` (vazio se ausente); `envp` no POSIX, pendente no
+  Windows.
+- `eprintln(string)`: fd 2 direto, sem o caminho de erro do stdout.
 - `cwd() -> string`/`chdir(path) -> Result[...]` (lib `os`).
 - Opcional: `pid`, `isatty`.
 
@@ -155,84 +178,82 @@ Layout padrão (tudo sobreponível por `SEED_BIN`):
 ```
 <seed-bin>/scripts/
   hello-9f2a1c3d8e4b[.exe]        binário instalado (endereçado por conteúdo)
-  index/<sha256(realpath)>.json   metadados da fonte
-  <key>.lock                      lock transitório de compilação
+  index/<sha256(realpath)>.meta   metadados da fonte (key=value)
+  <pathhash>.lock                 lock transitório de compilação (mkdir atômico)
   .gc                             marcador da última coleta
 ```
 
-Local:
+Local (implementado; `SEED_BIN` sobrepõe):
 
-- Linux: `${XDG_CACHE_HOME:-$HOME/.cache}/seed/bin`
-- macOS: `$XDG_CACHE_HOME/seed/bin` se definido, senão
-  `~/Library/Caches/seed/bin`
+- Linux/macOS: `${XDG_CACHE_HOME:-$HOME/.cache}/seed/bin`
 - Windows: `%LOCALAPPDATA%\Seed\bin`
 
 Regras:
 
-- **Instalação**: compila em `scripts/.tmp-<pid>-<rand>` e instala com `rename`
+- **Instalação**: compila em `scripts/.tmp-<pid>` e instala com `rename`/`mv`
   atômico no mesmo diretório; nunca executa um binário parcial.
 - **Chave**: `<basename>-<hash12>` sobre o conteúdo da fonte, closure de
-  imports, identidade do compilador (hash/versão), alvo e flags. Conteúdo
+  imports, identidade do compilador (tamanho+mtime), alvo e flags. Conteúdo
   igual ⇒ mesma entrada (dedup); editar cria uma entrada nova e a antiga fica
   para o TTL.
-- **Índice**: `{source, size, mtime_ns, content_hash, binary, compiler_hash,
-  target, flags, created_at, last_used}`.
+- **Índice**: `source, size, mtime, hash, binary, compiler, target, flags,
+  created, last_used`.
 - **Decisão de recompilar**:
   1. índice ausente ou binário ausente → compila;
-  2. `size` + `mtime_ns` iguais e compilador/alvo/flags iguais → `exec`
+  2. `size` + `mtime` iguais e compilador/alvo/flags iguais → `exec`
      (caminho rápido: sem hashear);
   3. `stat` mudou → hash do conteúdo; igual → atualiza `mtime`/`last_used` e
      executa **sem recompilar**;
   4. hash diferente → compila, instala e atualiza o índice.
-- **TTL**: o padrão é **ociosidade** de 24 h desde `last_used`, não desde a
-  criação — um script usado todo dia nunca recompila. `SEED_SCRIPT_TTL` em
-  segundos; `0` desativa a expiração. A coleta é oportunista (no máximo 1×/h,
-  marcador `.gc`), remove binários órfãos e respeita um teto de tamanho
-  (ex.: 512 MB) com despejo LRU.
-- **Concorrência**: lock por fonte (`flock`/`LockFileEx`); dois `seed run`
-  simultâneos compilam no máximo uma vez. A coleta nunca remove um binário em
-  uso: POSIX mantém o fd aberto após o unlink; Windows ignora `.exe` bloqueado
-  e tenta de novo na próxima passagem.
-- **Invalidação**: conteúdo da fonte e imports, hash/versão do compilador,
+- **TTL**: **ociosidade** de 24 h desde `last_used`, não desde a criação — um
+  script usado todo dia nunca recompila. `SEED_SCRIPT_TTL` em segundos; `0`
+  desativa a expiração. A coleta é oportunista (no máximo 1×/h, marcador
+  `.gc`). O teto de tamanho/LRU está previsto, não implementado.
+- **Concorrência**: lock por fonte via `mkdir` atômico; dois `seed run`
+  simultâneos compilam no máximo uma vez.
+- **Invalidação**: conteúdo da fonte e imports, identidade do compilador,
   alvo e flags. `mtime` sozinho (touch, checkout, rsync) não invalida.
-- **Segurança**: diretório 0700, binários 0755, recusa symlink no diretório e
-  nos destinos, instalação com `O_EXCL`/rename; o hash é a fonte de verdade.
-- **macOS**: `codesign --force --sign -` no temporário antes do rename.
-- **Inspeção/limpeza**: `seed cache stat`, `seed cache clean [--all]`,
-  `seed run --clear-cache`; `--no-cache`/`SEED_SCRIPT_CACHE=0` para depuração;
-  métricas de hit/miss e tempo de compilação vs execução.
+- **Segurança**: diretório 0700, binários 0755; o hash é a fonte de verdade.
+  A recusa explícita de symlink fica para o hardening (Fase 5).
+- **macOS**: `codesign --force --sign -` no temporário antes do rename
+  (implementado no runner, a validar no `macmini`).
+- **Inspeção/limpeza**: `seed cache stat`, `seed cache clean [--all]`;
+  `--no-cache`/`SEED_SCRIPT_CACHE=0` para depuração; métricas de hit/miss e
+  tempo ficam para o hardening.
 
 ## 6. Fases
 
-### Fase 0 — Linux: modo script mínimo
+### Fase 0 — Linux: modo script mínimo — **feito**
 
 Entregáveis:
 
 1. lexer aceita shebang;
-2. `seed run arquivo.sd [args]` compila e executa (sem cache ainda);
-3. `args()` completo;
-4. `read_line()`/`env()`/`eprint` mínimos;
+2. `seed run arquivo.sd [args]` compila e executa;
+3. `args()` completo (64);
+4. `read_line()`/`env()`/`eprintln` mínimos;
 5. shebang `#!/usr/bin/env seed` validado;
-6. testes: `tests/scripting/` com 10 scripts.
+6. testes: `tests/scripting/` (21 checks no Linux).
 
 Aceite: `./hello.sd`, `seed run hello.sd a b`, stdin e exit code funcionam em
-`evolua`; `make test-native` continua 365/365.
+`evolua`; `make test-native` continua 365/365 — **verificado**.
 
-### Fase 1 — Linux: cache e ergonomia
+### Fase 1 — Linux: cache e ergonomia — **feito (exceto `seed-sh`)**
 
 Entregáveis:
 
 1. cache de binários em `<seed-bin>/scripts` (§5.5): índice, instalação
    atômica, TTL de ociosidade de 24 h, GC, `--no-cache`,
-   `seed cache stat/clean`;
-2. `seed-sh` e detecção de shebang no dispatcher;
-3. imports relativos e `seed-libs` opcional;
-4. diagnóstico de erro com linha correta;
-5. testes de cache, concorrência e path com espaço/Unicode/CRLF.
+   `seed cache stat/clean` — **feito**;
+2. detecção de shebang no dispatcher (`seed run` e `seed FILE.sd`) —
+   **feito**; o shim `seed-sh` não é necessário porque `env seed` já funciona;
+3. imports relativos; `seed-libs` opcional ainda não tem busca automática;
+4. diagnóstico de erro com linha correta — **feito**;
+5. testes de cache, concorrência e path com espaço/CRLF — **feito**.
 
 Aceite: a 2ª execução não invoca o compilador nem hasheia; `touch`/checkout sem
 mudança de conteúdo não recompila; editar recompila; o TTL coleta entradas
-ociosas; duas execuções simultâneas compilam no máximo uma vez.
+ociosas; duas execuções simultâneas compilam no máximo uma vez — **verificado**
+(21/21).
 
 ### Fase 2 — macOS arm64
 
@@ -247,19 +268,21 @@ Entregáveis:
 
 Aceite: `./hello.sd` e `seed run` no `macmini`; `macos-arm64-gates` verde.
 
-### Fase 3 — Windows
+### Fase 3 — Windows — **feito (script mode)**
 
 Entregáveis:
 
-1. `seedc ... windows` validado (PE);
-2. `sdrun.cmd`/`seed.cmd` e modo script no `seed_wrapper.ps1`;
-3. cache em `%LOCALAPPDATA%\Seed\bin`; `.exe`; quoting de args com espaços/aspas;
-4. stdin/out/err e exit code;
-5. associação `.sd` documentada (opcional no instalador);
-6. testes no Windows local.
+1. `seedc ... windows` validado (PE) — **feito**;
+2. modo script em `seed_run.ps1`, `seed_project.ps1` e `seed_wrapper.ps1` —
+   **feito** (PowerShell 5.1 e pwsh 7);
+3. cache em `%LOCALAPPDATA%\Seed\bin`; `.exe`; quoting de args com espaços —
+   **feito**;
+4. stdin/out/err e exit code — **feito** (`read_line`, `eprintln`);
+5. associação `.sd` documentada — pendente; `sdrun.cmd` ainda não existe;
+6. testes no Windows local — **20/20**.
 
-Aceite: `sdrun hello.sd`, args, stdin, exit code e cache; paths com espaço;
-sem shebang.
+Aceite: `seed run hello.sd`, args, stdin, exit code e cache; paths com espaço —
+**verificado**. `env` está fail-closed no Windows por enquanto.
 
 ### Fase 4 — Paridade de script (`process`, `fs`, `os`)
 
@@ -301,7 +324,7 @@ Casos mínimos (rodar em cada SO com adaptação):
 9. `cache.sd`: 1ª execução compila e instala em `<seed-bin>/scripts`; a 2ª só
    executa; `touch` sem mudança não recompila; editar recompila; TTL de 24 h
    coleta; `--no-cache`; duas execuções concorrentes compilam uma vez.
-10. `space.sd`: diretório com espaço/Unicode; CRLF/BOM.
+10. `space.sd`: diretório com espaço; CRLF/BOM.
 11. `process.sd`: `process capture("printf", ...)`; exit code; stderr.
 12. `fs.sd`: mkdir/rename/remove/stat.
 13. `signal.sd` (fase 3+): Ctrl-C/SIGTERM propaga.
@@ -311,51 +334,46 @@ Comandos por alvo:
 
 ```sh
 # Linux (evolua)
-ssh evolua 'cd /opt/sandbox/devtime/merged/seed-lang && make toolchain && make test-native'
-ssh evolua 'cd /opt/sandbox/devtime/merged/seed-lang && bash tests/scripting/run.sh'
+ssh evolua 'cd ~/seed-impl && make toolchain && make test-native'
+ssh evolua 'cd ~/seed-impl && SEEDC_BIN=$PWD/.build/seedc bash tests/scripting/run.sh'
 
 # macOS (macmini) — após preparar o checkout
-ssh macmini 'cd ~/seed-lang && make toolchain CC=clang && make macos-arm64-gates'
-ssh macmini 'cd ~/seed-lang && bash tests/scripting/run.sh'
+ssh macmini 'cd ~/seed-lang-impl && make toolchain CC=clang'
+ssh macmini 'cd ~/seed-lang-impl && SEEDC_BIN=$PWD/.build/seedc bash tests/scripting/run.sh'
 
 # Windows (local)
-& .build\seedc.exe tests\scripting\hello.sd out.exe windows
-& .\tools\sdrun.cmd tests\scripting\hello.sd
+$env:SEEDC_BIN = "$PWD\.build\seedc.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\scripting\run.ps1
 ```
 
 ## 8. Preparação dos ambientes
 
 ### Linux — `evolua` (pronto)
 
-- Checkout merged: `/opt/sandbox/devtime/merged/seed-lang` (commit `2544779`).
-- `.build/seedc` existe; `make toolchain` reproduz.
-- Instalador testado em `/tmp/seedprefix2`.
-- Ação: criar `tests/scripting/`, rodar a matriz, manter os gates.
+- Checkout de implementação: `~/seed-impl` (clone do GitHub, commit da branch).
+- `.build/seedc` construído por `make toolchain` (cc → seed0 → seedc).
+- Instalador validado em `/tmp/p3` (`tools/seed_install.sh`).
+- `tests/scripting/run.sh`: 21 checks verdes; `make test-native`: 365/365.
 
-### macOS — `macmini` (preparar)
+### macOS — `macmini`
 
 - arm64, macOS 26.6.2; clang 21; git; `codesign`; GitHub acessível.
-- Não há checkout. Preparar:
+- Preparar:
   ```sh
-  ssh macmini 'git clone https://github.com/aerunti/seed-lang.git ~/seed-lang'
-  ssh macmini 'git clone https://github.com/aerunti/seed-libs.git ~/seed-libs'
-  ssh macmini 'cd ~/seed-lang && make toolchain CC=clang'
+  ssh macmini 'git clone https://github.com/aerunti/seed-lang.git ~/seed-lang-impl'
+  ssh macmini 'cd ~/seed-lang-impl && make toolchain CC=clang'
   ```
-  (Alternativa offline: `git archive` + `scp`.)
-- Validar `make macos-arm64-gates` e `make macos-arm64-libs` antes do modo
-  script.
-- Assinar binários temporários com `codesign --force --sign -`.
-- Paths: `~/Library/Caches/seed/bin` ou `$XDG_CACHE_HOME/seed/bin`.
+- Rodar `tests/scripting/run.sh` e, se aplicável, `make macos-arm64-gates`.
+- Assinar binários temporários com `codesign --force --sign -` (o runner já faz).
+- Cache: `${XDG_CACHE_HOME:-$HOME/.cache}/seed/bin`.
 
-### Windows — local (parcial)
+### Windows — local
 
-- `.build/seedc.exe` pré-compilado; **não** há gcc/make no PATH.
-- Compilar com `seedc ... windows` (validado: PE 196 KB executável).
-- Usar `seed_project.ps1`/`seed_wrapper.ps1` (PowerShell 7); o `seedc.exe`
-  atual parece um build recente; registrar hash/commit no relatório.
-- Se for necessário reconstruir: instalar MSVC Build Tools ou MinGW (fora do
-  escopo imediato).
-- Cache: `%LOCALAPPDATA%\Seed\bin`; quoting/console; sem `exec`.
+- `.build/seedc.exe` pré-compilado **não** corresponde à `main` atual (checker
+  WIP); use o `seedc.exe` cross-compilado no Linux ou reconstrua o stage0.
+- Modo script validado com PowerShell 5.1 via `tests/scripting/run.ps1`
+  (20/20); o modo projeto ainda requer pwsh 7 (`ArgumentList`).
+- Cache: `%LOCALAPPDATA%\Seed\bin`; `env` fail-closed.
 
 ## 9. Critérios de conclusão (release)
 
@@ -390,15 +408,22 @@ ssh macmini 'cd ~/seed-lang && bash tests/scripting/run.sh'
 | scripts inseguros | documentar que Seed não é sandbox; permissões do arquivo e do cache |
 | divergência entre `seed run` de projeto e de arquivo | detecção explícita: diretório vs `.sd`; `--` para args |
 
-## 11. Ordem de execução imediata (Fase 0)
+## 11. Ordem de execução (atualizada)
 
-1. Adicionar skip de shebang no lexer + teste.
-2. Aumentar o layout de argv + teste de 8 args.
-3. `read_line`/`env` mínimos no runtime.
-4. Implementar `seed run FILE.sd` sem cache (compila em temp, executa).
-5. `seed-sh` e detecção de shebang no dispatcher.
-6. `tests/scripting/` com hello/args/stdin/env/exit/import/error.
-7. Rodar em `evolua` e corrigir; depois preparar `macmini`.
+Feito:
+
+1. skip de shebang no lexer + teste;
+2. argv de 64 elementos (POSIX e Windows) + testes de 0/6/64;
+3. `read_line`/`env` (POSIX)/`eprintln` no runtime;
+4. `seed run FILE.sd` com cache, `seed FILE.sd`, `seed cache`;
+5. testes `tests/scripting/` no Linux (21/21) e Windows (20/20);
+6. corpus nativo 365/365 no Linux.
+
+Próximo:
+
+7. rodar a suíte no `macmini` e validar `codesign`/cache no macOS;
+8. `env` no Windows (`GetEnvironmentStringsW`);
+9. processo externo e `fs` mutável (Fase 4) para portar o runner para Seed.
 
 ## 12. Não objetivos
 
