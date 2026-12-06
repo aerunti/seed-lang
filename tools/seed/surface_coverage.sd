@@ -1,0 +1,206 @@
+// surface_coverage.sd — every language name the manual promises is exercised
+// by a program that runs.
+//
+// A name in spec/surface.txt is a claim; the evidence is a program in examples/
+// or tests/intersections/ that uses it and is executed by the suite. Bare-metal
+// names are covered by `make boot` and listed in cb_bare.
+//
+// Input: SEED_SURFACE. Run from the repository root.
+
+fn sc_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn sc_starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn sc_ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn sc_index_of(s: string, p: string, from: int) -> int {
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    let same = 1;
+    while j < len(p) {
+      if byte_at(s, i + j) != byte_at(p, j) { same = 0; }
+      j = j + 1;
+    }
+    if same == 1 { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn sc_contains(ref xs: List[string], x: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if get(ref xs, i) == x { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn sc_join_path(a: string, b: string) -> string {
+  if len(a) == 0 { return b; }
+  if byte_at(a, len(a) - 1) == 47 { return a + b; }
+  return a + "/" + b;
+}
+
+fn sc_add_sd(dir: string, ref out: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let lines = sc_lines(text);
+      let i = 0;
+      while i < len(lines) {
+        let line = get(ref lines, i);
+        let t1 = sc_index_of(line, "\t", 0);
+        if t1 >= 0 {
+          let t2 = sc_index_of(line, "\t", t1 + 1);
+          if t2 >= 0 {
+            let name = line[0 .. t1];
+            let kind = line[t2 + 1 .. len(line)];
+            if kind == "f" && sc_ends(name, ".sd") {
+              push(ref out, sc_join_path(dir, name));
+            }
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => { }
+  }
+}
+
+fn sc_has_call(text: string, name: string) -> bool {
+  let needle = name + "(";
+  let i = 0;
+  while i < len(text) {
+    let at = sc_index_of(text, needle, i);
+    if at < 0 { return false; }
+    if at == 0 { return true; }
+    let b = byte_at(text, at - 1);
+    if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) ||
+         b == 95) {
+      return true;
+    }
+    i = at + 1;
+  }
+  return false;
+}
+
+fn sc_bare(name: string) -> bool {
+  return name == "disk_byte" || name == "disk_set_byte";
+}
+
+fn sc_input(env_name: string, fallback: string) -> string {
+  let v = env(env_name);
+  if len(v) == 0 { return fallback; }
+  return v;
+}
+
+fn main() {
+  let surface_path = sc_input("SEED_SURFACE", "spec/surface.txt");
+  if !file_exists(surface_path) {
+    eprintln("surface-coverage: no " + surface_path);
+    exit(1);
+  }
+
+  let names = List[string]();
+  let lines = sc_lines(read_file(surface_path));
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    if sc_starts(line, "safe_builtins ") {
+      push(ref names, line[14 .. len(line)]);
+    }
+    i = i + 1;
+  }
+  if len(names) == 0 {
+    eprintln("surface-coverage: FAIL — no safe_builtins in " + surface_path +
+             " (the extractor broke)");
+    exit(1);
+  }
+
+  let files = List[string]();
+  sc_add_sd("examples", ref files);
+  sc_add_sd("tests/intersections", ref files);
+  let extra = List[string]();
+  push(ref extra, "tests/negative/die_message.sd");
+  push(ref extra, "tests/seedc_net.sh");
+  push(ref extra, "tests/seedc_io.sh");
+  i = 0;
+  while i < len(extra) {
+    if file_exists(get(ref extra, i)) { push(ref files, get(ref extra, i)); }
+    i = i + 1;
+  }
+
+  let texts = List[string]();
+  i = 0;
+  while i < len(files) {
+    push(ref texts, read_file(get(ref files, i)));
+    i = i + 1;
+  }
+
+  let missing = List[string]();
+  i = 0;
+  while i < len(names) {
+    let name = get(ref names, i);
+    if !sc_bare(name) {
+      let hit = 0;
+      let k = 0;
+      while k < len(texts) {
+        if sc_has_call(get(ref texts, k), name) { hit = 1; }
+        k = k + 1;
+      }
+      if hit == 0 { push(ref missing, name); }
+    }
+    i = i + 1;
+  }
+
+  if len(missing) > 0 {
+    eprintln("surface-coverage: FAIL — these names are in the surface but no executed program uses them:");
+    i = 0;
+    while i < len(missing) {
+      eprintln("  " + get(ref missing, i));
+      i = i + 1;
+    }
+    eprintln("  (add a case to examples/ or tests/intersections/, or make it a bare-only name");
+    eprintln("   with its gate in this script's bare_covered list)");
+    exit(1);
+  }
+
+  if !sc_contains(ref names, "print") {
+    eprintln("surface-coverage: FAIL — 'print' is not in the surface list: the file or the extractor is wrong");
+    exit(1);
+  }
+
+  print("surface-coverage: ok (" + str(len(names)) +
+        " safe builtins, each used by an executed program or a bare case)");
+}

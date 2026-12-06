@@ -87,8 +87,8 @@ beginner-kit:
 parked:
 	bash tests/parked.sh
 
-surface-coverage:
-	sh tools/surface_coverage.sh
+surface-coverage: toolchain
+	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tools/seed/surface_coverage.sd
 
 surface-audit: toolchain
 	SEEDC_BIN=$(SEEDC_BIN) SEED_LIBS="$(SEED_LIBS)" bash tools/seed_project.sh run tools/seed/surface_audit.sd -- --strict

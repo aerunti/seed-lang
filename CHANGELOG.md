@@ -15,6 +15,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   `tools/surface_audit.sh`; `make surface-audit` runs it with `--strict`.
   Differential matches the shell on Linux (with and without `SEED_LIBS`) and on
   Windows.
+- `tools/seed/surface_coverage.sd`: every safe builtin must be used by an
+  executed program or a bare-metal case; replaces `tools/surface_coverage.sh`
+  and runs from `make surface-coverage`. Differential matches on Linux, macOS
+  arm64 and Windows, including the missing-name failure path.
 - Script mode: `seed run FILE.sd [args...]` and `seed FILE.sd` compile a
   standalone `.sd` into the seed binary cache and exec it; a `#!` line is
   skipped by the lexer without shifting diagnostics. Linux (`seed_run.sh`) and
