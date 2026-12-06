@@ -10,6 +10,13 @@
 // canonical JSON (jq -S --indent 2); files are SHA-256 keyed and installed in
 // <store>/<name>-<hash12>, with binaries under <store>/bin. The external tools
 // are jq, sha256sum, find, stat, mkdir, cp, chmod and test.
+import "vendor/toml.sd";
+import "vendor/json.sd";
+import "vendor/process.sd";
+import "vendor/store.sd";
+
+let G_TD_KEYS = List[string]();
+let G_TD_VALS = List[string]();
 let G_TOML = Map[string, int]();
 let G_TOML_VAL = List[string]();
 let G_DS = Map[string, int]();
@@ -162,18 +169,17 @@ fn sh_argv(args: List[string]) -> List[string] {
 }
 
 fn cap(args: List[string]) -> string {
-  let out = process_capture(sh_argv(args));
-  if process_status() != 0 { return ""; }
+  let out = proc_capture_shell(args);
+  if proc_status() != 0 { return ""; }
   return out;
 }
 
 fn status_of(args: List[string]) -> int {
-  let _out = process_capture(sh_argv(args));
-  return process_status();
+  return proc_status_shell(args);
 }
 
 fn run(args: List[string]) -> int {
-  return process_run(sh_argv(args));
+  return proc_run_shell(args);
 }
 fn run_err(args: List[string]) -> int {
   let a = List[string]();
@@ -291,62 +297,18 @@ fn set_toml(sec: string, key: string, value: string) {
 }
 
 fn get_toml(sec: string, key: string) -> string {
-  let k = sec + "|" + key;
-  if has(ref G_TOML, k) { return get(ref G_TOML_VAL, get(ref G_TOML, k)); }
-  return "";
+  return toml_get_lists(ref G_TD_KEYS, ref G_TD_VALS, sec, key);
 }
 
 fn parse_toml(path: string) -> int {
-  G_TOML = Map[string, int]();
-  G_TOML_VAL = List[string]();
-  let ls = lines(read_file(path));
-  let sec = "";
-  let i = 0;
-  while i < len(ls) {
-    let raw = get(ref ls, i);
-    let hash = index_of(raw, "#", 0);
-    let line = raw;
-    if hash >= 0 { line = raw[0 .. hash]; }
-    line = trim(line);
-    if len(line) > 0 {
-      if starts(line, "[") && ends(line, "]") {
-        sec = trim(line[1 .. len(line) - 1]);
-        let base = sec;
-        let dot = index_of(sec, ".", 0);
-        if dot >= 0 { base = sec[0 .. dot]; }
-        if base == "scripts" || base == "hooks" || base == "execute" {
-          refuse("forbidden section in manifest: [" + sec + "]");
-        }
-      } else {
-        let eq = index_of(line, "=", 0);
-        if eq < 0 { refuse("invalid line in manifest: " + trim(raw)); }
-        let key = trim(line[0 .. eq]);
-        let value = trim(line[eq + 1 .. len(line)]);
-        if len(value) < 2 || byte_at(value, 0) != 34 || byte_at(value, len(value) - 1) != 34 {
-          refuse("value must be a string: " + key);
-        }
-        set_toml(sec, key, value[1 .. len(value) - 1]);
-      }
-    }
-    i = i + 1;
-  }
+  let err = toml_parse_lists(ref G_TD_KEYS, ref G_TD_VALS, read_file(path));
+  if len(err) > 0 { refuse(err); }
   return 0;
 }
 
-fn toml_keys(sec: string) -> List[string] {
-  let out = List[string]();
-  let i = 0;
-  while i < len(G_TOML) {
-    let k = key_at(ref G_TOML, i);
-    let p = sec + "|";
-    if starts(k, p) && len(k) > len(p) {
-      push(ref out, k[len(p) .. len(k)]);
-    }
-    i = i + 1;
-  }
-  return sort_list(ref out);
+fn toml_section_keys(sec: string) -> List[string] {
+  return toml_keys_lists(ref G_TD_KEYS, sec);
 }
-
 fn check_path(v: string) -> string {
   if starts(v, "/") { refuse("absolute path is not allowed: " + v); }
   if v == "~" || starts(v, "~/") { refuse("absolute path is not allowed: " + v); }
@@ -534,7 +496,7 @@ fn build_lock(project: string) -> string {
   let version = get_toml("package", "version");
   if !is_name(name) { refuse("invalid package name: " + name); }
   if !is_version(version) { refuse("invalid version: " + version); }
-  let names = toml_keys("dependencies");
+  let names = toml_section_keys("dependencies");
   let paths = List[string]();
   let i = 0;
   while i < len(names) {
@@ -590,35 +552,21 @@ fn build_lock(project: string) -> string {
 }
 
 fn jq_canon(path: string) -> string {
-  let a = List[string]();
-  push(ref a, "jq");
-  push(ref a, "-cS");
-  push(ref a, "{package, dependencies}");
-  push(ref a, path);
-  return trim(cap(a));
+  return store_canonical_lock(read_file(path));
 }
 
 fn write_canonical(text: string, path: string) {
-  let tmp = tmp_path("lock.compact");
-  write_file(tmp, text);
-  let a = List[string]();
-  push(ref a, "jq");
-  push(ref a, "-S");
-  push(ref a, "--indent");
-  push(ref a, "2");
-  push(ref a, ".");
-  push(ref a, tmp);
-  let out = cap(a);
+  let out = store_canonical_lock(text);
   if len(out) == 0 { refuse("invalid lock JSON"); }
-  write_file(tmp_path("lock.formatted"), out);
+  let tmp = tmp_path("lock.formatted");
+  write_file(tmp, out);
   let m = List[string]();
   push(ref m, "mv");
   push(ref m, "-f");
-  push(ref m, tmp_path("lock.formatted"));
+  push(ref m, tmp);
   push(ref m, path);
   if run(m) != 0 { die2("cannot write " + path); }
 }
-
 fn dep_count(ref deps: List[Dep]) -> int {
   return len(deps);
 }
@@ -722,15 +670,7 @@ fn blob_entries(b: string) -> List[string] {
 }
 
 fn files_equal(a: string, b: string) -> bool {
-  let ea = blob_entries(a);
-  let eb = blob_entries(b);
-  if len(ea) != len(eb) { return false; }
-  let i = 0;
-  while i < len(ea) {
-    if get(ref ea, i) != get(ref eb, i) { return false; }
-    i = i + 1;
-  }
-  return true;
+  return store_files_equal(a, b);
 }
 fn verify_store(store: string, entry: string, want: string) {
   dep_scan(store + "/" + entry, 1);
@@ -748,7 +688,7 @@ fn install_one(project: string, store: string, name: string, lock: string) {
   }
   let d = Dep { name: name, path: rel, version: "", files: files };
   let digest = tree_hash12(d);
-  let target = store + "/" + name + "-" + digest;
+  let target = store + "/" + store_entry(name, digest);
   let mk = List[string]();
   push(ref mk, "mkdir");
   push(ref mk, "-p");
@@ -777,7 +717,7 @@ fn install_one(project: string, store: string, name: string, lock: string) {
     if run(cp) != 0 { die2("cannot copy " + frel); }
     i = i + 1;
   }
-  verify_store(store, name + "-" + digest, want);
+  verify_store(store, store_entry(name, digest), want);
   out("seed deps: store " + target);
 }
 
@@ -821,7 +761,7 @@ fn cmd_verify(project: string) {
     let want = files_from_lock(lock, name);
     let d = Dep { name: name, path: rel, version: "", files: want };
     let digest = tree_hash12(d);
-    let entry = name + "-" + digest;
+    let entry = store_entry(name, digest);
     let path = G_STORE + "/" + entry;
     let a = List[string]();
     push(ref a, "test");
@@ -915,25 +855,12 @@ fn cmd_install_bin(project: string, binary: string) {
 }
 
 fn default_store(user: int) -> string {
-  let as_user = user;
-  if as_user == 0 {
-    let e = env("SEED_STORE_AS_USER");
-    if len(e) > 0 { as_user = int(e); }
-    else {
-      let a = List[string]();
-      push(ref a, "id");
-      push(ref a, "-u");
-      if trim(cap(a)) != "0" { as_user = 1; }
-    }
-  }
-  if as_user == 1 {
-    let x = env("XDG_DATA_HOME");
-    if len(x) > 0 { return x + "/seed"; }
-    return env("HOME") + "/.local/share/seed";
-  }
-  return "/usr/local/lib/seed";
+  let a = List[string]();
+  push(ref a, "id");
+  push(ref a, "-u");
+  let uid = int(trim(cap(a)));
+  return store_default(user == 1, uid);
 }
-
 fn usage() {
   die2("usage: seeddeps resolve|install|install-bin|verify ...");
 }

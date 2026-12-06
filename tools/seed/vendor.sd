@@ -1,0 +1,114 @@
+// vendor.sd — copy the pinned seed-libs subset into tools/seed/vendor.
+//
+//   vendor.sd [--source DIR]
+//
+// The source tree is a seed-libs checkout (default: ../seed-libs). Each copied
+// file records the source and vendor SHA-256 in vendor.lock; package-relative
+// imports are flattened to the filenames used inside vendor/.
+let G_ROOT = ".";
+let G_SOURCE = "";
+let G_VENDOR = "";
+
+fn q(s: string) -> string {
+  let out = "'";
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 39 { out = out + "'\\''"; }
+    else { out = out + s[i .. i + 1]; }
+    i = i + 1;
+  }
+  return out + "'";
+}
+
+fn cap(args: List[string]) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  let line = "";
+  let i = 0;
+  while i < len(args) {
+    line = line + q(args[i]) + " ";
+    i = i + 1;
+  }
+  push(ref a, line);
+  let out = process_capture(a);
+  if process_status() != 0 { return ""; }
+  return out;
+}
+
+fn replace_all(s: string, from: string, to: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    if i + len(from) <= len(s) {
+      let j = 0;
+      while j < len(from) && byte_at(s, i + j) == byte_at(from, j) { j = j + 1; }
+      if j == len(from) { out = out + to; i = i + len(from); }
+      else { out = out + s[i .. i + 1]; i = i + 1; }
+    } else { out = out + s[i .. i + 1]; i = i + 1; }
+  }
+  return out;
+}
+
+fn sha(path: string) -> string {
+  let a = List[string]();
+  push(ref a, "sha256sum");
+  push(ref a, path);
+  let text = cap(a);
+  let sp = 0;
+  while sp < len(text) && byte_at(text, sp) != 32 { sp = sp + 1; }
+  return text[0 .. sp];
+}
+
+fn main() {
+  let a = args();
+  let i = 0;
+  while i < len(a) {
+    if a[i] == "--source" && i + 1 < len(a) {
+      G_SOURCE = a[i + 1];
+      i = i + 2;
+    } else {
+      i = i + 1;
+    }
+  }
+  G_ROOT = env("SEED_ROOT");
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  if len(G_SOURCE) == 0 { G_SOURCE = G_ROOT + "/../seed-libs"; }
+  G_VENDOR = G_ROOT + "/tools/seed/vendor";
+  if !file_exists(G_SOURCE + "/json/src/json.sd") {
+    die("vendor: seed-libs source not found: " + G_SOURCE);
+  }
+  let rels = List[string]();
+  push(ref rels, "text/src/text.sd");
+  push(ref rels, "json/src/json.sd");
+  push(ref rels, "fs/src/fs.sd");
+  push(ref rels, "toml/src/toml.sd");
+  push(ref rels, "process/src/process.sd");
+  push(ref rels, "cache/src/cache.sd");
+  push(ref rels, "store/src/store.sd");
+  let names = List[string]();
+  push(ref names, "text.sd");
+  push(ref names, "json.sd");
+  push(ref names, "fs.sd");
+  push(ref names, "toml.sd");
+  push(ref names, "process.sd");
+  push(ref names, "cache.sd");
+  push(ref names, "store.sd");
+  let commit = "";
+  let lock = "# Generated from seed-libs@" + commit + " by tools/seed/vendor.sd\n";
+  lock = lock + "# Do not edit the vendor copies by hand.\n";
+  i = 0;
+  while i < len(rels) {
+    let src = G_SOURCE + "/" + rels[i];
+    let dst = G_VENDOR + "/" + names[i];
+    let text = read_file(src);
+    text = replace_all(text, "import \"../../text/src/text.sd\";", "import \"text.sd\";");
+    text = replace_all(text, "import \"../../json/src/json.sd\";", "import \"json.sd\";");
+    text = replace_all(text, "import \"../../fs/src/fs.sd\";", "import \"fs.sd\";");
+    write_file(dst, text);
+    lock = lock + names[i] + " source=" + sha(src) + " vendor=" + sha(dst) + "\n";
+    i = i + 1;
+  }
+  write_file(G_VENDOR + "/vendor.lock", lock);
+  print("vendor: updated " + G_VENDOR);
+}

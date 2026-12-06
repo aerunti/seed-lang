@@ -1,0 +1,142 @@
+// fs.sd — file helpers for CLI programs on the seed/lang subset.
+//
+// Writing is recoverable: `try_open`/`try_close` carry the failure and the
+// handle is closed on every path. Reading uses `read_file`, which is still
+// fatal; recoverable reading waits for a `read(f, n)`/`try_read_file` builtin.
+
+// A scope-owned output file: the generated drop closes it.
+resource FsOut {
+  f: file;
+}
+
+pub fn fs_out_open(path: string) -> FsOut {
+  return FsOut { f: open(path, "w") };
+}
+
+pub fn fs_out_write(ref o: FsOut, s: string) -> int {
+  return write(o.f, s);
+}
+
+fn fs_split_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let end = i;
+      if end > start && byte_at(s, end - 1) == 13 {
+        end = end - 1;
+      }
+      push(ref out, s[start..end]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) {
+    push(ref out, s[start..len(s)]);
+  }
+  return out;
+}
+
+fn fs_join_lines(lines: List[string], sep: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(lines) {
+    if i > 0 {
+      out = out + sep;
+    }
+    out = out + lines[i];
+    i = i + 1;
+  }
+  return out;
+}
+
+pub fn fs_write_text(path: string, text: string) -> Result[int, string] {
+  match try_open(path, "w") {
+    Result.Ok(f) => {
+      let n = write(f, text);
+      let closed = try_close(f)?;
+      return Result.Ok(n);
+    }
+    Result.Err(e) => { return Result.Err(e); }
+  }
+}
+
+pub fn fs_append_text(path: string, text: string) -> Result[int, string] {
+  match try_open(path, "a") {
+    Result.Ok(f) => {
+      let n = write(f, text);
+      let closed = try_close(f)?;
+      return Result.Ok(n);
+    }
+    Result.Err(e) => { return Result.Err(e); }
+  }
+}
+
+pub fn fs_read_text(path: string) -> string {
+  return read_file(path);
+}
+
+pub fn fs_try_read_text(path: string) -> Result[string, string] {
+  return try_read_file(path);
+}
+
+pub fn fs_read_lines(path: string) -> List[string] {
+  return fs_split_lines(read_file(path));
+}
+
+pub fn fs_try_read_lines(path: string) -> Result[List[string], string] {
+  let text = try_read_file(path)?;
+  let lines = fs_split_lines(text);
+  return Result.Ok(lines);
+}
+
+// Existence probe that does not read the file: open and close. On Linux a
+// directory also opens read-only, so this answers "can it be opened" for files
+// and directories alike.
+pub fn fs_exists(path: string) -> bool {
+  match try_open(path, "r") {
+    Result.Ok(f) => {
+      close(f);
+      return true;
+    }
+    Result.Err(e) => {
+      return false;
+    }
+  }
+}
+
+pub fn fs_write_lines(path: string,
+                      lines: List[string]) -> Result[int, string] {
+  let text = "";
+  if len(lines) > 0 {
+    text = fs_join_lines(lines, "\n") + "\n";
+  }
+  return fs_write_text(path, text);
+}
+
+pub fn fs_copy_text(src: string, dst: string) -> Result[int, string] {
+  return fs_write_text(dst, read_file(src));
+}
+
+// A recoverable output file: the caller sees the failure, and the arm that
+// matches owns the wrapper (the generated drop closes it at the arm's end).
+pub fn fs_try_out_open(path: string) -> Result[FsOut, string] {
+  return Result.Ok(FsOut { f: try_open(path, "w")? });
+}
+
+// Lines of a file plus one extra marker line, composed with `?`: the List
+// payload moves out of the Result and the local owns it from there.
+pub fn fs_read_lines_with(path: string, extra: string) -> Result[List[string], string] {
+  let lines = fs_try_read_lines(path)?;
+  push(ref lines, extra);
+  return Result.Ok(lines);
+}
+
+// A recoverable output file with one line already written, composed with `?`:
+// the FsOut payload moves out of the Result and the local owns it.
+pub fn fs_try_out_open_with(path: string, line: string) -> Result[FsOut, string] {
+  let o = fs_try_out_open(path)?;
+  write(o.f, line);
+  return Result.Ok(o);
+}
