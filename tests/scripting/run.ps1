@@ -196,6 +196,10 @@ exit `$LASTEXITCODE
     $fsOut = (Invoke-Runner @((Join-Path $Here 'fs.sd')) | Out-String)
     Eq 'fs mkdir rename remove' $fsOut.Trim() "mkdir=0`nfile_exists=true`nstat_dir=1`nstat_file=0`nrename=0`nmoved=true`nold_gone=true`nrm_file=0`nfile_gone=true`nstat_gone=-1`nrm_dir=0`nrecreate=0`nrm_dir2=0"
 
+    # 11e. process run/capture (CreateProcessA + CreatePipe)
+    $procOut = (Invoke-Runner @((Join-Path $Here 'process_win.sd')) | Out-String)
+    Eq 'process run capture' $procOut.Trim() "capture_nonempty=true`ncapture_status=0`nrun=7`nrun_status=7`nmissing=-1"
+
     # 12. cache stat and TTL clean
     $stat = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner cache stat | Out-String)
     if ($stat -match 'scripts=([1-9][0-9]*)') { Ok } else { Bad "cache stat: $stat" }

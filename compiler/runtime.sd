@@ -605,6 +605,7 @@ fn emit_proc_argv(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x4a); eb(ref em, 0xc7); eb(ref em, 0x04);  // mov qword [rbx+r13*8],0
   eb(ref em, 0xeb); e32(ref em, 0);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd8);  // mov rax,rbx
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xea);  // mov rdx,r13 (count)
   eb(ref em, 0x41); eb(ref em, 0x5f);                    // pop r15
   eb(ref em, 0x41); eb(ref em, 0x5e);                    // pop r14
   eb(ref em, 0x41); eb(ref em, 0x5d);                    // pop r13
@@ -637,6 +638,10 @@ fn emit_proc_store_status(ref em: Buf, ref patches: List[int]) {
 
 pub fn emit_rt_process_run(ref em: Buf, ref labels: List[int],
                            ref patches: List[int]) {
+  if g_windows == 1 {
+    emit_win_process_run(ref em, ref labels, ref patches);
+    return;
+  }
   if g_macos_x64 == 1 || g_macos_arm64 == 1 {
     emit_rt_process_run_macos(ref em, ref labels, ref patches);
     return;
@@ -676,6 +681,10 @@ pub fn emit_rt_process_run(ref em: Buf, ref labels: List[int],
 
 pub fn emit_rt_process_capture(ref em: Buf, ref labels: List[int],
                                ref patches: List[int]) {
+  if g_windows == 1 {
+    emit_win_process_capture(ref em, ref labels, ref patches);
+    return;
+  }
   if g_macos_x64 == 1 || g_macos_arm64 == 1 {
     emit_rt_process_capture_macos(ref em, ref labels, ref patches);
     return;
@@ -944,6 +953,291 @@ pub fn emit_rt_process_capture_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);
   emit_env_result(ref em, ref labels, ref patches);
   eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+// Windows ANSI command line: argv in rdi, count in rdx. Direct pointer stores
+// (no indexed addressing) keep the buffer build simple. Returns rax=buffer.
+fn emit_win_cmdline_ptr(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  let loop = nlabel(ref labels);
+  let finish = nlabel(ref labels);
+  let trim = nlabel(ref labels);
+  let scan_loop = nlabel(ref labels);
+  let scan_done = nlabel(ref labels);
+  let need_quote = nlabel(ref labels);
+  let copy_loop = nlabel(ref labels);
+  let copy_done = nlabel(ref labels);
+  let no_close = nlabel(ref labels);
+  eb(ref em, 0x53);                                      // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);
+  eb(ref em, 0x41); eb(ref em, 0x55);
+  eb(ref em, 0x41); eb(ref em, 0x56);
+  eb(ref em, 0x41); eb(ref em, 0x57);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xfc);  // mov r12,rdi
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x14); eb(ref em, 0x24);
+  eb(ref em, 0xbf); e32(ref em, 65536);                  // mov edi,64 KiB
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc7);  // mov r15,rax (base)
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc6);  // mov r14,rax (cursor)
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x2c); eb(ref em, 0x24);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+  eb(ref em, 0x31); eb(ref em, 0xdb);                    // xor ebx,ebx
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x4c); eb(ref em, 0x39); eb(ref em, 0xeb);  // cmp rbx,r13
+  pjcc(ref em, ref patches, 0x83, finish);
+  eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x04);  // mov r8,[r12+rbx*8]
+  eb(ref em, 0xdc);
+  // Quote only when needed: cmd.exe rejects a quoted `/c`, and raw flags are
+  // common. Empty strings and whitespace/quotes force quotes.
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);  // xor r10d,r10d
+  eb(ref em, 0x41); eb(ref em, 0x80); eb(ref em, 0x38); eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x85, scan_loop);            // jne scan_loop
+  eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 1);    // mov r10d,1
+  bindl(ref em, ref labels, scan_loop);
+  eb(ref em, 0x43); eb(ref em, 0x8a); eb(ref em, 0x04); eb(ref em, 0x08);
+  eb(ref em, 0x84); eb(ref em, 0xc0);                    // test al,al
+  pjcc(ref em, ref patches, 0x84, scan_done);
+  eb(ref em, 0x3c); eb(ref em, 0x20);                    // cmp al,' '
+  pjcc(ref em, ref patches, 0x84, need_quote);
+  eb(ref em, 0x3c); eb(ref em, 0x09);                    // cmp al,9
+  pjcc(ref em, ref patches, 0x84, need_quote);
+  eb(ref em, 0x3c); eb(ref em, 0x22);                    // cmp al,'"'
+  pjcc(ref em, ref patches, 0x84, need_quote);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc1);  // inc r9
+  pjmp(ref em, ref patches, scan_loop);
+  bindl(ref em, ref labels, need_quote);
+  eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 1);    // mov r10d,1
+  bindl(ref em, ref labels, scan_done);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);  // xor r9d,r9d (copy index)
+  eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xd2);  // test r10d,r10d
+  pjcc(ref em, ref patches, 0x84, copy_loop);            // jz copy_loop
+  eb(ref em, 0x41); eb(ref em, 0xc6); eb(ref em, 0x06); eb(ref em, 0x22);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc6);  // inc r14
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);  // xor r9d,r9d
+  bindl(ref em, ref labels, copy_loop);
+  eb(ref em, 0x43); eb(ref em, 0x8a); eb(ref em, 0x04); eb(ref em, 0x08);
+  eb(ref em, 0x84); eb(ref em, 0xc0);                    // test al,al
+  pjcc(ref em, ref patches, 0x84, copy_done);
+  eb(ref em, 0x41); eb(ref em, 0x88); eb(ref em, 0x06);  // mov [r14],al
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc1);  // inc r9
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc6);  // inc r14
+  pjmp(ref em, ref patches, copy_loop);
+  bindl(ref em, ref labels, copy_done);
+  eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xd2);
+  pjcc(ref em, ref patches, 0x84, no_close);
+  eb(ref em, 0x41); eb(ref em, 0xc6); eb(ref em, 0x06); eb(ref em, 0x22);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc6);
+  bindl(ref em, ref labels, no_close);
+  eb(ref em, 0x41); eb(ref em, 0xc6); eb(ref em, 0x06);  // space
+  eb(ref em, 0x20);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc6);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc3);  // inc rbx
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, finish);
+  // Drop the separator after the last argument: cmd.exe treats a trailing
+  // space as part of the `/c` command string and fails to find it.
+  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xfe);  // cmp r14,r15
+  pjcc(ref em, ref patches, 0x86, trim);                 // jbe trim
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xce);  // dec r14
+  bindl(ref em, ref labels, trim);
+  eb(ref em, 0x41); eb(ref em, 0xc6); eb(ref em, 0x06);  // NUL
+  eb(ref em, 0x00);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xf8);  // mov rax,r15
+  eb(ref em, 0x41); eb(ref em, 0x5f);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+}
+
+fn emit_win_zero_si(ref em: Buf) {
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 0x80);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  eb(ref em, 0xb9); e32(ref em, 13);
+  eb(ref em, 0xf3); eb(ref em, 0x48); eb(ref em, 0xab);
+  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0x80); e32(ref em, 104);
+}
+
+fn emit_win_create_process_a(ref em: Buf, ref patches: List[int]) {
+  eb(ref em, 0x31); eb(ref em, 0xc9);                    // xor ecx,ecx
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe2);  // mov rdx,r12
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc0);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 1);                      // inherit
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x38); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0x80);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x40);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x48);
+  w_call(ref em, SVC_CREATE_PROCESS_A);
+}
+
+fn emit_win_process_finish(ref em: Buf, ref patches: List[int],
+                            ref labels: List[int], fail: int) {
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  eb(ref em, 0xba); e32(ref em, 0 - 1);
+  w_call(ref em, SVC_THREAD_WAIT);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+  e32(ref em, 0x128);
+  w_call(ref em, SVC_GET_EXIT_CODE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  w_call(ref em, SYS_CLOSE);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xf0);
+  w_call(ref em, SYS_CLOSE);
+}
+
+pub fn emit_win_process_run(ref em: Buf, ref labels: List[int],
+                            ref patches: List[int]) {
+  let fail = nlabel(ref labels);
+  emit_proc_argv(ref em, ref labels, ref patches);       // rax=argv, rdx=count
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);  // mov rbx,rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xdf);  // mov rdi,rbx
+  emit_win_cmdline_ptr(ref em, ref labels, ref patches);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);  // mov r12,rax
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 512);
+  emit_win_zero_si(ref em);
+  emit_win_create_process_a(ref em, ref patches);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, fail);
+  emit_win_process_finish(ref em, ref patches, ref labels, fail);
+  eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x128);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 512);
+  emit_proc_store_status(ref em, ref patches);
+  w_epi(ref em);
+  eb(ref em, 0xc3);
+  bindl(ref em, ref labels, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 512);
+  emit_proc_store_status(ref em, ref patches);
+  w_epi(ref em);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_win_process_capture(ref em: Buf, ref labels: List[int],
+                                ref patches: List[int]) {
+  let fail = nlabel(ref labels);
+  let read_loop = nlabel(ref labels);
+  let read_done = nlabel(ref labels);
+  emit_proc_argv(ref em, ref labels, ref patches);       // rax=argv, rdx=count
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);  // mov rbx,rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xdf);  // mov rdi,rbx
+  emit_win_cmdline_ptr(ref em, ref labels, ref patches);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);  // mov r12,rax
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 1024);
+  // SECURITY_ATTRIBUTES at 0x100; read/write handles at 0x118/0x120.
+  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x100);
+  e32(ref em, 24);                                       // nLength
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0x108); e32(ref em, 0);                    // descriptor
+  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x110);
+  e32(ref em, 1);                                        // bInheritHandle
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0x118);                                    // &read
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+  e32(ref em, 0x120);                                    // &write
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0x100);                                    // &sa
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc9);
+  w_call(ref em, SVC_CREATE_PIPE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, fail);
+  // The read end is the parent's; it must not be inherited.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0x118);
+  eb(ref em, 0xba); e32(ref em, 1);                      // HANDLE_FLAG_INHERIT
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_call(ref em, SVC_SET_HANDLE_INFO);
+  emit_win_zero_si(ref em);
+  // STARTF_USESTDHANDLES and the three standard handles.
+  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0xbc);
+  e32(ref em, 0x100);                                    // dwFlags
+  eb(ref em, 0xb9); e32(ref em, 0 - 10);                 // GetStdHandle(-10)
+  w_call(ref em, SVC_STDHANDLES);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0xd0);                                     // hStdInput
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0x120);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0xd8);                                     // hStdOutput=write
+  eb(ref em, 0xb9); e32(ref em, 0 - 12);                 // GetStdHandle(-12)
+  w_call(ref em, SVC_STDHANDLES);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0xe0);                                     // hStdError
+  emit_win_create_process_a(ref em, ref patches);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, fail);
+  // Parent closes the write end, then reads the pipe to EOF.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0x120);
+  w_call(ref em, SYS_CLOSE);
+  eb(ref em, 0xbf); e32(ref em, 262144);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc6);  // mov r14,rax
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xff);  // xor r15,r15
+  bindl(ref em, ref labels, read_loop);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0x118);                                    // rcx=read
+  eb(ref em, 0x4b); eb(ref em, 0x8d); eb(ref em, 0x14); eb(ref em, 0x3e);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 262144);
+  eb(ref em, 0x4d); eb(ref em, 0x29); eb(ref em, 0xf8);  // r8 = cap - total
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);  // test r8,r8
+  pjcc(ref em, ref patches, 0x84, read_done);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0x130);                                    // &nread
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20); e32(ref em, 0);                      // overlapped = NULL
+  w_call(ref em, SYS_READ);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, read_done);
+  eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x130);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, read_done);
+  eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0xc7);  // add r15,rax
+  pjmp(ref em, ref patches, read_loop);
+  bindl(ref em, ref labels, read_done);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0x118);
+  w_call(ref em, SYS_CLOSE);
+  emit_win_process_finish(ref em, ref patches, ref labels, fail);
+  eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x128);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 1024);
+  emit_proc_store_status(ref em, ref patches);
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xf4);  // r12=buf
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xfd);  // r13=total
+  emit_env_result(ref em, ref labels, ref patches);
+  w_epi(ref em);
+  eb(ref em, 0xc3);
+  bindl(ref em, ref labels, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 1024);
+  emit_proc_store_status(ref em, ref patches);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xe4);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);
+  emit_env_result(ref em, ref labels, ref patches);
+  w_epi(ref em);
   eb(ref em, 0xc3);
 }
 

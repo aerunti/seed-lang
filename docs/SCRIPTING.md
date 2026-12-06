@@ -1,8 +1,7 @@
 # Plano: Seed como linguagem de script (Linux, macOS, Windows)
 
-Status: **Fases 0–3, `cwd`/`chdir`, `fs` mutável e `process` (Linux e macOS
-arm64) implementados** (2026-12-06). Windows `process` segue fail-closed;
-faltam timeout/kill e o runner em Seed.
+Status: **Fases 0–3, `cwd`/`chdir`, `fs` mutável e `process` nos três alvos
+implementados** (2026-12-06). Faltam timeout/kill/sinais e o runner em Seed.
 Objetivo: permitir que um arquivo `.sd` seja executado diretamente, com a
 ergonomia de um `.sh`/`.py`, nos três alvos.
 
@@ -61,16 +60,15 @@ Estado original que bloqueava a trilha (2026-12-06):
 | stdin | `read_line()` com LF/CRLF/EOF (string vazia no EOF) |
 | stderr | `eprintln(string)` |
 | ambiente | `env(name)` nos três alvos (envp no POSIX; `GetEnvironmentVariableW` no Windows) |
-| testes | Linux 22/22 (`tests/scripting/run.sh`), Windows 21/21 (`run.ps1`, PowerShell 5.1), macOS 22/22; corpus nativo 365/365 |
+| testes | Linux 25/25 (`tests/scripting/run.sh`), Windows 24/24 (`run.ps1`, PowerShell 5.1), macOS 25/25; corpus nativo 365/365 |
 | caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
 | cwd/chdir | `cwd() -> string` e `chdir(path) -> int` (0 ou negativo) nos três alvos; suíte cobre ida/volta e falha |
 | fs mutável | `mkdir(path)`, `remove(path)` (arquivo ou diretório vazio), `rename(old,new)` e `stat(path)` (−1 ausente, 0 arquivo, 1 diretório, 2 outro) nos três |
-| processo | `process_run(argv)`, `process_capture(argv)` e `process_status()` no **Linux** (fork/execve/pipe/wait4) e no **macOS arm64** (posix_spawn + file actions + waitpid); Windows fail-closed com mensagem de compilação |
+| processo | `process_run(argv)`, `process_capture(argv)` e `process_status()` no Linux (fork/execve/pipe/wait4), no macOS arm64 (posix_spawn + file actions + waitpid) e no Windows (`CreateProcessA` + `CreatePipe` + `STARTUPINFOA`); o runner Windows cita só os argumentos que precisam |
 
-Limitações atuais: `process` no Windows (fail-closed; `CreateProcessW`
-pendente), timeout/kill/sinais e o runner em Seed dependem do restante da Fase
-4/5. O modo script funciona no PowerShell 5.1; o modo projeto no Windows ainda
-usa `ProcessStartInfo.ArgumentList` (pwsh 7).
+Limitações atuais: timeout/kill/sinais e o runner em Seed dependem do restante
+da Fase 4/5. O modo script funciona no PowerShell 5.1; o modo projeto no Windows
+ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 | `read_line()` | documentado como ausente; `/dev/stdin` funciona só no Linux |
 | `getenv`/`cwd`/`chdir` | ausentes (não estão no target ABI) |
 | `mkdir`/`rm`/`rename`/`stat` | ausentes; só `read_dir`, `read_file`, `write_file` |
@@ -299,10 +297,9 @@ com espaço e BOM/CRLF; `env` via Win32 — **verificado**.
 
 Entregáveis:
 
-1. `process run/capture/spawn` — **Linux e macOS arm64 feitos**
-   (`process_run`/`process_capture`/`process_status`; macOS usa
-   `posix_spawn`/`posix_spawn_file_actions`); Windows fail-closed documentado,
-   com `CreateProcessW` pendente;
+1. `process run/capture` — **feito nos três** (`process_run`/
+   `process_capture`/`process_status`; macOS usa `posix_spawn`/file actions,
+   Windows usa `CreateProcessA`/`CreatePipe`/`STARTUPINFOA`);
 2. `fs` mutável (`mkdir`, `remove`, `rename`, `stat`) — **feito**;
 3. `env`/`cwd`/`chdir`/`pid` — `env`, `cwd` e `chdir` **feitos**;
 4. timeout/kill, sinais básicos;
@@ -343,6 +340,7 @@ Casos mínimos (rodar em cada SO com adaptação):
 11. `process.sd` (Linux/macOS): `process_capture` de `printf`, exit code de
     `sh -c exit 7`, binário inexistente (127 no Linux via exec no filho, −1 no
     macOS via `posix_spawn`); `process_status` reflete o último.
+    `process_win.sd` cobre o mesmo no Windows via `cmd.exe /c`.
 12. `fs.sd`: mkdir/rename/remove/stat — **coberto** nos três (arquivo,
     diretório e ausente).
 13. `signal.sd` (fase 3+): Ctrl-C/SIGTERM propaga.
@@ -420,7 +418,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\scripting\run.ps1
 | Assinatura macOS | ad-hoc `codesign` no artefato do cache; testar imagem limpa |
 | `#!` desloca linhas | pular no lexer sem consumir a quebra; teste de diagnóstico |
 | argv limitado/regressão | teste 0/1/8/64 e corpus existente |
-| processo portátil | começar Linux/macOS (POSIX), Windows fail-closed até `CreateProcess` |
+| processo portátil | Linux/macOS (POSIX) e Windows (`CreateProcessA` + pipe) cobertos pela suíte; quoting mínimo no Windows |
 | CRLF/BOM em scripts | normalizar no runner/lexer; testes |
 | compilação a cada execução | binário instalado em `<seed-bin>/scripts` com índice por conteúdo, TTL e métricas hit/miss |
 | scripts inseguros | documentar que Seed não é sandbox; permissões do arquivo e do cache |

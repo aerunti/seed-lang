@@ -126,6 +126,10 @@ const SVC_MKDIR = 1046;              // CreateDirectoryW
 const SVC_RMDIR = 1047;              // RemoveDirectoryW
 const SVC_RENAME = 1048;             // MoveFileW
 const SVC_GETATTR = 1049;            // GetFileAttributesW
+const SVC_CREATE_PROCESS_A = 1051;   // CreateProcessA
+const SVC_CREATE_PIPE = 1052;        // CreatePipe
+const SVC_SET_HANDLE_INFO = 1053;    // SetHandleInformation
+const SVC_GET_EXIT_CODE = 1054;      // GetExitCodeProcess
 const SVC_FFI_BASE = 2000;
 const SYS_CLOCK_GETTIME = 228;       // Linux service number routed to GetTickCount64
 const SVC_TIME_EPOCH = 229;          // portable wall clock: epoch milliseconds
@@ -394,6 +398,10 @@ fn w_register() {
   w_register_api("RemoveDirectoryW", SVC_RMDIR, "kernel32.dll");
   w_register_api("MoveFileW", SVC_RENAME, "kernel32.dll");
   w_register_api("GetFileAttributesW", SVC_GETATTR, "kernel32.dll");
+  w_register_api("CreateProcessA", SVC_CREATE_PROCESS_A, "kernel32.dll");
+  w_register_api("CreatePipe", SVC_CREATE_PIPE, "kernel32.dll");
+  w_register_api("SetHandleInformation", SVC_SET_HANDLE_INFO, "kernel32.dll");
+  w_register_api("GetExitCodeProcess", SVC_GET_EXIT_CODE, "kernel32.dll");
   w_register_api("DeleteFileW", SVC_DELETE_FILE, "kernel32.dll");
   w_register_api("LocalFree", 1006, "kernel32.dll");
   w_register_api("FindFirstFileW", SVC_FIND_FIRST, "kernel32.dll");

@@ -3031,9 +3031,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   if node.name == "process_run" && n == 1 {
-    if g_windows == 1 || g_bare == 1 || g_macos_x64 == 1 {
+    if g_bare == 1 || g_macos_x64 == 1 {
       die("seedc: check: process_run is not available on this target yet in '" +
-          g_ck_fn + "' (Linux and macOS arm64 only)");
+          g_ck_fn + "' (Linux, macOS arm64 and Windows only)");
     }
     let parg = get(ref kids, 0);
     let pan = get(ref nodes, parg);
@@ -3049,9 +3049,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   if node.name == "process_capture" && n == 1 {
-    if g_windows == 1 || g_bare == 1 || g_macos_x64 == 1 {
+    if g_bare == 1 || g_macos_x64 == 1 {
       die("seedc: check: process_capture is not available on this target yet in '" +
-          g_ck_fn + "' (Linux and macOS arm64 only)");
+          g_ck_fn + "' (Linux, macOS arm64 and Windows only)");
     }
     let parg = get(ref kids, 0);
     let pan = get(ref nodes, parg);
@@ -3067,9 +3067,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   if node.name == "process_status" && n == 0 && node.ival == 0 {
-    if g_windows == 1 || g_bare == 1 || g_macos_x64 == 1 {
+    if g_bare == 1 || g_macos_x64 == 1 {
       die("seedc: check: process_status is not available on this target yet in '" +
-          g_ck_fn + "' (Linux and macOS arm64 only)");
+          g_ck_fn + "' (Linux, macOS arm64 and Windows only)");
     }
     lower_call(ref em, ref patches, g_rt_process_status);
     return;

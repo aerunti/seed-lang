@@ -1,0 +1,19 @@
+#!/usr/bin/env seed
+fn main() {
+  let a = List[string]();
+  push(ref a, "cmd.exe");
+  push(ref a, "/c");
+  push(ref a, "echo hi");
+  let out = process_capture(a);
+  print("capture_nonempty=" + str(len(out) > 0));
+  print("capture_status=" + str(process_status()));
+  let b = List[string]();
+  push(ref b, "cmd.exe");
+  push(ref b, "/c");
+  push(ref b, "exit 7");
+  print("run=" + str(process_run(b)));
+  print("run_status=" + str(process_status()));
+  let c = List[string]();
+  push(ref c, "seed-no-such-binary-xyz.exe");
+  print("missing=" + str(process_run(c)));
+}
