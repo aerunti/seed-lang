@@ -102,10 +102,9 @@ for name in $PROBES; do
   fi
 done
 
-# shellcheck source=../../tools/seed_units.sh
-. "$ROOT/tools/seed_units.sh"
 echo "provenance: seedc modules sha256=$( {
-  for u in $(seed_units "$(dirname "$SEEDC")" "$(basename "$SEEDC")"); do
+  for u in $("$TMP/seed0" "$ROOT/tools/seed/seed_units.sd" -- \
+      "$(dirname "$SEEDC")" "$(basename "$SEEDC")"); do
     cat "$(dirname "$SEEDC")/$u"
   done
 } | sha256sum | cut -d' ' -f1)"

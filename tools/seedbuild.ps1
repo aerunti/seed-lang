@@ -14,7 +14,23 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-. (Join-Path $PSScriptRoot 'seed_units.ps1')
+$script:SeedUnitsHelper = Join-Path (Join-Path $PSScriptRoot 'seed') 'seed_units.sd'
+$script:SeedUnitsSeed0 = $null
+
+function Get-SeedUnits {
+    param(
+        [Parameter(Mandatory = $true)][string]$Directory,
+        [Parameter(Mandatory = $true)][string]$Main
+    )
+    if ($null -eq $script:SeedUnitsSeed0) {
+        throw 'seed_units: the stage-0 interpreter is not available'
+    }
+    $lines = @(& $script:SeedUnitsSeed0 $script:SeedUnitsHelper -- $Directory $Main)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'seed_units: import closure failed'
+    }
+    return $lines
+}
 
 $Root = Split-Path -Parent $PSScriptRoot
 $SeedcSource = Join-Path $Root 'compiler/seedc.sd'
@@ -351,6 +367,7 @@ try {
     $snapshot = Join-Path $temp 'snapshot'
     [void][System.IO.Directory]::CreateDirectory($snapshot)
 
+    $script:SeedUnitsSeed0 = Ensure-Seed0
     $seedcDir = Split-Path -Parent $SeedcSource
     $seedcBase = Split-Path -Leaf $SeedcSource
     $seedcUnits = @(Get-SeedUnits -Directory $seedcDir -Main $seedcBase)
@@ -381,7 +398,7 @@ try {
     if (Read-CacheEntry -Cache $cache -Key $compilerKey -Output $native) {
         Write-Host 'seed build: compiler cache hit'
     } else {
-        $seed0 = Ensure-Seed0
+        $seed0 = $script:SeedUnitsSeed0
         $compilerArguments = @($seedcSnapshot, '--', $seedcSnapshot, $native)
         $target = Get-SeedTarget
         if ($target) { $compilerArguments += $target }

@@ -221,7 +221,7 @@ The harness was extracted out of tree from the workspace repository (commit
 the current tree. Three paths in the recovered `measure.sh` were adapted for
 the repository split: `MROOT` points at the `seed-lang` checkout,
 `MSEEDC_SOURCE` is `compiler/seedc.sd`, and `engine_digest` hashes
-`compiler/seedc.sd` plus the import closure found by `tools/seed_units.sh`.
+`compiler/seedc.sd` plus the import closure found by `tools/seed/seed_units.sd`.
 The fixture roots in `controls.sh` use the same `compiler/` layout.
 
 ```sh

@@ -2,7 +2,7 @@
 # Installed `seed` dispatcher. Generated layout:
 #   bin/seed.ps1   this file
 #   bin/seed.cmd   cmd.exe launcher
-#   lib/seed/      seedc.exe, seed_project.ps1, seed_units.ps1, VERSION
+#   lib/seed/      seedc.exe, seed0.exe, seed_project.ps1, seed_units.sd, VERSION
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -18,7 +18,8 @@ $self = $MyInvocation.MyCommand.Path
 $libdir = Join-Path (Split-Path -Parent $self) '../lib/seed'
 $compiler = Join-Path $libdir 'seedc.exe'
 $helper = Join-Path $libdir 'seed_project.ps1'
-$units = Join-Path $libdir 'seed_units.ps1'
+$units = Join-Path $libdir 'seed_units.sd'
+$seed0 = Join-Path $libdir 'seed0.exe'
 $versionFile = Join-Path $libdir 'VERSION'
 
 if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
@@ -31,7 +32,8 @@ if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
 }
 
 $env:SEEDC_BIN = $compiler
-$env:SEED_UNITS_PS1 = $units
+$env:SEED_UNITS_SD = $units
+$env:SEED0_BIN = $seed0
 
 $version = if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
     (Get-Content -LiteralPath $versionFile -Raw).Trim()

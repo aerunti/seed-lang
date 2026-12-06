@@ -27,8 +27,48 @@ if (-not (Test-Path variable:IsWindows)) {
 }
 
 $ProjectScriptRoot = $PSScriptRoot
-$UnitsScript = if ($env:SEED_UNITS_PS1) { $env:SEED_UNITS_PS1 } else { Join-Path $ProjectScriptRoot 'seed_units.ps1' }
-. $UnitsScript
+$UnitsHelper = if ($env:SEED_UNITS_SD) {
+    $env:SEED_UNITS_SD
+} else {
+    $candidates = @(
+        (Join-Path $ProjectScriptRoot 'seed_units.sd'),
+        (Join-Path $ProjectScriptRoot 'seed/seed_units.sd')
+    )
+    $found = $null
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found = $candidate; break }
+    }
+    $found
+}
+$Seed0 = if ($env:SEED0_BIN) {
+    $env:SEED0_BIN
+} else {
+    $candidates = @(
+        (Join-Path $ProjectScriptRoot 'seed0.exe'),
+        (Join-Path $ProjectScriptRoot '..\bootstrap\seed0.exe'),
+        (Join-Path $ProjectScriptRoot '..\bootstrap\seed0')
+    )
+    $found = $null
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found = $candidate; break }
+    }
+    $found
+}
+
+function Get-SeedUnits {
+    param(
+        [Parameter(Mandatory = $true)][string]$Directory,
+        [Parameter(Mandatory = $true)][string]$Main
+    )
+    if ([string]::IsNullOrWhiteSpace($Seed0)) {
+        throw 'seed_units: the stage-0 interpreter is not available'
+    }
+    $lines = @(& $Seed0 $UnitsHelper -- $Directory $Main)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'seed_units: import closure failed'
+    }
+    return $lines
+}
 
 $Seedc = if ($env:SEEDC_BIN) {
     $env:SEEDC_BIN

@@ -6,7 +6,13 @@ set -o pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SEEDC_BIN="${SEEDC_BIN:-$HERE/../compiler/seedc-native}"
 SEEDDEPS="${SEEDDEPS:-$HERE/seeddeps.sh}"
-UNITS_SH="${SEED_UNITS_SH:-$HERE/seed_units.sh}"
+UNITS_SD="${SEED_UNITS_SD:-$HERE/seed_units.sd}"
+SEED0_BIN="${SEED0_BIN:-}"
+if [ -z "$SEED0_BIN" ]; then
+  for candidate in "$HERE/seed0" "$HERE/../bootstrap/seed0" "$HERE/../.build/seed0"; do
+    if [ -x "$candidate" ]; then SEED0_BIN="$candidate"; break; fi
+  done
+fi
 BUILD_CACHE="${SEED_PROJECT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/seed/projects}"
 MAX_PROJECT_SOURCES=512
 MAX_PROJECT_BYTES=$((32 * 1024 * 1024))
@@ -35,8 +41,11 @@ EOF
 
 [ -x "$SEEDC_BIN" ] || die "compiler not found: $SEEDC_BIN"
 [ -f "$SEEDDEPS" ] || die "dependency tool not found: $SEEDDEPS"
-[ -f "$UNITS_SH" ] || die "module scanner not found: $UNITS_SH"
-. "$UNITS_SH"
+[ -f "$UNITS_SD" ] || die "module scanner not found: $UNITS_SD"
+[ -x "$SEED0_BIN" ] || die "stage-0 interpreter not found (set SEED0_BIN)"
+seed_units() {
+  "$SEED0_BIN" "$UNITS_SD" -- "$1" "$2"
+}
 
 valid_name() { [[ "$1" =~ ^[a-z][a-z0-9_]*$ ]]; }
 project_name_from_dir() {

@@ -124,8 +124,8 @@ T_NEG=$(( $(now_ms) - t0 ))
   echo "$CHAIN"
   echo "timings-ms: seed0-build=$T_SEED0_BUILD s1=$T_S1 s2=$T_S2 s3=$T_S3 positives=$T_POS negatives=$T_NEG"
   echo "results: fixed-point S2==S3; positives=$pos; negatives=$neg"
-  . "$ROOT/tools/seed_units.sh"
-  for u in $(seed_units "$(dirname "$SEEDC")" "$(basename "$SEEDC")"); do
+  for u in $("$TMP/seed0" "$ROOT/tools/seed/seed_units.sd" -- \
+      "$(dirname "$SEEDC")" "$(basename "$SEEDC")"); do
     echo "sha256 seedc unit $u: $(sha256sum "$(dirname "$SEEDC")/$u" | cut -d' ' -f1)"
   done
   for f in "$ROOT"/bootstrap/*.c "$ROOT"/bootstrap/*.h "$ROOT"/bootstrap/Makefile; do

@@ -8,7 +8,7 @@ set -o pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SEEDC=${SEEDC:-$ROOT/.build/seedc}
 SEEDDEPS=${SEEDDEPS:-$ROOT/tools/seeddeps.sh}
-SEED_UNITS_SH=${SEED_UNITS_SH:-$ROOT/tools/seed_units.sh}
+SEED_UNITS_SD=${SEED_UNITS_SD:-$ROOT/tools/seed/seed_units.sd}
 [ -x "$SEEDC" ] || { echo "seed_new_project: compiler not found: $SEEDC" >&2; exit 1; }
 [ -f "$SEEDDEPS" ] || { echo "seed_new_project: seeddeps not found: $SEEDDEPS" >&2; exit 1; }
 
@@ -16,7 +16,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-new-project.XXXXXXXX")
 trap 'rm -rf -- "$TMP"' EXIT
 PROJ="$TMP/docsproj"
 
-SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
+SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SD="$SEED_UNITS_SD" \
   bash "$ROOT/tools/seed_project.sh" new docsproj "$PROJ" > "$TMP/new.out" 2> "$TMP/new.err"
 rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed new failed ($rc)" >&2; cat "$TMP/new.err" >&2; exit 1; }
@@ -38,13 +38,13 @@ grep -q 'Unreleased' "$PROJ/docs/CHANGELOG.md" || { echo "seed_new_project: CHAN
 grep -q 'seed doc --check' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks doc check" >&2; exit 1; }
 grep -q 'docs/DOCS.md' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks DOCS.md" >&2; exit 1; }
 
-SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
+SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SD="$SEED_UNITS_SD" \
   bash "$ROOT/tools/seed_project.sh" test "$PROJ" > "$TMP/test.out" 2> "$TMP/test.err"
 rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed test failed ($rc)" >&2; cat "$TMP/test.err" >&2; exit 1; }
 grep -q 'tests passed (1)' "$TMP/test.out" || { echo "seed_new_project: unexpected test summary" >&2; cat "$TMP/test.out" >&2; exit 1; }
 
-SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
+SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SD="$SEED_UNITS_SD" \
   bash "$ROOT/tools/seed_project.sh" doc "$PROJ" --check --strict > "$TMP/doc.out" 2> "$TMP/doc.err"
 rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed doc --check failed ($rc)" >&2; cat "$TMP/doc.err" >&2; exit 1; }

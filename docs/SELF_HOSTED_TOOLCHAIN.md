@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 117 | 21.231 |
+| `seed-lang` | 115 | 21.192 |
 | `seed-libs` | 25 | 2.796 |
-| **Total** | **142** | **24.027** |
+| **Total** | **140** | **23.988** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -76,7 +76,7 @@ necessário como oráculo independente, ele vira dependência **externa opcional
 documentada, não script versionado.
 
 Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
-`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 20 em
+`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 18 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
 `tests/compiler/run.sh` (27 KB), `seeddeps.sh` (24 KB).
@@ -92,8 +92,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
 | controle shell do corpus (removido) | `tests/test_compiler_gate.sd` | `make compiler-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
 | `tools/seedbuild.sh` | `tools/seed/seedbuild.sd` | frio (`seed0`) e quente (`seedc`) produzem bytes idênticos; `make toolchain`, `make seedbuild` (hit, corrupção, toolchain, source, import, symlink, concorrência), `install` e `test-native` verdes |
 | `tools/seed_compile.sh`, `tools/seed_stage1.sh` | `tools/seed/seed_compile.sd` | mesma CLI e artefatos; `ffi` usa o caminho Seed; `--self` fecha o ponto fixo; erros de uso saem 2 e timeout sai 124 |
+| `tools/seed_units.sh`, `tools/seed_units.ps1` | `tools/seed/seed_units.sd` | fecho de imports idêntico ao shell (ok, escape, absoluto, vazio, ausente); `seedbuild.sd` importa a mesma implementação; `seed_project`, installers e gates usam o `seed0` |
 
-O gate final hoje lista **117** scripts `.sh`/`.ps1` no `seed-lang` (142 com
+O gate final hoje lista **115** scripts `.sh`/`.ps1` no `seed-lang` (140 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -107,7 +108,7 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 | Classe | Exemplos | Dificuldade | Fase |
 |---|---|---|---|
 | Ferramentas estáticas | `concept_budget`, `surface_audit`, `doc_consistency`, `surface_coverage` | baixa | 1 |
-| Projeto/instalação | `seed_project.sh/.ps1`, `seed_install.*`, `seeddeps.sh`, `seed_units.*` | média | 1 |
+| Projeto/instalação | `seed_project.sh/.ps1`, `seed_install.*`, `seeddeps.sh`, `seed_units.sd` | média | 1 |
 | Build/cache | `seedbuild.ps1`, `seed_compile.sd`, `native_compiler` | média | 1–2 |
 | Test runners nativos | `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`, `intersections`, `codegen_*` | alta (processos, diff, timeouts) | 2 |
 | Testes de rede/TLS/HTTP | `seedc_net`, `http_*`, `tls_*`, `net_*` | alta (servidores, sockets, OpenSSL) | 2/5 |
@@ -181,7 +182,8 @@ Aceite: `./script.sd` e `seed run script.sd` em Linux, macOS e Windows (via
 
 - CLI `seed` compilada de Seed (não shell) com `new/init/check/build/run/test/
   doc/pkg/script`.
-- `seed_project`, `seed_install`, `seeddeps`, `seed_units` em Seed.
+- `seed_project`, `seed_install`, `seeddeps` em Seed; `seed_units` — **feito**
+  (`tools/seed/seed_units.sd`, importado por `seedbuild.sd`).
 - `seedbuild` frio direto por `seed0`; cache quente em Seed — **feito**
   (`tools/seed/seedbuild.sd`; `tools/seedbuild.sh` removido).
 - Ferramentas estáticas: `concept_budget`, `surface_audit`,

@@ -229,7 +229,7 @@ EOF
 cp "$TMP/libmath.sd" "$PROJ/src/math.sd"
 (cd "$PROJ" && SEEDC_BIN="$NAT" \
    SEEDDEPS="$ROOT/tools/seeddeps.sh" \
-   SEED_UNITS_SH="$ROOT/tools/seed_units.sh" \
+   SEED_UNITS_SD="$ROOT/tools/seed/seed_units.sd" \
    SEED_PROJECT_CACHE="$TMP/project-cache" \
    bash "$ROOT/tools/seed_project.sh" build .) \
   2>"$TMP/project.log" || fail "library project build failed"

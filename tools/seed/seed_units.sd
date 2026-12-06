@@ -1,0 +1,260 @@
+// seed_units.sd — import closure of a Seed module.
+//
+//   seed_units DIR MAIN
+//
+// Prints MAIN and every module it imports transitively, one path relative to
+// DIR per line, sorted. Imports are relative to the importing file and must
+// stay inside DIR; subdirectories are allowed. This is the single source of
+// truth for the closure and is imported by tools/seed/seedbuild.sd.
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn base(p: string) -> string {
+  let i = len(p) - 1;
+  while i >= 0 && byte_at(p, i) != 47 {
+    i = i - 1;
+  }
+  return p[i + 1 .. len(p)];
+}
+
+fn dirname(p: string) -> string {
+  let i = len(p) - 1;
+  while i >= 0 && byte_at(p, i) != 47 {
+    i = i - 1;
+  }
+  if i < 0 { return "."; }
+  if i == 0 { return "/"; }
+  return p[0 .. i];
+}
+
+fn path_join(a: string, b: string) -> string {
+  if len(a) == 0 { return b; }
+  if len(b) == 0 { return a; }
+  if byte_at(a, len(a) - 1) == 47 { return a + b; }
+  return a + "/" + b;
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) {
+      j = j + 1;
+    }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn contains_name(ref xs: List[string], x: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if get(ref xs, i) == x { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn cmp(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    let x = byte_at(a, i);
+    let y = byte_at(b, i);
+    if x < y { return 0 - 1; }
+    if x > y { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn sort_unique(ref xs: List[string]) -> List[string] {
+  let out = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    let v = get(ref xs, i);
+    if !contains_name(ref out, v) {
+      let j = 0;
+      while j < len(out) && cmp(get(ref out, j), v) <= 0 {
+        j = j + 1;
+      }
+      let next = List[string]();
+      let k = 0;
+      while k < j {
+        push(ref next, get(ref out, k));
+        k = k + 1;
+      }
+      push(ref next, v);
+      while k < len(out) {
+        push(ref next, get(ref out, k));
+        k = k + 1;
+      }
+      out = next;
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn norm_path(p: string) -> string {
+  if starts(p, "/") { return "!"; }
+  let parts = split_char(p, 47);
+  let stack = List[string]();
+  let i = 0;
+  while i < len(parts) {
+    let s = get(ref parts, i);
+    if len(s) == 0 || s == "." {
+    } else if s == ".." {
+      if len(stack) == 0 { return "!"; }
+      pop(ref stack);
+    } else {
+      push(ref stack, s);
+    }
+    i = i + 1;
+  }
+  if len(stack) == 0 { return ""; }
+  let out = "";
+  i = 0;
+  while i < len(stack) {
+    if i > 0 { out = out + "/"; }
+    out = out + get(ref stack, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn imports_of(path: string) -> List[string] {
+  let out = List[string]();
+  let ls = lines(read_file(path));
+  let i = 0;
+  while i < len(ls) {
+    let t = trim(get(ref ls, i));
+    if starts(t, "import \"") {
+      let e = index_of(t, "\"", 8);
+      if e > 8 { push(ref out, t[8 .. e]); }
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn units(dir: string, main: string) -> List[string] {
+  let stack = List[string]();
+  push(ref stack, main);
+  let seen = List[string]();
+  let out = List[string]();
+  while len(stack) > 0 {
+    let f = pop(ref stack);
+    if contains_name(ref seen, f) { } else {
+      push(ref seen, f);
+      push(ref out, f);
+      if starts(f, "/") { die("seed_units: absolute import: " + f); }
+      if f == ".." || starts(f, "../") || contains(f, "/../") || ends_with_dotdot(f) {
+        die("seed_units: import escapes the source directory: " + dir + "/" + f);
+      }
+      let full = path_join(dir, f);
+      if !file_exists(full) {
+        die("seed_units: imported module not found: " + full);
+      }
+      let imps = imports_of(full);
+      let k = 0;
+      while k < len(imps) {
+        let rel = get(ref imps, k);
+        if starts(rel, "/") { die("seed_units: absolute import: " + rel); }
+        let combined = path_join(dirname(f), rel);
+        let norm = norm_path(combined);
+        if norm == "!" {
+          die("seed_units: import escapes the source directory: " + f + " -> " + rel);
+        }
+        if len(norm) == 0 {
+          die("seed_units: invalid empty import: " + f + " -> " + rel);
+        }
+        push(ref stack, norm);
+        k = k + 1;
+      }
+    }
+  }
+  return sort_unique(ref out);
+}
+
+fn ends_with_dotdot(p: string) -> bool {
+  if len(p) < 2 { return false; }
+  return p[len(p) - 2 .. len(p)] == ".." &&
+         (len(p) == 2 || byte_at(p, len(p) - 3) == 47);
+}
+
+fn main() {
+  let a = args();
+  if len(a) != 2 {
+    die("usage: seed_units DIR MAIN");
+  }
+  let dir = get(ref a, 0);
+  let main = get(ref a, 1);
+  if !file_exists(dir) {
+    die("seed_units: source directory not found: " + dir);
+  }
+  let out = units(dir, main);
+  let i = 0;
+  while i < len(out) {
+    print(get(ref out, i));
+    i = i + 1;
+  }
+}

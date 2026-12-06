@@ -69,7 +69,13 @@ if (-not (Test-Path -LiteralPath $seedc -PathType Leaf)) {
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_project.ps1') -Destination (Join-Path $libDir 'seed_project.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_run.ps1') -Destination (Join-Path $libDir 'seed_run.ps1') -Force
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_units.ps1') -Destination (Join-Path $libDir 'seed_units.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed/seed_units.sd') -Destination (Join-Path $libDir 'seed_units.sd') -Force
+$seed0 = Join-Path $Root 'bootstrap/seed0.exe'
+if (-not (Test-Path -LiteralPath $seed0 -PathType Leaf)) {
+    [Console]::Error.WriteLine('seed_install: the stage-0 interpreter was not built')
+    exit 1
+}
+Copy-Item -LiteralPath $seed0 -Destination (Join-Path $libDir 'seed0.exe') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_doc.sd') -Destination (Join-Path $libDir 'seed_doc.sd') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'seed_doc_markdown.sd') -Destination (Join-Path $libDir 'seed_doc_markdown.sd') -Force
 Copy-Item -LiteralPath (Join-Path $Root 'VERSION') -Destination (Join-Path $libDir 'VERSION') -Force

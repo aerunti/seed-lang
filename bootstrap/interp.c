@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #if !defined(_WIN32)
 #include <sys/wait.h>
 #endif
@@ -684,6 +685,8 @@ static Value *call_builtin(Node *n, Frame *fr) {
         } else if (v->tag == V_BYTES) {
             if (v->by.n) fwrite(v->by.d, 1, (size_t)v->by.n, stdout);
         }
+        /* The compiled runtime terminates every print with a newline. */
+        fputc('\n', stdout);
         fflush(stdout);
         if (fresh) destroy_value(v);
         return v_void();
@@ -908,9 +911,9 @@ static Value *call_builtin(Node *n, Frame *fr) {
         char *ps = xmalloc((size_t)plen + 1);
         memcpy(ps, path, (size_t)plen); ps[plen] = 0;
         if (pfr) destroy_value(pv);
-        FILE *fp = fopen(ps, "rb");
-        bool ok = fp != NULL;
-        if (fp) fclose(fp);
+        /* Existence, not readability: directories are paths too. */
+        struct stat st;
+        bool ok = stat(ps, &st) == 0;
         free(ps);
         return v_bool(ok);
     }
