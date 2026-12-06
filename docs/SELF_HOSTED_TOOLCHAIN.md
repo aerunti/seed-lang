@@ -120,6 +120,11 @@ toolchain exige:
 9. **Windows**: FFI/Win32 para registro, recursos PE, version info, ícones,
    Authenticode (`release_windows.ps1`); ou delegar a `signtool`/`rc`.
 10. **Sinais/traps**: para matar processos e limpar temporários.
+11. **Cache de binários**: cada script/ferramenta compilada é instalada em
+    `<cache>/seed/bin/scripts` com índice por conteúdo e TTL de ociosidade
+    (24 h); só recompila quando fonte, imports, compilador, alvo ou flags
+    mudam. O toolchain herda o cache de `SCRIPTING.md` §5.5, evitando
+    recompilar centenas de ferramentas a cada execução.
 
 ## 5. Estratégia de migração (strangler)
 
@@ -161,6 +166,9 @@ Aceite: `./script.sd` e `seed run script.sd` em Linux, macOS e Windows (via
 - `seedbuild` frio direto por `seed0`; cache quente em Seed.
 - Ferramentas estáticas: `concept_budget`, `surface_audit`,
   `doc_consistency`, `surface_coverage`.
+- `seed` e as ferramentas rodam do cache de binários
+  (`<cache>/seed/bin/scripts`, TTL 24 h); recompilam só quando o conteúdo
+  muda, nunca a cada execução.
 - Remover os `.sh` correspondentes e os `.ps1` gêmeos.
 
 Aceite: `seed new/check/build/run/test/doc` no Linux sem shell; `make toolchain`

@@ -53,8 +53,9 @@ Não entra (nesta trilha):
 ## 3. Decisões de arquitetura
 
 1. **Compilar e executar, não interpretar.** O `seedc` já gera um binário
-   pequeno em dezenas de ms; um cache resolve o custo de inicialização. Não há
-   ganho em escrever um interpretador.
+   pequeno em dezenas de ms, e o binário compilado fica instalado no diretório
+   de binários do Seed (§5.5): a execução seguinte é só `exec`, sem compilar.
+   Não há ganho em escrever um interpretador.
 2. **Shebang é resolvido no compilador.** O lexer ignora a primeira linha se
    ela começa com `#!`, preservando a numeração das linhas seguintes. Isso é
    melhor que copiar o fonte para um temporário (quebraria imports relativos e
@@ -69,11 +70,12 @@ Não entra (nesta trilha):
    - `#!/usr/bin/env seed` funciona se `seed` implementar o modo script;
    - `#!/usr/bin/env seed-sh` com um shim `exec seed run "$@"` evita depender de
      `env -S` (não portátil entre GNU/BSD).
-5. **Cache por conteúdo.** Chave = hash do compilador + hash do fonte + closure
-   de imports + alvo + flags. Diretório por usuário, permissões 0700, escrita
-   atômica e lock. `--no-cache`/`SEED_SCRIPT_CACHE=0` para depuração.
-   - Linux/macOS: `${XDG_CACHE_HOME:-$HOME/.cache}/seed/scripts/<key>/`
-   - Windows: `%LOCALAPPDATA%\seed\scripts\<key>\`
+5. **Cache de binários no diretório `bin` do Seed.** A primeira execução compila
+   e **instala** o binário em `<seed-bin>/scripts/`; as seguintes fazem `exec`
+   direto nele. Só há recompilação quando o conteúdo muda — fonte, closure de
+   imports, compilador, alvo ou flags — nunca a cada execução. Um TTL de
+   ociosidade (24 h por padrão) coleta binários não usados. Layout, índice,
+   invalidação e concorrência em §5.5.
 6. **POSIX usa `exec`.** Preserva stdin/stdout/stderr, sinais e exit code sem
    processo intermediário. Windows usa `Start-Process`/`&` com forwarding
    explícito de código de saída e quoting.
@@ -93,7 +95,7 @@ Não entra (nesta trilha):
 | Atalho sem shebang | `seed run script.sd` | idem | `sdrun script.sd` / associação |
 | Alvo do compilador | `seedc` nativo | `seedc` arm64 (ou x86-64) | `seedc ... windows` |
 | Binário de script | ELF | Mach-O assinado | PE `.exe` |
-| Cache | XDG | XDG/`~/Library/Caches` | `LOCALAPPDATA` |
+| Cache de binários | `<cache>/seed/bin` (XDG) | `~/Library/Caches/seed/bin` | `%LOCALAPPDATA%\Seed\bin` |
 | Stdin/stdout/stderr | fd 0/1/2 | idem | handles do console |
 | Sinais | `exec` propaga | `exec` propaga | console control events (fase 3) |
 | Caminhos com espaço/Unicode | testar | testar | testar + quoting |
@@ -146,12 +148,59 @@ Não entra (nesta trilha):
 - Windows: `sdrun.cmd`/`seed.cmd`, associação `.sd` (documentada; não forçada
   pelo instalador), quoting de args, `.exe`.
 
-### 5.5 Cache
+### 5.5 Cache de binários
 
-- Chave e layout acima; lock (`flock`/`LockFileEx`), escrita atômica, 0700.
-- Invalidação: mudança de fonte/import/compilador/alvo/flags.
-- Limpeza: `seed run --clear-cache` ou `seed cache clean`.
-- Métricas: hit/miss, tempo de compilação vs execução.
+Layout padrão (tudo sobreponível por `SEED_BIN`):
+
+```
+<seed-bin>/scripts/
+  hello-9f2a1c3d8e4b[.exe]        binário instalado (endereçado por conteúdo)
+  index/<sha256(realpath)>.json   metadados da fonte
+  <key>.lock                      lock transitório de compilação
+  .gc                             marcador da última coleta
+```
+
+Local:
+
+- Linux: `${XDG_CACHE_HOME:-$HOME/.cache}/seed/bin`
+- macOS: `$XDG_CACHE_HOME/seed/bin` se definido, senão
+  `~/Library/Caches/seed/bin`
+- Windows: `%LOCALAPPDATA%\Seed\bin`
+
+Regras:
+
+- **Instalação**: compila em `scripts/.tmp-<pid>-<rand>` e instala com `rename`
+  atômico no mesmo diretório; nunca executa um binário parcial.
+- **Chave**: `<basename>-<hash12>` sobre o conteúdo da fonte, closure de
+  imports, identidade do compilador (hash/versão), alvo e flags. Conteúdo
+  igual ⇒ mesma entrada (dedup); editar cria uma entrada nova e a antiga fica
+  para o TTL.
+- **Índice**: `{source, size, mtime_ns, content_hash, binary, compiler_hash,
+  target, flags, created_at, last_used}`.
+- **Decisão de recompilar**:
+  1. índice ausente ou binário ausente → compila;
+  2. `size` + `mtime_ns` iguais e compilador/alvo/flags iguais → `exec`
+     (caminho rápido: sem hashear);
+  3. `stat` mudou → hash do conteúdo; igual → atualiza `mtime`/`last_used` e
+     executa **sem recompilar**;
+  4. hash diferente → compila, instala e atualiza o índice.
+- **TTL**: o padrão é **ociosidade** de 24 h desde `last_used`, não desde a
+  criação — um script usado todo dia nunca recompila. `SEED_SCRIPT_TTL` em
+  segundos; `0` desativa a expiração. A coleta é oportunista (no máximo 1×/h,
+  marcador `.gc`), remove binários órfãos e respeita um teto de tamanho
+  (ex.: 512 MB) com despejo LRU.
+- **Concorrência**: lock por fonte (`flock`/`LockFileEx`); dois `seed run`
+  simultâneos compilam no máximo uma vez. A coleta nunca remove um binário em
+  uso: POSIX mantém o fd aberto após o unlink; Windows ignora `.exe` bloqueado
+  e tenta de novo na próxima passagem.
+- **Invalidação**: conteúdo da fonte e imports, hash/versão do compilador,
+  alvo e flags. `mtime` sozinho (touch, checkout, rsync) não invalida.
+- **Segurança**: diretório 0700, binários 0755, recusa symlink no diretório e
+  nos destinos, instalação com `O_EXCL`/rename; o hash é a fonte de verdade.
+- **macOS**: `codesign --force --sign -` no temporário antes do rename.
+- **Inspeção/limpeza**: `seed cache stat`, `seed cache clean [--all]`,
+  `seed run --clear-cache`; `--no-cache`/`SEED_SCRIPT_CACHE=0` para depuração;
+  métricas de hit/miss e tempo de compilação vs execução.
 
 ## 6. Fases
 
@@ -173,14 +222,17 @@ Aceite: `./hello.sd`, `seed run hello.sd a b`, stdin e exit code funcionam em
 
 Entregáveis:
 
-1. cache por hash, hit/miss, `--no-cache`;
+1. cache de binários em `<seed-bin>/scripts` (§5.5): índice, instalação
+   atômica, TTL de ociosidade de 24 h, GC, `--no-cache`,
+   `seed cache stat/clean`;
 2. `seed-sh` e detecção de shebang no dispatcher;
 3. imports relativos e `seed-libs` opcional;
 4. diagnóstico de erro com linha correta;
 5. testes de cache, concorrência e path com espaço/Unicode/CRLF.
 
-Aceite: segunda execução não compila; cache invalida ao editar; testes de
-corrida passam.
+Aceite: a 2ª execução não invoca o compilador nem hasheia; `touch`/checkout sem
+mudança de conteúdo não recompila; editar recompila; o TTL coleta entradas
+ociosas; duas execuções simultâneas compilam no máximo uma vez.
 
 ### Fase 2 — macOS arm64
 
@@ -190,7 +242,7 @@ Entregáveis:
 2. modo script + cache no macOS;
 3. assinatura ad-hoc do binário em cache (`codesign -s -`), ou usar o emissor
    assinado do backend;
-4. shebang/`exec`; paths com espaço; XDG/`~/Library/Caches`;
+4. shebang/`exec`; paths com espaço; `~/Library/Caches/seed/bin`;
 5. testes no `macmini` (scripts, cache, exit, stdin).
 
 Aceite: `./hello.sd` e `seed run` no `macmini`; `macos-arm64-gates` verde.
@@ -201,7 +253,7 @@ Entregáveis:
 
 1. `seedc ... windows` validado (PE);
 2. `sdrun.cmd`/`seed.cmd` e modo script no `seed_wrapper.ps1`;
-3. cache em `%LOCALAPPDATA%`; `.exe`; quoting de args com espaços/aspas;
+3. cache em `%LOCALAPPDATA%\Seed\bin`; `.exe`; quoting de args com espaços/aspas;
 4. stdin/out/err e exit code;
 5. associação `.sd` documentada (opcional no instalador);
 6. testes no Windows local.
@@ -246,7 +298,9 @@ Casos mínimos (rodar em cada SO com adaptação):
 6. `exit.sd`: retorna 0/1/7; shell vê o código.
 7. `import.sd`: import relativo; import de `seed-libs`; ordem.
 8. `error.sd`: erro na linha 3 continua linha 3 com shebang.
-9. `cache.sd`: 1ª execução compila, 2ª hit, editar invalida.
+9. `cache.sd`: 1ª execução compila e instala em `<seed-bin>/scripts`; a 2ª só
+   executa; `touch` sem mudança não recompila; editar recompila; TTL de 24 h
+   coleta; `--no-cache`; duas execuções concorrentes compilam uma vez.
 10. `space.sd`: diretório com espaço/Unicode; CRLF/BOM.
 11. `process.sd`: `process capture("printf", ...)`; exit code; stderr.
 12. `fs.sd`: mkdir/rename/remove/stat.
@@ -291,7 +345,7 @@ ssh macmini 'cd ~/seed-lang && bash tests/scripting/run.sh'
 - Validar `make macos-arm64-gates` e `make macos-arm64-libs` antes do modo
   script.
 - Assinar binários temporários com `codesign --force --sign -`.
-- Paths: `~/Library/Caches/seed/scripts` ou `$XDG_CACHE_HOME`.
+- Paths: `~/Library/Caches/seed/bin` ou `$XDG_CACHE_HOME/seed/bin`.
 
 ### Windows — local (parcial)
 
@@ -301,7 +355,7 @@ ssh macmini 'cd ~/seed-lang && bash tests/scripting/run.sh'
   atual parece um build recente; registrar hash/commit no relatório.
 - Se for necessário reconstruir: instalar MSVC Build Tools ou MinGW (fora do
   escopo imediato).
-- Cache: `%LOCALAPPDATA%\seed\scripts`; quoting/console; sem `exec`.
+- Cache: `%LOCALAPPDATA%\Seed\bin`; quoting/console; sem `exec`.
 
 ## 9. Critérios de conclusão (release)
 
@@ -311,8 +365,9 @@ ssh macmini 'cd ~/seed-lang && bash tests/scripting/run.sh'
 3. stdin, env, cwd, stdout/stderr e exit code funcionam nos três.
 4. Imports relativos e `seed-libs` opcional funcionam; erros apontam a linha
    correta com shebang.
-5. Cache hit/invalidação/concorrência corretos; sem recompilação na 2ª
-   execução.
+5. Cache de binários correto: 2ª execução não compila nem hasheia; mudança de
+   conteúdo invalida, `touch` não; TTL de 24 h e GC; concorrência compila uma
+   vez.
 6. `make test-native` (365), `make libs`, `make docs` e os gates macOS
    continuam verdes; nenhum artefato de script é commitado.
 7. Segurança do cache revisada (0700, symlink, atomicidade); scripts não
@@ -331,7 +386,7 @@ ssh macmini 'cd ~/seed-lang && bash tests/scripting/run.sh'
 | argv limitado/regressão | teste 0/1/8/64 e corpus existente |
 | processo portátil | começar Linux/macOS (POSIX), Windows fail-closed até `CreateProcess` |
 | CRLF/BOM em scripts | normalizar no runner/lexer; testes |
-| compilação a cada execução | cache por hash; métricas hit/miss |
+| compilação a cada execução | binário instalado em `<seed-bin>/scripts` com índice por conteúdo, TTL e métricas hit/miss |
 | scripts inseguros | documentar que Seed não é sandbox; permissões do arquivo e do cache |
 | divergência entre `seed run` de projeto e de arquivo | detecção explícita: diretório vs `.sd`; `--` para args |
 
