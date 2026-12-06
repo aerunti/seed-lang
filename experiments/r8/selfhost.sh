@@ -36,12 +36,12 @@ if [ ! -x "$STAGE0" ]; then
 fi
 
 echo "r8h5: step 1 — seedc is built from this tree (cold chain cc -> seed0 -> S1 on cache miss, or a cache entry whose key binds exactly these bytes)"
-# tools/seedbuild.sh caches by sha256 over source + compiler + stage-0 +
+# tools/seed/seedbuild.sd caches by sha256 over source + compiler + stage-0 +
 # C toolchain (no Python-side parts), and a miss compiles through the
 # validated native compiler of the chain. Step 4b below re-checks the
 # stage-0 compilation against the native one on the whole corpus, so a hit
 # cannot silently replace that proof.
-(cd "$ROOT" && timeout "$SELF_TIMEOUT" bash tools/seedbuild.sh build \
+(cd "$ROOT" && timeout "$SELF_TIMEOUT" "$STAGE0" tools/seed/seedbuild.sd -- build \
         "$SEEDC" --out "$NATIVE" 2>"$TMP/self.err")
 rc=$?
 if [ "$rc" -ne 0 ]; then

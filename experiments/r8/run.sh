@@ -6,7 +6,7 @@
 # negatives without a binary, and a negative control that mutates the ELF payload.
 #
 # The corpus is compiled by the native seedc built from this tree through
-# tools/seedbuild.sh: its cache key binds source, stage-0 and C toolchain,
+# tools/seed/seedbuild.sd: its cache key binds source, stage-0 and C toolchain,
 # and a cache miss compiles through the cold chain (cc -> seed0 -> S1), never
 # through a Python interpreter of Seed. seedc.sd itself is checked by the
 # Seed checker (--check), not by the Python checker. A fixed stage-0 sample
@@ -86,7 +86,7 @@ if [ "${R8_FORCE_STAGE0:-0}" = "1" ]; then
     fail "seedc self-check under stage-0"; cat "$TMP/selfcheck.err"
   fi
 else
-  if ! (cd "$ROOT" && timeout "$BUILD_TIMEOUT" bash tools/seedbuild.sh build \
+  if ! (cd "$ROOT" && timeout "$BUILD_TIMEOUT" "$STAGE0" tools/seed/seedbuild.sd -- build \
         "$SEEDC" --out "$NATIVE"); then
     echo "r8: FAIL — the native seedc could not be built from this tree" >&2
     exit 1
