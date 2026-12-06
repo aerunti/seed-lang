@@ -175,6 +175,20 @@ fn split_lines(s: string) -> List[string] {
   return out;
 }
 
+fn host_target() -> string {
+  let a = List[string]();
+  push(ref a, "uname");
+  push(ref a, "-s");
+  let os = trim(cap_shell(a));
+  let b = List[string]();
+  push(ref b, "uname");
+  push(ref b, "-m");
+  let arch = trim(cap_shell(b));
+  if os == "Darwin" && arch == "arm64" { return "macos-arm64"; }
+  if os == "Darwin" && arch == "x86_64" { return "macos-x86-64"; }
+  return "";
+}
+
 fn project_cache() -> string {
   let c = env("SEED_PROJECT_CACHE");
   if len(c) > 0 { return c; }
@@ -202,6 +216,8 @@ fn build_key(entry: string, mode: string) -> string {
     i = i + 1;
   }
   if len(mode) > 0 { m = m + "mode " + mode + "\n"; }
+  let target = host_target();
+  if len(target) > 0 { m = m + "target " + target + "\n"; }
   return sha_text(m);
 }
 
@@ -258,7 +274,7 @@ fn build_bin() {
     err("seed: build cache hit (" + key[0 .. 12] + ")");
   } else {
     err("seed: build cache miss (" + key[0 .. 12] + ")");
-    if build_compile(seedc, entry, target, mode) != 0 { die("build failed: " + entry); }
+    if build_compile(seedc, entry, target, mode, host_target()) != 0 { die("build failed: " + entry); }
     store_cached(key, target);
   }
   maybe_sign(target);
