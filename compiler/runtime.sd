@@ -1,4 +1,4 @@
-// runtime.sd Ã¢â‚¬â€ runtime service stubs, relocation patching and the ELF64
+// runtime.sd ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â runtime service stubs, relocation patching and the ELF64
 // header writer for seedc (module split M2e). Flattened via import at the
 // tail of the emitter; the byte encoder primitives (eb/e32/pcall/...) live
 // in seedc.sd next to the code generator.
@@ -118,7 +118,7 @@ pub fn emit_rt_read_file_body(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);     // add rsp,144
   e32(ref em, STAT_BYTES);
   // st_size == 0 means the fd has no recorded size (pipe, FIFO, /proc):
-  // switch to grow-to-EOF mode Ã¢â‚¬â€ capacity PAGE, doubled when full, r10=1.
+  // switch to grow-to-EOF mode ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â capacity PAGE, doubled when full, r10=1.
   // For sized files r10 stays 0 and the loop ends at total == size.
   let lzero = nlabel(ref labels);
   let lsz = nlabel(ref labels);
@@ -636,6 +636,26 @@ fn emit_proc_store_status(ref em: Buf, ref patches: List[int]) {
   add_patch(ref patches, s, 2, g_process_status_off);
 }
 
+// Status folding shared by wait4 paths: a signal death is 128+signal, a normal
+// exit is the low byte of the wait status.
+fn emit_proc_status_from_wait(ref em: Buf, ref labels: List[int],
+                              ref patches: List[int]) {
+  let normal = nlabel(ref labels);
+  let store = nlabel(ref labels);
+  eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);  // mov eax,[rsp]
+  eb(ref em, 0x89); eb(ref em, 0xc1);                    // mov ecx,eax
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x7f);  // and ecx,0x7f
+  pjcc(ref em, ref patches, 0x84, normal);               // jz normal
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 0x7f);  // and eax,0x7f
+  eb(ref em, 0x05); e32(ref em, 128);                    // add eax,128
+  pjmp(ref em, ref patches, store);
+  bindl(ref em, ref labels, normal);
+  eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 0x08);  // shr eax,8
+  eb(ref em, 0x25); e32(ref em, 0xff);                   // and eax,0xff
+  bindl(ref em, ref labels, store);
+  emit_proc_store_status(ref em, ref patches);
+}
+
 // Wait for `pid` in rdi with a deadline of `ms` in rsi. Polls wait4(WNOHANG)
 // every 10 ms; on timeout sends SIGKILL and reaps, returning 124. Writes the
 // status and returns it in rax.
@@ -646,6 +666,7 @@ fn emit_proc_wait_timeout(ref em: Buf, ref labels: List[int],
   let done = nlabel(ref labels);
   let timeout = nlabel(ref labels);
   let store = nlabel(ref labels);
+  let after_store = nlabel(ref labels);
   let fail = nlabel(ref labels);
   eb(ref em, 0x53);                                      // push rbx
   eb(ref em, 0x41); eb(ref em, 0x54);                    // push r12
@@ -705,14 +726,13 @@ fn emit_proc_wait_timeout(ref em: Buf, ref labels: List[int],
   bindl(ref em, ref labels, done);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
   pjcc(ref em, ref patches, 0x88, fail);                 // js fail
-  eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);  // mov eax,[rsp]
-  eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 0x08);  // shr eax,8
-  eb(ref em, 0x25); e32(ref em, 0xff);                   // and eax,0xff
-  pjmp(ref em, ref patches, store);
+  emit_proc_status_from_wait(ref em, ref labels, ref patches);
+  pjmp(ref em, ref patches, after_store);
   bindl(ref em, ref labels, fail);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
   bindl(ref em, ref labels, store);
   emit_proc_store_status(ref em, ref patches);
+  bindl(ref em, ref labels, after_store);
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x20);
   eb(ref em, 0x41); eb(ref em, 0x5f);
   eb(ref em, 0x41); eb(ref em, 0x5e);
@@ -786,11 +806,8 @@ pub fn emit_rt_process_run(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);  // xor r10d,r10d
   os_num(ref em, SYS_WAIT4);
   os_enter(ref em);
-  eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);  // mov eax,[rsp]
+  emit_proc_status_from_wait(ref em, ref labels, ref patches);
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
-  eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 0x08);  // shr eax,8
-  eb(ref em, 0x25); e32(ref em, 0xff);                   // and eax,0xff
-  emit_proc_store_status(ref em, ref patches);
   eb(ref em, 0x5b);                                      // pop rbx
   eb(ref em, 0xc3);                                      // ret
   bindl(ref em, ref labels, fail);
@@ -941,6 +958,7 @@ pub fn emit_rt_process_run_macos(ref em: Buf, ref labels: List[int],
   add_patch(ref patches, p0, 2, get(ref g_ext_got, "posix_spawn"));
   eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
   pjcc(ref em, ref patches, 0x85, fail);                 // jnz fail
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x3c); eb(ref em, 0x24);
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x74); eb(ref em, 0x24);
   eb(ref em, 0x08);                                      // &status
@@ -952,10 +970,9 @@ pub fn emit_rt_process_run_macos(ref em: Buf, ref labels: List[int],
   pjcc(ref em, ref patches, 0x88, fail);
   eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);  // mov eax,[rsp+8]
   eb(ref em, 0x08);
+  eb(ref em, 0x89); eb(ref em, 0x04); eb(ref em, 0x24);  // [rsp]=status
+  emit_proc_status_from_wait(ref em, ref labels, ref patches);
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x20);
-  eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 0x08);  // shr eax,8
-  eb(ref em, 0x25); e32(ref em, 0xff);                   // and eax,0xff
-  emit_proc_store_status(ref em, ref patches);
   eb(ref em, 0x5b);                                      // pop rbx
   eb(ref em, 0xc3);                                      // ret
   bindl(ref em, ref labels, fail);
@@ -1284,6 +1301,8 @@ pub fn emit_win_process_run(ref em: Buf, ref labels: List[int],
   emit_win_create_process_a(ref em, ref patches);
   eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0xe8);                                    // mov rax,[rsp+0xE8]
   emit_win_process_finish(ref em, ref patches, ref labels, fail);
   eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x128);
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 512);
@@ -3142,7 +3161,7 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x50); eb(ref em, 8);
   pjcc(ref em, ref patches, 0x87, fail);
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x10);
-  // P4: the carve publishes task-segment bytes inside the parent's arena Ã¢â‚¬â€
+  // P4: the carve publishes task-segment bytes inside the parent's arena ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
   // segment headers and free-list words, not alloc headers. The parent's
   // region bump (same critical section) makes every parent mark refuse to
   // scan from now on; the parent scan holding this lock cannot run
@@ -3198,8 +3217,8 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10
   eb(ref em, 0x41); eb(ref em, 0x53);                       // push r11
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfe);     // mov rsi,rdi
-  // P4: the region must hold size_total = round16(request)+16 Ã¢â‚¬â€ at most
-  // request+31 Ã¢â‚¬â€ or a 4081..4096-byte request exhausts the fresh region and
+  // P4: the region must hold size_total = round16(request)+16 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â at most
+  // request+31 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â or a 4081..4096-byte request exhausts the fresh region and
   // the retry loops forever on the same size.
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc6);     // add rsi,PAGE_MASK+31
   e32(ref em, PAGE_MASK + 31);
@@ -3358,7 +3377,7 @@ pub fn emit_runtime(ref em: Buf) {
   push(ref r, 0xc1); push(ref r, 0x48); push(ref r, 0xc7); push(ref r, 0xc0); push(ref r, 0x01); push(ref r, 0x00);
   push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x48); push(ref r, 0xc7); push(ref r, 0xc7); push(ref r, 0x01);
   push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x48); push(ref r, 0x89); push(ref r, 0xca);
-  // The list stops at the transfer. WINDOWS_PORT.md Ã‚Â§0.3 counted this blob as
+  // The list stops at the transfer. WINDOWS_PORT.md ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§0.3 counted this blob as
   // the 113rd syscall site precisely because it spells the bytes with `push`
   // instead of `eb`, so the funnel had to be called here rather than copied
   // into the list. The SysV moves above stay in the list: rdi = fd and
@@ -3392,7 +3411,7 @@ pub fn patch_code(ref code: bytes, ref labels: List[int],
       }
     } else if kind == 4 {
       // Pillar B frame pass: absolute u32 value (per-function frame size),
-      // not a displacement Ã¢â‚¬â€ the site keeps its instruction encoding.
+      // not a displacement ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the site keeps its instruction encoding.
       put32(ref code, site, arg);
     } else {
       let target = 0;
@@ -3464,7 +3483,7 @@ pub fn emit_header(ref img: bytes, rx_len: int, rw_off: int,
   put8(ref img, 52, ELF_HDR_SIZE);
   put8(ref img, 54, ELF_PH_ENTSIZE);
   put8(ref img, 56, ELF_PH_NUM);
-  // ---- phdr0: PT_LOAD R+X Ã¢â‚¬â€ header, note, code: [0, rw_off)
+  // ---- phdr0: PT_LOAD R+X ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â header, note, code: [0, rw_off)
   put8(ref img, 64, PT_LOAD);
   put8(ref img, 68, PF_RX);
   put32(ref img, 80, g_vaddr);                              // p_vaddr
@@ -3472,7 +3491,7 @@ pub fn emit_header(ref img: bytes, rx_len: int, rw_off: int,
   put32(ref img, 96, rx_len);                             // p_filesz
   put32(ref img, 104, rx_len);                            // p_memsz
   put32(ref img, 112, PAGE);                              // p_align
-  // ---- phdr1: PT_LOAD R+W Ã¢â‚¬â€ data image + heap reservation. The
+  // ---- phdr1: PT_LOAD R+W ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â data image + heap reservation. The
   // reservation is memory-only (bss semantics): p_memsz exceeds p_filesz
   // by HEAP, so no file bytes carry it.
   put8(ref img, 120, PT_LOAD);

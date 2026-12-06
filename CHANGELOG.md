@@ -59,7 +59,12 @@ All notable changes to Seed are recorded here. The project is alpha; the
   `SEED_SCRIPT_MAX_BYTES` with LRU eviction while keeping the running binary,
   records hits/misses/compiles in `.stats`, and supports
   `seed run --clear-cache`.
-- `tests/scripting/` with `run.sh` (30 checks) and `run.ps1` (26 checks),
+- POSIX signal coverage: a child inherits the parent's process group, so the
+  terminal's SIGINT/SIGTERM reaches both; the suite verifies the parent exits
+  130/143 and the child is gone. Wait statuses now fold signal deaths as
+  128+signal (including timeout paths). Windows console Ctrl-C is inherited;
+  `TerminateProcess` remains the kill primitive covered by the timeout test.
+- `tests/scripting/` with `run.sh` (34 checks) and `run.ps1` (26 checks),
   green on Linux, Windows (PowerShell 5.1) and macOS arm64, including a
   Unicode directory and a BOM+CRLF source.
 - `sdrun.cmd` and a launcher that falls back to Windows PowerShell 5.1 when

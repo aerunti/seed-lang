@@ -208,7 +208,7 @@ exit `$LASTEXITCODE
     $timeoutOut = (Invoke-Runner @((Join-Path $Here 'timeout_win.sd')) | Out-String)
     Eq 'process timeout' $timeoutOut.Trim() "rc=124`nfast=true`nstatus=124"
 
-    # 12. cache stat and TTL clean
+    # 11g. Signals on Windows are console events; TerminateProcess is the kill\n    # primitive and is covered by the process timeout check above (124).\n\n    # 12. cache stat and TTL clean
     $stat = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner cache stat | Out-String)
     if ($stat -match 'scripts=([1-9][0-9]*)') { Ok } else { Bad "cache stat: $stat" }
     $env:SEED_SCRIPT_TTL = '1'

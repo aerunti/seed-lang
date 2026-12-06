@@ -173,6 +173,59 @@ fast=true
 status=124"
 fi
 
+# 11g. basic signals: the child shares the parent's process group, so a group
+# SIGINT/SIGTERM reaches both. The parent dies with 128+signal and the child is
+# gone.
+if command -v perl >/dev/null 2>&1; then
+  SIG_TARGET=""
+  [ "$(uname -s)" = "Darwin" ] && SIG_TARGET="macos-arm64"
+  SIG_BIN="$TMP/signals-bin"
+  if "$SEEDC_BIN" "$HERE/signals.sd" "$SIG_BIN" $SIG_TARGET >/dev/null 2>&1; then
+    chmod +x "$SIG_BIN" 2>/dev/null || true
+    if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
+      codesign --force --sign - "$SIG_BIN" >/dev/null 2>&1 || true
+    fi
+    signal_case() {
+      sig="$1" want="$2" tag="$3" pf="$TMP/signals-$tag.pid"
+      rm -f "$pf"
+      perl -e '$SIG{INT}="DEFAULT"; $SIG{TERM}="DEFAULT"; setpgrp(0,0) or die; exec @ARGV' \
+        "$SIG_BIN" "$pf" >/dev/null 2>&1 &
+      spid=$!
+      tries=0
+      while [ ! -s "$pf" ] && [ "$tries" -lt 50 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
+      done
+      if [ ! -s "$pf" ]; then
+        bad "signal $sig: child did not start"
+        kill -KILL -"$spid" 2>/dev/null || kill -KILL "$spid" 2>/dev/null || true
+        wait "$spid" 2>/dev/null || true
+        return
+      fi
+      cpid=$(cat "$pf")
+      if ! kill -"$sig" -"$spid" 2>/dev/null; then
+        bad "signal $sig: cannot signal process group $spid"
+        kill -KILL -"$spid" 2>/dev/null || true
+        wait "$spid" 2>/dev/null || true
+        return
+      fi
+      wait "$spid" 2>/dev/null
+      rc=$?
+      eq "signal $sig parent status" "$rc" "$want"
+      sleep 0.2
+      if kill -0 "$cpid" 2>/dev/null; then
+        bad "signal $sig: child $cpid survived"
+        kill -KILL -"$spid" 2>/dev/null || true
+      else
+        ok
+      fi
+    }
+    signal_case INT 130 int
+    signal_case TERM 143 term
+  else
+    bad "signal probe did not compile"
+  fi
+fi
 # 12. cache stat and TTL clean
 n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
 [ "${n:-0}" -ge 1 ] && ok || bad "cache stat: $n"

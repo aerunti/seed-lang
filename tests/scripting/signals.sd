@@ -1,0 +1,15 @@
+#!/usr/bin/env seed
+// signals.sd — the child writes its pid, then execs sleep. The harness starts
+// this program in a new process group and signals the group; both the parent
+// and the child must receive SIGINT/SIGTERM.
+fn main() {
+  let a = args();
+  let path = get(ref a, 0);
+  let c = List[string]();
+  push(ref c, "/bin/sh");
+  push(ref c, "-c");
+  push(ref c, "echo $$ > " + path + "; exec sleep 30");
+  let rc = process_run(c);
+  print("child_exit=" + str(rc));
+  print("status=" + str(process_status()));
+}

@@ -1,8 +1,8 @@
 # Plano: Seed como linguagem de script (Linux, macOS, Windows)
 
-Status: **Fases 0–3, `cwd`/`chdir`, `fs` mutável, `process`, timeout/kill e o
-hardening do cache (symlink, LRU, métricas) implementados** (2026-12-06).
-Faltam sinais básicos, o runner em Seed e o release.
+Status: **Fases 0–3, `cwd`/`chdir`, `fs` mutável, `process`, timeout/kill,
+sinais POSIX por grupo e o hardening do cache (symlink, LRU, métricas)
+implementados** (2026-12-06). Faltam o runner em Seed e o release.
 Objetivo: permitir que um arquivo `.sd` seja executado diretamente, com a
 ergonomia de um `.sh`/`.py`, nos três alvos.
 
@@ -65,19 +65,20 @@ Estado original que bloqueava a trilha (2026-12-06):
 | stdin | `read_line()` com LF/CRLF/EOF (string vazia no EOF) |
 | stderr | `eprintln(string)` |
 | ambiente | `env(name)` nos três alvos (envp no POSIX; `GetEnvironmentVariableW` no Windows) |
-| testes | Linux 30/30 (`tests/scripting/run.sh`), Windows 26/26 (`run.ps1`, PowerShell 5.1), macOS 30/30; corpus nativo 365/365 |
+| testes | Linux 34/34 (`tests/scripting/run.sh`), Windows 26/26 (`run.ps1`, PowerShell 5.1), macOS 34/34; corpus nativo 365/365 |
 | caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
 | cwd/chdir | `cwd() -> string` e `chdir(path) -> int` (0 ou negativo) nos três alvos; suíte cobre ida/volta e falha |
 | fs mutável | `mkdir(path)`, `remove(path)` (arquivo ou diretório vazio), `rename(old,new)` e `stat(path)` (−1 ausente, 0 arquivo, 1 diretório, 2 outro) nos três |
 | processo | `process_run(argv)`, `process_capture(argv)` e `process_status()` no Linux (fork/execve/pipe/wait4), no macOS arm64 (posix_spawn + file actions + waitpid) e no Windows (`CreateProcessA` + `CreatePipe` + `STARTUPINFOA`); o runner Windows cita só os argumentos que precisam |
 | timeout/kill | `process_run_timeout(argv, ms)` espera no máximo `ms`; no estouro mata o filho (SIGKILL/`TerminateProcess`) e retorna/registra 124 |
+| sinais | POSIX: o filho herda o grupo, então Ctrl-C/SIGTERM do terminal atinge os dois; a suíte verifica SIGINT=130 e SIGTERM=143 e que o filho some. Windows: Ctrl-C do console é herdado; `TerminateProcess` é o primitivo de kill e está coberto pelo timeout |
 | hardening do cache | symlink/junction recusado; teto `SEED_SCRIPT_MAX_BYTES` com LRU; `.stats` com hits/misses/compiles; `--clear-cache` |
 
-Limitações atuais: sinais básicos (Ctrl-C/SIGTERM) e o runner em Seed dependem
-do restante da Fase 4/5. O modo script funciona no PowerShell 5.1; o modo
-projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
-`process_run_timeout` usa polling de 10 ms no POSIX e `WaitForSingleObject` no
-Windows.
+Limitações atuais: o runner em Seed e o release dependem do restante da Fase
+4/5. O modo script funciona no PowerShell 5.1; o modo projeto no Windows ainda
+usa `ProcessStartInfo.ArgumentList` (pwsh 7). `process_run_timeout` usa polling
+de 10 ms no POSIX e `WaitForSingleObject` no Windows. Sinais POSIX são os do
+grupo/terminal; não há handler para `kill <pid-do-pai>` encaminhar ao filho.
 
 ## 3. Decisões de arquitetura
 
@@ -126,7 +127,7 @@ Windows.
 | Binário de script | ELF | Mach-O assinado | PE `.exe` |
 | Cache de binários | `<cache>/seed/bin` (XDG) | `<cache>/seed/bin` (XDG) | `%LOCALAPPDATA%\Seed\bin` |
 | Stdin/stdout/stderr | fd 0/1/2 | idem | handles do console |
-| Sinais | `exec` propaga | `exec` propaga | console control events (fase 3) |
+| Sinais | grupo/terminal (`130`/`143`) | grupo/terminal (`130`/`143`) | console events; kill via `TerminateProcess` |
 | Caminhos com espaço/Unicode | testar | testar | testar + quoting |
 | CRLF/BOM | aceitar | aceitar | aceitar |
 
@@ -307,7 +308,9 @@ Entregáveis:
    Windows usa `CreateProcessA`/`CreatePipe`/`STARTUPINFOA`);
 2. `fs` mutável (`mkdir`, `remove`, `rename`, `stat`) — **feito**;
 3. `env`/`cwd`/`chdir`/`pid` — `env`, `cwd` e `chdir` **feitos**;
-4. timeout/kill — **feito** (`process_run_timeout`); sinais básicos pendentes;
+4. timeout/kill — **feito** (`process_run_timeout`); sinais POSIX por grupo —
+   **feito** (SIGINT/SIGTERM, status 130/143); Windows usa console events e
+   `TerminateProcess`;
 5. testes de integração (um script que chama `git`, lê env, cria/remove dir).
 
 Aceite: scripts de automação reais (ex.: processar arquivos, chamar um comando,
@@ -350,7 +353,8 @@ Casos mínimos (rodar em cada SO com adaptação):
     `timeout.sd`/`timeout_win.sd` provam `rc=124` e retorno rápido.
 12. `fs.sd`: mkdir/rename/remove/stat — **coberto** nos três (arquivo,
     diretório e ausente).
-13. `signal.sd` (fase 3+): Ctrl-C/SIGTERM propaga.
+13. `signals.sd`: SIGINT/SIGTERM no grupo matam pai (130/143) e filho —
+    **coberto** no Linux/macOS; Windows documentado por console/`TerminateProcess`.
 14. Windows: sem shebang; `.exe`; path com `\`; console.
 
 Comandos por alvo:
