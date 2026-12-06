@@ -15,7 +15,10 @@ seed test --list
 ```
 
 A project is any directory with `seed.toml`. Tests live under `tests/` in one
-of two shapes.
+of two shapes. `seed new` (and `seed init`) also creates the mandatory project
+documents: `AGENTS.md`, `README.md` and `docs/{PRD,SPECS,ROADMAP,CHANGELOG,DECISIONS,RELEASE}.md`.
+`AGENTS.md` is the commit/tag contract for agents; `docs/RELEASE.md` is the
+pre-tag checklist.
 
 ### Simple test: `tests/name.sd`
 

@@ -347,6 +347,22 @@ function Get-ProjectNameFromDirectory {
     return $name
 }
 
+function Write-ProjectDocument {
+    param(
+        [Parameter(Mandatory = $true)][string]$Directory,
+        [Parameter(Mandatory = $true)][string]$Relative,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Text
+    )
+    $path = Join-Path $Directory $Relative
+    $parent = Split-Path -Parent $path
+    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+        [void][System.IO.Directory]::CreateDirectory($parent)
+    }
+    $body = $Text.Replace('{{PROJECT_NAME}}', $Name).TrimEnd() + "`n"
+    [System.IO.File]::WriteAllText($path, $body)
+}
+
 function New-ProjectFiles {
     param(
         [Parameter(Mandatory = $true)][string]$Name,
@@ -360,7 +376,10 @@ function New-ProjectFiles {
     if ((Test-Path -LiteralPath $Directory) -and -not $AllowExisting) {
         Fail "destination already exists: $Directory"
     }
-    foreach ($existing in @('seed.toml', 'seed.lock', 'src/main.sd', 'tests/smoke.sd')) {
+    foreach ($existing in @('seed.toml', 'seed.lock', 'src/main.sd', 'tests/smoke.sd',
+                            'AGENTS.md', 'README.md', 'docs/PRD.md', 'docs/SPECS.md',
+                            'docs/ROADMAP.md', 'docs/CHANGELOG.md', 'docs/DECISIONS.md',
+                            'docs/RELEASE.md')) {
         if (Test-Path -LiteralPath (Join-Path $Directory $existing)) {
             Fail "$Directory/$existing already exists"
         }
@@ -379,6 +398,374 @@ version = "0.1.0"
     [System.IO.File]::WriteAllText((Join-Path $Directory 'seed.toml'), $toml + "`n")
     [System.IO.File]::WriteAllText((Join-Path $Directory 'src/main.sd'), "fn main() {`n  print(`"hello from Seed`");`n}`n")
     [System.IO.File]::WriteAllText((Join-Path $Directory 'tests/smoke.sd'), "fn main() {`n  print(`"smoke test passed`");`n}`n")
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'AGENTS.md' -Text @'
+# AGENTS.md
+
+This is the entry point for AI agents and LLMs working on this project.
+Read it before changing code.
+
+## 1. Language and libraries
+
+This project is written in **Seed**.
+
+- Seed language and compiler: <https://github.com/aerunti/seed-lang>
+  - `docs/LANGUAGE.md` is the language contract.
+  - `docs/TESTING.md` explains project tests, case tests and TAP output.
+  - `BUILDING.md` explains the toolchain.
+- Seed libraries: <https://github.com/aerunti/seed-libs>
+  - `catalog.json` lists the packages; each package has `src/` and `tests/`.
+- If the sibling checkouts exist, read them directly: `../seed-lang/docs/`
+  and `../seed-libs/`. Declare dependencies in `seed.toml`, then run
+  `seed pkg resolve` and `seed pkg install` before using them.
+
+## 2. Project documents
+
+Keep these current; they are part of the deliverable, not optional notes.
+
+- `README.md` — what the project is, quickstart, layout.
+- `docs/PRD.md` — product requirements: problem, users, goals, metrics.
+- `docs/SPECS.md` — technical specification: architecture, interfaces, errors.
+- `docs/ROADMAP.md` — now / next / later and version targets.
+- `docs/CHANGELOG.md` — user-visible changes, Keep a Changelog style.
+- `docs/DECISIONS.md` — architecture decision records (append-only).
+- `docs/RELEASE.md` — the pre-tag checklist.
+
+## 3. Before every commit
+
+1. Add or update **unit tests** and **e2e tests** for the change.
+2. Run `seed check`, `seed build` and `seed test`; run the e2e suite. All
+   must pass. Do not commit red tests.
+3. Update the documentation affected by the change: README, SPECS, PRD,
+   ROADMAP, CHANGELOG, DECISIONS and this file when the workflow changes.
+4. Keep `seed.lock` in the commit. Never commit build artifacts, caches,
+   generated binaries, secrets or local scratch files.
+5. One logical change per commit, with the *why* in the message.
+
+## 4. Tags and releases
+
+Never create a tag unless all of these are true:
+
+- the tree is clean and `seed test` plus the e2e suite are green;
+- `docs/CHANGELOG.md` has a dated section for the version;
+- the version in `seed.toml` matches the tag;
+- README, SPECS, PRD, ROADMAP and AGENTS are current;
+- `docs/RELEASE.md` is complete;
+- security, compatibility and migration notes are handled.
+
+Tag a reviewed commit, never a dirty tree. Prefer a signed tag.
+
+## 5. PRD rule
+
+If `docs/PRD.md` is still a stub, ask the user for the product goals, users,
+constraints and success metrics. If the user asks you to proceed, generate a
+draft from the project structure, mark it `DRAFT - needs review`, and list the
+open questions. Never present guesses as facts.
+
+## 6. Style
+
+- Small, direct functions; comments explain why, not what.
+- Errors are explicit (`Result`/`Option`); resources are scope-owned.
+- Tests are deterministic: no network, no clock, no ordering assumptions.
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'README.md' -Text @'
+# {{PROJECT_NAME}}
+
+> Status: early development.
+
+{{PROJECT_NAME}} is a Seed project. Replace this paragraph with the product
+summary; the source of truth is [docs/PRD.md](docs/PRD.md).
+
+## Quickstart
+
+```sh
+seed check
+seed build
+seed run
+seed test
+```
+
+`seed check` type-checks, `seed build` publishes `build/<package>`,
+`seed run` executes it, and `seed test` runs `tests/*.sd` and `tests/<case>/`.
+
+## Layout
+
+```
+seed.toml        package name, version and dependencies
+seed.lock        resolved dependency lock (commit it)
+src/main.sd      program entry point
+tests/           unit tests (simple files) and case tests
+docs/            PRD, specs, roadmap, changelog, decisions, release checklist
+```
+
+## Documentation
+
+- [docs/PRD.md](docs/PRD.md) — product requirements
+- [docs/SPECS.md](docs/SPECS.md) — technical specification
+- [docs/ROADMAP.md](docs/ROADMAP.md) — roadmap and milestones
+- [docs/CHANGELOG.md](docs/CHANGELOG.md) — changes by version
+- [docs/DECISIONS.md](docs/DECISIONS.md) — architecture decisions
+- [docs/RELEASE.md](docs/RELEASE.md) — pre-tag checklist
+
+Agents must read [AGENTS.md](AGENTS.md) first.
+
+## Tests
+
+```sh
+seed test
+```
+
+Add a `tests/<name>.sd` file for a simple test (exit 0 passes) or a
+`tests/<name>/` directory with `test.sd`, `args`, `mode` and `expected.*` for
+a case test. See the Seed `docs/TESTING.md`.
+
+## License
+
+Add a license before distributing this project.
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/PRD.md' -Text @'
+# Product Requirements Document (PRD)
+
+> **Status: DRAFT - needs review.** This file was created by `seed new` as a
+> prompt, not as a finished PRD. Agents must ask the user for the missing
+> product decisions. If the user asks for a draft, derive it from the project
+> structure, mark assumptions explicitly and list open questions.
+
+## 1. Problem
+
+What problem does this project solve, for whom, and why now?
+
+## 2. Goals
+
+- ...
+
+## 3. Non-goals
+
+- ...
+
+## 4. Users and personas
+
+| User | Need | Evidence |
+|---|---|---|
+|  |  |  |
+
+## 5. Use cases
+
+1. ...
+2. ...
+
+## 6. Functional requirements
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-1 |  | must |
+
+## 7. Non-functional requirements
+
+- Performance:
+- Security and privacy:
+- Compatibility:
+- Operability:
+
+## 8. Success metrics
+
+How will we know it worked? Prefer measurable outcomes.
+
+## 9. Constraints and assumptions
+
+- ...
+
+## 10. Open questions
+
+- [ ] ...
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/SPECS.md' -Text @'
+# Technical Specification
+
+Link the product goals in [PRD.md](PRD.md). This document describes *how* the
+project works and must be updated before a tag.
+
+## 1. Overview
+
+What the system does and the main components.
+
+## 2. Architecture
+
+Modules, data flow and boundaries. Record non-obvious choices in
+[DECISIONS.md](DECISIONS.md).
+
+## 3. Data model
+
+Types, invariants, ownership and lifecycle.
+
+## 4. Interfaces
+
+Public functions, commands, file formats, protocols or APIs. Include error
+codes and compatibility notes.
+
+## 5. Error handling
+
+What is recoverable (`Result`/`Option`) and what is fatal. What does the user
+see?
+
+## 6. Security
+
+Trust boundaries, untrusted input, secrets, resource limits and failure modes.
+
+## 7. Performance
+
+Budgets, expected load, benchmarks and known limits.
+
+## 8. Compatibility and migration
+
+Versioning rules, deprecations and data/schema migrations.
+
+## 9. Test strategy
+
+Unit and e2e coverage, fixtures, determinism and the commands that must pass.
+
+## 10. Open questions
+
+- [ ] ...
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/ROADMAP.md' -Text @'
+# Roadmap
+
+The roadmap is directional; the PRD defines the problem and the specs define
+the current contract.
+
+## Now
+
+- [ ] v0.1: project skeleton, first usable path.
+
+## Next
+
+- [ ] ...
+
+## Later
+
+- [ ] ...
+
+## Milestones
+
+| Version | Scope | Status |
+|---|---|---|
+| 0.1.0 | Initial skeleton | in progress |
+
+## Risks
+
+- ...
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/CHANGELOG.md' -Text @'
+# Changelog
+
+All notable changes to this project are recorded here.
+The format is based on [Keep a Changelog](https://keepachangelog.com/) and
+this project follows [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Initial Seed project skeleton created by `seed new`.
+
+### Changed
+
+- ...
+
+### Fixed
+
+- ...
+
+## Release process
+
+Before tagging, move the `Unreleased` entries into a dated
+`## [X.Y.Z] - YYYY-MM-DD` section, bump `seed.toml`, and complete
+[RELEASE.md](RELEASE.md). Never tag with an empty or stale changelog.
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/DECISIONS.md' -Text @'
+# Decisions (ADRs)
+
+Append one entry per decision. Do not rewrite history; supersede an entry with
+a new one and link both.
+
+## ADR-0001: Use Seed for this project
+
+- Date: YYYY-MM-DD
+- Status: accepted
+- Context: ...
+- Decision: ...
+- Consequences: ...
+
+## Template
+
+```
+## ADR-NNNN: Title
+
+- Date:
+- Status: proposed | accepted | superseded by ADR-NNNN
+- Context: what forces are at play?
+- Decision: what we will do.
+- Consequences: what becomes easier or harder, and what we accept.
+```
+'@
+
+    Write-ProjectDocument -Directory $Directory -Name $Name -Relative 'docs/RELEASE.md' -Text @'
+# Release checklist
+
+A tag is a promise. Do not create one until every item below is true.
+
+## 1. Code and tests
+
+- [ ] `seed check` passes.
+- [ ] `seed build` produces the artifact from a clean tree.
+- [ ] `seed test` passes (unit and case tests).
+- [ ] The e2e suite passes; record the command and the result.
+- [ ] No skipped tests or known-gap cases that affect the release.
+- [ ] `seed.lock` is committed and resolves from a clean checkout.
+
+## 2. Documentation
+
+- [ ] `README.md` matches the behavior.
+- [ ] `docs/PRD.md` goals and metrics are current.
+- [ ] `docs/SPECS.md` interfaces, errors and compatibility are current.
+- [ ] `docs/ROADMAP.md` marks what shipped.
+- [ ] `docs/CHANGELOG.md` has a dated `[X.Y.Z]` section.
+- [ ] `docs/DECISIONS.md` records decisions made since the last tag.
+- [ ] `AGENTS.md` workflow still matches the repository.
+
+## 3. Version and compatibility
+
+- [ ] `seed.toml` version equals the tag (`vX.Y.Z`).
+- [ ] Breaking changes are documented with a migration path.
+- [ ] Deprecations have a removal version.
+- [ ] API/schema/format changes have compatibility notes.
+
+## 4. Security and supply chain
+
+- [ ] No secrets or credentials in the tree or history.
+- [ ] Dependencies reviewed; lockfile updated intentionally.
+- [ ] Threat model/security notes updated if the surface changed.
+
+## 5. Release
+
+- [ ] Tag created from a reviewed, clean commit (prefer signed).
+- [ ] Release notes generated from the changelog.
+- [ ] Artifacts/checksums published where applicable.
+- [ ] Rollback plan and owner documented.
+
+## 6. After the tag
+
+- [ ] Post-release smoke check.
+- [ ] Close the milestone and update the roadmap.
+- [ ] Open the next `Unreleased` section.
+'@
 
     $lock = [ordered]@{
         dependencies = [ordered]@{}

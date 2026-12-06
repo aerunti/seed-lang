@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Regression test for the `seed new` project scaffold: the mandatory documents
+# exist, AGENTS.md carries the commit/tag rules, and the generated smoke test
+# runs through `seed test`.
+set -u
+set -o pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SEEDC=${SEEDC:-$ROOT/.build/seedc}
+SEEDDEPS=${SEEDDEPS:-$ROOT/tools/seeddeps.sh}
+SEED_UNITS_SH=${SEED_UNITS_SH:-$ROOT/tools/seed_units.sh}
+[ -x "$SEEDC" ] || { echo "seed_new_project: compiler not found: $SEEDC" >&2; exit 1; }
+[ -f "$SEEDDEPS" ] || { echo "seed_new_project: seeddeps not found: $SEEDDEPS" >&2; exit 1; }
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-new-project.XXXXXXXX")
+trap 'rm -rf -- "$TMP"' EXIT
+PROJ="$TMP/docsproj"
+
+SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
+  bash "$ROOT/tools/seed_project.sh" new docsproj "$PROJ" > "$TMP/new.out" 2> "$TMP/new.err"
+rc=$?
+[ "$rc" -eq 0 ] || { echo "seed_new_project: seed new failed ($rc)" >&2; cat "$TMP/new.err" >&2; exit 1; }
+
+for file in AGENTS.md README.md docs/PRD.md docs/SPECS.md docs/ROADMAP.md \
+            docs/CHANGELOG.md docs/DECISIONS.md docs/RELEASE.md seed.toml seed.lock; do
+  [ -f "$PROJ/$file" ] || { echo "seed_new_project: missing $file" >&2; exit 1; }
+done
+
+grep -q 'seed-lang' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks seed-lang link" >&2; exit 1; }
+grep -q 'seed-libs' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks seed-libs link" >&2; exit 1; }
+grep -q 'docs/CHANGELOG.md' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks changelog" >&2; exit 1; }
+grep -q 'Never create a tag' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks tag rule" >&2; exit 1; }
+grep -q 'seed test' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks test rule" >&2; exit 1; }
+grep -q 'e2e' "$PROJ/AGENTS.md" || { echo "seed_new_project: AGENTS lacks e2e rule" >&2; exit 1; }
+grep -q 'DRAFT' "$PROJ/docs/PRD.md" || { echo "seed_new_project: PRD lacks draft rule" >&2; exit 1; }
+grep -q 'Unreleased' "$PROJ/docs/CHANGELOG.md" || { echo "seed_new_project: CHANGELOG lacks Unreleased" >&2; exit 1; }
+
+SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
+  bash "$ROOT/tools/seed_project.sh" test "$PROJ" > "$TMP/test.out" 2> "$TMP/test.err"
+rc=$?
+[ "$rc" -eq 0 ] || { echo "seed_new_project: seed test failed ($rc)" >&2; cat "$TMP/test.err" >&2; exit 1; }
+grep -q 'tests passed (1)' "$TMP/test.out" || { echo "seed_new_project: unexpected test summary" >&2; cat "$TMP/test.out" >&2; exit 1; }
+
+echo "seed new project: ok"
