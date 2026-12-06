@@ -150,13 +150,21 @@ rm_dir=0
 recreate=0
 rm_dir2=0"
 
-# 11e. process run/capture (Linux for now; macOS/Windows are fail-closed)
+# 11e. process run/capture (Linux and macOS arm64; Windows is fail-closed)
 if [ "$(uname -s)" = "Linux" ]; then
   eq "process run/capture" "$(bash "$RUN" "$HERE/process.sd")" "out=hello-capture
 capture_status=0
 run=7
 run_status=7
 missing=127"
+elif [ "$(uname -s)" = "Darwin" ]; then
+  # posix_spawn reports ENOENT before a child exists, so the failure status is
+  # -1 instead of the Linux child's 127.
+  eq "process run/capture" "$(bash "$RUN" "$HERE/process.sd")" "out=hello-capture
+capture_status=0
+run=7
+run_status=7
+missing=-1"
 fi
 
 # 12. cache stat and TTL clean
