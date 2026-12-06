@@ -89,8 +89,9 @@ Distribuição no `seed-lang`: 64 em `tests/`, 25 em `tools/`, 6 em
 | `tools/surface_audit.sh` | `tools/seed/surface_audit.sd` | stdout/stderr/exit idênticos no Linux (com/sem `SEED_LIBS`, `--strict`); Windows idêntico; macOS igual exceto o padding do `wc -l` do shell; `make surface-audit` chama o Seed |
 | `tools/surface_coverage.sh` | `tools/seed/surface_coverage.sd` | stdout/stderr/exit idênticos no Linux (sucesso e nome faltante), macOS e Windows; `make surface-coverage` chama o Seed |
 | `tools/doc_consistency.sh` | `tools/seed/doc_consistency.sd` | saída idêntica no sucesso e numa falha de superfície; os sete controles de mutação continuam load-bearing; `make docs` chama o Seed |
+| `tests/test_r8_gate.sh` | `tests/test_r8_gate.sd` | `make r8-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
 
-O total cai de 145 para 141 scripts `.sh`/`.ps1`; os dois `.py` continuam
+O total cai de 145 para 140 scripts `.sh`/`.ps1`; os dois `.py` continuam
 pendentes.
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),

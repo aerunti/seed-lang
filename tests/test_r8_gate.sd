@@ -1,0 +1,37 @@
+// test_r8_gate.sd — a positive case failing under the goldens oracle cannot
+// approve the gate. The r8 runner is still shell; this control executes it with
+// a deliberately failing corpus and checks both the exit status and the exact
+// diagnostic.
+fn rg_contains(s: string, p: string) -> bool {
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    let same = 1;
+    while j < len(p) {
+      if byte_at(s, i + j) != byte_at(p, j) { same = 0; }
+      j = j + 1;
+    }
+    if same == 1 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn main() {
+  let a = List[string]();
+  push(ref a, "/bin/bash");
+  push(ref a, "-c");
+  push(ref a, "R8_CORPUS=gate_failure bash experiments/r8/run.sh 2>&1");
+  let out = process_capture(a);
+  if process_status() == 0 {
+    eprintln("r8-control: gate accepted a common failure");
+    exit(1);
+  }
+  let want = "FAIL gate_failure: positive case failed (binary=1)";
+  if !rg_contains(out, want) {
+    eprintln(out);
+    eprintln("r8-control: failed for a reason different from the control");
+    exit(1);
+  }
+  print("r8-control: ok");
+}

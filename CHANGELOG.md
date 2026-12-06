@@ -23,6 +23,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   grammar, §7.1 builtin table and r8 corpora) with the seven mutation controls;
   replaces `tools/doc_consistency.sh` and runs from `make docs`. Its output
   matches the shell on success and on a surface-count failure.
+- `tests/test_r8_gate.sd`: the r8 negative control is now Seed; it runs the
+  corpus through `/bin/bash`, captures stdout and the exit status, and checks
+  the exact failure diagnostic. Replaces `tests/test_r8_gate.sh`; `make
+  r8-control` is green.
 - Script mode: `seed run FILE.sd [args...]` and `seed FILE.sd` compile a
   standalone `.sd` into the seed binary cache and exec it; a `#!` line is
   skipped by the lexer without shifting diagnostics. Linux (`seed_run.sh`) and

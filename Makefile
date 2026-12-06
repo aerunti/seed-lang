@@ -318,8 +318,8 @@ libs:
 r8:
 	bash experiments/r8/run.sh
 
-r8-control:
-	bash tests/test_r8_gate.sh
+r8-control: toolchain
+	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tests/test_r8_gate.sd
 
 # N9 P3/P4 — cold bootstrap chain gate (Milestone A): cc -> seed0 -> S1 ->
 # S2 -> S3 with no Python in the chain, corpus through the chain, provenance.
