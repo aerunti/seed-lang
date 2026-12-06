@@ -613,6 +613,7 @@ fn setup_compiler() -> bool {
     return false;
   }
   G_NAT = G_TMP + "/S1";
+  chmod_x(G_NAT);
   sign_mac(G_NAT);
   print("test-native: compiler from the cold chain (cc -> seed0 -> S1), no Python");
   return true;
