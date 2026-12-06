@@ -89,7 +89,7 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 92 em `tests/` (inclui
 | `tools/surface_audit.sh` | `tools/seed/surface_audit.sd` | stdout/stderr/exit idênticos no Linux (com/sem `SEED_LIBS`, `--strict`); Windows idêntico; macOS igual exceto o padding do `wc -l` do shell; `make surface-audit` chama o Seed |
 | `tools/surface_coverage.sh` | `tools/seed/surface_coverage.sd` | stdout/stderr/exit idênticos no Linux (sucesso e nome faltante), macOS e Windows; `make surface-coverage` chama o Seed |
 | `tools/doc_consistency.sh` | `tools/seed/doc_consistency.sd` | saída idêntica no sucesso e numa falha de superfície; os sete controles de mutação continuam load-bearing; `make docs` chama o Seed |
-| `tests/test_compiler_gate.sh` | `tests/test_compiler_gate.sd` | `make compiler-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
+| controle shell do corpus (removido) | `tests/test_compiler_gate.sd` | `make compiler-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
 | `tools/seedbuild.sh` | `tools/seed/seedbuild.sd` | frio (`seed0`) e quente (`seedc`) produzem bytes idênticos; `make toolchain`, `make seedbuild` (hit, corrupção, toolchain, source, import, symlink, concorrência), `install` e `test-native` verdes |
 
 O gate final hoje lista **118** scripts `.sh`/`.ps1` no `seed-lang` (143 com

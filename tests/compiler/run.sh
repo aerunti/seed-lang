@@ -532,4 +532,6 @@ if [ "$status" -ne 0 ]; then
   echo "compiler: FAIL"
   exit 1
 fi
-echo "compiler: ok (${#corpus_names[@]} targets vs reviewed goldens, ${#negative_cases[@]} negatives, container limits, globals, bytes, escapes, logic, loops, bits, params, paramstruct, retstruct, appendbytes, args, refparam, refnested, pushcall, mapbig, manyfn, manylocal, negative control, LIR parity, opt contract)"
+lir_note=""
+if [ "$LIR_CAPABLE" = 1 ]; then lir_note=", LIR parity, opt contract"; fi
+echo "compiler: ok (${#corpus_names[@]} targets vs reviewed goldens, ${#negative_cases[@]} negatives, container limits, globals, bytes, escapes, logic, loops, bits, params, paramstruct, retstruct, appendbytes, args, refparam, refnested, pushcall, mapbig, manyfn, manylocal, negative control${lir_note})"

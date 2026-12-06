@@ -18,6 +18,11 @@ and the gates that prove the cold bootstrap chain and the self-host fixed point.
 The `tests/test_compiler_gate.sd` control runs `run.sh` against a deliberately
 failing case and requires the gate to reject it.
 
+`run.sh` is host-aware: Linux emits ELF, while macOS passes the Mach-O mode word,
+signs each corpus image ad hoc, and skips the LIR/opt contracts that belong to
+the x86-64 walker. `timeout.sh` finds `gtimeout` on macOS and falls back to an
+unbounded run.
+
 Make targets: `compiler`, `compiler-control`, `compiler-cold`,
 `compiler-selfhost`, `compiler-nodeps`.
 
