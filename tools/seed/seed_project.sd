@@ -1,0 +1,117 @@
+// seed_project.sd — project app (first slice: check/build/run).
+import "vendor/project.sd";
+import "vendor/build.sd";
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_PROJECT = ".";
+
+fn usage() {
+  die("usage: seed_project check|build|run [PROJECT] [-- ARGS]");
+}
+
+fn out(msg: string) {
+  print(msg);
+}
+
+fn seedc_bin() -> string {
+  let s = env("SEEDC");
+  if len(s) > 0 { return s; }
+  s = env("SEEDC_BIN");
+  if len(s) > 0 { return s; }
+  return G_ROOT + "/.build/seedc";
+}
+
+fn find_project(arg: string) {
+  let p = project_find(arg);
+  if len(p) == 0 { die("no seed.toml found from " + arg); }
+  G_PROJECT = p;
+}
+
+fn build_name() -> string {
+  let n = project_name(G_PROJECT);
+  if !project_valid_name(n) { die("seed.toml has no valid [package].name"); }
+  return n;
+}
+
+fn build_bin() {
+  let name = build_name();
+  let kind = project_kind(G_PROJECT);
+  let entry = project_entry(G_PROJECT);
+  if !file_exists(entry) { die("project entry not found: " + entry); }
+  let outdir = G_PROJECT + "/build";
+  if !file_exists(outdir) { mkdir(outdir); }
+  let seedc = seedc_bin();
+  if kind == "lib" {
+    let version = project_version(G_PROJECT);
+    let out = outdir + "/lib" + name + ".so." + version;
+    let mode = "lib=" + name + "@" + version;
+    if build_compile(seedc, entry, out, mode) != 0 { die("build failed: " + entry); }
+    let major = "";
+    let i = 0;
+    while i < len(version) && byte_at(version, i) != 46 {
+      major = major + version[i .. i + 1];
+      i = i + 1;
+    }
+    let link = outdir + "/lib" + name + ".so";
+    let link1 = outdir + "/lib" + name + ".so." + major;
+    let a = List[string]();
+    push(ref a, "ln");
+    push(ref a, "-sfn");
+    push(ref a, "lib" + name + ".so." + version);
+    push(ref a, link1);
+    proc_run_shell(a);
+    let b = List[string]();
+    push(ref b, "ln");
+    push(ref b, "-sfn");
+    push(ref b, "lib" + name + ".so." + major);
+    push(ref b, link);
+    proc_run_shell(b);
+    out("seed: built " + out + " (soname lib" + name + ".so." + major + ")");
+  } else {
+    let target = outdir + "/" + name;
+    if build_compile(seedc, entry, target, "") != 0 { die("build failed: " + entry); }
+    let c = List[string]();
+    push(ref c, "chmod");
+    push(ref c, "755");
+    push(ref c, target);
+    proc_run_shell(c);
+    out("seed: built " + target);
+  }
+}
+
+fn main() {
+  G_ROOT = env("SEED_ROOT");
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  let a = args();
+  if len(a) == 0 { usage(); }
+  let cmd = a[0];
+  if cmd == "--help" || cmd == "-h" { usage(); }
+  let i = 1;
+  if cmd == "check" || cmd == "build" || cmd == "run" {
+    if i < len(a) && a[i] != "--" { find_project(a[i]); i = i + 1; }
+    else { find_project("."); }
+    if cmd == "check" {
+      let entry = project_entry(G_PROJECT);
+      if build_check(seedc_bin(), entry) != 0 { die("check failed: " + entry); }
+      out("seed: check ok (" + entry + ")");
+      return;
+    }
+    if cmd == "build" {
+      build_bin();
+      return;
+    }
+    if cmd == "run" {
+      if project_kind(G_PROJECT) == "lib" {
+        die("a library project has no main; build it with 'seed build'");
+      }
+      build_bin();
+      let outbin = G_PROJECT + "/build/" + build_name();
+      let rest = List[string]();
+      if i < len(a) && a[i] == "--" { i = i + 1; }
+      while i < len(a) { push(ref rest, a[i]); i = i + 1; }
+      exit(build_run(outbin, ref rest));
+    }
+  }
+  usage();
+}

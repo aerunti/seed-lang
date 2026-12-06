@@ -86,6 +86,8 @@ fn main() {
   push(ref rels, "process/src/process.sd");
   push(ref rels, "cache/src/cache.sd");
   push(ref rels, "store/src/store.sd");
+  push(ref rels, "project/src/project.sd");
+  push(ref rels, "build/src/build.sd");
   let names = List[string]();
   push(ref names, "text.sd");
   push(ref names, "json.sd");
@@ -94,6 +96,8 @@ fn main() {
   push(ref names, "process.sd");
   push(ref names, "cache.sd");
   push(ref names, "store.sd");
+  push(ref names, "project.sd");
+  push(ref names, "build.sd");
   let commit = "";
   let lock = "# Generated from seed-libs@" + commit + " by tools/seed/vendor.sd\n";
   lock = lock + "# Do not edit the vendor copies by hand.\n";

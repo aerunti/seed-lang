@@ -95,7 +95,8 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
 | `tools/seed_units.sh`, `tools/seed_units.ps1` | `tools/seed/seed_units.sd` | fecho de imports idêntico ao shell (ok, escape, absoluto, vazio, ausente); `seedbuild.sd` importa a mesma implementação; `seed_project`, installers e gates usam o `seed0` |
 | `tools/seed_install.sh`, `tools/seed_install.ps1` | `tools/seed/seed_install.sd` | `make install` e `install-check` verdes; o instalador POSIX gera o wrapper e o Windows instala `seed0.exe`, `seed_units.sd` e o wrapper PowerShell; release Linux refeito pelo caminho Seed |
 | `tools/native_compiler.sh` | `tools/seed/native_compiler.sd` | os gates `codegen-*`, `arena-reclaim` e `task-allocator` usam o helper Seed; cache em `.build/seedc-native` e `SEEDC_NATIVE`/`SEED_NATIVE_*` preservados |
-| `tools/seeddeps.sh` | `tools/seed/seeddeps.sd` | `tests/seeddeps.sh` verde (9/9): resolve, install/verify, symlink/ancestral, lock divergente, store adulterado, limite de 64 arquivos e install-bin; usa `toml`, `process`, `json` canônico e `store` vendorizados de `seed-libs`; `seed_project`, installer e shared-lib usam o binário compilado |
+| `tools/seeddeps.sh` | `tools/seed/seeddeps.sd` | `tests/seeddeps.sh` verde (9/9): resolve, install/verify, symlink/ancestral, lock divergente, store adulterado, limite de 64 arquivos e install-bin; a orquestração vive em `seed-libs/store` e o app só chama `store_main()`; `seed_project`, installer e shared-lib usam o binário compilado |
+| `tools/seed_project.sh` (etapa 3, em andamento) | `tools/seed/seed_project.sd` (`check`/`build`/`run`) | app fino sobre `seed-libs/project` e `seed-libs/build`; validado em projeto `bin` e biblioteca `lib` com SONAME/symlinks; `new/init/test/doc/pkg/cache` e o `.ps1` continuam no shell até a próxima etapa |
 
 O gate final hoje lista **111** scripts `.sh`/`.ps1` no `seed-lang` (136 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
