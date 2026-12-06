@@ -20,6 +20,22 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/timeout.sh"
 
+# Linux emits ELF; macOS needs a Mach-O mode word and an ad-hoc signature
+# before any emitted binary can run. The compiler itself is signed by
+# seedbuild, but every corpus artifact needs the same treatment.
+HOST_TARGET=""
+BUILD_TARGET=""
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64) HOST_TARGET="macos-arm64"; BUILD_TARGET="--target macos-arm64" ;;
+  Darwin/x86_64) HOST_TARGET="macos-x86-64"; BUILD_TARGET="--target macos-x86-64" ;;
+esac
+sign_bin() {
+  if [ -z "$HOST_TARGET" ]; then return 0; fi
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$1" >/dev/null 2>&1 || return 1
+  fi
+}
+
 CC="${CC:-cc}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"
 RUN_TIMEOUT="${SEED_TEST_RUN_TIMEOUT:-30}"
@@ -49,12 +65,15 @@ fi
 
 compile_stage0() {
   local src="$1" out="$2" err="$3"
-  (cd "$ROOT" && timeout "$COMPILE_TIMEOUT" "$STAGE0" "$SEEDC" -- "$src" "$out" 2>"$err")
+  (cd "$ROOT" && timeout "$COMPILE_TIMEOUT" "$STAGE0" "$SEEDC" -- "$src" "$out" $HOST_TARGET 2>"$err") \
+    || return 1
+  sign_bin "$out"
 }
 
 compile_native() {
   local src="$1" out="$2" err="$3"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$src" "$out" 2>"$err"
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$src" "$out" $HOST_TARGET 2>"$err" || return 1
+  sign_bin "$out"
 }
 
 fail() {
@@ -89,7 +108,7 @@ if [ "${COMPILER_FORCE_STAGE0:-0}" = "1" ]; then
   fi
 else
   if ! (cd "$ROOT" && timeout "$BUILD_TIMEOUT" "$STAGE0" tools/seed/seedbuild.sd -- build \
-        "$SEEDC" --out "$NATIVE"); then
+        "$SEEDC" --out "$NATIVE" $BUILD_TARGET); then
     echo "compiler: FAIL — the native seedc could not be built from this tree" >&2
     exit 1
   fi
@@ -272,6 +291,7 @@ if [ -s "$TMP/hello.elf" ]; then
     fail "control: could not mutate the ELF"
   else
     chmod +x "$TMP/mutant.elf"
+    sign_bin "$TMP/mutant.elf" || fail "control: codesign failed"
     timeout "$RUN_TIMEOUT" "$TMP/mutant.elf" >"$TMP/mutant.out" 2>/dev/null || fail "negative control: mutant did not run"
     if diff -q "$ROOT/tests/compiler/goldens/hello.out" "$TMP/mutant.out" >/dev/null 2>&1; then
       fail "negative control: mutant passed the comparison"
@@ -289,9 +309,9 @@ if [ -z "${COMPILER_CORPUS:-}" ]; then
   lir_gold="$ROOT/tests/compiler/goldens/lir3.oracle.dump"
   if [ "${COMPILER_FORCE_STAGE0:-0}" = "1" ]; then
     (cd "$ROOT" && timeout "$COMPILE_TIMEOUT" "$STAGE0" "$SEEDC" \
-        -- "$lir_src" "$TMP/lir3.elf" lir) >"$TMP/lir3.dump" 2>"$TMP/lir3.err"
+        -- "$lir_src" "$TMP/lir3.elf" lir $HOST_TARGET) >"$TMP/lir3.dump" 2>"$TMP/lir3.err"
   else
-    timeout "$COMPILE_TIMEOUT" "$NATIVE" "$lir_src" "$TMP/lir3.elf" lir \
+    timeout "$COMPILE_TIMEOUT" "$NATIVE" "$lir_src" "$TMP/lir3.elf" lir $HOST_TARGET \
         >"$TMP/lir3.dump" 2>"$TMP/lir3.err"
   fi
   if [ $? -ne 0 ]; then
@@ -299,6 +319,7 @@ if [ -z "${COMPILER_CORPUS:-}" ]; then
   elif ! diff -u "$lir_gold" "$TMP/lir3.dump"; then
     fail "lir: native LIR dump != oracle golden"
   else
+    sign_bin "$TMP/lir3.elf" || fail "lir: codesign failed"
     chmod +x "$TMP/lir3.elf"
     (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/lir3.elf") >"$TMP/lir3.got" 2>/dev/null
     diff -q "$ROOT/tests/compiler/goldens/lir3.out" "$TMP/lir3.got" >/dev/null \
@@ -318,8 +339,9 @@ fi
 if [ "$status" -eq 0 ]; then
   opt_src="$ROOT/tests/compiler/optf.sd"
   opt_gold="$ROOT/tests/compiler/goldens/optf.out"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt0.elf" || status=$?
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt1.elf" opt || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt0.elf" $HOST_TARGET || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt1.elf" opt $HOST_TARGET || status=$?
+  for b in "$TMP/opt0.elf" "$TMP/opt1.elf"; do sign_bin "$b" || fail "opt: codesign failed"; done
   chmod +x "$TMP/opt0.elf" "$TMP/opt1.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/opt0.elf") > "$TMP/opt0.out" 2>/dev/null     || fail "opt: baseline fixture run failed"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/opt1.elf") > "$TMP/opt1.out" 2>/dev/null     || fail "opt: folded fixture run failed"
@@ -328,8 +350,8 @@ if [ "$status" -eq 0 ]; then
   cmp -s "$TMP/opt0.elf" "$TMP/opt1.elf" && fail "opt: fold pass is dead (both modes emitted identical bytes)"
   # The arithi pass must show up as records in the opt LIR dump and must be
   # absent from the default dump (a route that never fires is a dead pass).
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt2.elf" opt lir > "$TMP/opt2.dump" 2>/dev/null || status=$?
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt3.elf" lir > "$TMP/opt3.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt2.elf" opt lir $HOST_TARGET > "$TMP/opt2.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$opt_src" "$TMP/opt3.elf" lir $HOST_TARGET > "$TMP/opt3.dump" 2>/dev/null || status=$?
   # Since 2026-11-16 the immediate form is how a literal operand is encoded in
   # BOTH modes (DEVELOPMENT O4/D-D, first half): the control inverts, because the
   # regression to catch is now "default mode lost the immediate form", and
@@ -341,18 +363,20 @@ if [ "$status" -eq 0 ]; then
   # two-argument user call: the direct mov arg1, acc record must appear in
   # the opt dump and cannot appear in the default dump; both runs print 7.
   am_src="$ROOT/tests/compiler/argmov.sd"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$am_src" "$TMP/am1.elf" opt lir > "$TMP/am1.dump" 2>/dev/null || status=$?
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$am_src" "$TMP/am0.elf" lir > "$TMP/am0.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$am_src" "$TMP/am1.elf" opt lir $HOST_TARGET > "$TMP/am1.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$am_src" "$TMP/am0.elf" lir $HOST_TARGET > "$TMP/am0.dump" 2>/dev/null || status=$?
   # Same restatement: the last argument no longer round-trips through the stack in
   # either mode, so the default dump must carry the record as well.
   grep -q "^mov arg1, acc$" "$TMP/am1.dump" || fail "opt: arg-mov produced no LIR records (dead pass)"
   grep -q "^mov arg1, acc$" "$TMP/am0.dump" || fail "default: the last argument still round-trips through the stack"
+  for b in "$TMP/am0.elf" "$TMP/am1.elf"; do sign_bin "$b" || fail "opt: codesign failed"; done
   chmod +x "$TMP/am0.elf" "$TMP/am1.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/am0.elf") > "$TMP/am0.out" 2>/dev/null || fail "opt: arg-mov baseline run failed"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/am1.elf") > "$TMP/am1.out" 2>/dev/null || fail "opt: arg-mov run failed"
   echo 7 | diff -q - "$TMP/am0.out" >/dev/null || fail "opt: arg-mov baseline divergent"
   diff -q "$TMP/am0.out" "$TMP/am1.out" >/dev/null || fail "opt: arg-mov output divergent (vs baseline)"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/optz.sd" "$TMP/optz1.elf" opt || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/optz.sd" "$TMP/optz1.elf" opt $HOST_TARGET || status=$?
+  sign_bin "$TMP/optz1.elf" || fail "opt: codesign failed"
   chmod +x "$TMP/optz1.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/optz1.elf") >/dev/null 2>&1
   rc_z=$?
@@ -363,8 +387,9 @@ if [ "$status" -eq 0 ]; then
   # now. The negative half moved to frame_deep.sd: 200000 calls with two locals is
   # ~16 MiB against the 7 MiB guard, so the guard must still fire -- a small frame
   # raises the ceiling, it does not remove it.
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/frame.sd" "$TMP/fr0.elf" || status=$?
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/frame.sd" "$TMP/fr1.elf" opt || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/frame.sd" "$TMP/fr0.elf" $HOST_TARGET || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/frame.sd" "$TMP/fr1.elf" opt $HOST_TARGET || status=$?
+  for b in "$TMP/fr0.elf" "$TMP/fr1.elf"; do sign_bin "$b" || fail "frame: codesign failed"; done
   chmod +x "$TMP/fr0.elf" "$TMP/fr1.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/fr0.elf") >"$TMP/fr0.out" 2>/dev/null
   rc_fr0=$?
@@ -374,7 +399,8 @@ if [ "$status" -eq 0 ]; then
   rc_fr1=$?
   [ "$rc_fr1" -eq 0 ] || fail "frame: shrunk-frame run failed (rc=$rc_fr1)"
   echo 7 | diff -q - "$TMP/fr1.out" >/dev/null || fail "frame: shrunk-frame output divergent"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/frame_deep.sd" "$TMP/fr2.elf" || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/frame_deep.sd" "$TMP/fr2.elf" $HOST_TARGET || status=$?
+  sign_bin "$TMP/fr2.elf" || fail "frame: codesign failed"
   chmod +x "$TMP/fr2.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/fr2.elf") >"$TMP/fr2.out" 2>"$TMP/fr2.err"
   rc_fr2=$?
@@ -389,8 +415,9 @@ if [ "$status" -eq 0 ]; then
   # value must not move.
   in_src="$ROOT/tests/compiler/inlin.sd"
   in_gold="$ROOT/tests/compiler/goldens/inlin.out"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$in_src" "$TMP/in0.elf" lir > "$TMP/in0.dump" 2>/dev/null || status=$?
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$in_src" "$TMP/in1.elf" opt lir > "$TMP/in1.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$in_src" "$TMP/in0.elf" lir $HOST_TARGET > "$TMP/in0.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$in_src" "$TMP/in1.elf" opt lir $HOST_TARGET > "$TMP/in1.dump" 2>/dev/null || status=$?
+  for b in "$TMP/in0.elf" "$TMP/in1.elf"; do sign_bin "$b" || fail "opt: codesign failed"; done
   chmod +x "$TMP/in0.elf" "$TMP/in1.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/in0.elf") > "$TMP/in0.out" 2>/dev/null || fail "opt: inlining baseline run failed"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/in1.elf") > "$TMP/in1.out" 2>/dev/null || fail "opt: inlining run failed"
@@ -414,8 +441,9 @@ if [ "$status" -eq 0 ]; then
   # expansion per name then prices exactly four of them.
   ix_src="$ROOT/tests/compiler/inlex.sd"
   ix_gold="$ROOT/tests/compiler/goldens/inlex.out"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ix_src" "$TMP/ix0.elf" lir > "$TMP/ix0.dump" 2>/dev/null || status=$?
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ix_src" "$TMP/ix1.elf" opt lir > "$TMP/ix1.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ix_src" "$TMP/ix0.elf" lir $HOST_TARGET > "$TMP/ix0.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ix_src" "$TMP/ix1.elf" opt lir $HOST_TARGET > "$TMP/ix1.dump" 2>/dev/null || status=$?
+  for b in "$TMP/ix0.elf" "$TMP/ix1.elf"; do sign_bin "$b" || fail "opt: codesign failed"; done
   chmod +x "$TMP/ix0.elf" "$TMP/ix1.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/ix0.elf") > "$TMP/ix0.out" 2>/dev/null || fail "opt: expression-position baseline run failed"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/ix1.elf") > "$TMP/ix1.out" 2>/dev/null || fail "opt: expression-position run failed"
@@ -433,8 +461,9 @@ if [ "$status" -eq 0 ]; then
   # not move between modes. Bytes do move, from the fold and arithi passes, so
   # the countable claim is the count of calls and the printed value.
   ir_src="$ROOT/tests/compiler/inlr.sd"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ir_src" "$TMP/ir0.elf" lir > "$TMP/ir0.dump" 2>/dev/null || status=$?
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ir_src" "$TMP/ir1.elf" opt lir > "$TMP/ir1.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ir_src" "$TMP/ir0.elf" lir $HOST_TARGET > "$TMP/ir0.dump" 2>/dev/null || status=$?
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ir_src" "$TMP/ir1.elf" opt lir $HOST_TARGET > "$TMP/ir1.dump" 2>/dev/null || status=$?
+  for b in "$TMP/ir0.elf" "$TMP/ir1.elf"; do sign_bin "$b" || fail "opt: codesign failed"; done
   chmod +x "$TMP/ir0.elf" "$TMP/ir1.elf"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/ir0.elf") > "$TMP/ir0.out" 2>/dev/null || fail "opt: recursive-callee baseline run failed"
   (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/ir1.elf") > "$TMP/ir1.out" 2>/dev/null || fail "opt: recursive-callee run failed"
@@ -447,9 +476,10 @@ if [ "$status" -eq 0 ]; then
   # Corpus sweep under opt: every positive fixture must keep its stdout and
   # exit status with the passes enabled (fold, frame, arithi, arg-mov, inlining).
   for name in "${corpus_names[@]}"; do
-    timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/$name.sd" "$TMP/$name.opt.elf" opt \
+    timeout "$COMPILE_TIMEOUT" "$NATIVE" "$ROOT/tests/compiler/$name.sd" "$TMP/$name.opt.elf" opt $HOST_TARGET \
       2>"$TMP/$name.opt.err" \
       || { fail "$name: opt compile"; cat "$TMP/$name.opt.err"; continue; }
+    sign_bin "$TMP/$name.opt.elf" || { fail "$name: codesign"; continue; }
     chmod +x "$TMP/$name.opt.elf"
     (cd "$TMP" && timeout "$RUN_TIMEOUT" "$TMP/$name.opt.elf") >"$TMP/$name.opt.got" 2>/dev/null
     rc_opt=$?
