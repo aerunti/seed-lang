@@ -157,6 +157,10 @@ exit `$LASTEXITCODE
     Eq 'cache first compile' "$(Compiles)" '1'
     [void](Invoke-Runner @($cacheFile))
     Eq 'cache hit' "$(Compiles)" '1'
+    $cacheStat = (Invoke-Runner @('cache', 'stat') | Out-String)
+    if ($cacheStat -match 'hits=1' -and $cacheStat -match 'misses=1' -and
+        $cacheStat -match 'compiles=1') { Ok }
+    else { Bad "cache stats: $cacheStat" }
     Start-Sleep -Milliseconds 1100
     (Get-Item -LiteralPath $cacheFile).LastWriteTime = Get-Date
     [void](Invoke-Runner @($cacheFile))

@@ -21,7 +21,10 @@ CACHE_ROOT="${SEED_BIN:-${XDG_CACHE_HOME:-$HOME/.cache}/seed/bin}"
 SCRIPTS="$CACHE_ROOT/scripts"
 INDEX="$SCRIPTS/index"
 TTL="${SEED_SCRIPT_TTL:-86400}"
+MAX_BYTES="${SEED_SCRIPT_MAX_BYTES:-536870912}"
 NO_CACHE=0
+CLEAR_CACHE=0
+KEEP_BIN=""
 ACTION="run"
 SRC=""
 
@@ -30,6 +33,7 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   seed run FILE.sd [--] [ARG...]
+  seed run --clear-cache FILE.sd [ARG...]
   seed cache stat
   seed cache clean [--all]
 
@@ -104,6 +108,27 @@ meta_set() {
   mv -f "$tmp" "$meta"
 }
 
+check_plain_path() {
+  if [ -L "$1" ]; then
+    die "cache path is a symlink: $1"
+  fi
+}
+
+stats_get() {
+  local stats="$SCRIPTS/.stats" v
+  [ -f "$stats" ] || { printf 0; return 0; }
+  v=$(meta_get "$1" "$stats")
+  [ -n "$v" ] || v=0
+  printf '%s' "$v"
+}
+
+stats_bump() {
+  local stats="$SCRIPTS/.stats" n
+  n=$(stats_get "$1")
+  [ -n "$n" ] || n=0
+  meta_set "$stats" "$1" "$((n + 1))"
+}
+
 # Recursively collect `import "..."` targets, resolved relative to the file.
 collect_closure() {
   local -a stack=("$1") seen=() out=()
@@ -131,25 +156,57 @@ collect_closure() {
 }
 
 gc() {
-  [ "$TTL" = "0" ] && return 0
-  local stamp="$SCRIPTS/.gc" now last
+  local stamp="$SCRIPTS/.gc" now last due
   now=$(date +%s)
+  due=1
   if [ -f "$stamp" ]; then
     last=$(cat "$stamp" 2>/dev/null || printf 0)
-    [ $((now - last)) -lt 3600 ] && return 0
+    [ $((now - last)) -lt 3600 ] && due=0
   fi
-  printf '%s\n' "$now" > "$stamp" 2>/dev/null || true
   local meta used bin
+  if [ "$due" -eq 1 ]; then
+    printf '%s\n' "$now" > "$stamp" 2>/dev/null || true
+    if [ "$TTL" != "0" ]; then
+      for meta in "$INDEX"/*.meta; do
+        [ -e "$meta" ] || continue
+        used=$(meta_get last_used "$meta")
+        [ -n "$used" ] || used=0
+        if [ $((now - used)) -gt "$TTL" ]; then
+          bin=$(meta_get binary "$meta")
+          [ -n "$bin" ] && rm -f "$SCRIPTS/$bin"
+          rm -f "$meta"
+        fi
+      done
+    fi
+  fi
+  # Size cap: evict the least-recently-used binaries until the cache fits.
+  local total=0 list="$SCRIPTS/.gc.list.$$"
   for meta in "$INDEX"/*.meta; do
     [ -e "$meta" ] || continue
-    used=$(meta_get last_used "$meta")
-    [ -n "$used" ] || used=0
-    if [ $((now - used)) -gt "$TTL" ]; then
-      bin=$(meta_get binary "$meta")
-      [ -n "$bin" ] && rm -f "$SCRIPTS/$bin"
-      rm -f "$meta"
+    bin=$(meta_get binary "$meta")
+    if [ -n "$bin" ] && [ -f "$SCRIPTS/$bin" ]; then
+      total=$((total + $(file_size "$SCRIPTS/$bin")))
     fi
   done
+  if [ "$total" -gt "$MAX_BYTES" ]; then
+    : > "$list"
+    for meta in "$INDEX"/*.meta; do
+      [ -e "$meta" ] || continue
+      used=$(meta_get last_used "$meta")
+      [ -n "$used" ] || used=0
+      bin=$(meta_get binary "$meta")
+      [ -n "$bin" ] || continue
+      printf '%s\t%s\t%s\n' "$used" "$meta" "$bin" >> "$list"
+    done
+    while IFS="$(printf '\t')" read -r used meta bin; do
+      [ "$total" -le "$MAX_BYTES" ] && break
+      [ -f "$SCRIPTS/$bin" ] || continue
+      [ "$bin" = "$KEEP_BIN" ] && continue
+      total=$((total - $(file_size "$SCRIPTS/$bin")))
+      rm -f "$SCRIPTS/$bin" "$meta"
+    done < <(sort -n "$list")
+    rm -f "$list"
+  fi
 }
 
 cache_stat() {
@@ -160,7 +217,9 @@ cache_stat() {
     bin=$(meta_get binary "$meta")
     [ -n "$bin" ] && [ -f "$SCRIPTS/$bin" ] && bytes=$((bytes + $(file_size "$SCRIPTS/$bin")))
   done
-  printf 'scripts=%d bytes=%d dir=%s ttl=%s\n' "$n" "$bytes" "$SCRIPTS" "$TTL"
+  printf 'scripts=%d bytes=%d max_bytes=%d dir=%s ttl=%s hits=%s misses=%s compiles=%s\n' \
+    "$n" "$bytes" "$MAX_BYTES" "$SCRIPTS" "$TTL" "$(stats_get hits)" \
+    "$(stats_get misses)" "$(stats_get compiles)"
 }
 
 cache_clean() {
@@ -187,6 +246,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     cache) ACTION="cache"; shift; break ;;
     --no-cache) NO_CACHE=1; shift ;;
+    --clear-cache) CLEAR_CACHE=1; shift ;;
     -h|--help) usage 0 ;;
     --) shift; break ;;
     -*) die "unknown option: $1" ;;
@@ -225,7 +285,13 @@ else
 fi
 
 mkdir -p "$INDEX" || die "cannot create cache: $INDEX"
+check_plain_path "$CACHE_ROOT"
+check_plain_path "$SCRIPTS"
+check_plain_path "$INDEX"
 chmod 700 "$CACHE_ROOT" "$SCRIPTS" 2>/dev/null || true
+if [ "$CLEAR_CACHE" -eq 1 ]; then
+  cache_clean --all >/dev/null 2>&1
+fi
 
 PATHKEY=$(path_hash "$SRC_ABS")
 META="$INDEX/$PATHKEY.meta"
@@ -243,8 +309,10 @@ if [ "$NO_CACHE" -eq 0 ] && [ -f "$META" ]; then
      [ "$(meta_get compiler "$META")" = "$COMPILER_ID" ] &&
      [ "$(meta_get target "$META")" = "$TARGET" ] &&
      [ "$(meta_get flags "$META")" = "$FLAGS" ] &&
-     [ -x "$BIN" ]; then
+     [ -x "$BIN" ] && [ ! -L "$BIN" ]; then
     meta_set "$META" last_used "$(date +%s)"
+    stats_bump hits
+    KEEP_BIN="$BIN_NAME"
     gc
     exec "$BIN" "$@"
   fi
@@ -264,10 +332,12 @@ if [ "$NO_CACHE" -eq 0 ] && [ -f "$META" ] &&
    [ "$(meta_get compiler "$META")" = "$COMPILER_ID" ] &&
    [ "$(meta_get target "$META")" = "$TARGET" ] &&
    [ "$(meta_get flags "$META")" = "$FLAGS" ] &&
-   [ -x "$BIN" ]; then
+   [ -x "$BIN" ] && [ ! -L "$BIN" ]; then
   meta_set "$META" size "$SIZE"
   meta_set "$META" mtime "$MTIME"
   meta_set "$META" last_used "$(date +%s)"
+  stats_bump hits
+  KEEP_BIN="$BIN_NAME"
   gc
   exec "$BIN" "$@"
 fi
@@ -288,16 +358,21 @@ if [ "$NO_CACHE" -eq 0 ] && [ -f "$META" ] &&
    [ "$(meta_get compiler "$META")" = "$COMPILER_ID" ] &&
    [ "$(meta_get target "$META")" = "$TARGET" ] &&
    [ "$(meta_get flags "$META")" = "$FLAGS" ] &&
-   [ -x "$BIN" ]; then
+   [ -x "$BIN" ] && [ ! -L "$BIN" ]; then
   meta_set "$META" size "$SIZE"
   meta_set "$META" mtime "$MTIME"
   meta_set "$META" last_used "$(date +%s)"
   rmdir "$LOCK" 2>/dev/null || true
   trap - EXIT
+  stats_bump hits
+  KEEP_BIN="$BIN_NAME"
   gc
   exec "$BIN" "$@"
 fi
 
+stats_bump misses
+stats_bump compiles
+check_plain_path "$BIN"
 TMP="$SCRIPTS/.tmp.$$"
 rm -f "$TMP"
 # shellcheck disable=SC2086
@@ -326,5 +401,6 @@ mv -f "$TMP" "$BIN" || { rm -f "$TMP"; die "cannot install $BIN"; }
 
 rmdir "$LOCK" 2>/dev/null || true
 trap - EXIT
+KEEP_BIN="$BIN_NAME"
 gc
 exec "$BIN" "$@"

@@ -228,7 +228,9 @@ deadline and returns 124. The cache is
 Windows). Entries are content-addressed over the source, its relative imports,
 the compiler, the target and the flags; a `touch` does not rebuild, and an idle
 entry is collected after 24 hours (`SEED_SCRIPT_TTL` seconds; `0` disables
-expiry).
+expiry). `SEED_SCRIPT_MAX_BYTES` (default 512 MB) evicts least-recently-used
+entries, `seed cache stat` reports hits/misses/compiles, and the cache refuses a
+symlink or junction in its path. `seed run --clear-cache FILE.sd` starts clean.
 
 ```sh
 seed cache stat

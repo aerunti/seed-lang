@@ -51,7 +51,11 @@ All notable changes to Seed are recorded here. The project is alpha; the
 - `process_run_timeout(argv, ms)`: a POSIX child that outlives the deadline is
   killed with SIGKILL after 10 ms polling; Windows uses `WaitForSingleObject`
   plus `TerminateProcess`. The timeout status and return value are 124.
-- `tests/scripting/` with `run.sh` (26 checks) and `run.ps1` (25 checks),
+- Cache hardening: the script cache refuses symlinks/junctions, enforces
+  `SEED_SCRIPT_MAX_BYTES` with LRU eviction while keeping the running binary,
+  records hits/misses/compiles in `.stats`, and supports
+  `seed run --clear-cache`.
+- `tests/scripting/` with `run.sh` (30 checks) and `run.ps1` (26 checks),
   green on Linux, Windows (PowerShell 5.1) and macOS arm64, including a
   Unicode directory and a BOM+CRLF source.
 - `sdrun.cmd` and a launcher that falls back to Windows PowerShell 5.1 when

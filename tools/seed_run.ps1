@@ -42,7 +42,10 @@ $CacheRoot = if ($env:SEED_BIN) {
 $Scripts = Join-Path $CacheRoot 'scripts'
 $Index = Join-Path $Scripts 'index'
 $Ttl = if ($env:SEED_SCRIPT_TTL) { [int]$env:SEED_SCRIPT_TTL } else { 86400 }
+$MaxBytes = if ($env:SEED_SCRIPT_MAX_BYTES) { [int64]$env:SEED_SCRIPT_MAX_BYTES } else { 536870912 }
 $NoCache = ($env:SEED_SCRIPT_CACHE -eq '0')
+$ClearCache = $false
+$KeepBin = ''
 
 function Fail([string]$Message) {
     [Console]::Error.WriteLine("seed: $Message")
@@ -53,6 +56,7 @@ function Write-Usage([int]$Status = 2) {
     [Console]::Error.WriteLine(@'
 usage:
   seed run FILE.sd [--] [ARG...]
+  seed run --clear-cache FILE.sd [ARG...]
   seed cache stat
   seed cache clean [--all]
 
@@ -104,6 +108,31 @@ function Write-Meta([string]$Path, $Map) {
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }
 
+function Test-PlainPath([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            Fail "cache path is a symlink: $Path"
+        }
+    }
+}
+
+function Get-Stat([string]$Name) {
+    $stats = Join-Path $Scripts '.stats'
+    $m = Read-Meta $stats
+    if ($m.ContainsKey($Name)) { return [int64]$m[$Name] }
+    return 0
+}
+
+function Bump-Stat([string]$Name) {
+    $stats = Join-Path $Scripts '.stats'
+    $m = Read-Meta $stats
+    $v = 0
+    if ($m.ContainsKey($Name)) { $v = [int64]$m[$Name] }
+    $m[$Name] = "$($v + 1)"
+    Write-Meta $stats $m
+}
+
 function Get-Closure([string]$Source) {
     $seen = @{}
     $out = New-Object System.Collections.Generic.List[string]
@@ -143,22 +172,47 @@ function Get-ClosureHash([string[]]$Files) {
 }
 
 function Invoke-Gc {
-    if ($Ttl -eq 0) { return }
     $stamp = Join-Path $Scripts '.gc'
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $due = $true
     if (Test-Path -LiteralPath $stamp -PathType Leaf) {
         $last = [int64]([IO.File]::ReadAllText($stamp).Trim())
-        if ($now - $last -lt 3600) { return }
+        if ($now - $last -lt 3600) { $due = $false }
     }
-    [IO.File]::WriteAllText($stamp, "$now")
+    if ($due) {
+        [IO.File]::WriteAllText($stamp, "$now")
+        if ($Ttl -ne 0 -and (Test-Path -LiteralPath $Index -PathType Container)) {
+            foreach ($meta in Get-ChildItem -LiteralPath $Index -Filter '*.meta' -File) {
+                $m = Read-Meta $meta.FullName
+                $used = if ($m.ContainsKey('last_used')) { [int64]$m['last_used'] } else { 0 }
+                if ($now - $used -gt $Ttl) {
+                    if ($m.ContainsKey('binary')) { Remove-Item -LiteralPath (Join-Path $Scripts $m['binary']) -Force -ErrorAction SilentlyContinue }
+                    Remove-Item -LiteralPath $meta.FullName -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
     if (-not (Test-Path -LiteralPath $Index -PathType Container)) { return }
+    $entries = @()
+    $total = [int64]0
     foreach ($meta in Get-ChildItem -LiteralPath $Index -Filter '*.meta' -File) {
         $m = Read-Meta $meta.FullName
+        if (-not $m.ContainsKey('binary')) { continue }
+        $bin = $m['binary']
+        $path = Join-Path $Scripts $bin
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $len = [int64](Get-Item -LiteralPath $path).Length
         $used = if ($m.ContainsKey('last_used')) { [int64]$m['last_used'] } else { 0 }
-        if ($now - $used -gt $Ttl) {
-            if ($m.ContainsKey('binary')) { Remove-Item -LiteralPath (Join-Path $Scripts $m['binary']) -Force -ErrorAction SilentlyContinue }
-            Remove-Item -LiteralPath $meta.FullName -Force -ErrorAction SilentlyContinue
-        }
+        $entries += [pscustomobject]@{ Used = $used; Meta = $meta.FullName; Bin = $bin; Len = $len }
+        $total += $len
+    }
+    if ($total -le $MaxBytes) { return }
+    foreach ($entry in ($entries | Sort-Object Used)) {
+        if ($total -le $MaxBytes) { break }
+        if ($entry.Bin -eq $KeepBin) { continue }
+        Remove-Item -LiteralPath (Join-Path $Scripts $entry.Bin) -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $entry.Meta -Force -ErrorAction SilentlyContinue
+        $total -= $entry.Len
     }
 }
 
@@ -174,7 +228,7 @@ function Show-CacheStat {
             }
         }
     }
-    Write-Output "scripts=$n bytes=$bytes dir=$Scripts ttl=$Ttl"
+    Write-Output "scripts=$n bytes=$bytes max_bytes=$MaxBytes dir=$Scripts ttl=$Ttl hits=$(Get-Stat 'hits') misses=$(Get-Stat 'misses') compiles=$(Get-Stat 'compiles')"
 }
 
 function Clear-Cache([string]$Mode) {
@@ -208,6 +262,7 @@ $i = 0
 while ($i -lt $argv.Count) {
     $a = $argv[$i]
     if ($a -eq '--no-cache') { $NoCache = $true; $i++; continue }
+    if ($a -eq '--clear-cache') { $ClearCache = $true; $i++; continue }
     if ($a -eq '--') { $i++; break }
     if ($a -like '-*' -and $null -eq $source) { Write-Usage }
     if ($null -eq $source) {
@@ -231,7 +286,14 @@ $Flags = if ($env:SEED_SCRIPT_FLAGS) { $env:SEED_SCRIPT_FLAGS } else { '' }
 $CompilerInfo = Get-Item -LiteralPath $Seedc
 $CompilerId = "$($CompilerInfo.Length):$($CompilerInfo.LastWriteTimeUtc.Ticks)"
 
+Test-PlainPath $CacheRoot
+Test-PlainPath $Scripts
+Test-PlainPath $Index
 [void][IO.Directory]::CreateDirectory($Index)
+Test-PlainPath $CacheRoot
+Test-PlainPath $Scripts
+Test-PlainPath $Index
+if ($ClearCache) { Clear-Cache '--all' }
 
 $PathKey = (Get-Sha256 $SourceAbs).Substring(0, 16)
 $Meta = Join-Path $Index "$PathKey.meta"
@@ -254,7 +316,10 @@ if (-not $NoCache -and (Test-Path -LiteralPath $Meta -PathType Leaf)) {
         (Test-Path -LiteralPath $bin -PathType Leaf)) {
         $m['last_used'] = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         Write-Meta $Meta $m
+        Bump-Stat 'hits'
+        $KeepBin = $binName
         Invoke-Gc
+        Test-PlainPath $bin
         & $bin @ScriptArgs
         exit $LASTEXITCODE
     }
@@ -277,7 +342,10 @@ if (-not $NoCache -and (Test-Path -LiteralPath $Meta -PathType Leaf)) {
         $m['mtime'] = "$MTime"
         $m['last_used'] = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         Write-Meta $Meta $m
+        Bump-Stat 'hits'
+        $KeepBin = $BinName
         Invoke-Gc
+        Test-PlainPath $Bin
         & $Bin @ScriptArgs
         exit $LASTEXITCODE
     }
@@ -312,12 +380,17 @@ try {
             $m['mtime'] = "$MTime"
             $m['last_used'] = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             Write-Meta $Meta $m
+            Bump-Stat 'hits'
+            $KeepBin = $BinName
             Invoke-Gc
+            Test-PlainPath $Bin
             & $Bin @ScriptArgs
             exit $LASTEXITCODE
         }
     }
 
+    Bump-Stat 'misses'
+    Bump-Stat 'compiles'
     $tmp = Join-Path $Scripts ".tmp.$PID$Ext"
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     $compileArgs = @($SourceAbs, $tmp)
@@ -330,6 +403,7 @@ try {
     if ($onMac -and (Get-Command codesign -ErrorAction SilentlyContinue)) {
         & codesign --force --sign - $tmp 2>$null | Out-Null
     }
+    Test-PlainPath $Bin
     Move-Item -LiteralPath $tmp -Destination $Bin -Force
 
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -351,6 +425,8 @@ try {
     Remove-Item -LiteralPath $Lock -Force -ErrorAction SilentlyContinue
 }
 
+$KeepBin = $BinName
 Invoke-Gc
+Test-PlainPath $Bin
 & $Bin @ScriptArgs
 exit $LASTEXITCODE

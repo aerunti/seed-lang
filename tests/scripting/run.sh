@@ -180,5 +180,25 @@ SEED_SCRIPT_TTL=1 bash -c "sleep 2; bash '$RUN' cache clean" >/dev/null 2>&1
 n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
 eq "cache ttl clean" "${n:-x}" "0"
 
+# 12b. hardening: metrics, size cap/LRU and symlink refusal
+reset_cache
+bash "$RUN" "$HERE/hello.sd" >/dev/null
+stat=$(bash "$RUN" cache stat)
+case "$stat" in *hits=0*misses=1*compiles=1*) ok ;; *) bad "cache stats: $stat" ;; esac
+bash "$RUN" "$HERE/hello.sd" >/dev/null
+stat=$(bash "$RUN" cache stat)
+case "$stat" in *hits=1*) ok ;; *) bad "cache hit stats: $stat" ;; esac
+SEED_SCRIPT_TTL=0 SEED_SCRIPT_MAX_BYTES=1 bash "$RUN" "$HERE/args.sd" >/dev/null
+n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
+eq "cache size cap keeps active" "${n:-x}" "1"
+mkdir -p "$TMP/real"
+if ln -s "$TMP/real" "$TMP/link" 2>/dev/null; then
+  if SEED_BIN="$TMP/link" bash "$RUN" "$HERE/hello.sd" >/dev/null 2>&1; then
+    bad "cache symlink was accepted"
+  else
+    ok
+  fi
+fi
+
 printf 'scripting: %d checks, %d failures\n' "$CHECKS" "$FAILS"
 [ "$FAILS" -eq 0 ]

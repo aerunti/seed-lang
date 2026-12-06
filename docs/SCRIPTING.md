@@ -1,8 +1,8 @@
 # Plano: Seed como linguagem de script (Linux, macOS, Windows)
 
-Status: **Fases 0–3, `cwd`/`chdir`, `fs` mutável, `process` e timeout/kill nos
-três alvos implementados** (2026-12-06). Faltam sinais básicos e o runner em
-Seed.
+Status: **Fases 0–3, `cwd`/`chdir`, `fs` mutável, `process`, timeout/kill e o
+hardening do cache (symlink, LRU, métricas) implementados** (2026-12-06).
+Faltam sinais básicos, o runner em Seed e o release.
 Objetivo: permitir que um arquivo `.sd` seja executado diretamente, com a
 ergonomia de um `.sh`/`.py`, nos três alvos.
 
@@ -65,12 +65,13 @@ Estado original que bloqueava a trilha (2026-12-06):
 | stdin | `read_line()` com LF/CRLF/EOF (string vazia no EOF) |
 | stderr | `eprintln(string)` |
 | ambiente | `env(name)` nos três alvos (envp no POSIX; `GetEnvironmentVariableW` no Windows) |
-| testes | Linux 26/26 (`tests/scripting/run.sh`), Windows 25/25 (`run.ps1`, PowerShell 5.1), macOS 26/26; corpus nativo 365/365 |
+| testes | Linux 30/30 (`tests/scripting/run.sh`), Windows 26/26 (`run.ps1`, PowerShell 5.1), macOS 30/30; corpus nativo 365/365 |
 | caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
 | cwd/chdir | `cwd() -> string` e `chdir(path) -> int` (0 ou negativo) nos três alvos; suíte cobre ida/volta e falha |
 | fs mutável | `mkdir(path)`, `remove(path)` (arquivo ou diretório vazio), `rename(old,new)` e `stat(path)` (−1 ausente, 0 arquivo, 1 diretório, 2 outro) nos três |
 | processo | `process_run(argv)`, `process_capture(argv)` e `process_status()` no Linux (fork/execve/pipe/wait4), no macOS arm64 (posix_spawn + file actions + waitpid) e no Windows (`CreateProcessA` + `CreatePipe` + `STARTUPINFOA`); o runner Windows cita só os argumentos que precisam |
 | timeout/kill | `process_run_timeout(argv, ms)` espera no máximo `ms`; no estouro mata o filho (SIGKILL/`TerminateProcess`) e retorna/registra 124 |
+| hardening do cache | symlink/junction recusado; teto `SEED_SCRIPT_MAX_BYTES` com LRU; `.stats` com hits/misses/compiles; `--clear-cache` |
 
 Limitações atuais: sinais básicos (Ctrl-C/SIGTERM) e o runner em Seed dependem
 do restante da Fase 4/5. O modo script funciona no PowerShell 5.1; o modo
@@ -215,19 +216,21 @@ Regras:
   4. hash diferente → compila, instala e atualiza o índice.
 - **TTL**: **ociosidade** de 24 h desde `last_used`, não desde a criação — um
   script usado todo dia nunca recompila. `SEED_SCRIPT_TTL` em segundos; `0`
-  desativa a expiração. A coleta é oportunista (no máximo 1×/h, marcador
-  `.gc`). O teto de tamanho/LRU está previsto, não implementado.
+  desativa a expiração. A coleta TTL é oportunista (no máximo 1×/h, marcador
+  `.gc`). O teto `SEED_SCRIPT_MAX_BYTES` (padrão 512 MB) roda em toda execução e
+  despeja entradas por LRU, preservando o binário que está sendo executado.
 - **Concorrência**: lock por fonte via `mkdir` atômico; dois `seed run`
   simultâneos compilam no máximo uma vez.
 - **Invalidação**: conteúdo da fonte e imports, identidade do compilador,
   alvo e flags. `mtime` sozinho (touch, checkout, rsync) não invalida.
 - **Segurança**: diretório 0700, binários 0755; o hash é a fonte de verdade.
-  A recusa explícita de symlink fica para o hardening (Fase 5).
+  `SEED_BIN`, `scripts/`, `index/` e o binário de destino são recusados se forem
+  symlink (ou junction no Windows), antes de qualquer leitura/execução.
 - **macOS**: `codesign --force --sign -` no temporário antes do rename
   (implementado no runner, a validar no `macmini`).
-- **Inspeção/limpeza**: `seed cache stat`, `seed cache clean [--all]`;
-  `--no-cache`/`SEED_SCRIPT_CACHE=0` para depuração; métricas de hit/miss e
-  tempo ficam para o hardening.
+- **Inspeção/limpeza**: `seed cache stat` (scripts, bytes, teto, TTL, hits,
+  misses, compiles), `seed cache clean [--all]`, `seed run --clear-cache`;
+  `--no-cache`/`SEED_SCRIPT_CACHE=0` para depuração.
 
 ## 6. Fases
 
@@ -314,7 +317,8 @@ ler stdin em pipeline) nos três alvos.
 
 Entregáveis:
 
-1. segurança do cache (symlink, permissões, corrida);
+1. segurança do cache (symlink, permissões, corrida) — **feito**: recusa de
+   symlink/junction, 0700/0755, lock e rename atômico;
 2. docs `docs/SCRIPTING.md`, `seed run --help`, exemplos;
 3. CHANGELOG e release notes;
 4. `make gates`/`make libs` + matriz completa;
