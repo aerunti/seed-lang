@@ -1,4 +1,4 @@
-// seedc.sd â€” R8a (S2a): lexer, parser, and ELF64 emitter written in Seed.
+// seedc.sd â€” compiler: lexer, parser, and ELF64 emitter written in Seed.
 //
 // Compiled subset: 64-bit integers and string literals.
 //   fn / parameters (up to 6) / return / let / assignment
@@ -250,7 +250,7 @@ let g_msg_map = "seedc: Map overflow\n";
 let g_msg_key = "seedc: missing key in Map\n";
 let g_msg_int = "seedc: int() from invalid string\n";
 // N6: the boot image (MBR + stage 2) as hex. The source of truth is
-// experiments/r8/boot.S and boot2.S; `make boot` re-assembles both and fails if
+// tests/compiler/boot.S and boot2.S; `make boot` re-assembles both and fails if
 // these bytes differ, so the blobs cannot drift away from their sources.
 // Four 256-byte chunks: a single very long line crashes the bootstrap compiler.
 // The boot sector carries an 8-byte magic and then the two values a bare image

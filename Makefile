@@ -127,7 +127,7 @@ llm-refs:
 llm-baseline:
 	./tools/llm_baseline.sh
 
-.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
+.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
 
 test-native:
 	bash tests/run_tests_native.sh
@@ -188,7 +188,7 @@ boot:
 
 # Gate tiers. smoke is documentation/spec only; fast is the core compiler
 # corpus with a shared toolchain; broad is the complete behavior matrix; full
-# adds the cold-chain bootstrap, R8 and self-host validation. The cold chain is
+# adds the cold-chain bootstrap, compiler corpus and self-host validation. The cold chain is
 # still a gate, but it runs once in full instead of in every test.
 gates-smoke:
 	+@$(MAKE) --no-print-directory -j1 docs budget surface-audit
@@ -211,7 +211,7 @@ gates-fast: gates-smoke toolchain
 	@echo "gates-fast: ok"
 
 gates-broad: gates-fast
-	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc http-adoption ffi codegen-native r8-control seed-deps
+	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc http-adoption ffi codegen-native compiler-control seed-deps
 	@echo "gates-broad: ok"
 
 cold-chain:
@@ -219,7 +219,7 @@ cold-chain:
 	@echo "cold-chain: ok"
 
 gates-full: gates-broad
-	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) cold-chain r8 r8h5 seedbuild
+	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) cold-chain compiler compiler-selfhost seedbuild
 	@echo "gates-full: ok"
 
 gates: gates-full
@@ -232,7 +232,7 @@ fuzz-native:
 # un-wired while the corpus was translated, which let the goldens rot.
 seed0-diff:
 	+@$(MAKE) --no-print-directory -C bootstrap seed0
-	bash bootstrap/tests/run_diff.sh
+	bash tests/bootstrap/run_diff.sh
 
 control-native:
 	bash tests/negative_control_native.sh
@@ -243,13 +243,13 @@ budget: toolchain
 docs: toolchain
 	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tools/seed/doc_consistency.sd
 
-# Development-time bench (experiments/devtime): builds the Seed entry and runs
+# Development-time bench (tests/devtime): builds the Seed entry and runs
 # the 22 acceptance cases plus the 100k-line check. Not a runtime benchmark.
 bench-devtime:
-	bash experiments/devtime/harness/run.sh seed
+	bash tests/devtime/harness/run.sh seed
 
 bench-devtime-all:
-	bash experiments/devtime/harness/run.sh c go rust seed
+	bash tests/devtime/harness/run.sh c go rust seed
 
 seedc-io:
 	bash tests/seedc_io.sh
@@ -318,24 +318,24 @@ libs:
 	  echo "libs: ../seed-libs not present (skipped)"; \
 	fi
 
-r8:
-	bash experiments/r8/run.sh
+compiler:
+	bash tests/compiler/run.sh
 
-r8-control: toolchain
-	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tests/test_r8_gate.sd
+compiler-control: toolchain
+	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tests/test_compiler_gate.sd
 
 # N9 P3/P4 — cold bootstrap chain gate (Milestone A): cc -> seed0 -> S1 ->
 # S2 -> S3 with no Python in the chain, corpus through the chain, provenance.
-r8-cold:
-	bash experiments/r8/coldchain.sh
+compiler-cold:
+	bash tests/compiler/coldchain.sh
 
-# N9 P6 — Milestone B gate: the required paths (r8, test-native,
-# control-native, r8-cold) run inside a PATH sandbox with no Python binary.
-r8-nodeps:
-	bash experiments/r8/nodeps.sh
+# N9 P6 — Milestone B gate: the required paths (compiler, test-native,
+# control-native, compiler-cold) run inside a PATH sandbox with no Python binary.
+compiler-nodeps:
+	bash tests/compiler/nodeps.sh
 
-# R8h5 — self-host gate: seedc compiles itself and the generated binary
+# compiler-selfhost — self-host gate: seedc compiles itself and the generated binary
 # compiles the corpus.
-r8h5:
-	bash experiments/r8/selfhost.sh
+compiler-selfhost:
+	bash tests/compiler/selfhost.sh
 

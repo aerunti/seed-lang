@@ -1,4 +1,0 @@
-// hello.sd — minimal R8a target: string and function call.
-fn main() {
-  print("hello, world");
-}

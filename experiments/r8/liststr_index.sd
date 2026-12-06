@@ -1,5 +1,0 @@
-// liststr_index.sd — R8h1: out-of-range get on List[string] exits 1.
-fn main() {
-  let l = List[string]();
-  print(get(ref l, 0));
-}

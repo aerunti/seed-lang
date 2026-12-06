@@ -1,6 +1,0 @@
-// map_missing.sd — R8f: get of a missing key exits 1 with a message.
-fn main() {
-  let m = Map[string, int]();
-  set(ref m, "a", 1);
-  print(get(ref m, "b"));
-}

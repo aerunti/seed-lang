@@ -261,17 +261,17 @@ Consequências diretas:
   `bootstrap/*.c`**) produzem **mesmo `rc` e mesmo `sha256` de ELF em 88/88
   casos**. O compilador é determinístico dentro de cada host e idêntico entre
   os dois.
-- Os `bootstrap/tests/goldens/corpus/*.sha` do worktree estavam **defasados em
+- Os `tests/bootstrap/goldens/corpus/*.sha` do worktree estavam **defasados em
   relação às fontes atuais** (Windows e Linux concordavam entre si e divergiam
   do golden). Foram re-gravados a partir das fontes atuais (87 shas; backup em
   `%TEMP%\opencode\goldens-corpus-backup-*`). Não era defeito do port.
-- `bootstrap/tests/run_diff.sh` **completo** (positivos + runtime + negativos +
+- `tests/bootstrap/run_diff.sh` **completo** (positivos + runtime + negativos +
   corpus): **`fails=0` no Windows e `fails=0` no Linux**, com os mesmos goldens.
 - `_setmode(_fileno(stdout/stderr), _O_BINARY)` implementado em
   `bootstrap/main.c` (guarda `_WIN32`); o build continua com
   `-D__USE_MINGW_ANSI_STDIO=1`.
 - `.gitattributes` adicionado para impedir que `core.autocrlf` reescreva
-  goldens (`bootstrap/tests/goldens/** -text`, `*.sha/*.rc/*.err -text`,
+  goldens (`tests/bootstrap/goldens/** -text`, `*.sha/*.rc/*.err -text`,
   `*.elf/*.file binary`, `*.out eol=lf`).
 - `07_import` exige `examples/lib/` presente. A primeira cópia via pipe do
   PowerShell truncou o `math.sd` (artefato de harness, não do compilador);
@@ -285,7 +285,7 @@ Reprodução no Windows (Git Bash):
 ```sh
 source /c/dev/toolchains/activate.sh
 make -C bootstrap seed0 CC=gcc CFLAGS='-std=c11 -O2 -Wall -Wextra -I. -D__USE_MINGW_ANSI_STDIO=1'
-SEED0_BIN="$PWD/bootstrap/seed0.exe" bash bootstrap/tests/run_diff.sh
+SEED0_BIN="$PWD/bootstrap/seed0.exe" bash tests/bootstrap/run_diff.sh
 ```
 
 No Linux, com as mesmas fontes e o mesmo `bootstrap/*.c`, o mesmo
@@ -452,7 +452,7 @@ natural do M2 é "recusa com mensagem" → "escreve PE mínimo" → "roda hello"
 
 Medido nesta árvore com `tests/windows_corpus.sh` (o driver criado nesta
 etapa; `bootstrap/seed0.exe` interpretando `compiler/seedc.sd`, modo
-`windows`) e `bootstrap/tests/run_diff.sh` para o alvo Linux:
+`windows`) e `tests/bootstrap/run_diff.sh` para o alvo Linux:
 
 | o que | número medido |
 |---|---|
@@ -495,7 +495,7 @@ As três causas medidas, cada uma com o port e o Linux separados:
 
 Classe nova do driver, e por que ela não é uma desculpa: `gap` é um exemplo cujo
 erro de compilação no modo Windows é **byte-idêntico** ao do modo Linux sob o
-mesmo seed0 **e** já está registrado em `bootstrap/tests/goldens/corpus/*.err`.
+mesmo seed0 **e** já está registrado em `tests/bootstrap/goldens/corpus/*.err`.
 Hoje é um só (`79_parallel_reduce`: o próprio seed0 cai em `get expects a
 variable to borrow` nos dois alvos). É limitação de stage-0, contada à parte —
 nunca somada a `ok`.
@@ -551,7 +551,7 @@ em qemu nas duas árvores.
 O que **não** foi feito, registrado como limite desta verificação: `make boot`
 não roda em árvore híbrida. Sobrepor o `compiler/` desta árvore ao host dá
 `seedc: line 15: expected ';'` na perna de cadeia fria, e a árvore nativa do
-host morre antes por causa do `experiments/r8` excluído da cópia — os dois são
+host morre antes por causa do `tests/compiler` excluído da cópia — os dois são
 a divergência da Etapa 0 (§0.2), não o salto. A prova do bare aqui é (a) o
 alvo medido na imagem e (b) o A/B em qemu de programa a programa.
 
@@ -569,7 +569,7 @@ afirmação anterior de `NtCreateDirectoryObject 0xC0000022` não se reproduz):
 | gate | resultado medido |
 |---|---|
 | `bash tests/windows_corpus.sh` | **ok=79, refused=9, gaps=0, breaks=0**, exit 0 |
-| `SEED0_BIN=bootstrap/seed0.exe bash bootstrap/tests/run_diff.sh` | **fails=0** medido neste host em 2026-11-25 (contrato de bytes Linux intacto, mesmo golden de `01_hello`). **Não reproduzível na árvore de 2026-11-28: fails=90 — §0.8** |
+| `SEED0_BIN=bootstrap/seed0.exe bash tests/bootstrap/run_diff.sh` | **fails=0** medido neste host em 2026-11-25 (contrato de bytes Linux intacto, mesmo golden de `01_hello`). **Não reproduzível na árvore de 2026-11-28: fails=90 — §0.8** |
 
 Os 9 recusados são todos de superfície que ainda não existe no alvo, e agora
 saem como recusa explícita, não como erro interno: `06_unsafe_mmio`,
@@ -769,7 +769,7 @@ onde eles divergem; nada nesta seção é estimado.
 | `bash tests/windows_corpus.sh` | **ok=89, refused=1, gaps=0, breaks=0**, exit 0 |
 | recusa restante | **`06_unsafe_mmio`** apenas, por `cap_mmio()` |
 | `pwsh -File tests/windows_corpus.ps1` | **cases=125, ok=124, refused=1, gaps=0, breaks=0, skipped=0**, exit 0 |
-| `SEED0_BIN=bootstrap/seed0.exe bash bootstrap/tests/run_diff.sh` | **`fails=90` (90 de 90)**, exit 1 |
+| `SEED0_BIN=bootstrap/seed0.exe bash tests/bootstrap/run_diff.sh` | **`fails=90` (90 de 90)**, exit 1 |
 
 A perna PowerShell é a que cobre os stubs que o corpus `.sh` não alcança —
 `read_dir`, `beneath`, `fd_limit`, `read_dir_file_failure`, `long_path`,
@@ -789,7 +789,7 @@ Duas afirmações deste documento estavam falsas e estão corrigidas aqui:
    `parallel for` nem de thread no checker desta árvore, e `cap_threads()` é
    `return 1`.
 2. **O gate Linux não está verde nesta árvore.** As 90 imagens do corpus têm
-   sha256 diferente do gravado em `bootstrap/tests/goldens/corpus/`, os 90
+   sha256 diferente do gravado em `tests/bootstrap/goldens/corpus/`, os 90
    arquivos `.err` de golden estão vazios (o que torna a perna de comparação de
    stderr vacuosa), e o resultado é determinístico entre execuções. Isso é
    deriva de goldens não re-gravados depois de 26/11, não uma regressão
@@ -1234,7 +1234,7 @@ compiler/cg_io_tasks.sd         (muda)    CreateThread + prólogo + desk; sem
 compiler/cg_function.sd         (muda)    guard lê o piso via TEB no Windows
 compiler/cg_aggregates.sd       (muda)    idem (guard de cópia)
 compiler/cg_memory.sd           (muda)    idem (guard de cópia)
-tests/, bootstrap/tests/        (muda)    goldens por alvo + harness
+tests/, tests/bootstrap/        (muda)    goldens por alvo + harness
 docs/                           (muda)    SUPPORT/DEVELOPMENT/DECISIONS
 ```
 

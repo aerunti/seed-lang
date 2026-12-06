@@ -40,7 +40,7 @@ which lessons still apply and which items are closed by architecture.
 make gates-smoke       # contract/spec/docs
 make gates-fast       # compiler corpus and installed toolchain
 make gates-broad      # behavior matrix
-make gates            # cold chain, R8, self-host, seedbuild
+make gates            # cold chain, compiler, self-host, seedbuild
 make install-check    # installed workflow
 ```
 

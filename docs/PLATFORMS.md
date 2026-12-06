@@ -143,7 +143,7 @@ source
   `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` for `/usr/lib/libSystem.B.dylib`,
   `LC_SYMTAB`/`LC_DYSYMTAB`, dyld bind metadata and `LC_CODE_SIGNATURE`.
   A static Mach-O without libSystem is not a valid macOS application; the
-  experiment in `experiments/macos/` records that result.
+  experiment in `tests/macos/` records that result.
 - `--linker=external` is the documented escape hatch for C/static libraries and
   frameworks. It is the equivalent of Go's cgo path: allowed, explicit, and not
   the default for Seed-only code.

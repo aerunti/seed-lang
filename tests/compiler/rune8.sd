@@ -1,0 +1,10 @@
+// compiler: rune print in UTF-8 (1 to 3 bytes).
+fn main() {
+  print(rune("a"));
+  print(rune(233));
+  print(rune(231));
+  print(rune(0x4E16));
+  let base = rune(0x4E00);
+  let d = base + 0x16;
+  print(d);
+}

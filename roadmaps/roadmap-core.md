@@ -163,7 +163,7 @@ is reverted.
 make gates-smoke     # docs/spec/budget/surface audit
 make gates-fast      # core corpus + surface + installed toolchain
 make gates-broad     # complete behavior matrix without cold chain
-make gates           # full: broad + cold chain + R8 + self-host + seedbuild
+make gates           # full: broad + cold chain + compiler + self-host + seedbuild
 make install-check   # installed compiler and project workflow
 make libs            # sibling seed-libs tests and CLI consumer
 ```

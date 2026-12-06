@@ -1,0 +1,27 @@
+// compiler: local Map on the heap — two 400-key Maps in the same function,
+// copy by value and Map by `ref` parameter. Before: 2*513 frame slots.
+fn poe(ref m: Map[string, int], k: string, v: int) {
+  set(ref m, k, v);
+}
+fn main() {
+  let m = Map[string, int]();
+  let n = Map[string, int]();
+  let i = 0;
+  while i < 400 {
+    set(ref m, "k" + str(i), i * 3);
+    poe(ref n, "z" + str(i), i);
+    i = i + 1;
+  }
+  print(len(m));
+  print(len(n));
+  print(get(ref m, "k399"));
+  print(get(ref n, "z0"));
+  print(has(ref m, "k400"));
+  let c = m;
+  set(ref c, "extra", 7);
+  print(len(c));
+  print(len(m));
+  print(get(ref c, "k0"));
+  print(key_at(ref c, 0));
+  print(value_at(ref c, 400));
+}

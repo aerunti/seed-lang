@@ -20,13 +20,13 @@ All notable changes to Seed are recorded here. The project is alpha; the
   and runs from `make surface-coverage`. Differential matches on Linux, macOS
   arm64 and Windows, including the missing-name failure path.
 - `tools/seed/doc_consistency.sd`: the normative docs gate (LANGUAGE §10,
-  grammar, §7.1 builtin table and r8 corpora) with the seven mutation controls;
+  grammar, §7.1 builtin table and compiler corpora) with the seven mutation controls;
   replaces `tools/doc_consistency.sh` and runs from `make docs`. Its output
   matches the shell on success and on a surface-count failure.
-- `tests/test_r8_gate.sd`: the r8 negative control is now Seed; it runs the
+- `tests/test_compiler_gate.sd`: the compiler negative control is now Seed; it runs the
   corpus through `/bin/bash`, captures stdout and the exit status, and checks
-  the exact failure diagnostic. Replaces `tests/test_r8_gate.sh`; `make
-  r8-control` is green.
+  the exact failure diagnostic. Replaces `tests/test_compiler_gate.sh`; `make
+  compiler-control` is green.
 - `tools/seed/seedbuild.sd`: the build/cache driver is now Seed. `seed0`
   interprets it on the cold path (cc -> seed0 -> S1) and `seedc` compiles it on
   the warm path; the compiler/artifact cache, closure snapshots, corruption

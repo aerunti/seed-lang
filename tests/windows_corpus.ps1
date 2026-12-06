@@ -173,7 +173,7 @@ try {
             if ($compile.Stderr.Contains('not available on the Windows target')) {
                 $refused++; $refusedList.Add($name); continue
             }
-            $referenceError = Join-Path $Root ("bootstrap/tests/goldens/corpus/$name.err")
+            $referenceError = Join-Path $Root ("tests/bootstrap/goldens/corpus/$name.err")
             if (Test-Path -LiteralPath $referenceError) {
                 $linuxOut = Join-Path $Temp ($name + '.linux')
                 $linux = Invoke-Native $Seed0 @('compiler/seedc.sd', '--', ('examples/' + $name + '.sd'), $linuxOut) $Root $CompileTimeoutSeconds

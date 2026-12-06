@@ -1,0 +1,1219 @@
+// seedc.sd — compiler: lexer, parser and ELF64 emitter written in Seed.
+//
+// Compiled subset: 64-bit integers and string literals.
+//   fn / parameters (up to 6) / return / let / assignment
+//   print(int) and print("texto") / if / else / while / for i in a..b
+//   + - * / % / comparisons / - unary / calls
+// Outside the subset (diagnosed, never silently accepted): struct, enum,
+// match, List/Map/Buf, f64, rune, unsafe, tasks, imports.
+//
+// Usage: bin/seed0 compiler/seedc.sd -- alvo.sd saida.elf
+
+const TK_IDENT = 1;
+const TK_STRING = 2;
+const TK_INT = 3;
+const TK_PUNCT = 4;
+const TK_EOF = 5;
+
+const N_LET = 1;
+const N_ASSIGN = 2;
+const N_PRINT = 3;
+const N_IF = 4;
+const N_WHILE = 5;
+const N_RETURN = 6;
+const N_EXPRSTMT = 7;
+const N_BLOCK = 8;
+const N_FOR = 9;
+const N_INT = 20;
+const N_STR = 21;
+const N_VAR = 22;
+const N_BIN = 23;
+const N_NEG = 24;
+const N_CALL = 25;
+const N_STRUCTLIT = 26;
+const N_FIELD = 27;
+const N_BUFNEW = 28;
+const N_LISTNEW = 29;
+const N_SLICE = 30;
+const N_MAPNEW = 31;
+const TAG_SCALE = 1024;   // enc = slot*TAG_SCALE + tag; tag 0=int, 1=bool, 2+i=struct
+const N_BUFFERNEW = 32;
+const N_BYTESOF = 33;
+const N_INDEX = 34;
+const N_INDEXSET = 35;
+const N_BREAK = 36;
+const N_CONTINUE = 37;
+const N_NOT = 38;
+const TAG_BYTES = 516;
+
+const OP_ADD = 1;
+const OP_SUB = 2;
+const OP_MUL = 3;
+const OP_DIV = 4;
+const OP_MOD = 5;
+const OP_EQ = 6;
+const OP_NE = 7;
+const OP_LT = 8;
+const OP_LE = 9;
+const OP_GT = 10;
+const OP_GE = 11;
+const OP_OR = 12;
+const OP_AND = 13;
+const OP_BOR = 14;
+const OP_BXOR = 15;
+const OP_BAND = 16;
+const OP_SHL = 17;
+const OP_SHR = 18;
+
+const CODE_OFF = 120;      // ELF64 header (64) + 1 program header (56)
+const VADDR = 4194304;     // 0x400000
+const FRAME = 16384;       // 2048 slots of 8 bytes
+const TAG_BUF = 512;       // Buf tag in slot encoding
+const TAG_LIST = 513;      // List[int] tag
+const TAG_STR = 514;       // string tag (descriptor {ptr,len,owner_base})
+const TAG_MAP = 515;       // Map[string,int] tag
+const MAP_CAP = 256;       // entries per Map (fixed)
+const MAP_SLOTS = 513;     // 1 count slot + 256 * (key, value)
+const LIST_CAP = 512;      // elements per List (fixed, no allocator)
+const LIST_SLOTS = 129;    // 1 len slot + 128 elements
+const BUF_CAP = 512;       // bytes per Buf (fixed, no allocator)
+const BUF_SLOTS = 65;      // 1 len slot + 64 data slots
+const MAX_SLOTS = 2048;
+// .bss for descriptors, lists and concatenation. Compiling seedc.sd itself
+// generates ~20 thousand 64 B nodes (1.3 MB) plus the list doubling: 1 MiB did not fit.
+const HEAP = 33554432;     // 32 MiB
+
+struct Token {
+  kind: int;
+  start: int;
+  len: int;
+  line: int;
+}
+
+struct Node {
+  kind: int;
+  ival: int;
+  op: int;
+  name: string;
+  kids: List[int];
+  fields: List[string];
+}
+
+struct StructDef {
+  name: string;
+  fields: List[string];
+  ftypes: List[string];
+  foffs: List[int];
+  felem: List[int];
+  size: int;
+}
+
+let g_msg_buf = "seedc: Buf overflow\n";
+let g_msg_list = "seedc: List overflow\n";
+let g_msg_index = "seedc: index out of bounds in List\n";
+let g_msg_pop = "seedc: pop from empty List\n";
+let g_msg_map = "seedc: Map overflow\n";
+let g_msg_key = "seedc: missing key in Map\n";
+let g_msg_int = "seedc: int() from invalid string\n";
+let g_cursor_off = 0;
+let g_true_off = 0;
+let g_false_off = 0;
+let g_nl_off = 0;
+let g_rt_alloc = 0;
+let g_rt_map_find = 0;
+let g_rt_str_int = 0;
+let g_rt_str_retain = 0;
+let g_rt_str_release = 0;
+let g_rt_str_retain_chars = 0;
+let g_rt_list_reserve = 0;
+let g_rt_list_grow = 0;
+let g_rt_list_copy = 0;
+let g_rt_write_file = 0;
+let g_rt_read_file = 0;
+let g_rt_pathz = 0;
+let g_rt_die = 0;
+let g_argc_off = 0;
+let g_argv_off = 0;
+let g_elem_off = 0;
+let g_sdesc_off = 0;
+let g_ldesc_off = 0;
+let g_rt_append_bytes = 0;
+let g_msg_buf_off = 0;
+let g_msg_list_off = 0;
+let g_msg_index_off = 0;
+let g_msg_pop_off = 0;
+let g_msg_map_off = 0;
+let g_msg_key_off = 0;
+let g_msg_int_off = 0;
+
+let g_ret = Map[string, int]();
+let g_ltag = Map[string, int]();
+let g_gvar = Map[string, int]();   // global -> data offset
+let g_gtag = Map[string, int]();   // global -> tag
+let g_gstr_desc = List[int]();     // offsets of string descriptors
+let g_gstr_text = List[int]();     // offsets of the text
+let g_gstr_len = List[int]();
+let g_goff = List[int]();          // (global slot - 512) -> data offset
+let g_gsym = List[string]();
+let g_const = Map[string, int]();
+let g_loops = List[int]();   // stack: [end, top] per loop
+let g_fret = Map[string, int]();   // return per function -> tag
+let g_fref = Map[string, int]();   // mask of 'ref' parameters per function
+let g_gneg = Map[string, int]();   // name -> global enc
+let g_gint_off = List[int]();      // offsets of int globals
+let g_gint_val = List[int]();      // initial values
+let g_lel = Map[string, int]();
+let g_lcap = Map[string, int]();
+let g_structs = List[StructDef]();
+let g_sindex = Map[string, int]();
+
+struct Fn {
+  name: string;
+  nparams: int;
+  params: List[string];
+  ptypes: List[string];
+  ret: string;
+  body: int;
+}
+
+// ------------------------------------------------------------------ lexer
+
+fn is_hex(b: u8) -> bool {
+  return is_digit(b) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
+}
+
+fn hexval(t: string) -> int {
+  let i = 2;
+  let v = 0;
+  while i < len(t) {
+    let c = byte_at(t, i);
+    let d = 0;
+    if c >= 48 && c <= 57 {
+      d = c - 48;
+    } else if c >= 97 && c <= 102 {
+      d = c - 87;
+    } else {
+      d = c - 55;
+    }
+    v = v * 16 + d;
+    i = i + 1;
+  }
+  return v;
+}
+
+fn tonum(t: string) -> int {
+  if len(t) > 2 && t[0..2] == "0x" {
+    return hexval(t);
+  }
+  return int(t);
+}
+
+fn is_alpha(b: u8) -> bool {
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+fn is_digit(b: u8) -> bool {
+  return b >= 48 && b <= 57;
+}
+
+fn is_space(b: u8) -> bool {
+  return b == 32 || b == 9 || b == 13;
+}
+
+fn lex(src: string, ref tokens: List[Token]) {
+  let i = 0;
+  let line = 1;
+  while i < len(src) {
+    let b = byte_at(src, i);
+    if b == 10 {
+      line = line + 1;
+      i = i + 1;
+    } else if is_space(b) {
+      i = i + 1;
+    } else if b == 47 && i + 1 < len(src) && byte_at(src, i + 1) == 47 {
+      while i < len(src) && byte_at(src, i) != 10 {
+        i = i + 1;
+      }
+    } else if is_alpha(b) {
+      let start = i;
+      while i < len(src) {
+        let c = byte_at(src, i);
+        if !is_alpha(c) && !is_digit(c) {
+          break;
+        }
+        i = i + 1;
+      }
+      push(ref tokens, Token { kind: TK_IDENT, start: start, len: i - start,
+                               line: line });
+    } else if is_digit(b) {
+      let start = i;
+      if b == 48 && i + 1 < len(src) && byte_at(src, i + 1) == 120 {
+        i = i + 2;
+        while i < len(src) && is_hex(byte_at(src, i)) {
+          i = i + 1;
+        }
+      } else {
+        while i < len(src) && is_digit(byte_at(src, i)) {
+          i = i + 1;
+        }
+      }
+      push(ref tokens, Token { kind: TK_INT, start: start, len: i - start,
+                               line: line });
+    } else if b == 34 {
+      let start = i + 1;
+      i = i + 1;
+      while i < len(src) && byte_at(src, i) != 34 {
+        if byte_at(src, i) == 92 {
+          i = i + 1;   // escape: decoded when emitting the literal
+        }
+        if byte_at(src, i) == 10 {
+          die("seedc: line " + str(line) + ": unterminated string");
+        }
+        i = i + 1;
+      }
+      if i >= len(src) {
+        die("seedc: line " + str(line) + ": unterminated string");
+      }
+      push(ref tokens, Token { kind: TK_STRING, start: start, len: i - start,
+                               line: line });
+      i = i + 1;
+    } else {
+      push(ref tokens, Token { kind: TK_PUNCT, start: i, len: 1, line: line });
+      i = i + 1;
+    }
+  }
+  push(ref tokens, Token { kind: TK_EOF, start: len(src), len: 0, line: line });
+}
+
+// --------------------------------------------------------------- parsing
+
+fn tok(ref tokens: List[Token], pos: int) -> Token {
+  if pos >= len(tokens) {
+    return Token { kind: TK_EOF, start: 0, len: 0, line: 0 };
+  }
+  return get(ref tokens, pos);
+}
+
+fn ttext(ref tokens: List[Token], pos: int, src: string) -> string {
+  let t = tok(ref tokens, pos);
+  return src[t.start..(t.start + t.len)];
+}
+
+fn fail_at(ref tokens: List[Token], pos: int, msg: string) {
+  let t = tok(ref tokens, pos);
+  die("seedc: line " + str(t.line) + ": " + msg);
+}
+
+fn is_punct(ref tokens: List[Token], pos: int, src: string,
+            ch: string) -> bool {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_PUNCT {
+    return false;
+  }
+  return ttext(ref tokens, pos, src) == ch;
+}
+
+fn is_word(ref tokens: List[Token], pos: int, src: string,
+            word: string) -> bool {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT {
+    return false;
+  }
+  return ttext(ref tokens, pos, src) == word;
+}
+
+fn expect_punct(ref tokens: List[Token], ref pos: int, src: string,
+                ch: string) {
+  if !is_punct(ref tokens, pos, src, ch) {
+    fail_at(ref tokens, pos, "expected '" + ch + "'");
+  }
+  pos = pos + 1;
+}
+
+fn expect_ident(ref tokens: List[Token], ref pos: int, src: string,
+                name: string) {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT || ttext(ref tokens, pos, src) != name {
+    fail_at(ref tokens, pos, "expected '" + name + "'");
+  }
+  pos = pos + 1;
+}
+
+fn take_type(ref tokens: List[Token], ref pos: int, src: string) -> string {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT {
+    fail_at(ref tokens, pos, "expected type");
+  }
+  let name = ttext(ref tokens, pos, src);
+  pos = pos + 1;
+  return name;
+}
+
+fn parse_type(src: string, ref tokens: List[Token], ref pos: int) -> string {
+  let t = take_type(ref tokens, ref pos, src);
+  if t == "List" && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let et = take_type(ref tokens, ref pos, src);
+    expect_punct(ref tokens, ref pos, src, "]");
+    return "List[" + et + "]";
+  }
+  if t == "Map" && is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let kt = take_type(ref tokens, ref pos, src);
+    expect_punct(ref tokens, ref pos, src, ",");
+    let vt = take_type(ref tokens, ref pos, src);
+    expect_punct(ref tokens, ref pos, src, "]");
+    return "Map[" + kt + "," + vt + "]";
+  }
+  return t;
+}
+
+fn take_ident(ref tokens: List[Token], ref pos: int, src: string) -> string {
+  let t = tok(ref tokens, pos);
+  if t.kind != TK_IDENT {
+    fail_at(ref tokens, pos, "expected identifier");
+  }
+  let name = ttext(ref tokens, pos, src);
+  pos = pos + 1;
+  return name;
+}
+
+// --------------------------------------------------------- AST nodes
+
+fn n0(kind: int) -> Node {
+  return Node { kind: kind, ival: 0, op: 0, name: "",
+                kids: List[int](), fields: List[string]() };
+}
+
+fn n1(kind: int, a: int) -> Node {
+  let kids = List[int]();
+  push(ref kids, a);
+  return Node { kind: kind, ival: 0, op: 0, name: "", kids: kids,
+                fields: List[string]() };
+}
+
+fn n2(kind: int, a: int, b: int) -> Node {
+  let kids = List[int]();
+  push(ref kids, a);
+  push(ref kids, b);
+  return Node { kind: kind, ival: 0, op: 0, name: "", kids: kids,
+                fields: List[string]() };
+}
+
+fn n_int(v: int) -> Node {
+  let n = n0(N_INT);
+  n.ival = v;
+  return n;
+}
+
+fn append_uesc(ref data: Buf, text: string) -> int {
+  // copies text to data decoding \n, \t, \" and \\; returns the length
+  let i = 0;
+  let n = 0;
+  while i < len(text) {
+    let c = byte_at(text, i);
+    if c == 92 && i + 1 < len(text) {
+      let e = byte_at(text, i + 1);
+      let d = e;
+      if e == 110 {
+        d = 10;
+      } else if e == 116 {
+        d = 9;
+      }
+      append_u8(ref data, u8(d));
+      i = i + 2;
+      n = n + 1;
+      continue;
+    }
+    append_u8(ref data, u8(c));
+    i = i + 1;
+    n = n + 1;
+  }
+  return n;
+}
+
+fn n_str(text: string, off: int) -> Node {
+  let n = n0(N_STR);
+  n.ival = off;
+  n.name = text;
+  return n;
+}
+
+fn n_var(name: string) -> Node {
+  let n = n0(N_VAR);
+  n.name = name;
+  return n;
+}
+
+fn n_call(name: string, args: List[int]) -> Node {
+  return Node { kind: N_CALL, ival: 0, op: 0, name: name, kids: args,
+                fields: List[string]() };
+}
+
+fn n_bin(op: int, a: int, b: int) -> Node {
+  let n = n2(N_BIN, a, b);
+  n.op = op;
+  return n;
+}
+
+fn add_node(ref nodes: List[Node], node: Node) -> int {
+  push(ref nodes, node);
+  return len(nodes) - 1;
+}
+
+// precedence levels: comparison < sum < product < unary < primary
+
+fn parse_primary(src: string, ref tokens: List[Token], ref pos: int,
+                 ref data: Buf, ref nodes: List[Node]) -> int {
+  let t = tok(ref tokens, pos);
+  if t.kind == TK_INT {
+    let v = tonum(ttext(ref tokens, pos, src));
+    pos = pos + 1;
+    return add_node(ref nodes, n_int(v));
+  }
+  if t.kind == TK_STRING {
+    let text = ttext(ref tokens, pos, src);
+    pos = pos + 1;
+    let off = len(data);
+    let dl = append_uesc(ref data, text);
+    let sn = n_str(text, off);
+    sn.op = dl;
+    return add_node(ref nodes, sn);
+  }
+  if t.kind == TK_PUNCT && is_punct(ref tokens, pos, src, "(") {
+    pos = pos + 1;
+    let inner = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ")");
+    return inner;
+  }
+  if t.kind == TK_IDENT {
+    let name = ttext(ref tokens, pos, src);
+    if name == "true" {
+      pos = pos + 1;
+      return add_node(ref nodes, n_int(1));
+    }
+    if name == "false" {
+      pos = pos + 1;
+      return add_node(ref nodes, n_int(0));
+    }
+    if has(ref g_const, name) {
+      pos = pos + 1;
+      return add_node(ref nodes, n_int(get(ref g_const, name)));
+    }
+    pos = pos + 1;
+    if is_punct(ref tokens, pos, src, "(") {
+      pos = pos + 1;
+      let args = List[int]();
+      if !is_punct(ref tokens, pos, src, ")") {
+        if is_word(ref tokens, pos, src, "ref") {
+          pos = pos + 1;
+        }
+        push(ref args, parse_expr(src, ref tokens, ref pos, ref data,
+                                  ref nodes));
+        while is_punct(ref tokens, pos, src, ",") {
+          pos = pos + 1;
+          if is_word(ref tokens, pos, src, "ref") {
+            pos = pos + 1;
+          }
+          push(ref args, parse_expr(src, ref tokens, ref pos, ref data,
+                                    ref nodes));
+        }
+      }
+      expect_punct(ref tokens, ref pos, src, ")");
+      if name == "Buf" && len(args) == 0 {
+        return add_node(ref nodes, n0(N_BUFNEW));
+      }
+      if name == "u8" && len(args) == 1 {
+        return get(ref args, 0);   // facade cast: value already fits in 1 byte
+      }
+      if name == "buffer" && len(args) == 1 {
+        let bn = n1(N_BUFFERNEW, get(ref args, 0));
+        return add_node(ref nodes, bn);
+      }
+      if name == "bytes" && len(args) == 1 {
+        let yn = n1(N_BYTESOF, get(ref args, 0));
+        return add_node(ref nodes, yn);
+      }
+      return add_node(ref nodes, n_call(name, args));
+    }
+    if is_punct(ref tokens, pos, src, "[") &&
+       (name == "List" || name == "Map") {
+      pos = pos + 1;
+      if name == "Map" {
+        expect_ident(ref tokens, ref pos, src, "string");
+        expect_punct(ref tokens, ref pos, src, ",");
+        expect_ident(ref tokens, ref pos, src, "int");
+        expect_punct(ref tokens, ref pos, src, "]");
+        expect_punct(ref tokens, ref pos, src, "(");
+        expect_punct(ref tokens, ref pos, src, ")");
+        return add_node(ref nodes, n0(N_MAPNEW));
+      }
+      let elem = take_type(ref tokens, ref pos, src);
+      expect_punct(ref tokens, ref pos, src, "]");
+      expect_punct(ref tokens, ref pos, src, "(");
+      expect_punct(ref tokens, ref pos, src, ")");
+      let ln = n0(N_LISTNEW);
+      ln.name = elem;
+      return add_node(ref nodes, ln);
+    }
+    if is_punct(ref tokens, pos, src, "{") && has(ref g_sindex, name) {
+      pos = pos + 1;
+      let kids = List[int]();
+      let fnames = List[string]();
+      while !is_punct(ref tokens, pos, src, "}") {
+        push(ref fnames, take_ident(ref tokens, ref pos, src));
+        expect_punct(ref tokens, ref pos, src, ":");
+        push(ref kids, parse_expr(src, ref tokens, ref pos, ref data,
+                                  ref nodes));
+        if is_punct(ref tokens, pos, src, ",") {
+          pos = pos + 1;
+        }
+      }
+      expect_punct(ref tokens, ref pos, src, "}");
+      let lit = Node { kind: N_STRUCTLIT, ival: 0, op: 0, name: name,
+                       kids: kids, fields: fnames };
+      return add_node(ref nodes, lit);
+    }
+    return add_node(ref nodes, n_var(name));
+  }
+  fail_at(ref tokens, pos, "expected expression");
+  return add_node(ref nodes, n_int(0));
+}
+
+fn parse_unary(src: string, ref tokens: List[Token], ref pos: int,
+               ref data: Buf, ref nodes: List[Node]) -> int {
+  if is_punct(ref tokens, pos, src, "-") {
+    pos = pos + 1;
+    let inner = parse_unary(src, ref tokens, ref pos, ref data, ref nodes);
+    return add_node(ref nodes, n1(N_NEG, inner));
+  }
+  if is_punct(ref tokens, pos, src, "!") &&
+     !is_punct(ref tokens, pos + 1, src, "=") {
+    pos = pos + 1;
+    let inner = parse_unary(src, ref tokens, ref pos, ref data, ref nodes);
+    return add_node(ref nodes, n1(N_NOT, inner));
+  }
+  let base = parse_primary(src, ref tokens, ref pos, ref data, ref nodes);
+  while is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    let start = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    if !is_punct(ref tokens, pos, src, ".") {
+      expect_punct(ref tokens, ref pos, src, "]");
+      let inode = n2(N_INDEX, base, start);
+      base = add_node(ref nodes, inode);
+      continue;
+    }
+    expect_punct(ref tokens, ref pos, src, ".");
+    expect_punct(ref tokens, ref pos, src, ".");
+    let stop = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, "]");
+    let kids = List[int]();
+    push(ref kids, base);
+    push(ref kids, start);
+    push(ref kids, stop);
+    let n = Node { kind: N_SLICE, ival: 0, op: 0, name: "",
+                   kids: kids, fields: List[string]() };
+    base = add_node(ref nodes, n);
+  }
+  while is_punct(ref tokens, pos, src, ".") &&
+        tok(ref tokens, pos + 1).kind == TK_IDENT {
+    pos = pos + 1;
+    let field = take_ident(ref tokens, ref pos, src);
+    let n = n1(N_FIELD, base);
+    n.name = field;
+    base = add_node(ref nodes, n);
+  }
+  return base;
+}
+
+fn parse_mul(src: string, ref tokens: List[Token], ref pos: int,
+             ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_unary(src, ref tokens, ref pos, ref data, ref nodes);
+  while is_punct(ref tokens, pos, src, "*") || is_punct(ref tokens, pos, src, "/") ||
+        is_punct(ref tokens, pos, src, "%") {
+    let op = OP_ADD;
+    if is_punct(ref tokens, pos, src, "*") {
+      op = OP_MUL;
+    } else if is_punct(ref tokens, pos, src, "/") {
+      op = OP_DIV;
+    } else {
+      op = OP_MOD;
+    }
+    pos = pos + 1;
+    let right = parse_unary(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(op, left, right));
+  }
+  return left;
+}
+
+fn parse_add(src: string, ref tokens: List[Token], ref pos: int,
+             ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_mul(src, ref tokens, ref pos, ref data, ref nodes);
+  while is_punct(ref tokens, pos, src, "+") || is_punct(ref tokens, pos, src, "-") {
+    let op = OP_ADD;
+    if is_punct(ref tokens, pos, src, "-") {
+      op = OP_SUB;
+    }
+    pos = pos + 1;
+    let right = parse_mul(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(op, left, right));
+  }
+  return left;
+}
+
+fn punct2(ref tokens: List[Token], pos: int, src: string, a: string,
+            b: string) -> bool {
+  return is_punct(ref tokens, pos, src, a) &&
+         is_punct(ref tokens, pos + 1, src, b);
+}
+
+fn parse_band(src: string, ref tokens: List[Token], ref pos: int,
+              ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_shift(src, ref tokens, ref pos, ref data, ref nodes);
+  while is_punct(ref tokens, pos, src, "&") &&
+        !is_punct(ref tokens, pos + 1, src, "&") {
+    pos = pos + 1;
+    let right = parse_shift(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(OP_BAND, left, right));
+  }
+  return left;
+}
+
+fn parse_bxor(src: string, ref tokens: List[Token], ref pos: int,
+              ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_band(src, ref tokens, ref pos, ref data, ref nodes);
+  while is_punct(ref tokens, pos, src, "^") {
+    pos = pos + 1;
+    let right = parse_band(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(OP_BXOR, left, right));
+  }
+  return left;
+}
+
+fn parse_bor(src: string, ref tokens: List[Token], ref pos: int,
+             ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_bxor(src, ref tokens, ref pos, ref data, ref nodes);
+  while is_punct(ref tokens, pos, src, "|") &&
+        !is_punct(ref tokens, pos + 1, src, "|") {
+    pos = pos + 1;
+    let right = parse_bxor(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(OP_BOR, left, right));
+  }
+  return left;
+}
+
+fn parse_shift(src: string, ref tokens: List[Token], ref pos: int,
+               ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_add(src, ref tokens, ref pos, ref data, ref nodes);
+  while true {
+    let op = 0;
+    if punct2(ref tokens, pos, src, "<", "<") {
+      op = OP_SHL;
+    } else if punct2(ref tokens, pos, src, ">", ">") {
+      op = OP_SHR;
+    } else {
+      return left;
+    }
+    pos = pos + 2;
+    let right = parse_add(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(op, left, right));
+  }
+  return left;
+}
+
+fn parse_cmp(src: string, ref tokens: List[Token], ref pos: int,
+             ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_bor(src, ref tokens, ref pos, ref data, ref nodes);
+  while true {
+    let op = 0;
+    let width = 1;
+    if punct2(ref tokens, pos, src, "=", "=") {
+      op = OP_EQ;
+      width = 2;
+    } else if punct2(ref tokens, pos, src, "!", "=") {
+      op = OP_NE;
+      width = 2;
+    } else if punct2(ref tokens, pos, src, "<", "=") {
+      op = OP_LE;
+      width = 2;
+    } else if punct2(ref tokens, pos, src, ">", "=") {
+      op = OP_GE;
+      width = 2;
+    } else if is_punct(ref tokens, pos, src, "<") {
+      op = OP_LT;
+    } else if is_punct(ref tokens, pos, src, ">") {
+      op = OP_GT;
+    } else {
+      return left;
+    }
+    pos = pos + width;
+    let right = parse_add(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(op, left, right));
+  }
+  return left;
+}
+
+fn parse_or(src: string, ref tokens: List[Token], ref pos: int,
+            ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_cmp(src, ref tokens, ref pos, ref data, ref nodes);
+  while punct2(ref tokens, pos, src, "|", "|") {
+    pos = pos + 2;
+    let right = parse_cmp(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(OP_OR, left, right));
+  }
+  return left;
+}
+
+fn parse_expr(src: string, ref tokens: List[Token], ref pos: int,
+              ref data: Buf, ref nodes: List[Node]) -> int {
+  let left = parse_or(src, ref tokens, ref pos, ref data, ref nodes);
+  while punct2(ref tokens, pos, src, "&", "&") {
+    pos = pos + 2;
+    let right = parse_or(src, ref tokens, ref pos, ref data, ref nodes);
+    left = add_node(ref nodes, n_bin(OP_AND, left, right));
+  }
+  return left;
+}
+
+fn parse_block(src: string, ref tokens: List[Token], ref pos: int,
+               ref data: Buf, ref nodes: List[Node]) -> int {
+  expect_punct(ref tokens, ref pos, src, "{");
+  let stmts = List[int]();
+  while !is_punct(ref tokens, pos, src, "}") {
+    if tok(ref tokens, pos).kind == TK_EOF {
+      fail_at(ref tokens, pos, "unterminated block");
+    }
+    push(ref stmts, parse_stmt(src, ref tokens, ref pos, ref data, ref nodes));
+  }
+  pos = pos + 1;
+  let block = Node { kind: N_BLOCK, ival: 0, op: 0, name: "",
+                     kids: stmts, fields: List[string]() };
+  return add_node(ref nodes, block);
+}
+
+fn parse_if(src: string, ref tokens: List[Token], ref pos: int,
+            ref data: Buf, ref nodes: List[Node]) -> int {
+  pos = pos + 1;                                  // 'if'
+  let cond = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+  let then = parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+  let kids = List[int]();
+  push(ref kids, cond);
+  push(ref kids, then);
+  if is_word(ref tokens, pos, src, "else") {
+    pos = pos + 1;
+    if is_word(ref tokens, pos, src, "if") {
+      push(ref kids, parse_if(src, ref tokens, ref pos, ref data, ref nodes));
+    } else {
+      push(ref kids, parse_block(src, ref tokens, ref pos, ref data,
+                                 ref nodes));
+    }
+  }
+  let n = Node { kind: N_IF, ival: 0, op: 0, name: "", kids: kids,
+                 fields: List[string]() };
+  return add_node(ref nodes, n);
+}
+
+fn parse_stmt(src: string, ref tokens: List[Token], ref pos: int,
+              ref data: Buf, ref nodes: List[Node]) -> int {
+  let t = tok(ref tokens, pos);
+  if t.kind == TK_PUNCT && is_punct(ref tokens, pos, src, "{") {
+    return parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+  }
+  if t.kind != TK_IDENT {
+    fail_at(ref tokens, pos, "expected statement");
+  }
+  let name = ttext(ref tokens, pos, src);
+
+  if name == "let" {
+    pos = pos + 1;
+    let var = take_ident(ref tokens, ref pos, src);
+    if is_punct(ref tokens, pos, src, ":") {
+      pos = pos + 1;
+      let ann = take_type(ref tokens, ref pos, src);   // annotation is ignored
+    }
+    expect_punct(ref tokens, ref pos, src, "=");
+    let expr = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ";");
+    let n = n1(N_LET, expr);
+    n.name = var;
+    return add_node(ref nodes, n);
+  }
+  if name == "if" {
+    return parse_if(src, ref tokens, ref pos, ref data, ref nodes);
+  }
+  if name == "while" {
+    pos = pos + 1;
+    let cond = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    let body = parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+    return add_node(ref nodes, n2(N_WHILE, cond, body));
+  }
+  if name == "for" {
+    pos = pos + 1;
+    let var = take_ident(ref tokens, ref pos, src);
+    expect_ident(ref tokens, ref pos, src, "in");
+    let start = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ".");
+    expect_punct(ref tokens, ref pos, src, ".");
+    let end = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    let body = parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+    let kids = List[int]();
+    push(ref kids, start);
+    push(ref kids, end);
+    push(ref kids, body);
+    let n = Node { kind: N_FOR, ival: 0, op: 0, name: var, kids: kids,
+                   fields: List[string]() };
+    return add_node(ref nodes, n);
+  }
+  if name == "break" {
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, ";");
+    return add_node(ref nodes, n0(N_BREAK));
+  }
+  if name == "continue" {
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, ";");
+    return add_node(ref nodes, n0(N_CONTINUE));
+  }
+  if name == "return" {
+    pos = pos + 1;
+    if is_punct(ref tokens, pos, src, ";") {
+      pos = pos + 1;
+      return add_node(ref nodes, n0(N_RETURN));
+    }
+    let expr = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ";");
+    return add_node(ref nodes, n1(N_RETURN, expr));
+  }
+  if name == "print" {
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, "(");
+    let expr = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ")");
+    expect_punct(ref tokens, ref pos, src, ";");
+    return add_node(ref nodes, n1(N_PRINT, expr));
+  }
+  if is_punct(ref tokens, pos + 1, src, "[") {
+    let vname = name;
+    pos = pos + 2;
+    let idx = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, "]");
+    if is_punct(ref tokens, pos, src, "=") {
+      pos = pos + 1;
+      let value = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+      expect_punct(ref tokens, ref pos, src, ";");
+      let kids = List[int]();
+      push(ref kids, idx);
+      push(ref kids, value);
+      let n = Node { kind: N_INDEXSET, ival: 0, op: 0, name: vname,
+                     kids: kids, fields: List[string]() };
+      return add_node(ref nodes, n);
+    }
+    fail_at(ref tokens, pos, "index only in assignment");
+  }
+  if is_punct(ref tokens, pos + 1, src, "=") {
+    let target = add_node(ref nodes, n_var(name));
+    pos = pos + 2;
+    let value = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ";");
+    return add_node(ref nodes, n2(N_ASSIGN, target, value));
+  }
+  if is_punct(ref tokens, pos + 1, src, ".") {
+    let target = parse_unary(src, ref tokens, ref pos, ref data, ref nodes);
+    if is_punct(ref tokens, pos, src, "=") {
+      pos = pos + 1;
+      let value = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+      expect_punct(ref tokens, ref pos, src, ";");
+      return add_node(ref nodes, n2(N_ASSIGN, target, value));
+    }
+    expect_punct(ref tokens, ref pos, src, ";");
+    return add_node(ref nodes, n1(N_EXPRSTMT, target));
+  }
+  let expr = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+  expect_punct(ref tokens, ref pos, src, ";");
+  return add_node(ref nodes, n1(N_EXPRSTMT, expr));
+}
+
+fn parse_fn(src: string, ref tokens: List[Token], ref pos: int,
+            ref data: Buf, ref nodes: List[Node]) -> Fn {
+  expect_ident(ref tokens, ref pos, src, "fn");
+  let name = take_ident(ref tokens, ref pos, src);
+  expect_punct(ref tokens, ref pos, src, "(");
+  let params = List[string]();
+  let ptypes = List[string]();
+  let refmask = 0;
+  if !is_punct(ref tokens, pos, src, ")") {
+    if is_word(ref tokens, pos, src, "ref") {
+      pos = pos + 1;
+      refmask = refmask + 1;
+    }
+    push(ref params, take_ident(ref tokens, ref pos, src));
+    expect_punct(ref tokens, ref pos, src, ":");
+    push(ref ptypes, parse_type(src, ref tokens, ref pos));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      if is_word(ref tokens, pos, src, "ref") {
+        pos = pos + 1;
+        refmask = refmask + (1 << len(params));
+      }
+      push(ref params, take_ident(ref tokens, ref pos, src));
+      expect_punct(ref tokens, ref pos, src, ":");
+      push(ref ptypes, parse_type(src, ref tokens, ref pos));
+    }
+  }
+  expect_punct(ref tokens, ref pos, src, ")");
+  let ret = "int";
+  if punct2(ref tokens, pos, src, "-", ">") {
+    pos = pos + 2;
+    ret = take_type(ref tokens, ref pos, src);
+  }
+  let body = parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+  set(ref g_fref, name, refmask);
+  return Fn { name: name, nparams: len(params), params: params,
+              ptypes: ptypes, ret: ret, body: body };
+}
+
+fn parse_struct(src: string, ref tokens: List[Token], ref pos: int) -> StructDef {
+  expect_ident(ref tokens, ref pos, src, "struct");
+  let name = take_ident(ref tokens, ref pos, src);
+  expect_punct(ref tokens, ref pos, src, "{");
+  let fields = List[string]();
+  let ftypes = List[string]();
+  let foffs = List[int]();
+  let felem = List[int]();
+  let size = 0;
+  while !is_punct(ref tokens, pos, src, "}") {
+    push(ref fields, take_ident(ref tokens, ref pos, src));
+    expect_punct(ref tokens, ref pos, src, ":");
+    let t = take_type(ref tokens, ref pos, src);
+    let words = 1;
+    let el = 1;
+    if t == "List" {
+      expect_punct(ref tokens, ref pos, src, "[");
+      let et = take_type(ref tokens, ref pos, src);
+      expect_punct(ref tokens, ref pos, src, "]");
+      t = "List[" + et + "]";
+      words = 2;
+      if et != "int" && et != "string" {
+        el = struct_size(struct_sidx(et));
+      }
+    } else if t == "Buf" || t == "Map" {
+      die("seedc: field '" + t + "' in struct still outside the subset");
+    } else if t != "int" && t != "string" {
+      words = struct_size(struct_sidx(t));
+    }
+    push(ref ftypes, t);
+    push(ref foffs, size);
+    push(ref felem, el);
+    size = size + words;
+    expect_punct(ref tokens, ref pos, src, ";");
+  }
+  expect_punct(ref tokens, ref pos, src, "}");
+  if is_punct(ref tokens, pos, src, ";") {
+    pos = pos + 1;
+  }
+  return StructDef { name: name, fields: fields, ftypes: ftypes, foffs: foffs,
+                     felem: felem, size: size };
+}
+
+fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
+                 ref fns: List[Fn]) {
+  let tokens = List[Token]();
+  lex(src, ref tokens);
+  let pos = 0;
+  while tok(ref tokens, pos).kind != TK_EOF {
+    if is_word(ref tokens, pos, src, "struct") {
+      let sd = parse_struct(src, ref tokens, ref pos);
+      set(ref g_sindex, sd.name, len(g_structs));
+      push(ref g_structs, sd);
+    } else if is_word(ref tokens, pos, src, "const") {
+      pos = pos + 1;
+      let cname = take_ident(ref tokens, ref pos, src);
+      expect_punct(ref tokens, ref pos, src, "=");
+      let cv = tonum(ttext(ref tokens, pos, src));
+      pos = pos + 1;
+      expect_punct(ref tokens, ref pos, src, ";");
+      set(ref g_const, cname, cv);
+    } else if is_word(ref tokens, pos, src, "let") {
+      pos = pos + 1;
+      let gname = take_ident(ref tokens, ref pos, src);
+      expect_punct(ref tokens, ref pos, src, "=");
+      let t = tok(ref tokens, pos);
+      let gtext = ttext(ref tokens, pos, src);
+      if t.kind == TK_INT {
+        let v = int(gtext);
+        pos = pos + 1;
+        expect_punct(ref tokens, ref pos, src, ";");
+        let off = len(data);
+        let i = 0;
+        while i < 8 {
+          append_u8(ref data, u8(0));
+          i = i + 1;
+        }
+        set(ref g_gvar, gname, off);
+        set(ref g_gtag, gname, 0);
+        push(ref g_gint_off, off);
+        push(ref g_gint_val, v);
+      } else if t.kind == TK_STRING {
+        let v = gtext;
+        pos = pos + 1;
+        expect_punct(ref tokens, ref pos, src, ";");
+        let text_off = len(data);
+        append_bytes(ref data, v);
+        let off = len(data);
+        let i = 0;
+        while i < 24 {
+          append_u8(ref data, u8(0)); // owner_base stays zero for static text
+          i = i + 1;
+        }
+        set(ref g_gvar, gname, off);
+        set(ref g_gtag, gname, TAG_STR);
+        push(ref g_gstr_desc, off);
+        push(ref g_gstr_text, text_off);
+        push(ref g_gstr_len, len(v));
+      } else if t.kind == TK_IDENT && ttext(ref tokens, pos, src) == "Buf" {
+        pos = pos + 1;
+        expect_punct(ref tokens, ref pos, src, "(");
+        expect_punct(ref tokens, ref pos, src, ")");
+        expect_punct(ref tokens, ref pos, src, ";");
+        let off = len(data);
+        let i2 = 0;
+        while i2 < 16 {
+          append_u8(ref data, u8(0));
+          i2 = i2 + 1;
+        }
+        let gs = 2048 + len(g_gsym);
+        push(ref g_gsym, gname);
+        push(ref g_goff, off + 8);
+        set(ref g_gvar, gname, off + 8);
+        set(ref g_gtag, gname, TAG_BUF);
+        set(ref g_gneg, gname, gs * TAG_SCALE + TAG_BUF);
+      } else if t.kind == TK_IDENT && ttext(ref tokens, pos, src) == "Map" {
+        pos = pos + 1;
+        expect_punct(ref tokens, ref pos, src, "[");
+        expect_ident(ref tokens, ref pos, src, "string");
+        expect_punct(ref tokens, ref pos, src, ",");
+        expect_ident(ref tokens, ref pos, src, "int");
+        expect_punct(ref tokens, ref pos, src, "]");
+        expect_punct(ref tokens, ref pos, src, "(");
+        expect_punct(ref tokens, ref pos, src, ")");
+        expect_punct(ref tokens, ref pos, src, ";");
+        let off = len(data);
+        let i2 = 0;
+        while i2 < 8 * MAP_SLOTS {
+          append_u8(ref data, u8(0));
+          i2 = i2 + 1;
+        }
+        let gs = 2048 + len(g_gsym);
+        push(ref g_gsym, gname);
+        push(ref g_goff, off + 8 * (MAP_SLOTS - 1));
+        set(ref g_gvar, gname, off + 8 * (MAP_SLOTS - 1));
+        set(ref g_gtag, gname, TAG_MAP);
+        set(ref g_gneg, gname, gs * TAG_SCALE + TAG_MAP);
+      } else if t.kind == TK_IDENT && ttext(ref tokens, pos, src) == "List" {
+        pos = pos + 1;
+        expect_punct(ref tokens, ref pos, src, "[");
+        let et = take_type(ref tokens, ref pos, src);
+        expect_punct(ref tokens, ref pos, src, "]");
+        expect_punct(ref tokens, ref pos, src, "(");
+        expect_punct(ref tokens, ref pos, src, ")");
+        expect_punct(ref tokens, ref pos, src, ";");
+        let el = 1;
+        if et != "int" && et != "string" {
+          el = struct_size(struct_sidx(et));
+        }
+        let off = len(data);
+        let i2 = 0;
+        while i2 < 16 {
+          append_u8(ref data, u8(0));
+          i2 = i2 + 1;
+        }
+        let gs = 2048 + len(g_gsym);
+        push(ref g_gsym, gname);
+        push(ref g_goff, off + 8);   // len at off+8, ptr at off (descends)
+        set(ref g_gvar, gname, off + 8);
+        set(ref g_gtag, gname, TAG_LIST);
+        set(ref g_lel, gname, el);
+        set(ref g_ltag, gname, type_tag(et));
+        set(ref g_gneg, gname, gs * TAG_SCALE + TAG_LIST);
+      } else {
+        fail_at(ref tokens, pos, "global only from int/string literal or List");
+      }
+    } else {
+      push(ref fns, parse_fn(src, ref tokens, ref pos, ref data, ref nodes));
+    }
+  }
+}
+
+fn struct_def(sidx: int) -> StructDef {
+  if sidx < 1 || sidx > len(g_structs) {
+    die("seedc: invalid struct index");
+  }
+  return get(ref g_structs, sidx - 1);
+}
+
+fn struct_size(sidx: int) -> int {
+  let sd = struct_def(sidx);
+  return sd.size;
+}
+
+fn struct_sidx(name: string) -> int {
+  if !has(ref g_sindex, name) {
+    die("seedc: unknown struct '" + name + "'");
+  }
+  return get(ref g_sindex, name) + 1;
+}
+
+fn is_list_type(t: string) -> bool {
+  if len(t) < 5 {
+    return false;
+  }
+  return t[0..5] == "List[";
+}
+
+fn is_map_type(t: string) -> bool {
+  if len(t) < 4 {
+    return false;
+  }
+  return t[0..4] == "Map[";
+}
+
+fn type_tag(t: string) -> int {
+  if t == "string" {
+    return TAG_STR;
+  }
+  if is_list_type(t) {
+    return TAG_LIST;
+  }
+  if t == "bytes" {
+    return TAG_BYTES;
+  }
+  if t == "int" || t == "bool" || t == "u8" {
+    return 0;
+  }
+  return struct_sidx(t) + 1;
+}
+fn main() {
+  let a = args();
+  if len(a) != 1 {
+    die("usage: pc <input.sd>");
+  }
+  let src = read_file(get(ref a, 0));
+  let data = Buf();
+  let nodes = List[Node]();
+  let fns = List[Fn]();
+  parse_program(src, ref data, ref nodes, ref fns);
+  print("fns=" + str(len(fns)) + " nodes=" + str(len(nodes)));
+  let i = 0;
+  while i < len(nodes) {
+    let n = get(ref nodes, i);
+    let k = n.kids;
+    let s = "";
+    let j = 0;
+    while j < len(k) {
+      s = s + str(get(ref k, j)) + " ";
+      j = j + 1;
+    }
+    print("N" + str(i) + " k=" + str(n.kind) + " [" + s + "]");
+    i = i + 1;
+  }
+}

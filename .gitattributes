@@ -2,7 +2,7 @@
 # The goldens are reference bytes: never let Git rewrite their line endings.
 * text=auto eol=lf
 
-bootstrap/tests/goldens/** -text
+tests/bootstrap/goldens/** -text
 
 # Binary artifacts and outputs.
 *.elf binary

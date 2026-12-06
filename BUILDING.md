@@ -37,7 +37,7 @@ The compiler emits static x86-64 Linux ELF by default. A program that declares
 make gates-smoke                 # documentation, language budget, target ABI
 make gates-fast                  # core compiler corpus + surface-exists
 make gates-broad                 # complete behavior matrix
-make gates-full                  # broad + cold chain + R8 + self-host + seedbuild
+make gates-full                  # broad + cold chain + compiler + self-host + seedbuild
 make gates                       # alias for gates-full
 make cold-chain                  # explicit cc -> seed0 -> S1 rebuild
 make libs                        # optional: needs ../seed-libs
@@ -45,7 +45,7 @@ make libs                        # optional: needs ../seed-libs
 
 `gates-fast` and `gates-broad` reuse the `toolchain` target (`seed0`, `seedc`,
 `seedc-self`) through `SEED0`/`SEEDC`/`SEEDC_SELF`/`SEEDC_NATIVE`. `gates-full`
-adds the cold-chain bootstrap, R8, self-host and the seedbuild cache-integrity
+adds the cold-chain bootstrap, compiler, self-host and the seedbuild cache-integrity
 gate. `JOBS=N` can parallelize independent broad gates; the default is 1. The
 HTTPS/TLS gates also need OpenSSL 3, and library-dependent gates need the sibling
 `../seed-libs` checkout.
@@ -226,6 +226,6 @@ historical and are superseded by the PowerShell gate.
 installation and packaging. The previous broad gate was interrupted after
 >15 min when every test rebuilt the compiler; the shared `toolchain` is the
 difference. A cold `gates-fast` adds the ~57 s compiler build; with the toolchain
-warm it is **113 s**. The full `gates-full` (cold chain + R8 + self-host +
+warm it is **113 s**. The full `gates-full` (cold chain + compiler + self-host +
 seedbuild) was not run in this session. `make gates` remains the authoritative
 Linux suite; the Windows corpus is the authoritative Windows PE suite.

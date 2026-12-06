@@ -48,7 +48,7 @@ pwsh -NoProfile -File .\tests\gates.ps1 -CheckInstructions
 
 `tests/gates.ps1` runs:
 
-1. `bootstrap/tests/run_diff.ps1` — the stage-0 differential gate.
+1. `tests/bootstrap/run_diff.ps1` — the stage-0 differential gate.
 2. `tests/windows_corpus.ps1` — the Windows PE corpus.
 3. `tests/windows_http_signal_integration.ps1` — the HTTP signal fixture.
 

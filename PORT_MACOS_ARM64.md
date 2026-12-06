@@ -118,7 +118,7 @@ Mach-O backend, driven by `tests/lib/macos_seedc.sh` (the `seedc SOURCE OUTPUT`
 CLI over `seed0 compiler/seedc.sd -- ... macos-arm64`). The remaining broad
 targets inspect x86-64 ELF headers, `readelf`/`objdump` output, byte patterns,
 `gdb` or a self-hosted compiler (`install-check`, `symbols`, `mutation`,
-`limits`, `codegen-*`, `seed0-diff`, `seedc-*`, `r8-control`, `seed-deps`,
+`limits`, `codegen-*`, `seed0-diff`, `seedc-*`, `compiler-control`, `seed-deps`,
 `fuzz-native`, `beginner-kit`); they describe the Linux target and are not
 ported.
 `extern` libraries named with Linux SONAMEs are mapped to macOS
@@ -201,13 +201,13 @@ the 2026-12-03 checkpoint.
 
 ## M1 probe result
 
-A standalone probe (`experiments/macos/macho_arm64_probe.c`) writes a static
+A standalone probe (`tests/macos/macho_arm64_probe.c`) writes a static
 Mach-O arm64 hello with the XNU syscall ABI. On macOS 26.6 arm64 the file is
 recognized and `codesign --verify` succeeds, but execution is killed with
 SIGKILL. `clang -nostdlib` confirms the platform constraint: a dynamic
 executable must link with `libSystem.dylib`.
 
-The dynamic probe (`experiments/macos/macho_arm64_dynamic_probe.c`) adds
+The dynamic probe (`tests/macos/macho_arm64_dynamic_probe.c`) adds
 `LC_LOAD_DYLINKER`, `LC_LOAD_DYLIB` libSystem, `LC_UUID` and `MH_PIE`, and
 executes successfully. The compiler writer uses the same layout. It reserves
 16 bytes for the `LC_CODE_SIGNATURE` command that `codesign` appends, so the

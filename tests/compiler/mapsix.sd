@@ -1,0 +1,25 @@
+// compiler: six Maps in the SAME function. Before, each local Map reserved 513
+// frame slots (6*513 = 3078 > 2048), so this program did not compile.
+fn main() {
+  let a = Map[string, int]();
+  let b = Map[string, int]();
+  let c = Map[string, int]();
+  let d = Map[string, int]();
+  let e = Map[string, int]();
+  let f = Map[string, int]();
+  let i = 0;
+  while i < 50 {
+    set(ref a, "a" + str(i), i);
+    set(ref b, "b" + str(i), i + 1);
+    set(ref c, "c" + str(i), i + 2);
+    set(ref d, "d" + str(i), i + 3);
+    set(ref e, "e" + str(i), i + 4);
+    set(ref f, "f" + str(i), i + 5);
+    i = i + 1;
+  }
+  print(len(a) + len(b) + len(c) + len(d) + len(e) + len(f));
+  print(get(ref a, "a49"));
+  print(get(ref f, "f0"));
+  print(has(ref c, "c25"));
+  print(has(ref d, "c25"));
+}

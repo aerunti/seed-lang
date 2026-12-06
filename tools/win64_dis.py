@@ -11,7 +11,7 @@ R64 = ["rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi",
 R32 = ["eax","ecx","edx","ebx","esp","ebp","esi","edi",
        "r8d","r9d","r10d","r11d","r12d","r13d","r14d","r15d"]
 R8  = ["al","cl","dl","bl","spl","bpl","sil","dil",
-       "r8b","r9b","r10b","r11b","r12b","r13b","r14b","r15b"]
+       "compiler_b","r9b","r10b","r11b","r12b","r13b","r14b","r15b"]
 GRP = ["add","or","adc","sbb","and","sub","xor","cmp"]
 CC  = ["o","no","b","ae","e","ne","be","a","s","ns","p","np","l","ge","le","g"]
 

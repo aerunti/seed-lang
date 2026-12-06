@@ -1,0 +1,10 @@
+// buf_over.sd — compiler: fixed-capacity Buf (512 B); the 513th append exits 1.
+fn main() {
+  let b = Buf();
+  let i = 0;
+  while i < 600 {
+    append_u8(ref b, 65);
+    i = i + 1;
+  }
+  print(len(b));
+}

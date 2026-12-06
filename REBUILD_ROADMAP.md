@@ -64,7 +64,7 @@ the project in ten commits instead of replaying the archaeology.
 | 6 | `v0.0.7-examples` | `examples: add the language examples` | `examples/` | `seedc examples/01_hello.sd /tmp/hello && /tmp/hello` prints the recorded output; a representative set of examples builds. |
 | 7 | `v0.1.0-alpha` | `release: record the alpha reconstruction` | this roadmap's execution record | The file set matches the source plus this roadmap; the naming grep is empty outside this file; the artifact check is empty; tag list and commit count are recorded. |
 | 8 | `v0.1.1-alpha` | `docs: add requirements and per-platform build guide` | `REQUIREMENTS.md`, `BUILDING.md`, `README.md`, `REBUILD_ROADMAP.md` | The requirements and platform matrix are accurate; Linux, Windows and macOS status are explicit; the measured build/test times are recorded; naming and artifact checks still pass. |
-| 9 | `v0.1.2-alpha` | `build: split gate tiers and reuse the toolchain` | `tests/lib/prebuilt.sh`, gate-tier Makefile targets, per-user install cache, `SEED0`/`SEEDC`/`SEEDC_SELF`/`SEEDC_NATIVE` test contract | `gates-smoke` and `gates-fast` pass; `gates-broad` completes; `gates-full` keeps the cold chain, R8, self-host and seedbuild; no artifact or naming regression. |
+| 9 | `v0.1.2-alpha` | `build: split gate tiers and reuse the toolchain` | `tests/lib/prebuilt.sh`, gate-tier Makefile targets, per-user install cache, `SEED0`/`SEEDC`/`SEEDC_SELF`/`SEEDC_NATIVE` test contract | `gates-smoke` and `gates-fast` pass; `gates-broad` completes; `gates-full` keeps the cold chain, compiler, self-host and seedbuild; no artifact or naming regression. |
 
 ## Artifact policy
 

@@ -1,4 +1,4 @@
-// R8i (slice 1): rune arithmetic in the interpreter.
+// compiler: rune arithmetic in the interpreter.
 // rune ± int stays rune (scalar offset); rune - rune gives int.
 fn main() {
   let a = rune("a");

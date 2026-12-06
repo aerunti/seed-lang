@@ -15,7 +15,7 @@
 #   MODELS="mimo-v2.6-flash" TASKS="01_hello 10_lines" ./tools/llm_baseline.sh
 #   ATTEMPTS=3 ./tools/llm_baseline.sh
 #
-# Output: experiments/llm/BASELINE_RESULTS.md (generated) and experiments/llm/results.json.
+# Output: tests/llm/BASELINE_RESULTS.md (generated) and tests/llm/results.json.
 # Needs: curl, jq, cc. Fails closed without a key — an unrun case is never a pass.
 set -u
 set -o pipefail
@@ -262,29 +262,29 @@ done
   printf '\n]\n'
 } >"$TMP/new.json"
 
-if [ -s experiments/llm/results.json ] && jq -e 'type == "array"' experiments/llm/results.json >/dev/null 2>&1; then
+if [ -s tests/llm/results.json ] && jq -e 'type == "array"' tests/llm/results.json >/dev/null 2>&1; then
   # Newest row wins: the existing record comes first, so the last element of each
   # group is this run's row.
   jq -s '.[0] + .[1] | group_by([.model, .task]) | map(.[-1])
-         | sort_by(.model, .task)' experiments/llm/results.json "$TMP/new.json" \
-    >"$TMP/merged.json" && mv "$TMP/merged.json" experiments/llm/results.json
+         | sort_by(.model, .task)' tests/llm/results.json "$TMP/new.json" \
+    >"$TMP/merged.json" && mv "$TMP/merged.json" tests/llm/results.json
 else
-  cp "$TMP/new.json" experiments/llm/results.json
+  cp "$TMP/new.json" tests/llm/results.json
 fi
 
 {
   echo "# LLM baseline — the N7a tasks through OpenCode Go"
   echo
   echo "**Generated** by \`tools/llm_baseline.sh\` on $(date -u '+%Y-%m-%d %H:%M UTC')."
-  echo "Endpoint \`$ENDPOINT\`, models: $(jq -r '[.[].model] | unique | map("`" + . + "`") | join(", ")' experiments/llm/results.json || echo \`$MODELS\`),"
+  echo "Endpoint \`$ENDPOINT\`, models: $(jq -r '[.[].model] | unique | map("`" + . + "`") | join(", ")' tests/llm/results.json || echo \`$MODELS\`),"
   echo "$(ls -d tests/llm/tasks/*/ | wc -l) tasks, up to $ATTEMPTS attempt(s) each, docs/LANGUAGE.md as the only reference."
   echo
   echo "**Evidence class: the weakest.** A model is not a beginner: it has read"
   echo "every language, it never needs to ask a question, and it does not tire."
   echo "The record shows where a program gets stuck; it does **not** close N7a."
   echo
-  echo "Rows: $(jq 'length' experiments/llm/results.json), of which \`ok\` $(jq '[.[]|select(.status=="ok")]|length' experiments/llm/results.json) and"
-  echo "\`api\` (the endpoint never answered — **unrun**, not a model failure) $(jq '[.[]|select(.status=="api")]|length' experiments/llm/results.json)."
+  echo "Rows: $(jq 'length' tests/llm/results.json), of which \`ok\` $(jq '[.[]|select(.status=="ok")]|length' tests/llm/results.json) and"
+  echo "\`api\` (the endpoint never answered — **unrun**, not a model failure) $(jq '[.[]|select(.status=="api")]|length' tests/llm/results.json)."
   echo
   echo "| Model | Task | Result | Attempts | LOC | Ref LOC | First message |"
   echo "|---|---|---|---|---|---|---|"
@@ -293,7 +293,7 @@ fi
                 (if (.errors|length) > 1 then ((.errors|length|tostring) + " messages: " + (.errors|join(" ;; ")))
                  else .first_error end | .[0:300] | gsub("\\|"; "\\|") | gsub("\n"; " "))]
          | "| `\(.[0])` | \(.[1]) | \(.[2]) | \(.[3]) | \(.[4]) | \(.[5]) | \(.[6]) |"' \
-    experiments/llm/results.json
+    tests/llm/results.json
   echo
   echo "What the columns mean: *Attempts* counts compiler runs until the output"
   echo "matched the reference program in \`tests/llm/tasks/<task>/ref.sd\` (the"
@@ -301,7 +301,7 @@ fi
   echo "message* is the first diagnostic the model saw, verbatim and truncated."
   echo "\`api\` means the endpoint refused or returned nothing — that is a failure,"
   echo "never a skip."
-} >experiments/llm/BASELINE_RESULTS.md
+} >tests/llm/BASELINE_RESULTS.md
 
 api_failures=$(awk -F'\t' '$3 == "api"' "$results" | wc -l)
 if [ "$api_failures" -gt 0 ]; then
@@ -309,4 +309,4 @@ if [ "$api_failures" -gt 0 ]; then
   echo "llm-baseline: the record was still written: an unrun case is not a pass." >&2
   exit 1
 fi
-echo "llm-baseline: ok ($passed/$total task runs succeeded; experiments/llm/BASELINE_RESULTS.md)"
+echo "llm-baseline: ok ($passed/$total task runs succeeded; tests/llm/BASELINE_RESULTS.md)"

@@ -45,8 +45,8 @@ compiler runtime primitives and `seed-libs` packages are in
 make -C bootstrap seed0       # build the C stage-0 compiler
 make gates-smoke              # docs/spec/budget/surface audit
 make gates-fast               # core compiler corpus + surface, shared toolchain
-make gates-broad              # complete behavior matrix, no R8/self-host
-make gates                    # gates-full: broad + cold chain + R8 + self-host + seedbuild
+make gates-broad              # complete behavior matrix, no compiler/self-host
+make gates                    # gates-full: broad + cold chain + compiler + self-host + seedbuild
 make cold-chain               # explicit cc -> seed0 -> S1 rebuild and self-check
 make docs                     # language/spec/corpus consistency
 make budget                   # language surface + target ABI budget
@@ -68,10 +68,10 @@ The primary gate groups are:
   mutation controls and parser robustness.
 - `intersections`, `limits`, `runtime-limits`, `arena-reclaim`,
   `task-allocator`: interactions, bounds and memory lifetime.
-- `r8`, `r8h5`, `r8-cold`, `seed0-diff`: stage-0, native, fixed-point and
+- `compiler`, `compiler-selfhost`, `compiler-cold`, `seed0-diff`: stage-0, native, fixed-point and
   self-host behavior. `seed0-diff` compares the corpus against the recorded
   sha of the emitted image, so an intentional codegen change must be
-  re-anchored with `bootstrap/tests/record_goldens.sh` (`ONLY=` limits it to the
+  re-anchored with `tests/bootstrap/record_goldens.sh` (`ONLY=` limits it to the
   corpus leg); check that the recorded exit codes and stderr stay identical
   first, because a re-anchor is a promise about byte layout and not about
   behavior.
@@ -208,11 +208,11 @@ re-run out of tree on 2026-12-01; [BENCHMARKS.md](BENCHMARKS.md) has that
 record, the previous records and the reproduction steps.
 
 A different, in-tree bench measures **development time** (time to deliver a
-frozen specification) rather than runtime: `experiments/devtime/` with
+frozen specification) rather than runtime: `tests/devtime/` with
 `make bench-devtime` (Seed) and `make bench-devtime-all` (C, Go, Rust, Seed).
 Its 2026-12-05 record and the friction points it found are in
 [BENCHMARKS.md](BENCHMARKS.md#development-time-record-2026-12-05) and
-`experiments/devtime/FRICTION.md`.
+`tests/devtime/FRICTION.md`.
 
 ## Testing
 

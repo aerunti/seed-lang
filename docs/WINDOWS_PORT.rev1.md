@@ -84,7 +84,7 @@ destruídos hoje por `syscall`, então a disciplina existente não muda. **Concl
 os 675 sítios de papel de registrador ficam intactos.**
 
 **Ferramental de gate que é Linux** — 20 scripts (`Makefile`, `tests/*.sh`,
-`tools/*.sh`, `bootstrap/tests/*.sh`) assumem `cc`, e há 6 usos de `readelf`
+`tools/*.sh`, `tests/bootstrap/*.sh`) assumem `cc`, e há 6 usos de `readelf`
 (`-l`, `-d`, `-s --wide`) e 2 de `objdump -d`, todos verificando bytes de ELF.
 
 **Seleção de alvo hoje** — `seedc` só entende `--boot` e `--check`
@@ -136,7 +136,7 @@ Itens menores, mas que precisam entrar nas listas de arquivos:
   precisa existir: init de Winsock antes de `main`, desk por thread, e
   `ExitProcess`/`TerminateProcess` no lugar de `exit`.
 - **Self-host no Windows:** M1 roda o interpretador, mas o self-host real
-  (R8h5) exige `seed0.exe` (Windows) compilando `seedc.sd` para `seedc.exe`
+  (compiler) exige `seed0.exe` (Windows) compilando `seedc.sd` para `seedc.exe`
   Windows — o que por sua vez exige o runtime portado (M2/M3) *antes*. Falta um
   marco intermediário ou dobrar esse critério no M2.
 
@@ -151,7 +151,7 @@ compiler/runtime.sd             (muda)    stubs param pela camada os_call; 2 esc
                                                      viram despacho de alvo
 compiler/checker.sd:4199        (muda)    escolhe o escritor de cabeçalho pelo alvo
 compiler/cg_io_tasks.sd         (muda)    threads: mmap/clone vs VirtualAlloc/CreateThread
-tests/, bootstrap/tests/        (muda)    conjuntos de golden por alvo
+tests/, tests/bootstrap/        (muda)    conjuntos de golden por alvo
 ```
 
 Invariantes não negociáveis, na ordem:
@@ -182,7 +182,7 @@ default atual. Decisões de projeto que precisam sair daqui:
   `concept_budget.sh` (ele conta nomes). Exige linha em `LANGUAGE.md §7.1`,
   entrada em `DECISIONS.md` (igual à mudança de contrato do GHASH) e uma métrica
   de budget *por alvo*.
-- *4.2 layout de goldens*: os `bootstrap/tests/goldens/corpus/*.sha` são sha256 de
+- *4.2 layout de goldens*: os `tests/bootstrap/goldens/corpus/*.sha` são sha256 de
   **bytes de ELF**. Segundo alvo ⇒ diretório por alvo `corpus/<alvo>/NN.sha`
   (recomendado, mais simples de diff e de `git log`) ou sufixo `NN.<alvo>.sha`.
   Isso é decisão de gate, não de código; registrar antes do M2.
@@ -194,12 +194,12 @@ Gate de M0: byte-exato do ELF Linux (sha256 do corpus + `differential.sh` +
 
 **M1 — stage-0 nativo.** Compilar `bootstrap/*.c` com MinGW-w64 (`cc` existe, então
 `make -C bootstrap seed0` deve funcionar quase tal-qual) e rodar o *interpretador*
-no Windows. Gate: os positivos de `bootstrap/tests/positive/*.sd` produzem stdout
+no Windows. Gate: os positivos de `tests/bootstrap/positive/*.sd` produzem stdout
 byte-idêntico ao dos `.out` atuais (esses goldens são texto, não ELF — valem como
 prova de que o interpretador é determinístico entre plataformas).
 
 **M1.5 — self-host mínimo (critério de saída adicional).** `seed0.exe` (Windows)
-compila `experiments/r8/seedc.sd` para um `seedc.exe` Windows que compila e roda
+compila `tests/compiler/seedc.sd` para um `seedc.exe` Windows que compila e roda
 `hello world`. Isto exige o runtime portado (M2/M3), então na prática M1.5 fecha
 depois de M2/M3; registrá-lo como critério de saída evita declarar M1 concluído
 sem provar que o *compilador* roda no Windows.

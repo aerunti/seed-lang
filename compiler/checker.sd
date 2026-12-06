@@ -4380,7 +4380,7 @@ fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
   }
 }
 
-// N6: write the 512-byte boot image (see experiments/r8/boot.S for the source and
+// N6: write the 512-byte boot image (see tests/compiler/boot.S for the source and
 // the gate that keeps the blob honest).
 pub fn emit_boot_mbr(path: string) {
   let b = Buf();

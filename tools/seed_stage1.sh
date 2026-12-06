@@ -23,7 +23,7 @@
 # in that pass with no output and no message. Here every step is timed and
 # bounded, so a runaway compiler is a diagnostic instead of an afternoon.
 #
-# --self opts into the self-host pass anyway; `make r8h5` is the gate that
+# --self opts into the self-host pass anyway; `make compiler-selfhost` is the gate that
 # proves it, but it is also the only way to tell a slow codegen change from a
 # hung one.
 set -u

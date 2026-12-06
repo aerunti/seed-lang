@@ -20,7 +20,7 @@
 # instead of an afternoon, and the key is recomputed after the build, so a tree
 # edited during a build is reported rather than cached.
 #
-# --self opts into the self-host pass anyway; `make r8h5` is the gate for it,
+# --self opts into the self-host pass anyway; `make compiler-selfhost` is the gate for it,
 # but it is also the only way to tell a slow codegen change from a hung one.
 set -u
 set -o pipefail

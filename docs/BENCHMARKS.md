@@ -13,7 +13,7 @@ the caveats before quoting a ratio.
 > runner. Re-running it requires restoring that harness first.
 >
 > A separate **development-time** bench was added in tree on 2026-12-05:
-> `experiments/devtime/` with `make bench-devtime` and `make bench-devtime-all`.
+> `tests/devtime/` with `make bench-devtime` and `make bench-devtime-all`.
 > It measures time to deliver a specification, not runtime; see the record
 > below.
 
@@ -333,11 +333,11 @@ server stacks rather than language runtimes in isolation.
 This record measures a different quantity from the runtime tables above: the
 wall-clock time for the same executor to deliver the same frozen specification
 in C, Go, Rust and Seed, including build, tests and documentation. The bench is
-in tree at `experiments/devtime/` (`make bench-devtime` and
+in tree at `tests/devtime/` (`make bench-devtime` and
 `make bench-devtime-all`); the protocol is
-[`experiments/devtime/PROTOCOL.md`](../experiments/devtime/PROTOCOL.md) and the
+[`tests/devtime/PROTOCOL.md`](../tests/devtime/PROTOCOL.md) and the
 full record with per-session notes is
-[`experiments/devtime/RESULTS.md`](../experiments/devtime/RESULTS.md). Do not
+[`tests/devtime/RESULTS.md`](../tests/devtime/RESULTS.md). Do not
 compare these numbers with runtime milliseconds.
 
 Host: `evolua`, Debian 13, 8 vCPU, 62 GiB RAM. Executor: DeepSeek V4.1 Flash
@@ -371,7 +371,7 @@ cases on the canonical `4c16f1e`.
   `args()` truncates at four entries, the `Map` is documented at 2048 keys
   (the build accepts 8192), there is no safe stderr, and two subset rules
   refused the first attempt. The details and repros are in
-  [`experiments/devtime/FRICTION.md`](../experiments/devtime/FRICTION.md).
+  [`tests/devtime/FRICTION.md`](../tests/devtime/FRICTION.md).
 - **The Seed binary was 20–30× slower on 100k lines** (282 ms vs 9–14 ms)
   because the implementation avoided `Map` after reading the documented
   2048-key cap, and aggregated by sorting instead. The 500 distinct messages
@@ -388,7 +388,7 @@ timebox, and an external wall clock; a session only counts after the 22 cases
 and the 100k-line check pass. `harness/measure.sh <lang>` records cold/warm
 build, suite time, runtime and LOC. The seed entry is built from the repository
 compiler and the sibling `../seed-libs`; see
-[`experiments/devtime/README.md`](../experiments/devtime/README.md).
+[`tests/devtime/README.md`](../tests/devtime/README.md).
 
 ### Caveats
 

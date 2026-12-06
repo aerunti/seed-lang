@@ -53,7 +53,7 @@ make -C bootstrap seed0
 make gates-smoke
 make gates-fast
 make gates-broad
-make gates             # broad + cold chain + R8 + self-host + seedbuild
+make gates             # broad + cold chain + compiler + self-host + seedbuild
 make docs budget
 make install-check
 make libs              # optional: needs ../seed-libs
@@ -126,8 +126,8 @@ the final branch history readable.
 - Keep compiler module order stable. `compiler/codegen.sd` imports its parts in
   source order; adding or reordering a part needs the bootstrap and LIR gates.
 - Prefer a small, focused change over a broad cleanup in the same pull request.
-- Avoid dead code and commented-out experiments. Put experiments under
-  `experiments/` and say whether they are maintained.
+- Avoid dead code and commented-out experiments. Put maintained experiments
+  under `tests/` and say whether they are maintained.
 
 ## Licensing
 

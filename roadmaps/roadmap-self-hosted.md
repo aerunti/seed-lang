@@ -16,7 +16,7 @@ reproducible, honest and recoverable?**
 - `bootstrap/` builds `seed0` from C11.
 - `seed0` builds the Seed compiler `seedc.sd`.
 - `seedc` builds itself and the test corpus.
-- `gates` includes the cold chain, R8, self-host and `seedbuild`; `gates-fast`
+- `gates` includes the cold chain, compiler, self-host and `seedbuild`; `gates-fast`
   and `gates-broad` reuse the shared toolchain.
 - Linux x86-64 is the reference; Windows x86-64 self-host and macOS x86-64
   fixed point have their own scripts.

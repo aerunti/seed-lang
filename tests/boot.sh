@@ -6,7 +6,7 @@
 # 0x3f8. This is the first output that is not an ELF for this host's kernel, and the
 # first gate with no libc under the bytes being tested.
 #
-# The image's source of truth is experiments/r8/boot.S. The gate re-assembles it
+# The image's source of truth is tests/compiler/boot.S. The gate re-assembles it
 # with cc + ld + objcopy and requires the compiler's bytes to be identical, so the
 # blob inside seedc.sd cannot drift away from the readable source.
 #
@@ -87,7 +87,7 @@ case "$tout" in
 esac
 
 # Drift check: the blobs inside the compiler must be what the assemblers produce
-# from experiments/r8/boot.S and boot2.S.
+# from tests/compiler/boot.S and boot2.S.
 for tool in ld objcopy; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "boot: FAIL — $tool missing; the blob/source check cannot run" >&2
@@ -95,7 +95,7 @@ for tool in ld objcopy; do
   fi
 done
 if [ "$fail" -eq 0 ]; then
-  if ! (cd "$ROOT/experiments/r8" && "$CC" -c -o "$TMP/boot.o" boot.S && \
+  if ! (cd "$ROOT/tests/compiler" && "$CC" -c -o "$TMP/boot.o" boot.S && \
         ld -Ttext=0x7c00 -e _start -o "$TMP/boot.elf" "$TMP/boot.o" && \
         objcopy -O binary -j .text "$TMP/boot.elf" "$TMP/boot.bin" && \
         "$CC" -c -o "$TMP/boot2.o" boot2.S && \

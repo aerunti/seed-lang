@@ -59,7 +59,7 @@ Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
 Além disso, **Python inline** aparece em **23 scripts**: 6 no `seed-lang`
 (15 linhas de comando; `tests/seedc_net.sh` sozinho tem 7, e
-`experiments/r8/nodeps.sh` só *verifica* que Python não está no PATH) e 17 no
+`tests/compiler/nodeps.sh` só *verifica* que Python não está no PATH) e 17 no
 `seed-libs` (38 linhas), concentrado em:
 
 - peers/servidores de teste HTTP/TLS/UDP/DNS (`tests/seedc_net.sh`,
@@ -67,7 +67,7 @@ Além disso, **Python inline** aparece em **23 scripts**: 6 no `seed-lang`
   `seed-libs/http/tests/*`, `net/tests/net_dns_wire.sh`,
   `tls/tests/tls_interop.sh`);
 - alocação de portas e geração de certificados;
-- geração de input do harness (`experiments/devtime/harness/perf.sh`).
+- geração de input do harness (`tests/devtime/harness/perf.sh`).
 
 Política: o Python **inline** sai junto com os `.sh`/`.ps1` que o contêm. Os
 dois `.py` versionados são portados para Seed. Peers de interop podem usar
@@ -75,11 +75,11 @@ dois `.py` versionados são portados para Seed. Peers de interop podem usar
 necessário como oráculo independente, ele vira dependência **externa opcional**
 documentada, não script versionado.
 
-Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 67 em `tests/`, 24 em
-`tools/`, 21 em `experiments/` (inclui `r8/`), 4 em `bootstrap/`, 4 em
-`site/`. Os maiores: `windows_corpus.ps1` (94 KB), `seed_project.ps1` (46 KB),
-`seedc_net.sh` (30 KB), `seed_project.sh` (29 KB), `r8/run.sh` (27 KB),
-`seeddeps.sh` (24 KB).
+Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 92 em `tests/` (inclui
+`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 22 em
+`tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
+`seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
+`tests/compiler/run.sh` (27 KB), `seeddeps.sh` (24 KB).
 
 ### 2.1 Migrados (diferencial)
 
@@ -89,7 +89,7 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 67 em `tests/`, 24 em
 | `tools/surface_audit.sh` | `tools/seed/surface_audit.sd` | stdout/stderr/exit idênticos no Linux (com/sem `SEED_LIBS`, `--strict`); Windows idêntico; macOS igual exceto o padding do `wc -l` do shell; `make surface-audit` chama o Seed |
 | `tools/surface_coverage.sh` | `tools/seed/surface_coverage.sd` | stdout/stderr/exit idênticos no Linux (sucesso e nome faltante), macOS e Windows; `make surface-coverage` chama o Seed |
 | `tools/doc_consistency.sh` | `tools/seed/doc_consistency.sd` | saída idêntica no sucesso e numa falha de superfície; os sete controles de mutação continuam load-bearing; `make docs` chama o Seed |
-| `tests/test_r8_gate.sh` | `tests/test_r8_gate.sd` | `make r8-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
+| `tests/test_compiler_gate.sh` | `tests/test_compiler_gate.sd` | `make compiler-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
 | `tools/seedbuild.sh` | `tools/seed/seedbuild.sd` | frio (`seed0`) e quente (`seedc`) produzem bytes idênticos; `make toolchain`, `make seedbuild` (hit, corrupção, toolchain, source, import, symlink, concorrência), `install` e `test-native` verdes |
 
 O gate final hoje lista **118** scripts `.sh`/`.ps1` no `seed-lang` (143 com
@@ -115,7 +115,7 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 | seed-libs | `run-tests.*`, `units.sh`, testes de pacote | média/alta | 5 |
 | Python versionado | `tools/win64_dis.py`, `crypto/tests/ghash_clmul_model.py` | média | 1/5 |
 | Python inline | peers HTTP/TLS/UDP/DNS, portas, certificados | alta | 5 |
-| Experimentos/site | `experiments/r8`, `devtime/harness`, `site/scripts` | baixa/média | 6 |
+| Experimentos/site | `tests/compiler`, `devtime/harness`, `site/scripts` | baixa/média | 6 |
 
 ## 4. Capacidades que precisam existir em Seed
 
@@ -160,7 +160,7 @@ Portão mecânico no final:
 
 ```sh
 # deve falhar se existir qualquer .sh/.ps1/.py no toolchain
-find tools tests bootstrap experiments site -name '*.sh' -o -name '*.ps1' -o -name '*.py'
+find tools tests bootstrap site -name '*.sh' -o -name '*.ps1' -o -name '*.py'
 ```
 
 (`bootstrap/` só pode conter C/Makefile; nenhum `.sh`.)
@@ -196,7 +196,7 @@ usa `seed0` direto; `make docs`/`surface` verdes.
 ### Fase 2 — Test runners Linux
 
 - `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`,
-  `intersections`, `codegen_*`, `boot`, `strict`, `r8`.
+  `intersections`, `codegen_*`, `boot`, `strict`, `compiler`.
 - Comparação binária/goldens, timeouts, paralelismo.
 - Testes de rede/TLS nativos.
 
@@ -246,7 +246,7 @@ runners.
 
 ### Fase 6 — Experimentos, site e restos
 
-- `experiments/r8/run.sh`, `experiments/devtime/harness/*`, `site/scripts/*`.
+- `tests/compiler/run.sh`, `tests/devtime/harness/*`, `site/scripts/*`.
 - Substituir Makefile por `seed build` (opcional, Fase 7).
 
 ### Fase 7 — Makefile e CI (opcional, mas coerente)
@@ -269,7 +269,7 @@ Matriz por script migrado:
 Aceitação global:
 
 1. zero `.sh`/`.ps1`/`.py` em `tools/`, `tests/`, `bootstrap/`,
-   `experiments/`, `site/` e `seed-libs/`;
+   `site/` e `seed-libs/`;
 2. cold bootstrap: `cc` + `bootstrap/` → `seed0` → `seedc` → `seed`, sem shell;
 3. `make gates`, `make libs`, `make docs`, gates macOS e corpus Windows verdes;
 4. self-host em ponto fixo; versões/tag assinadas;

@@ -1,10 +1,10 @@
 // doc_consistency.sd — consistency gate for the normative documentation.
 //
 // Port of tools/doc_consistency.sh: docs/LANGUAGE.md §10, the grammar, the
-// §7.1 builtin table and the r8 corpora must agree with spec/budget.json,
+// §7.1 builtin table and the compiler corpora must agree with spec/budget.json,
 // spec/surface.txt and spec/target-abi.txt. Input overrides mirror the shell:
 // SEED_LANGUAGE, SEED_VALIDATION, SEED_GRAMMAR, SEED_BUDGET, SEED_SURFACE and
-// SEED_R8_DIR.
+// SEED_COMPILER_DIR.
 //
 // The mutation controls at the end are deliberate: each one breaks a single
 // invariant and must make the gate fail, or the corresponding check is not
@@ -297,8 +297,8 @@ fn dc_builtin_table(language: string) -> List[string] {
 }
 
 fn dc_corpus_fixtures(line: string) -> List[string] {
-  // CORPUS="${R8_CORPUS:-a b ...}"
-  let key = "CORPUS=\"${R8_CORPUS:-";
+  // CORPUS="${COMPILER_CORPUS:-a b ...}"
+  let key = "CORPUS=\"${COMPILER_CORPUS:-";
   let i = dc_index_of(line, key, 0);
   if i < 0 {
     let empty = List[string]();
@@ -325,7 +325,7 @@ fn dc_nonempty(ref xs: List[string]) -> List[string] {
 
 fn dc_run(language: string, validation: string, grammar: string,
           budget: string, surface: string, target: string,
-          r8dir: string, quiet: int) -> int {
+          compiler_dir: string, quiet: int) -> int {
   language = read_file(language);
   validation = read_file(validation);
   grammar = read_file(grammar);
@@ -446,14 +446,14 @@ fn dc_run(language: string, validation: string, grammar: string,
     dc_err("DEVELOPMENT.md: mem_live is still described as an object count");
   }
 
-  // r8 corpora
+  // compiler corpora
   let sh = "";
-  if file_exists(r8dir + "/selfhost.sh") { sh = read_file(r8dir + "/selfhost.sh"); }
+  if file_exists(compiler_dir + "/selfhost.sh") { sh = read_file(compiler_dir + "/selfhost.sh"); }
   let sh_lines = List[string]();
   let lines = dc_lines(sh);
   i = 0;
   while i < len(lines) {
-    if dc_contains(get(ref lines, i), "CORPUS=\"${R8_CORPUS:-") {
+    if dc_contains(get(ref lines, i), "CORPUS=\"${COMPILER_CORPUS:-") {
       push(ref sh_lines, get(ref lines, i));
     }
     i = i + 1;
@@ -473,7 +473,7 @@ fn dc_run(language: string, validation: string, grammar: string,
     if len(uniq) != len(first_corpus) { dc_err("selfhost.sh: duplicate fixture"); }
     i = 0;
     while i < len(first_corpus) {
-      if !file_exists(r8dir + "/" + get(ref first_corpus, i) + ".sd") {
+      if !file_exists(compiler_dir + "/" + get(ref first_corpus, i) + ".sd") {
         dc_err("selfhost.sh: missing fixture: " + get(ref first_corpus, i));
       }
       i = i + 1;
@@ -481,14 +481,14 @@ fn dc_run(language: string, validation: string, grammar: string,
   }
 
   let run_line = "";
-  if !file_exists(r8dir + "/run.sh") {
+  if !file_exists(compiler_dir + "/run.sh") {
     dc_err("run.sh: missing");
   } else {
-    let rl = dc_lines(read_file(r8dir + "/run.sh"));
+    let rl = dc_lines(read_file(compiler_dir + "/run.sh"));
     let count = 0;
     i = 0;
     while i < len(rl) {
-      if dc_contains(get(ref rl, i), "CORPUS=\"${R8_CORPUS:-") {
+      if dc_contains(get(ref rl, i), "CORPUS=\"${COMPILER_CORPUS:-") {
         count = count + 1;
         if count == 1 { run_line = get(ref rl, i); }
       }
@@ -504,7 +504,7 @@ fn dc_run(language: string, validation: string, grammar: string,
     i = 0;
     while i < len(rf) {
       if !dc_contains_name(ref first_corpus, get(ref rf, i)) {
-        dc_err("selfhost.sh: R8 fixtures missing from self-host: " +
+        dc_err("selfhost.sh: compiler fixtures missing from self-host: " +
                get(ref rf, i));
       }
       i = i + 1;
@@ -512,8 +512,8 @@ fn dc_run(language: string, validation: string, grammar: string,
   }
 
   let neg = List[string]();
-  if file_exists(r8dir + "/negative_cases.txt") {
-    let nl = dc_lines(read_file(r8dir + "/negative_cases.txt"));
+  if file_exists(compiler_dir + "/negative_cases.txt") {
+    let nl = dc_lines(read_file(compiler_dir + "/negative_cases.txt"));
     i = 0;
     while i < len(nl) {
       if len(get(ref nl, i)) > 0 { push(ref neg, get(ref nl, i)); }
@@ -536,7 +536,7 @@ fn dc_run(language: string, validation: string, grammar: string,
       j = j + 1;
     }
     if !ok { dc_err("negative_cases.txt: invalid name: '" + f + "'"); }
-    if !file_exists(r8dir + "/" + f + ".sd") {
+    if !file_exists(compiler_dir + "/" + f + ".sd") {
       dc_err("negative_cases.txt: missing fixture: " + f);
     }
     i = i + 1;
@@ -611,19 +611,19 @@ fn dc_write(path: string, text: string) {
   write_file(path, text);
 }
 
-fn dc_write_r8(dir: string, diverge: int, dup: int) {
+fn dc_write_compiler_fixture(dir: string, diverge: int, dup: int) {
   mkdir(dir);
   dc_write(dir + "/a.sd", "touch\n");
   dc_write(dir + "/b.sd", "touch\n");
   dc_write(dir + "/c.sd", "touch\n");
   if diverge == 1 {
     dc_write(dir + "/selfhost.sh",
-             "CORPUS=\"${R8_CORPUS:-a b}\"\nCORPUS=\"${R8_CORPUS:-a c}\"\n");
+             "CORPUS=\"${COMPILER_CORPUS:-a b}\"\nCORPUS=\"${COMPILER_CORPUS:-a c}\"\n");
   } else {
     dc_write(dir + "/selfhost.sh",
-             "CORPUS=\"${R8_CORPUS:-a b}\"\nCORPUS=\"${R8_CORPUS:-a b}\"\n");
+             "CORPUS=\"${COMPILER_CORPUS:-a b}\"\nCORPUS=\"${COMPILER_CORPUS:-a b}\"\n");
   }
-  dc_write(dir + "/run.sh", "CORPUS=\"${R8_CORPUS:-a b}\"\n");
+  dc_write(dir + "/run.sh", "CORPUS=\"${COMPILER_CORPUS:-a b}\"\n");
   if dup == 1 {
     dc_write(dir + "/negative_cases.txt", "a\nb\na\n");
   } else {
@@ -631,7 +631,7 @@ fn dc_write_r8(dir: string, diverge: int, dup: int) {
   }
 }
 
-fn dc_cleanup_r8(dir: string, extra: string) {
+fn dc_cleanup_compiler_fixture(dir: string, extra: string) {
   if len(extra) > 0 { remove(extra); }
   remove(dir + "/a.sd");
   remove(dir + "/b.sd");
@@ -659,10 +659,10 @@ fn main() {
   let budget = dc_input("SEED_BUDGET", "spec/budget.json");
   let surface = dc_input("SEED_SURFACE", "spec/surface.txt");
   let target = dc_input("SEED_TARGET_ABI", "spec/target-abi.txt");
-  let r8dir = dc_input("SEED_R8_DIR", "experiments/r8");
+  let compiler_dir = dc_input("SEED_COMPILER_DIR", "tests/compiler");
   let fails = 0;
 
-  if dc_run(language, validation, grammar, budget, surface, target, r8dir, 0) == 1 {
+  if dc_run(language, validation, grammar, budget, surface, target, compiler_dir, 0) == 1 {
     eprintln("docs: FAIL");
     let ei = 0;
     while ei < len(g_errs) {
@@ -678,7 +678,7 @@ fn main() {
   let limit = dc_json_int(read_file(budget), "keywords");
   let mut_lang = tmp + "/lang_limit.md";
   dc_write(mut_lang, dc_mutate_keyword_limit(read_file(language), limit));
-  if dc_run(mut_lang, validation, grammar, budget, surface, target, r8dir, 1) == 0 {
+  if dc_run(mut_lang, validation, grammar, budget, surface, target, compiler_dir, 1) == 0 {
     fails = fails + 1;
     eprintln("docs self-test: control '§10 limit diverges from budget' passed");
   }
@@ -693,7 +693,7 @@ fn main() {
   }
   let mut_surf = tmp + "/surf_short.txt";
   dc_write(mut_surf, dc_join_lines(ref surf_lines));
-  if dc_run(language, validation, grammar, budget, mut_surf, target, r8dir, 1) == 0 {
+  if dc_run(language, validation, grammar, budget, mut_surf, target, compiler_dir, 1) == 0 {
     fails = fails + 1;
     eprintln("docs self-test: control 'surface count below §10 current' passed");
   }
@@ -701,7 +701,7 @@ fn main() {
 
   let mut_gram = tmp + "/gram.md";
   dc_write(mut_gram, dc_replace_all(read_file(grammar), "\"break\"", "\"brk\""));
-  if dc_run(language, validation, mut_gram, budget, surface, target, r8dir, 1) == 0 {
+  if dc_run(language, validation, mut_gram, budget, surface, target, compiler_dir, 1) == 0 {
     fails = fails + 1;
     eprintln("docs self-test: control 'keyword missing from grammar' passed");
   }
@@ -710,7 +710,7 @@ fn main() {
   let mut_sec = tmp + "/lang_sec.md";
   dc_write(mut_sec, dc_drop_line(read_file(language),
                                 "### 7.1.1 Ownership of builtins"));
-  if dc_run(mut_sec, validation, grammar, budget, surface, target, r8dir, 1) == 0 {
+  if dc_run(mut_sec, validation, grammar, budget, surface, target, compiler_dir, 1) == 0 {
     fails = fails + 1;
     eprintln("docs self-test: control 'ownership section missing' passed");
   }
@@ -718,27 +718,27 @@ fn main() {
 
   let mut_texto = tmp + "/lang_texto.md";
   dc_write(mut_texto, "Use texto[i] para indexar.\n" + read_file(language));
-  if dc_run(mut_texto, validation, grammar, budget, surface, target, r8dir, 1) == 0 {
+  if dc_run(mut_texto, validation, grammar, budget, surface, target, compiler_dir, 1) == 0 {
     fails = fails + 1;
     eprintln("docs self-test: control 'string indexing example present' passed");
   }
   dc_cleanup_file(mut_texto);
 
-  let r8a = tmp + "/r8a";
-  dc_write_r8(r8a, 1, 0);
-  if dc_run(language, validation, grammar, budget, surface, target, r8a, 1) == 0 {
+  let compiler_a = tmp + "/compiler_a";
+  dc_write_compiler_fixture(compiler_a, 1, 0);
+  if dc_run(language, validation, grammar, budget, surface, target, compiler_a, 1) == 0 {
     fails = fails + 1;
     eprintln("docs self-test: control 'selfhost stage corpora diverge' passed");
   }
-  dc_cleanup_r8(r8a, "");
+  dc_cleanup_compiler_fixture(compiler_a, "");
 
-  let r8b = tmp + "/r8b";
-  dc_write_r8(r8b, 0, 1);
-  if dc_run(language, validation, grammar, budget, surface, target, r8b, 1) == 0 {
+  let compiler_b = tmp + "/compiler_b";
+  dc_write_compiler_fixture(compiler_b, 0, 1);
+  if dc_run(language, validation, grammar, budget, surface, target, compiler_b, 1) == 0 {
     fails = fails + 1;
     eprintln("docs self-test: control 'duplicate negative fixture' passed");
   }
-  dc_cleanup_r8(r8b, "");
+  dc_cleanup_compiler_fixture(compiler_b, "");
 
   remove(tmp);
   if fails != 0 { exit(1); }

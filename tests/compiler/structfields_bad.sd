@@ -1,0 +1,6 @@
+// structfields_bad.sd — compiler: List field in struct only accepts List.
+struct I { kids: List[int]; }
+fn main() {
+  let n = I { kids: 1 };
+  print(n.kids);
+}

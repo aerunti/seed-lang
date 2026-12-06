@@ -1,0 +1,4 @@
+// hello.sd — minimal compiler target: string and function call.
+fn main() {
+  print("hello, world");
+}

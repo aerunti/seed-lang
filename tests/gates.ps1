@@ -85,7 +85,7 @@ Invoke-Gate -Name 'Windows import paths (backslash)' -Action {
 
 if (-not $SkipDiff) {
     Invoke-Gate -Name 'stage-0 differential' -Action {
-        & (Join-Path $Root 'bootstrap/tests/run_diff.ps1') -Seed0 $Seed0
+        & (Join-Path $Root 'tests/bootstrap/run_diff.ps1') -Seed0 $Seed0
     }
 }
 

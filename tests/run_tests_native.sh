@@ -11,7 +11,7 @@
 # Out-of-subset negatives
 # (move/file/spawn/unsafe/enum/match/ptr/try/parallel) test rules the
 # native checker does not have yet; the native negative corpus stays the
-# 93 R8 negatives (checkgate.sh) plus the in-subset cases below, whose
+# 93 compiler-corpus negatives (checkgate.sh) plus the in-subset cases below, whose
 # expectations in tests/negative_native/ name the same rule in the
 # checker's documented phrasing.
 set -u
@@ -278,12 +278,12 @@ map_missing_key|$ROOT/tests/negative/map_missing_key.sd|seedc: missing key in Ma
 map_overflow|$ROOT/tests/negative/map_overflow.sd|seedc: Map overflow
 bounds|$ROOT/tests/negative/bounds.sd|seedc: array index out of bounds
 buffer_negative|$ROOT/tests/negative/buffer_negative.sd|seedc: out of memory or invalid size
-list_index|$ROOT/experiments/r8/list_index.sd|seedc: index out of bounds in List
-list_pop_empty|$ROOT/experiments/r8/list_pop_empty.sd|seedc: pop from empty List
-map_missing|$ROOT/experiments/r8/map_missing.sd|seedc: missing key in Map
-conv_bad|$ROOT/experiments/r8/conv_bad.sd|seedc: int() from invalid string
+list_index|$ROOT/tests/compiler/list_index.sd|seedc: index out of bounds in List
+list_pop_empty|$ROOT/tests/compiler/list_pop_empty.sd|seedc: pop from empty List
+map_missing|$ROOT/tests/compiler/map_missing.sd|seedc: missing key in Map
+conv_bad|$ROOT/tests/compiler/conv_bad.sd|seedc: int() from invalid string
 int_empty|$ROOT/tests/negative/int_empty.sd|seedc: int() from invalid string
-gate_failure|$ROOT/experiments/r8/gate_failure.sd|intentional failure
+gate_failure|$ROOT/tests/compiler/gate_failure.sd|intentional failure
 stack_overflow|$ROOT/tests/negative/stack_overflow.sd|seedc: stack overflow
 die_message|$ROOT/tests/negative/die_message.sd|boom
 shift_count_range|$ROOT/tests/negative/shift_count_range.sd|seedc: shift count out of range

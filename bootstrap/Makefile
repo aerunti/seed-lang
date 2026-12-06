@@ -13,7 +13,7 @@ seed0: $(OBJS)
 # Differential gate: seed0 against reviewed goldens (contract §9;
 # tests/record_goldens.sh re-records them deliberately).
 test: seed0
-	sh tests/run_diff.sh
+	sh ../tests/bootstrap/run_diff.sh
 
 # Same gate under ASan+UBSan. Leak detection is off on purpose: one-time
 # parse/global allocations are freed only at process exit. The peak-RSS probe
@@ -23,12 +23,12 @@ test: seed0
 san:
 	$(MAKE) clean
 	$(MAKE) seed0 CFLAGS="-std=c11 -g -O1 -Wall -Wextra -I. -fsanitize=address,undefined -fno-omit-frame-pointer"
-	SEED0_BIN=$(CURDIR)/seed0 sh tests/run_diff.sh
+	SEED0_BIN=$(CURDIR)/seed0 sh ../tests/bootstrap/run_diff.sh
 
 # Peak-RSS probe: allocation-heavy loop must stay bounded and match the
 # recorded golden value file.
 mem: seed0
-	sh tests/run_mem.sh
+	sh ../tests/bootstrap/run_mem.sh
 
 clean:
 	rm -f seed0 $(OBJS)
