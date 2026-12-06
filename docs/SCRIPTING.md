@@ -60,13 +60,13 @@ Estado original que bloqueava a trilha (2026-12-06):
 | `seed cache` | `stat` e `clean [--all]` |
 | stdin | `read_line()` com LF/CRLF/EOF (string vazia no EOF) |
 | stderr | `eprintln(string)` |
-| ambiente | `env(name)` no Linux/macOS; no Windows falha com mensagem explícita |
+| ambiente | `env(name)` nos três alvos (envp no POSIX; `GetEnvironmentVariableW` no Windows) |
 | testes | Linux 22/22 (`tests/scripting/run.sh`), Windows 21/21 (`run.ps1`, PowerShell 5.1), macOS 22/22; corpus nativo 365/365 |
 | caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
 
-Limitações atuais: `env` no Windows, `cwd/chdir`, processo externo e o runner
-em Seed dependem das fases 2–4. O modo script funciona no PowerShell 5.1; o
-modo projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
+Limitações atuais: `cwd/chdir`, processo externo e o runner em Seed dependem
+das fases 4–5. O modo script funciona no PowerShell 5.1; o modo projeto no
+Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 | `read_line()` | documentado como ausente; `/dev/stdin` funciona só no Linux |
 | `getenv`/`cwd`/`chdir` | ausentes (não estão no target ABI) |
 | `mkdir`/`rm`/`rename`/`stat` | ausentes; só `read_dir`, `read_file`, `write_file` |
@@ -142,8 +142,8 @@ modo projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 
 - `read_line() -> string` (fd 0, buffered; LF/CRLF; vazio no EOF) e
   `stdin_read_all()` se necessário; Linux/macOS/Windows.
-- `env(name) -> string` (vazio se ausente); `envp` no POSIX, pendente no
-  Windows.
+- `env(name) -> string` (vazio se ausente): `envp` no POSIX e
+  `GetEnvironmentVariableW` + `WideCharToMultiByte` no Windows.
 - `eprintln(string)`: fd 2 direto, sem o caminho de erro do stdout.
 - `cwd() -> string`/`chdir(path) -> Result[...]` (lib `os`).
 - Opcional: `pid`, `isatty`.
@@ -286,8 +286,7 @@ Entregáveis:
 6. testes no Windows local — **21/21**.
 
 Aceite: `sdrun hello.sd`, `seed run`, args, stdin, exit code e cache; paths
-com espaço e BOM/CRLF — **verificado**. `env` está fail-closed no Windows por
-enquanto.
+com espaço e BOM/CRLF; `env` via Win32 — **verificado**.
 
 ### Fase 4 — Paridade de script (`process`, `fs`, `os`)
 

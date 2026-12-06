@@ -300,6 +300,15 @@ pub fn emit_rt_read_line(ref em: Buf, ref labels: List[int],
 // patterns or a future Option-returning variant.
 pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
                    ref patches: List[int]) {
+  if g_windows == 1 {
+    emit_rt_env_windows(ref em, ref labels, ref patches);
+    return;
+  }
+  emit_rt_env_posix(ref em, ref labels, ref patches);
+}
+
+fn emit_rt_env_posix(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
   let loop = nlabel(ref labels);
   let next = nlabel(ref labels);
   let cloop = nlabel(ref labels);
@@ -308,8 +317,6 @@ pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
   let found = nlabel(ref labels);
   let missing = nlabel(ref labels);
   let build = nlabel(ref labels);
-  let have = nlabel(ref labels);
-  let nounull = nlabel(ref labels);
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x27);    // mov r12,[rdi] (name)
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x6f);    // mov r13,[rdi+8] (len)
   eb(ref em, 0x08);
@@ -358,6 +365,16 @@ pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
   bindl(ref em, ref labels, missing);
   eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13
   bindl(ref em, ref labels, build);
+  emit_env_result(ref em, ref labels, ref patches);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// r12 = value bytes, r13 = length; copy into the arena and build the string
+// descriptor. Shared by the envp (POSIX) and Win32 paths.
+fn emit_env_result(ref em: Buf, ref labels: List[int],
+                   ref patches: List[int]) {
+  let have = nlabel(ref labels);
+  let nounull = nlabel(ref labels);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);    // mov rdi,r13
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xff);    // cmp rdi,1
   eb(ref em, 0x01);
@@ -386,6 +403,95 @@ pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x08);
   emit_str_owner(ref em, REG_POOL_B);
   emit_str_rc_init(ref em);
+}
+
+// Windows: GetEnvironmentVariableW(utf16 name, utf16 value, cap), then
+// WideCharToMultiByte into UTF-8. The name descriptor data is not
+// NUL-terminated, so it is converted as a counted string. Buffers live on the
+// stack: [0,2048) name, [2048,6144) value, [6144,10240) UTF-8.
+fn emit_rt_env_windows(ref em: Buf, ref labels: List[int],
+                       ref patches: List[int]) {
+  let missing = nlabel(ref labels);
+  let build = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);    // sub rsp,12288
+  e32(ref em, 12288);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x27);    // mov r12,[rdi]
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x6f);    // mov r13,[rdi+8]
+  eb(ref em, 0x08);
+  // MultiByteToWideChar(CP_UTF8, 0, name, len, nameW, 1024)
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                      // xor edx,edx
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe0);    // mov r8,r12
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov r9,r13
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);    // sub rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44);    // lea rax,[rsp+72]
+  eb(ref em, 0x24); eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);    // mov [rsp+0x20],rax
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x28],1024
+  eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 1024);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                      // test eax,eax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  eb(ref em, 0x89); eb(ref em, 0xc0);                      // mov eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0c);    // lea rcx,[rsp]
+  eb(ref em, 0x24);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x04);    // mov word [rcx+rax*2],0
+  eb(ref em, 0x41); eb(ref em, 0x00); eb(ref em, 0x00);
+  // GetEnvironmentVariableW(nameW, valueW, 2048)
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);    // sub rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c);    // lea rcx,[rsp+72]
+  eb(ref em, 0x24); eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94);    // lea rdx,[rsp+2120]
+  eb(ref em, 0x24); e32(ref em, 2120);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 2048);   // mov r8d,2048
+  w_call(ref em, SVC_GETENV);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                      // test eax,eax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  eb(ref em, 0x89); eb(ref em, 0xc0);                      // mov eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 2048);   // cmp rax,2048
+  pjcc(ref em, ref patches, 0x83, missing);                // jae missing
+  eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xc1);    // mov r9d,eax (chars)
+  // WideCharToMultiByte(CP_UTF8, 0, valueW, chars, utf8, 4096, 0, 0)
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                      // xor edx,edx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);    // sub rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x84);    // lea r8,[rsp+2120]
+  eb(ref em, 0x24); e32(ref em, 2120);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84);    // lea rax,[rsp+6216]
+  eb(ref em, 0x24); e32(ref em, 6216);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);    // mov [rsp+0x20],rax
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x28],4096
+  eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x30],0
+  eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x38],0
+  eb(ref em, 0x24); eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, 1005);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0xa4);    // lea r12,[rsp+6144]
+  eb(ref em, 0x24); e32(ref em, 6144);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc5);    // mov r13,rax
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, missing);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0xa4);    // lea r12,[rsp+6144]
+  eb(ref em, 0x24); e32(ref em, 6144);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13
+  bindl(ref em, ref labels, build);
+  emit_env_result(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);    // add rsp,12288
+  e32(ref em, 12288);
   eb(ref em, 0xc3);                                        // ret
 }
 

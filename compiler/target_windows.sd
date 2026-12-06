@@ -119,6 +119,7 @@ const SVC_GET_NAME_INFO = 1039;
 const SVC_DELETE_FILE = 1040;
 const SVC_GET_SYSTEM_DIRECTORY = 1041;
 const SVC_LSTRLEN_A = 1042;
+const SVC_GETENV = 1043;             // GetEnvironmentVariableW
 const SVC_FFI_BASE = 2000;
 const SYS_CLOCK_GETTIME = 228;       // Linux service number routed to GetTickCount64
 const SVC_TIME_EPOCH = 229;          // portable wall clock: epoch milliseconds
@@ -380,6 +381,7 @@ fn w_register() {
   w_register_api("Sleep", SYS_NANOSLEEP, "kernel32.dll");
   w_register_api("GetCommandLineW", 1004, "kernel32.dll");
   w_register_api("WideCharToMultiByte", 1005, "kernel32.dll");
+  w_register_api("GetEnvironmentVariableW", SVC_GETENV, "kernel32.dll");
   w_register_api("LocalFree", 1006, "kernel32.dll");
   w_register_api("FindFirstFileW", SVC_FIND_FIRST, "kernel32.dll");
   w_register_api("FindNextFileW", SVC_FIND_NEXT, "kernel32.dll");

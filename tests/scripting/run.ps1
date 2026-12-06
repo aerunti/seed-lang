@@ -140,14 +140,14 @@ exit `$LASTEXITCODE
     $ErrorActionPreference = $saved
     if ($msg -match 'line 3') { Ok } else { Bad "diagnostic line: $msg" }
 
-    # 8. env is gated on Windows with a clear message
+    # 8. env (Win32 GetEnvironmentVariableW -> UTF-8)
     $envFile = Join-Path $Here 'env.sd'
-    $saved = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $msg = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner $envFile 2>&1 | Out-String)
-    $ErrorActionPreference = $saved
-    if ($msg -match 'env is not available on the Windows target yet') { Ok }
-    else { Bad "env gate: $msg" }
+    $savedHome = $env:HOME
+    $env:HOME = 'C:\seed-home'
+    $out = (Invoke-Runner @($envFile) | Out-String)
+    if ($null -eq $savedHome) { Remove-Item Env:HOME -ErrorAction SilentlyContinue }
+    else { $env:HOME = $savedHome }
+    Eq 'env' $out.Trim() "home=C:\seed-home`nmissing=[]"
 
     # 9. cache: compile once, reuse, touch keeps, edit invalidates
     Reset-Cache

@@ -238,7 +238,8 @@ cmd /c assoc .sd=SeedScript
 cmd /c ftype SeedScript="$seed" "%1"
 ```
 
-`env(name)` is currently fail-closed on Windows.
+`env(name)` returns an empty string for a missing variable on all three
+targets.
 
 For compiler-only options such as `--check`, invoke the installed compiler:
 `$HOME/.local/lib/seed/seedc --check hello.sd` on Linux/macOS, or

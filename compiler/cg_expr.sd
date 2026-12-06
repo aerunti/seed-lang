@@ -2977,10 +2977,6 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   if node.name == "env" && n == 1 {
-    if g_windows == 1 {
-      die("seedc: check: env is not available on the Windows target yet in '" +
-          g_ck_fn + "'");
-    }
     if g_bare == 1 {
       die("seedc: check: env is not available on the bare target in '" +
           g_ck_fn + "'");
