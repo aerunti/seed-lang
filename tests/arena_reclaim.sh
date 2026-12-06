@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIX="$ROOT/tests/arena_reclaim"
 TMP=$(mktemp -d)
 trap 'rc=$?; if [ "$rc" -eq 0 ]; then rm -rf "$TMP"; else printf "arena-reclaim: failure artifacts: %s\n" "$TMP" >&2; fi' EXIT
+[ -x "$ROOT/bootstrap/seed0" ] || make -C "$ROOT/bootstrap" seed0 >/dev/null 2>&1
 NC_ERR="$TMP/native.err"
 NC_PATH="$(SEED_ROOT="$ROOT" "${SEED0:-$ROOT/bootstrap/seed0}" \
   "$ROOT/tools/seed/native_compiler.sd" 2>"$NC_ERR")" || true

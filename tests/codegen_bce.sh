@@ -34,6 +34,7 @@ status=0
 fail() { echo "codegen_bce FAIL: $1" >&2; status=1; }
 ok()   { echo "codegen_bce ok: $1"; }
 
+[ -x "$ROOT/bootstrap/seed0" ] || make -C "$ROOT/bootstrap" seed0 >/dev/null 2>&1
 NC_ERR="$TMPD/native.err"
 NC_PATH="$(SEED_ROOT="$ROOT" "${SEED0:-$ROOT/bootstrap/seed0}" \
   "$ROOT/tools/seed/native_compiler.sd" 2>"$NC_ERR")" || true
