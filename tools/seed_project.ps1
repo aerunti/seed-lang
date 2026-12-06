@@ -63,6 +63,10 @@ function Get-SeedUnits {
     if ([string]::IsNullOrWhiteSpace($Seed0)) {
         throw 'seed_units: the stage-0 interpreter is not available'
     }
+    if ([string]::IsNullOrWhiteSpace($UnitsHelper) -or
+        -not (Test-Path -LiteralPath $UnitsHelper -PathType Leaf)) {
+        throw "seed_units: helper not found: $UnitsHelper"
+    }
     $lines = @(& $Seed0 $UnitsHelper -- $Directory $Main)
     if ($LASTEXITCODE -ne 0) {
         throw 'seed_units: import closure failed'

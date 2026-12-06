@@ -25,6 +25,9 @@ function Get-SeedUnits {
     if ($null -eq $script:SeedUnitsSeed0) {
         throw 'seed_units: the stage-0 interpreter is not available'
     }
+    if (-not (Test-Path -LiteralPath $script:SeedUnitsHelper -PathType Leaf)) {
+        throw "seed_units: helper not found: $script:SeedUnitsHelper"
+    }
     $lines = @(& $script:SeedUnitsSeed0 $script:SeedUnitsHelper -- $Directory $Main)
     if ($LASTEXITCODE -ne 0) {
         throw 'seed_units: import closure failed'
