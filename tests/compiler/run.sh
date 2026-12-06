@@ -72,17 +72,28 @@ if [ ! -x "$STAGE0" ]; then
   fi
 fi
 
-compile_stage0() {
+# Raw compiles keep the emitted image unsigned. `codesign` derives its
+# identifier from the file name, so two byte-identical images signed under
+# different names stop comparing equal; the byte-identity anchor must compare
+# raw bytes, and only the copy that will run is signed.
+compile_stage0_raw() {
   local src="$1" out="$2" err="$3"
-  (cd "$ROOT" && timeout "$COMPILE_TIMEOUT" "$STAGE0" "$SEEDC" -- "$src" "$out" $HOST_TARGET 2>"$err") \
-    || return 1
-  sign_bin "$out"
+  (cd "$ROOT" && timeout "$COMPILE_TIMEOUT" "$STAGE0" "$SEEDC" -- "$src" "$out" $HOST_TARGET 2>"$err")
+}
+
+compile_native_raw() {
+  local src="$1" out="$2" err="$3"
+  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$src" "$out" $HOST_TARGET 2>"$err"
+}
+
+compile_stage0() {
+  compile_stage0_raw "$@" || return 1
+  sign_bin "$2"
 }
 
 compile_native() {
-  local src="$1" out="$2" err="$3"
-  timeout "$COMPILE_TIMEOUT" "$NATIVE" "$src" "$out" $HOST_TARGET 2>"$err" || return 1
-  sign_bin "$out"
+  compile_native_raw "$@" || return 1
+  sign_bin "$2"
 }
 
 fail() {
@@ -185,12 +196,16 @@ done
 if [ "${COMPILER_FORCE_STAGE0:-0}" != "1" ] && [ -z "${COMPILER_CORPUS:-}" ]; then
   read -r -a sample_names <<< "${COMPILER_STAGE0_SAMPLE:-hello arith control recursion struct map buf_big liststr str conv}"
   for name in "${sample_names[@]}"; do
-    if ! compile_stage0 "$ROOT/tests/compiler/$name.sd" "$TMP/s0-$name.elf" \
+    if ! compile_stage0_raw "$ROOT/tests/compiler/$name.sd" "$TMP/s0-$name.elf" \
         "$TMP/s0-$name.err"; then
       fail "$name: stage-0 anchor compile"; cat "$TMP/s0-$name.err"; continue
     fi
-    cmp -s "$TMP/s0-$name.elf" "$TMP/$name.elf" \
-      || fail "$name: stage-0 anchor ELF != native ELF"
+    if ! compile_native_raw "$ROOT/tests/compiler/$name.sd" "$TMP/raw-$name.elf" \
+        "$TMP/raw-$name.err"; then
+      fail "$name: native anchor compile"; cat "$TMP/raw-$name.err"; continue
+    fi
+    cmp -s "$TMP/s0-$name.elf" "$TMP/raw-$name.elf" \
+      || fail "$name: stage-0 anchor image != native image"
   done
   first_negative="${negative_cases[0]}"
   rm -f "$TMP/anchor-neg.elf"
