@@ -17,6 +17,8 @@ set -u
 set -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/timeout.sh"
 
 CC="${CC:-cc}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"

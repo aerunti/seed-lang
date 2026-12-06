@@ -12,6 +12,8 @@
 #      SEED_COLDCHAIN_DIR (keep artifacts + provenance there; default: temp).
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/timeout.sh"
 CC_BIN="${CC:-cc}"
 STAGE0_CFLAGS="${STAGE0_CFLAGS:--std=c11 -O2 -Wall -Wextra}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"

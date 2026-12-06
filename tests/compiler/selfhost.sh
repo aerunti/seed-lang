@@ -8,6 +8,8 @@
 # step 7 gates the Seed-side semantic checker (checkgate.sh, N9 P5).
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/timeout.sh"
 
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"
 SELF_TIMEOUT="${SEED_TEST_SELF_TIMEOUT:-1800}"

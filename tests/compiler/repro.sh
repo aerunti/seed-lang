@@ -6,6 +6,8 @@
 # the interpreter as oracle).
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/timeout.sh"
 CC="${CC:-cc}"
 COMPILE_TIMEOUT="${SEED_TEST_COMPILE_TIMEOUT:-120}"
 TMP="$(mktemp -d)"
