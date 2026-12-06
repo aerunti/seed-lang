@@ -215,12 +215,14 @@ seed run hello.sd a b    # explicit script mode, args forwarded
 ```
 
 The first run compiles into the seed binary cache and the following runs exec
-the cached binary. The cache is `<cache>/seed/bin/scripts`, with `SEED_BIN`
-overriding the root (`${XDG_CACHE_HOME:-$HOME/.cache}/seed` on POSIX,
-`%LOCALAPPDATA%\Seed` on Windows). Entries are content-addressed over the
-source, its relative imports, the compiler, the target and the flags; a `touch`
-does not rebuild, and an idle entry is collected after 24 hours
-(`SEED_SCRIPT_TTL` seconds; `0` disables expiry).
+the cached binary. Scripts also get `read_line()`, `env(name)`, `eprintln()`,
+`cwd()` and `chdir(path)` (0 or a negative error). The cache is
+`<cache>/seed/bin/scripts`, with `SEED_BIN` overriding the root
+(`${XDG_CACHE_HOME:-$HOME/.cache}/seed` on POSIX, `%LOCALAPPDATA%\Seed` on
+Windows). Entries are content-addressed over the source, its relative imports,
+the compiler, the target and the flags; a `touch` does not rebuild, and an idle
+entry is collected after 24 hours (`SEED_SCRIPT_TTL` seconds; `0` disables
+expiry).
 
 ```sh
 seed cache stat

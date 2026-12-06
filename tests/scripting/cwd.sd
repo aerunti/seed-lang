@@ -1,0 +1,14 @@
+#!/usr/bin/env seed
+fn main() {
+  let before = cwd();
+  let keep = before;
+  print("before_ok=" + str(len(before) > 0));
+  let target = env("TMPDIR");
+  if len(target) == 0 { target = env("TEMP"); }
+  if len(target) == 0 { target = "/tmp"; }
+  print("chdir=" + str(chdir(target)));
+  print("chdir_back=" + str(chdir(before)));
+  print("at_before=" + str(cwd() == keep));
+  let bad = chdir("/seed-no-such-dir-xyz");
+  print("chdir_bad_negative=" + str(bad < 0));
+}

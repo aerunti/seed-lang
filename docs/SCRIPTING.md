@@ -1,8 +1,8 @@
 # Plano: Seed como linguagem de script (Linux, macOS, Windows)
 
-Status: **Fase 0 e o cache da Fase 1 implementados e testados em Linux e
-Windows** (2026-12-06). Próximo: validar no macOS (`macmini`) e portar o
-runner para Seed depois da API de processos.
+Status: **Fases 0–3 e `cwd`/`chdir` da Fase 4 implementados e testados nos três
+alvos** (2026-12-06). Próximo: `process` e `fs` mutável, depois portar o runner
+para Seed.
 Objetivo: permitir que um arquivo `.sd` seja executado diretamente, com a
 ergonomia de um `.sh`/`.py`, nos três alvos.
 
@@ -63,10 +63,11 @@ Estado original que bloqueava a trilha (2026-12-06):
 | ambiente | `env(name)` nos três alvos (envp no POSIX; `GetEnvironmentVariableW` no Windows) |
 | testes | Linux 22/22 (`tests/scripting/run.sh`), Windows 21/21 (`run.ps1`, PowerShell 5.1), macOS 22/22; corpus nativo 365/365 |
 | caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
+| cwd/chdir | `cwd() -> string` e `chdir(path) -> int` (0 ou negativo) nos três alvos; suíte cobre ida/volta e falha |
 
-Limitações atuais: `cwd/chdir`, processo externo e o runner em Seed dependem
-das fases 4–5. O modo script funciona no PowerShell 5.1; o modo projeto no
-Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
+Limitações atuais: processo externo, `fs` mutável e o runner em Seed dependem
+do restante da Fase 4/5. O modo script funciona no PowerShell 5.1; o modo
+projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 | `read_line()` | documentado como ausente; `/dev/stdin` funciona só no Linux |
 | `getenv`/`cwd`/`chdir` | ausentes (não estão no target ABI) |
 | `mkdir`/`rm`/`rename`/`stat` | ausentes; só `read_dir`, `read_file`, `write_file` |
@@ -145,7 +146,8 @@ Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 - `env(name) -> string` (vazio se ausente): `envp` no POSIX e
   `GetEnvironmentVariableW` + `WideCharToMultiByte` no Windows.
 - `eprintln(string)`: fd 2 direto, sem o caminho de erro do stdout.
-- `cwd() -> string`/`chdir(path) -> Result[...]` (lib `os`).
+- `cwd() -> string`/`chdir(path) -> int` (0 ou negativo): implementado nos três
+  (syscall no Linux, libSystem no macOS, Win32 no Windows).
 - Opcional: `pid`, `isatty`.
 
 ### 5.3 Bibliotecas
@@ -288,13 +290,13 @@ Entregáveis:
 Aceite: `sdrun hello.sd`, `seed run`, args, stdin, exit code e cache; paths
 com espaço e BOM/CRLF; `env` via Win32 — **verificado**.
 
-### Fase 4 — Paridade de script (`process`, `fs`, `os`)
+### Fase 4 — Paridade de script (`process`, `fs`, `os`) — **parcial**
 
 Entregáveis:
 
 1. `process run/capture/spawn` nos três SOs (ou fail-closed documentado);
 2. `fs` mutável (`mkdir`, `remove`, `rename`, `stat`);
-3. `env`/`cwd`/`chdir`/`pid`;
+3. `env`/`cwd`/`chdir`/`pid` — `env` e `cwd`/`chdir` **feitos**;
 4. timeout/kill, sinais básicos;
 5. testes de integração (um script que chama `git`, lê env, cria/remove dir).
 
@@ -321,7 +323,8 @@ Casos mínimos (rodar em cada SO com adaptação):
 2. `args.sd`: 0, 1, 8 argumentos; argumento com espaço/aspas/Unicode.
 3. `stdin.sd`: lê linha(s) via `read_line`; EOF; stdin vazio.
 4. `env.sd`: lê `HOME`/`PATH`; variável ausente.
-5. `cwd.sd`: imprime cwd; `chdir` e lê arquivo relativo.
+5. `cwd.sd`: imprime cwd; `chdir` e lê arquivo relativo — **coberto** (ida,
+   volta e falha).
 6. `exit.sd`: retorna 0/1/7; shell vê o código.
 7. `import.sd`: import relativo; import de `seed-libs`; ordem.
 8. `error.sd`: erro na linha 3 continua linha 3 com shebang.

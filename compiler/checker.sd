@@ -180,6 +180,7 @@ fn par_file_builtin(n: string) -> bool {
     n == "net_accept_wait_signal" ||
     n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
     n == "read_line" || n == "env" ||
+    n == "cwd" || n == "chdir" ||
     n == "sleep_ms";
 }
 
@@ -476,7 +477,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "open" || n == "try_open" || n == "try_close" ||
     n == "try_read_file" || n == "write" || n == "close" || n == "is_open" ||
     n == "file_exists" || n == "read_line" ||
-    n == "env" ||
+    n == "env" || n == "cwd" || n == "chdir" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
@@ -679,7 +680,7 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "try_close" || name == "try_read_file" ||
      name == "is_open" || name == "pop" || name == "print" ||
      name == "file_exists" ||
-     name == "env" ||
+     name == "env" || name == "chdir" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
      name == "net_dup" ||
@@ -712,7 +713,7 @@ fn ck_builtin_arity(name: string, k: int) {
     want = 5;
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
-            name == "read_line" ||
+            name == "read_line" || name == "cwd" ||
      name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
      name == "task_mark" {
     want = 0;
@@ -5136,6 +5137,16 @@ pub fn compile(src: string, out_path: string) {
     ensure_ffi_import("pthread_create", "libpthread.so.0");
     ensure_ffi_import("pthread_detach", "libpthread.so.0");
   }
+  // getcwd/chdir use libSystem on macOS: the __getcwd trap raises SIGSYS from
+  // a normal process, and chdir's trap is not part of the translated set.
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    if program_calls("cwd", ref nodes) == 1 {
+      ensure_ffi_import("getcwd", "libc.so.6");
+    }
+    if program_calls("chdir", ref nodes) == 1 {
+      ensure_ffi_import("chdir", "libc.so.6");
+    }
+  }
   if g_macos_x64 == 1 {
     // The Darwin target has no user gs base, so the desk is per-thread through
     // a pthread key. desk_get falls back to the static desk on the main thread.
@@ -5442,6 +5453,12 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("env", ref nodes) == 1 {
     g_rt_env = nlabel(ref labels);
   }
+  if program_calls("cwd", ref nodes) == 1 {
+    g_rt_cwd = nlabel(ref labels);
+  }
+  if program_calls("chdir", ref nodes) == 1 {
+    g_rt_chdir = nlabel(ref labels);
+  }
   if g_use_read_file_beneath == 1 {
     g_rt_read_file_beneath = nlabel(ref labels);
   }
@@ -5559,6 +5576,14 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("env", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_env);
     emit_rt_env(ref em, ref labels, ref patches);
+  }
+  if program_calls("cwd", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_cwd);
+    emit_rt_cwd(ref em, ref labels, ref patches);
+  }
+  if program_calls("chdir", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_chdir);
+    emit_rt_chdir(ref em, ref labels, ref patches);
   }
   if g_use_read_file_beneath == 1 {
     bindl(ref em, ref labels, g_rt_read_file_beneath);

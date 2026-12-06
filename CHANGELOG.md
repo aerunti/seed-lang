@@ -27,6 +27,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
 - `read_line()` (fd 0, LF/CRLF, empty at EOF) and `eprintln(string)` (fd 2) as
   runtime builtins; `env(name)` on all three targets (envp on POSIX and macOS
   arm64; `GetEnvironmentVariableW` plus UTF-8 conversion on Windows).
+- `cwd()` and `chdir(path)` on Linux, macOS arm64 and Windows: the getcwd
+  syscall/libSystem function and Win32 `GetCurrentDirectoryW`/
+  `SetCurrentDirectoryW`; the scripting suites check a round trip and a failing
+  `chdir`.
 - `tests/scripting/` with `run.sh` (22 checks) and `run.ps1` (21 checks),
   green on Linux, Windows (PowerShell 5.1) and macOS arm64, including a
   Unicode directory and a BOM+CRLF source.

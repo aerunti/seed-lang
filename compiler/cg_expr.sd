@@ -2988,6 +2988,28 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_call(ref em, ref patches, g_rt_env);
     return;
   }
+  if node.name == "cwd" && n == 0 && node.ival == 0 {
+    if g_bare == 1 {
+      die("seedc: check: cwd is not available on the bare target in '" +
+          g_ck_fn + "'");
+    }
+    lower_call(ref em, ref patches, g_rt_cwd);
+    return;
+  }
+  if node.name == "chdir" && n == 1 {
+    if g_bare == 1 {
+      die("seedc: check: chdir is not available on the bare target in '" +
+          g_ck_fn + "'");
+    }
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);   // mov rdi,rax
+    pcall(ref em, ref patches, g_rt_pathz);
+    lower_mov(ref em, REG_ARG0, REG_ACC);   // mov rdi,rax (NUL-terminated)
+    lower_call(ref em, ref patches, g_rt_chdir);
+    return;
+  }
   if node.name == "write_file" && n == 2 {
     emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);

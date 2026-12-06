@@ -188,6 +188,10 @@ exit `$LASTEXITCODE
     [IO.File]::WriteAllBytes($bomFile, $bomBytes)
     Eq 'bom crlf' ((Invoke-Runner @($bomFile)) | Out-String).Trim() 'hello-script'
 
+    # 11c. cwd/chdir
+    $cwdOut = (Invoke-Runner @((Join-Path $Here 'cwd.sd')) | Out-String)
+    Eq 'cwd chdir' $cwdOut.Trim() "before_ok=true`nchdir=0`nchdir_back=0`nat_before=true`nchdir_bad_negative=true"
+
     # 12. cache stat and TTL clean
     $stat = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner cache stat | Out-String)
     if ($stat -match 'scripts=([1-9][0-9]*)') { Ok } else { Bad "cache stat: $stat" }

@@ -128,6 +128,13 @@ printf '\xef\xbb\xbf' > "$TMP/dir ç/bom.sd"
 sed 's/$/\r/' "$HERE/hello.sd" >> "$TMP/dir ç/bom.sd"
 eq "bom crlf path" "$(bash "$RUN" "$TMP/dir ç/bom.sd")" "hello-script"
 
+# 11c. cwd/chdir
+eq "cwd chdir" "$(bash "$RUN" "$HERE/cwd.sd")" "before_ok=true
+chdir=0
+chdir_back=0
+at_before=true
+chdir_bad_negative=true"
+
 # 12. cache stat and TTL clean
 n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
 [ "${n:-0}" -ge 1 ] && ok || bad "cache stat: $n"
