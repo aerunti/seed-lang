@@ -1,0 +1,394 @@
+// seed_mutation.sd — differential mutation gate for the two compilers.
+//
+// For every example, four deterministic mutations (drop a line, duplicate a
+// line, truncate a line, add a statement) are compiled by the seed0-built
+// compiler and by the native one. Both must agree: same accept/refuse verdict,
+// byte-identical ELF when both accept, and a `seedc:` diagnostic when both
+// refuse. Crashes, timeouts and disagreements fail the gate.
+//
+// Env: SEEDC, SEEDC_SELF (prebuilt pair), MUTATION_B (control compiler),
+// SEED_TEST_CASE_TIMEOUT, SEED_ROOT.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_CASE_TIMEOUT = 20;
+let G_FAIL = 0;
+let G_CASES = 0;
+let G_OK = 0;
+let G_REFUSE = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 || byte_at(s, a) == 10 || byte_at(s, a) == 13) { a = a + 1; }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 || byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) { b = b - 1; }
+  return s[a .. b];
+}
+
+fn starts_with(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) { if byte_at(s, i) != byte_at(p, i) { return false; } i = i + 1; }
+  return true;
+}
+
+fn ends_with(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) { if byte_at(s, off + i) != byte_at(p, i) { return false; } i = i + 1; }
+  return true;
+}
+
+fn contains(s: string, p: string) -> bool {
+  if len(p) == 0 { return true; }
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts_with(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_shell(cmd: string) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(G_CASE_TIMEOUT));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn file_size(path: string) -> int {
+  let a = List[string]();
+  push(ref a, "stat");
+  push(ref a, "-c");
+  push(ref a, "%s");
+  push(ref a, path);
+  let v = trim(proc_capture_shell(a));
+  if len(v) == 0 {
+    let b = List[string]();
+    push(ref b, "stat");
+    push(ref b, "-f");
+    push(ref b, "%z");
+    push(ref b, path);
+    v = trim(proc_capture_shell(b));
+  }
+  return to_int(v, 0);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn drop_last_char(s: string) -> string {
+  if len(s) == 0 { return s; }
+  let b = len(s);
+  while b > 1 {
+    let c = byte_at(s, b - 1);
+    if c >= 128 && c < 192 { b = b - 1; } else { break; }
+  }
+  if b == 0 { return ""; }
+  return s[0 .. b - 1];
+}
+
+fn write_lines(ref xs: List[string]) {
+  let text = "";
+  let i = 0;
+  while i < len(xs) {
+    text = text + xs[i] + "\n";
+    i = i + 1;
+  }
+  write_file(G_TMP + "/m.sd", text);
+}
+
+fn mutate(ref src_lines: List[string], kind: string, k: int) {
+  let out = List[string]();
+  let i = 0;
+  while i < len(src_lines) {
+    let line = src_lines[i];
+    let n = i + 1;
+    if kind == "delline" {
+      if n != k { push(ref out, line); }
+    } else if kind == "dupline" {
+      push(ref out, line);
+      if n == k { push(ref out, line); }
+    } else if kind == "truncate" {
+      if n == k { push(ref out, drop_last_char(line)); }
+      else { push(ref out, line); }
+    } else {
+      push(ref out, line);
+      if n == k { push(ref out, "let zz_mut = 1;"); }
+    }
+    i = i + 1;
+  }
+  write_lines(ref out);
+}
+
+fn one(compiler: string, src: string, out: string, log: string) -> int {
+  remove(out);
+  let cmd = q(compiler) + " " + q(src) + " " + q(out) +
+            " >" + q(log + ".out") + " 2>" + q(log + ".err");
+  return run_shell(cmd);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn fail_line(msg: string) {
+  proc_run_redirect(printf_list(msg), 2);
+  G_FAIL = 1;
+}
+
+fn printf_list(msg: string) -> List[string] {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  return a;
+}
+
+fn prepare_pair() -> bool {
+  let a = env("SEEDC");
+  let b = env("SEEDC_SELF");
+  if len(a) > 0 && file_exists(a) && len(b) > 0 && file_exists(b) {
+    let cmd = "cp " + q(a) + " " + q(G_TMP + "/native") + " && cp " + q(b) + " " +
+              q(G_TMP + "/stage0c") + " && chmod +x " + q(G_TMP + "/native") +
+              " " + q(G_TMP + "/stage0c");
+    if run_shell(cmd) != 0 { return false; }
+    print("mutation: using prebuilt compiler pair");
+    return true;
+  }
+  print("mutation: building both compilers (cc -> seed0 -> native seedc)");
+  let mk = "make -C " + q(G_ROOT + "/bootstrap") + " seed0";
+  if run_shell(mk) != 0 {
+    fail_line("mutation: FAIL -- stage-0 build failed");
+    return false;
+  }
+  let s0 = G_ROOT + "/bootstrap/seed0";
+  let build1 = "cd " + q(G_ROOT) + " && " + q(s0) + " compiler/seedc.sd -- " +
+               "compiler/seedc.sd " + q(G_TMP + "/native") +
+               " 2>" + q(G_TMP + "/self.err");
+  if run_shell(build1) != 0 {
+    fail_line("mutation: FAIL -- seedc did not compile under seed0");
+    fail_line("  " + read_or_empty(G_TMP + "/self.err"));
+    return false;
+  }
+  chmod_x(G_TMP + "/native");
+  let build2 = "cd " + q(G_ROOT) + " && " + q(G_TMP + "/native") +
+               " compiler/seedc.sd " + q(G_TMP + "/stage0c") +
+               " 2>" + q(G_TMP + "/stage0c.err");
+  if run_shell(build2) != 0 {
+    fail_line("mutation: FAIL -- the native seedc did not compile seedc.sd");
+    fail_line("  " + read_or_empty(G_TMP + "/stage0c.err"));
+    return false;
+  }
+  chmod_x(G_TMP + "/stage0c");
+  return true;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_CASE_TIMEOUT = to_int(env("SEED_TEST_CASE_TIMEOUT"), 20);
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("mutation: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+  if !prepare_pair() { remove_tree(G_TMP); exit(1); }
+
+  let b_env = env("MUTATION_B");
+  let other = G_TMP + "/native";
+  if len(b_env) > 0 { other = b_env; }
+
+  let entries = List[string]();
+  match read_dir(G_ROOT + "/examples") {
+    Result.Ok(text) => {
+      let ls = lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = ls[i];
+        let tab = 0;
+        while tab < len(l) && byte_at(l, tab) != 9 { tab = tab + 1; }
+        let name = l;
+        if tab < len(l) { name = l[0 .. tab]; }
+        if ends_with(name, ".sd") { push(ref entries, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      proc_run_redirect(printf_list("mutation: cannot read examples: " + e), 2);
+      G_FAIL = 1;
+    }
+  }
+
+  let ei = 0;
+  while ei < len(entries) {
+    let name = entries[ei];
+    let src = G_ROOT + "/examples/" + name;
+    let srclines = lines(read_file(src));
+    if len(srclines) >= 4 {
+      let n = file_size(src);
+      let k = (n % (len(srclines) - 1)) + 1;
+      let kinds = List[string]();
+      push(ref kinds, "delline");
+      push(ref kinds, "dupline");
+      push(ref kinds, "truncate");
+      push(ref kinds, "extra");
+      let ki = 0;
+      while ki < len(kinds) {
+        let kind = kinds[ki];
+        mutate(ref srclines, kind, k);
+        G_CASES = G_CASES + 1;
+        let ra = one(G_TMP + "/stage0c", G_TMP + "/m.sd", G_TMP + "/a.elf", G_TMP + "/a");
+        let rb = one(other, G_TMP + "/m.sd", G_TMP + "/b.elf", G_TMP + "/b");
+        if ra > 1 || rb > 1 {
+          fail_line("mutation: FAIL -- crash on " + kind + " " + name +
+                    ": seed0-built=" + str(ra) + " native=" + str(rb));
+          ki = ki + 1;
+        } else if ra != rb {
+          fail_line("mutation: FAIL -- disagree on " + kind + " " + name +
+                    ": seed0-built=" + str(ra) + " native=" + str(rb));
+          fail_line("  seed0-built: " + first_line(read_or_empty(G_TMP + "/a.err")));
+          fail_line("  native: " + first_line(read_or_empty(G_TMP + "/b.err")));
+          ki = ki + 1;
+        } else if ra == 1 {
+          if !contains(read_or_empty(G_TMP + "/a.err"), "seedc:") ||
+             !contains(read_or_empty(G_TMP + "/b.err"), "seedc:") {
+            fail_line("mutation: FAIL -- refusal without a diagnostic on " + kind + " " + name);
+          } else {
+            G_REFUSE = G_REFUSE + 1;
+          }
+          ki = ki + 1;
+        } else {
+          if read_or_empty(G_TMP + "/a.elf") != read_or_empty(G_TMP + "/b.elf") {
+            fail_line("mutation: FAIL -- both accept " + kind + " " + name +
+                      " but emit different ELFs");
+          } else {
+            G_OK = G_OK + 1;
+          }
+          ki = ki + 1;
+        }
+      }
+    }
+    ei = ei + 1;
+  }
+
+  if G_FAIL != 0 {
+    proc_run_redirect(printf_list("mutation: FAIL"), 2);
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("mutation: ok (" + str(G_CASES) + " mutants: " + str(G_OK) +
+        " accepted with byte-identical ELFs, " + str(G_REFUSE) +
+        " refused by both with a diagnostic)");
+  remove_tree(G_TMP);
+}
+
+fn first_line(s: string) -> string {
+  let at = 0;
+  while at < len(s) && byte_at(s, at) != 10 { at = at + 1; }
+  return s[0 .. at];
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

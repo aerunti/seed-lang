@@ -16,7 +16,9 @@ SEED_RUN_BIN := $(abspath $(BUILD_DIR)/seed_run)
 SEED_TEST_BIN := $(abspath $(BUILD_DIR)/seed_test)
 SEED_CONTROL_BIN := $(abspath $(BUILD_DIR)/seed_control)
 SEED_NATIVE_BIN := $(abspath $(BUILD_DIR)/seed_native)
-SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDDEPS=$(SEEDDEPS_BIN) \
+SEED_MUTATION_BIN := $(abspath $(BUILD_DIR)/seed_mutation)
+SEED_FUZZ_BIN := $(abspath $(BUILD_DIR)/seed_fuzz)
+SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
 SEED_BUILD_CACHE := $(abspath $(BUILD_DIR)/seedc-cache)
@@ -119,7 +121,19 @@ $(SEED_NATIVE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/s
 	chmod +x $(SEED_NATIVE_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_NATIVE_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN)
+$(SEED_MUTATION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_mutation.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_mutation.sd $(SEED_MUTATION_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_MUTATION_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_MUTATION_BIN))
+
+$(SEED_FUZZ_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_fuzz.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_fuzz.sd $(SEED_FUZZ_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_FUZZ_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_FUZZ_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
@@ -237,8 +251,8 @@ runtime-limits:
 truncation:
 	bash tests/truncation.sh
 
-mutation:
-	bash tests/mutation.sh
+mutation: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_MUTATION_BIN)
 
 limits:
 	bash tests/limits.sh
@@ -284,8 +298,8 @@ gates-full: gates-broad
 
 gates: gates-full
 
-fuzz-native:
-	bash tests/fuzz_native.sh
+fuzz-native: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_FUZZ_BIN)
 
 # stage-0 differential gate (P2d): seed0 vs reviewed goldens, direct runs,
 # negatives and the seedc corpus. Wired back in 2026-11-10 after it sat

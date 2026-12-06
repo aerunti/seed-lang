@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 106 | 18.719 |
+| `seed-lang` | 104 | 18.719 |
 | `seed-libs` | 25 | 2.800 |
-| **Total** | **131** | **21.519** |
+| **Total** | **129** | **21.519** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -75,7 +75,7 @@ dois `.py` versionados são portados para Seed. Peers de interop podem usar
 necessário como oráculo independente, ele vira dependência **externa opcional**
 documentada, não script versionado.
 
-Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 91 em `tests/` (inclui
+Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 89 em `tests/` (inclui
 `tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 11 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB),
@@ -101,8 +101,10 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 91 em `tests/` (inclui
 | `tools/seed_test.sh` | `tools/seed/seed_test.sd` | descoberta `tests/*.sd` e `tests/*/test.sd`, filtro, TAP/plain, `--timeout`, recusa de symlink e comparação de stdout/stderr/exit; `seed_test_runner` e `seed_new_project` verdes |
 | `tests/negative_control_native.sh` | `tools/seed/seed_control.sd` + `tests/negative_control_native.cases` | 42 controles (mutante + checker original) verdes rodando `seed0` sobre a closure mutada; casos em TSV versionado, sem heredoc no code |
 | `tests/run_tests_native.sh` | `tools/seed/seed_native.sd` + `tests/native_*.txt` | 365/365 casos (87 positivos, 234 recusas, 20 falhas de runtime, 6 specs Windows, byte64, 16 UTF-8, exit 7) com `make test-native`; listas em dados versionados; alvo macOS e subset por env |
+| `tests/mutation.sh` | `tools/seed/seed_mutation.sd` | 376 mutantes determinísticos em `examples/`; os dois compiladores concordam (ELF byte-idêntico ou mesma recusa com diagnóstico `seedc:`); `MUTATION_B` preservado |
+| `tests/fuzz_native.sh` | `tools/seed/seed_fuzz.sd` + `tests/fuzz_*.awk` | 4000 entradas determinísticas contra `seedc` e `seed0`: só recusa limpa ou aceitação, sem crash/timeout; gerador awk versionado |
 
-O gate final hoje lista **106** scripts `.sh`/`.ps1` no `seed-lang` (131 com
+O gate final hoje lista **104** scripts `.sh`/`.ps1` no `seed-lang` (129 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -211,6 +213,8 @@ usa `seed0` direto; `make docs`/`surface` verdes.
   `tools/seed/seed_test.sd`; `tests/scripting` 39/39 e `seed_test_runner` verdes).
 - `negative_control` — **feito** (`tools/seed/seed_control.sd`, 42 casos).
 - `run_tests_native` — **feito** (`tools/seed/seed_native.sd`, corpus completo).
+- `mutation` e `fuzz` — **feitos** (`tools/seed/seed_mutation.sd`,
+  `tools/seed/seed_fuzz.sd`).
 - `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`,
   `intersections`, `codegen_*`, `boot`, `strict`, `compiler`.
 - Comparação binária/goldens, timeouts, paralelismo.
