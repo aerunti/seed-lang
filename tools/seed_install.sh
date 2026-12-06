@@ -30,14 +30,24 @@ done
 
 mkdir -p "$DEST/bin" "$DEST/lib/seed" || exit 1
 
-# Build the compiler through the normal cached path: seedbuild compiles
-# compiler/seedc.sd into a binary, which is the compiler itself.
-if ! bash "$ROOT/tools/seedbuild.sh" build "$ROOT/compiler/seedc.sd" \
-     --out "$DEST/lib/seed/seedc" --cache "$CACHE"; then
+# Build the compiler through the normal cached path: seed0 interprets
+# seedbuild.sd, which compiles compiler/seedc.sd into the compiler itself.
+if [ ! -x "$ROOT/bootstrap/seed0" ]; then
+  make -C "$ROOT/bootstrap" seed0 || { echo "seed_install: seed0 build failed" >&2; exit 1; }
+fi
+TARGET_ARG=""
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64) TARGET_ARG="--target macos-arm64" ;;
+esac
+if ! "$ROOT/bootstrap/seed0" "$ROOT/tools/seed/seedbuild.sd" -- build \
+     "$ROOT/compiler/seedc.sd" --out "$DEST/lib/seed/seedc" --cache "$CACHE" $TARGET_ARG; then
   echo "seed_install: the compiler build failed" >&2
   exit 1
 fi
 chmod 755 "$DEST/lib/seed/seedc"
+if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
+  codesign --force --sign - "$DEST/lib/seed/seedc" >/dev/null 2>&1 || true
+fi
 install -m 755 "$ROOT/tools/seed_project.sh" "$DEST/lib/seed/seed_project.sh"
 install -m 755 "$ROOT/tools/seed_run.sh" "$DEST/lib/seed/seed_run.sh"
 install -m 755 "$ROOT/tools/seed_test.sh" "$DEST/lib/seed/seed_test.sh"

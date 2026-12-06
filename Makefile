@@ -9,6 +9,7 @@ SEED0_BIN := $(abspath $(BUILD_DIR)/seed0)
 SEEDC_BIN := $(abspath $(BUILD_DIR)/seedc)
 SEEDC_SELF := $(abspath $(BUILD_DIR)/seedc-self)
 SEEDC_CROSS := $(abspath $(BUILD_DIR)/seedc-cross)
+SEEDBUILD_SD := $(abspath tools/seed/seedbuild.sd)
 SEED_BUILD_CACHE := $(abspath $(BUILD_DIR)/seedc-cache)
 GATE_ENV = SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDC_NATIVE=$(SEEDC_BIN) SEED_NATIVE_CACHE=$(SEED_BUILD_CACHE)
 
@@ -25,9 +26,11 @@ UNAME_M := $(shell uname -m)
 # (and the script runner) work locally. Intel macOS keeps the cross artifact.
 ifeq ($(UNAME_S),Darwin)
 ifeq ($(UNAME_M),arm64)
-$(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd)
+$(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) $(SEEDBUILD_SD)
 	@mkdir -p $(BUILD_DIR)
-	$(SEED0_BIN) compiler/seedc.sd -- compiler/seedc.sd $(SEEDC_BIN) macos-arm64
+	@mkdir -p -m 700 $(SEED_BUILD_CACHE)
+	@chmod 700 $(SEED_BUILD_CACHE)
+	$(SEED0_BIN) $(SEEDBUILD_SD) -- build compiler/seedc.sd --out $(SEEDC_BIN) --cache $(SEED_BUILD_CACHE) --target macos-arm64
 	chmod +x $(SEEDC_BIN)
 	codesign --force --sign - $(SEEDC_BIN) 2>/dev/null || true
 
@@ -46,11 +49,11 @@ TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_CROSS)
 TOOLCHAIN_READY := $(SEEDC_CROSS)
 endif
 else
-$(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) tools/seedbuild.sh
+$(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) $(SEEDBUILD_SD)
 	@mkdir -p $(BUILD_DIR)
 	@mkdir -p -m 700 $(SEED_BUILD_CACHE)
 	@chmod 700 $(SEED_BUILD_CACHE)
-	bash tools/seedbuild.sh build compiler/seedc.sd --out $(SEEDC_BIN) --cache $(SEED_BUILD_CACHE)
+	$(SEED0_BIN) $(SEEDBUILD_SD) -- build compiler/seedc.sd --out $(SEEDC_BIN) --cache $(SEED_BUILD_CACHE)
 
 $(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
 	@mkdir -p $(BUILD_DIR)
@@ -266,7 +269,7 @@ codegen-native:
 seedc-alloc:
 	bash tests/seedc_alloc.sh
 
-# N0.3 — store/cache integrity of tools/seedbuild.sh (shell twins of the
+# N0.3 — store/cache integrity of tools/seed/seedbuild.sd (shell twins of the
 # Python-era regressions retired in N9 P7). Cold-chain cost: ~1 min.
 seedbuild:
 	bash tests/seedbuild.sh

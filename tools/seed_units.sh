@@ -2,7 +2,7 @@
 # one path relative to DIR per line, sorted. Imports are relative to the
 # importing file and must stay inside DIR so a caller can never under-hash a
 # build input; subdirectories are allowed (`lib/src/text.sd`).
-# Shared by tools/seedbuild.sh and the bootstrap/checker gates. The compiler
+# Shared by tools/seed/seedbuild.sd and the bootstrap/checker gates. The compiler
 # module closure lives in compiler/.
 seed_units() {
   local dir="$1" main="$2" f rel joined normalized part

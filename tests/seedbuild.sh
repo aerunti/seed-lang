@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# N0.3 — store/cache integrity of tools/seedbuild.sh. The Python-era
+# N0.3 — store/cache integrity of tools/seed/seedbuild.sd. The Python-era
 # regressions (tests/test_regressions.py) retired with the tool in N9 P7;
 # these are their shell twins: cache hit, corruption refused, toolchain
 # change, source change, imported-module change, symlink at an entry,
@@ -9,12 +9,20 @@ set -o pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+SEED0="$ROOT/bootstrap/seed0"
+if [ ! -x "$SEED0" ]; then
+  make -C "$ROOT/bootstrap" seed0 >/dev/null || { echo "seedbuild: FAIL no seed0" >&2; exit 1; }
+fi
+TARGET_FLAGS=""
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64) TARGET_FLAGS="--target macos-arm64" ;;
+esac
 
 fail() { echo "seedbuild: FAIL $*" >&2; exit 1; }
 run_build() { # run_build <source> <out> <cache> <log> [env...]
   local src="$1" out="$2" cache="$3" log="$4"; shift 4
-  (cd "$ROOT" && env "$@" timeout 900 bash tools/seedbuild.sh build "$src" \
-     --out "$out" --cache "$cache") >"$log.out" 2>"$log.err"
+  (cd "$ROOT" && env "$@" timeout 900 "$SEED0" tools/seed/seedbuild.sd -- build "$src" \
+     --out "$out" --cache "$cache" $TARGET_FLAGS) >"$log.out" 2>"$log.err"
 }
 
 CACHE="$TMP/cache"

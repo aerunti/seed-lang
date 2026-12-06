@@ -23,9 +23,9 @@ Regras:
 
 - `bootstrap/` e o compilador C (`cc`/`clang`/MSVC) são a **única** dependência
   de linguagem para o cold start.
-- O cold path não pode depender de `.sh`: hoje `tools/seedbuild.sh` orquestra
-  `seed0 -> seedc`; a parte fria deve virar uma invocação direta
-  (`seed0 compiler/seedc.sd .build/seedc`) no Makefile/C ou um `build0` C.
+- O cold path não depende de `.sh`: `seed0` interpreta
+  `tools/seed/seedbuild.sd`, que orquestra `cc -> seed0 -> seedc` e o cache; o
+  Makefile usa essa invocação direta.
 - Depois de `seedc`, todo o tooling do repositório é Seed.
 - Ferramentas **externas** continuam permitidas como subprocessos (cc, git,
   openssl, codesign, tar, gh, objdump, ...). O que desaparece é a **orquestração
@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 119 | 20.873 |
+| `seed-lang` | 118 | 20.873 |
 | `seed-libs` | 25 | 2.796 |
-| **Total** | **144** | **23.669** |
+| **Total** | **143** | **23.669** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -90,8 +90,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 67 em `tests/`, 24 em
 | `tools/surface_coverage.sh` | `tools/seed/surface_coverage.sd` | stdout/stderr/exit idênticos no Linux (sucesso e nome faltante), macOS e Windows; `make surface-coverage` chama o Seed |
 | `tools/doc_consistency.sh` | `tools/seed/doc_consistency.sd` | saída idêntica no sucesso e numa falha de superfície; os sete controles de mutação continuam load-bearing; `make docs` chama o Seed |
 | `tests/test_r8_gate.sh` | `tests/test_r8_gate.sd` | `make r8-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
+| `tools/seedbuild.sh` | `tools/seed/seedbuild.sd` | frio (`seed0`) e quente (`seedc`) produzem bytes idênticos; `make toolchain`, `make seedbuild` (hit, corrupção, toolchain, source, import, symlink, concorrência), `install` e `test-native` verdes |
 
-O gate final hoje lista **119** scripts `.sh`/`.ps1` no `seed-lang` (144 com
+O gate final hoje lista **118** scripts `.sh`/`.ps1` no `seed-lang` (143 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -106,7 +107,7 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 |---|---|---|---|
 | Ferramentas estáticas | `concept_budget`, `surface_audit`, `doc_consistency`, `surface_coverage` | baixa | 1 |
 | Projeto/instalação | `seed_project.sh/.ps1`, `seed_install.*`, `seeddeps.sh`, `seed_units.*` | média | 1 |
-| Build/cache | `seedbuild.sh/.ps1`, `seed_stage1`, `native_compiler` | média | 1–2 |
+| Build/cache | `seedbuild.ps1`, `seed_stage1`, `native_compiler` | média | 1–2 |
 | Test runners nativos | `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`, `intersections`, `codegen_*` | alta (processos, diff, timeouts) | 2 |
 | Testes de rede/TLS/HTTP | `seedc_net`, `http_*`, `tls_*`, `net_*` | alta (servidores, sockets, OpenSSL) | 2/5 |
 | macOS | `macos_*`, `shared_lib_macos`, `release_toolchain` | alta (codesign/otool/lipo) | 3 |
@@ -180,7 +181,8 @@ Aceite: `./script.sd` e `seed run script.sd` em Linux, macOS e Windows (via
 - CLI `seed` compilada de Seed (não shell) com `new/init/check/build/run/test/
   doc/pkg/script`.
 - `seed_project`, `seed_install`, `seeddeps`, `seed_units` em Seed.
-- `seedbuild` frio direto por `seed0`; cache quente em Seed.
+- `seedbuild` frio direto por `seed0`; cache quente em Seed — **feito**
+  (`tools/seed/seedbuild.sd`; `tools/seedbuild.sh` removido).
 - Ferramentas estáticas: `concept_budget`, `surface_audit`,
   `surface_coverage` e `doc_consistency` (feitos).
 - `seed` e as ferramentas rodam do cache de binários
@@ -295,8 +297,8 @@ Aceitação global:
    `tools/seed/concept_budget.sd` substitui o shell com saída idêntica.
 3. ~~Portar `surface_audit`/`surface_coverage`/`doc_consistency`~~ Feito.
 4. Portar `seed_project.sh` → `seed_project.sd` e o CLI `seed`.
-5. Portar `seedbuild` (quente) e remover a dependência de `seedbuild.sh` no
-   cold path.
+5. ~~Portar `seedbuild` e remover `seedbuild.sh`.~~ Feito: `seed0` interpreta
+   `tools/seed/seedbuild.sd` no frio e `seedc` no quente, com o mesmo cache.
 6. Seguir a tabela da seção 3.
 
 ## 10. Não objetivos

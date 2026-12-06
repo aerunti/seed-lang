@@ -10,7 +10,7 @@
 # binds every module in the seedc closure, the stage-0 sources and the C
 # toolchain, so editing the tree rebuilds it and an unchanged tree does not.
 #
-# Why this exists as a separate tool: tools/seedbuild.sh and
+# Why this exists as a separate tool: tools/seed/seedbuild.sd and
 # tools/seed_install.sh already compile without gates, but seed_install runs the
 # *self-host* pass (S1 compiles seedc.sd) because the thing it installs is the
 # compiler, and neither path bounds how long one compile may take. On

@@ -10,7 +10,7 @@
 # key is recomputed from the snapshot after the build, so a tree edited during
 # a build is reported rather than cached.
 #
-# This is the tool `tools/seedbuild.sh` does not give you: seedbuild caches the
+# This is the tool `tools/seed/seedbuild.sd` does not give you: seedbuild caches the
 # *artifact* of one program and is what the gates call, while this caches only
 # stage-1 and is what an inner loop wants. Per-module compilation of one `.sd`
 # into a `.o` + `.sai` pair is `tools/seed_compile.sh`, a different step of the
@@ -18,7 +18,7 @@
 #
 # Why the timeouts are here: `tools/seed_install.sh` pays the self-host pass
 # (S1 compiles `seedc.sd`) because the thing it installs is the compiler, and
-# neither it nor `tools/seedbuild.sh` bounds how long one compile may take. On
+# neither it nor `tools/seed/seedbuild.sd` bounds how long one compile may take. On
 # 2026-11-19 an install that caught the tree half-saved spent 40 minutes of CPU
 # in that pass with no output and no message. Here every step is timed and
 # bounded, so a runaway compiler is a diagnostic instead of an afternoon.

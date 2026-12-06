@@ -11,7 +11,7 @@ uses it to build the Seed compiler. All commands run from the repository root.
 
 ```sh
 make -C bootstrap seed0
-bash tools/seedbuild.sh build compiler/seedc.sd --out /tmp/seedc --cache /tmp/seedcache
+bootstrap/seed0 tools/seed/seedbuild.sd -- build compiler/seedc.sd --out /tmp/seedc --cache /tmp/seedcache
 chmod +x /tmp/seedc
 
 /tmp/seedc examples/01_hello.sd /tmp/hello
@@ -19,8 +19,8 @@ chmod +x /tmp/hello
 /tmp/hello
 ```
 
-`tools/seedbuild.sh` builds `bootstrap/seed0` when needed, so the explicit
-`make -C bootstrap seed0` is optional. To install the toolchain:
+`tools/seed/seedbuild.sd` is interpreted by `seed0` on the cold path (the
+explicit `make -C bootstrap seed0` above builds it). To install the toolchain:
 
 ```sh
 bash tools/seed_install.sh /tmp/seed-prefix
@@ -195,7 +195,7 @@ symlinked to the current library checkout for the library-dependent cases:
 | Step | Result | Time |
 |---|---|---:|
 | `make -C bootstrap seed0` | 74,640-byte stage-0 | **1.08 s** |
-| `seedbuild.sh build compiler/seedc.sd` | 3,492,664-byte `seedc` (cold cache) | **57.25 s** |
+| `seedbuild.sd build compiler/seedc.sd` | 3,492,664-byte `seedc` (cold cache) | **57.25 s** |
 | `seedc --check examples/01_hello.sd` | exit 0 | **0.001 s** |
 | Compile/run `01_hello.sd` | ELF, `hello, world` | **0.001 s** |
 | `make gates-smoke` | docs/budget/surface ok | **3.74 s** |

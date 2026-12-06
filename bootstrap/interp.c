@@ -9,6 +9,12 @@
  *   caller must destroy or adopt) or a BORROWED live pointer into a cell
  *   (fresh=false, never destroyed). Containers are deep-copied on every
  *   copy, so each Value has exactly one owner. */
+#if !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#else
+#define popen _popen
+#define pclose _pclose
+#endif
 #include <errno.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -530,6 +536,80 @@ bool utf8_decode_ok(const uint8_t *d, int64_t n, int64_t *badpos,
     return true;
 }
 
+static void sh_append(char **buf, int64_t *len, int64_t *cap,
+                      const char *s, int64_t n) {
+    int64_t need = *len + n + 1;
+    if (need > *cap) {
+        while (*cap < need) *cap *= 2;
+        *buf = xrealloc(*buf, (size_t)*cap);
+    }
+    memcpy(*buf + *len, s, (size_t)n);
+    *len += n;
+    (*buf)[*len] = 0;
+}
+
+/* POSIX shell command line from a List[string]. Every argument is single
+ * quoted; an embedded quote is closed, escaped and reopened. */
+static char *cmd_from_list(Value *lv) {
+    int64_t cap = 256, len = 0;
+    char *buf = xmalloc((size_t)cap);
+    buf[0] = 0;
+    for (int64_t k = 0; k < lv->list->len; k++) {
+        Value *item = lv->list->items[k];
+        int64_t n = item->tag == V_BYTES ? item->by.n : 0;
+        const uint8_t *s = item->tag == V_BYTES ? item->by.d : (const uint8_t *)"";
+        sh_append(&buf, &len, &cap, "'", 1);
+        int64_t start = 0;
+        for (int64_t i = 0; i < n; i++) {
+            if (s[i] == '\'') {
+                if (i > start) sh_append(&buf, &len, &cap, (const char *)s + start, i - start);
+                sh_append(&buf, &len, &cap, "'\\''", 4);
+                start = i + 1;
+            }
+        }
+        if (n > start) sh_append(&buf, &len, &cap, (const char *)s + start, n - start);
+        sh_append(&buf, &len, &cap, "' ", 2);
+    }
+    return buf;
+}
+
+static Value *process_capture_value(Node *n, Frame *fr) {
+    bool pfr;
+    Value *lv = eval_node(n->kids[0], fr, false, &pfr);
+    if (lv->tag != V_LIST) rterr(n, "process_capture expects List[string]");
+    char *cmd = cmd_from_list(lv);
+    if (pfr) destroy_value(lv);
+    FILE *pp = popen(cmd, "r");
+    if (!pp) {
+        free(cmd);
+        seed_die("process_capture: cannot run command");
+        return NULL;
+    }
+    int64_t cap = 1 << 16, len = 0;
+    uint8_t *buf = xmalloc((size_t)cap);
+    for (;;) {
+        if (len == cap) {
+            cap *= 2;
+            if (cap > g_max_alloc + 1) cap = g_max_alloc + 2;
+            buf = xrealloc(buf, (size_t)cap + 1);
+        }
+        size_t got = fread(buf + len, 1, (size_t)(cap - len), pp);
+        len += (int64_t)got;
+        if (got == 0) break;
+    }
+    pclose(pp);
+    free(cmd);
+    if (len > g_max_alloc) {
+        free(buf);
+        seed_die("process_capture: output exceeds allocation limit %lld",
+                 (long long)g_max_alloc);
+        return NULL;
+    }
+    Value *out = v_str_new(buf, len);
+    free(buf);
+    return out;
+}
+
 static Value *call_builtin(Node *n, Frame *fr) {
     switch (n->fncount) {
     case B_ARGS: {
@@ -817,6 +897,31 @@ static Value *call_builtin(Node *n, Frame *fr) {
         if (fp) fclose(fp);
         free(ps);
         return v_bool(ok);
+    }
+    case B_PROCESS_RUN: {
+        bool pfr;
+        Value *lv = eval_node(n->kids[0], fr, false, &pfr);
+        if (lv->tag != V_LIST) rterr(n, "process_run expects List[string]");
+        char *cmd = cmd_from_list(lv);
+        if (pfr) destroy_value(lv);
+        int rc = system(cmd);
+        free(cmd);
+        return v_int(rc == 0 ? 0 : 1);
+    }
+    case B_PROCESS_CAPTURE:
+        return process_capture_value(n, fr);
+    case B_ENV: {
+        bool pfr;
+        Value *pv = eval_node(n->kids[0], fr, false, &pfr);
+        int64_t plen;
+        char *path = as_string_v(pv, &plen);
+        char *ps = xmalloc((size_t)plen + 1);
+        memcpy(ps, path, (size_t)plen); ps[plen] = 0;
+        if (pfr) destroy_value(pv);
+        const char *v = getenv(ps);
+        free(ps);
+        if (!v) return v_str_new((const uint8_t *)"", 0);
+        return v_str_new((const uint8_t *)v, (int64_t)strlen(v));
     }
     default:
         rterr(n, "unknown builtin %d", n->fncount);

@@ -15,7 +15,7 @@ const char *const BUILTIN_NAMES[B_COUNT] = {
     "args", "read_file", "write_file", "die", "len", "byte_at", "int",
     "str", "u8", "buffer", "bytes", "append_u8", "append_bytes",
     "push", "pop", "get", "set", "has", "Buf", "print",
-    "file_exists",
+    "file_exists", "process_run", "process_capture", "env",
 };
 
 typedef struct {

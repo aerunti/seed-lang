@@ -27,6 +27,13 @@ All notable changes to Seed are recorded here. The project is alpha; the
   corpus through `/bin/bash`, captures stdout and the exit status, and checks
   the exact failure diagnostic. Replaces `tests/test_r8_gate.sh`; `make
   r8-control` is green.
+- `tools/seed/seedbuild.sd`: the build/cache driver is now Seed. `seed0`
+  interprets it on the cold path (cc -> seed0 -> S1) and `seedc` compiles it on
+  the warm path; the compiler/artifact cache, closure snapshots, corruption
+  checks, symlink refusal and concurrent builds are preserved. The cold and
+  warm outputs are byte-identical, `make seedbuild` is green, and
+  `tools/seedbuild.sh` is removed. `seed0` gained `process_run`,
+  `process_capture` and `env` for the cold path.
 - Script mode: `seed run FILE.sd [args...]` and `seed FILE.sd` compile a
   standalone `.sd` into the seed binary cache and exec it; a `#!` line is
   skipped by the lexer without shifting diagnostics. Linux (`seed_run.sh`) and

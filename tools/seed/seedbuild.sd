@@ -1,0 +1,604 @@
+// seedbuild.sd — build/cache the native compiler without a shell script.
+//
+// Cold path: seed0 interprets this file (cc -> seed0 -> S1). Warm path: seedc
+// compiles it and the same logic runs. External tools (cc, sha256sum/shasum,
+// cp/mv/mkdir/rm, stat, mktemp) remain subprocesses; the build policy, cache
+// keys, snapshots and cache format live here.
+//
+// usage: seedbuild.sd build SOURCE --out OUTPUT [--cache DIR]
+
+let G_TMP = "";
+let G_HASH = "";
+let G_ROOT = ".";
+let G_TARGET = "";
+
+fn q(s: string) -> string {
+  let out = "'";
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 39 {
+      out = out + "'\\''";
+    } else {
+      out = out + s[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out + "'";
+}
+
+fn sh_run(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return process_run(a);
+}
+
+fn sh_cap(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return process_capture(a);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn base(p: string) -> string {
+  let i = len(p) - 1;
+  while i >= 0 {
+    if byte_at(p, i) == 47 { return p[i + 1 .. len(p)]; }
+    i = i - 1;
+  }
+  return p;
+}
+
+fn dirname(p: string) -> string {
+  let i = len(p) - 1;
+  while i >= 0 {
+    if byte_at(p, i) == 47 {
+      if i == 0 { return "/"; }
+      return p[0 .. i];
+    }
+    i = i - 1;
+  }
+  return ".";
+}
+
+fn path_join(a: string, b: string) -> string {
+  if len(a) == 0 { return b; }
+  if byte_at(a, len(a) - 1) == 47 { return a + b; }
+  return a + "/" + b;
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    let same = 1;
+    while j < len(p) {
+      if byte_at(s, i + j) != byte_at(p, j) { same = 0; }
+      j = j + 1;
+    }
+    if same == 1 { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  if index_of(s, p, 0) >= 0 { return true; }
+  return false;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let t = s[start .. i];
+      if len(t) > 0 && byte_at(t, len(t) - 1) == 13 { t = t[0 .. len(t) - 1]; }
+      push(ref out, t);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn contains_name(ref xs: List[string], x: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if get(ref xs, i) == x { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn cmp(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    let x = byte_at(a, i);
+    let y = byte_at(b, i);
+    if x < y { return 0 - 1; }
+    if x > y { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn sort_unique(ref xs: List[string]) -> List[string] {
+  let a = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    push(ref a, get(ref xs, i));
+    i = i + 1;
+  }
+  i = 1;
+  while i < len(a) {
+    let v = get(ref a, i);
+    let j = i - 1;
+    while j >= 0 && cmp(get(ref a, j), v) > 0 {
+      set(ref a, j + 1, get(ref a, j));
+      j = j - 1;
+    }
+    set(ref a, j + 1, v);
+    i = i + 1;
+  }
+  let out = List[string]();
+  i = 0;
+  while i < len(a) {
+    if len(out) == 0 || get(ref out, len(out) - 1) != get(ref a, i) {
+      push(ref out, get(ref a, i));
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn norm_path(p: string) -> string {
+  if starts(p, "/") { return "!"; }
+  let parts = split_char(p, 47);
+  let stack = List[string]();
+  let i = 0;
+  while i < len(parts) {
+    let s = get(ref parts, i);
+    if len(s) == 0 || s == "." {
+    } else if s == ".." {
+      if len(stack) == 0 { return "!"; }
+      pop(ref stack);
+    } else {
+      push(ref stack, s);
+    }
+    i = i + 1;
+  }
+  if len(stack) == 0 { return "!"; }
+  let out = "";
+  i = 0;
+  while i < len(stack) {
+    if i > 0 { out = out + "/"; }
+    out = out + get(ref stack, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn imports_of(path: string) -> List[string] {
+  let out = List[string]();
+  let ls = lines(read_file(path));
+  let i = 0;
+  while i < len(ls) {
+    let t = trim(get(ref ls, i));
+    if starts(t, "import \"") {
+      let e = index_of(t, "\"", 8);
+      if e > 8 { push(ref out, t[8 .. e]); }
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn units(dir: string, main: string) -> List[string] {
+  let stack = List[string]();
+  push(ref stack, main);
+  let seen = List[string]();
+  let out = List[string]();
+  while len(stack) > 0 {
+    let f = pop(ref stack);
+    if contains_name(ref seen, f) { } else {
+      push(ref seen, f);
+      push(ref out, f);
+      if starts(f, "/") { die("seed build: absolute import: " + f); }
+      if f == ".." || starts(f, "../") || contains(f, "/../") {
+        die("seed build: import escapes the source directory: " + dir + "/" + f);
+      }
+      let full = path_join(dir, f);
+      if !file_exists(full) {
+        die("seed build: imported module not found: " + full);
+      }
+      let imps = imports_of(full);
+      let k = 0;
+      while k < len(imps) {
+        let rel = get(ref imps, k);
+        if starts(rel, "/") { die("seed build: absolute import: " + rel); }
+        let combined = path_join(dirname(f), rel);
+        let norm = norm_path(combined);
+        if norm == "!" {
+          die("seed build: import escapes the source directory: " + f + " -> " + rel);
+        }
+        push(ref stack, norm);
+        k = k + 1;
+      }
+    }
+  }
+  return sort_unique(ref out);
+}
+
+fn hash_cmd() -> string {
+  if len(G_HASH) > 0 { return G_HASH; }
+  let h = trim(sh_cap("command -v sha256sum 2>/dev/null || command -v shasum 2>/dev/null"));
+  if len(h) == 0 { die("seed build: no SHA-256 tool"); }
+  if contains(h, "shasum") { h = h + " -a 256"; }
+  return h;
+}
+
+fn hash_file(path: string) -> string {
+  let out = trim(sh_cap(hash_cmd() + " " + q(path)));
+  let sp = index_of(out, " ", 0);
+  if sp > 0 { return out[0 .. sp]; }
+  return out;
+}
+
+fn hash_text(text: string) -> string {
+  let p = path_join(G_TMP, "hash.txt");
+  write_file(p, text);
+  return hash_file(p);
+}
+
+fn file_size(path: string) -> int {
+  return int(trim(sh_cap("wc -c < " + q(path))));
+}
+
+fn feed_part(label: string, path: string) -> string {
+  return label + " " + str(file_size(path)) + " " + hash_file(path) + "\n";
+}
+
+fn feed_text(label: string, text: string) -> string {
+  return label + " " + str(len(text)) + " " + hash_text(text) + "\n";
+}
+
+fn bootstrap_files() -> List[string] {
+  let out = List[string]();
+  let raw = sh_cap("ls " + q(path_join(G_ROOT, "bootstrap")) +
+                   " | grep -E '\\.(c|h)$|^Makefile$' | sort");
+  let ls = lines(raw);
+  let i = 0;
+  while i < len(ls) {
+    if len(get(ref ls, i)) > 0 { push(ref out, get(ref ls, i)); }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn compiler_key(ref seedc_units: List[string], cc_bin: string, cc_ver: string,
+                 flags: string) -> string {
+  let m = "";
+  m = m + feed_text("build-policy", "seedbuild-sd-v1");
+  let i = 0;
+  while i < len(seedc_units) {
+    let u = get(ref seedc_units, i);
+    m = m + feed_part("seedc-bootstrap/" + u, path_join(G_TMP, u));
+    i = i + 1;
+  }
+  m = m + feed_text("c-compiler", cc_bin);
+  m = m + feed_text("c-compiler-version", cc_ver);
+  m = m + feed_text("c-flags", flags);
+  m = m + feed_text("platform", trim(sh_cap("uname -s")) + "/" + trim(sh_cap("uname -m")));
+  m = m + feed_text("target", G_TARGET);
+  m = m + feed_text("SEED_ALLOC", env("SEED_ALLOC"));
+  m = m + feed_text("SEED_STACK", env("SEED_STACK"));
+  let bf = bootstrap_files();
+  i = 0;
+  while i < len(bf) {
+    let f = get(ref bf, i);
+    m = m + feed_part("stage0/" + f, path_join(path_join(G_ROOT, "bootstrap"), f));
+    i = i + 1;
+  }
+  return hash_text(m);
+}
+
+fn source_key(ref source_units: List[string], ref seedc_units: List[string],
+              cc_bin: string, cc_ver: string, flags: string) -> string {
+  let m = "";
+  m = m + feed_text("build-policy", "seedbuild-sd-v1");
+  let i = 0;
+  while i < len(source_units) {
+    let u = get(ref source_units, i);
+    m = m + feed_part("source/" + u, path_join(G_TMP, u));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(seedc_units) {
+    let u = get(ref seedc_units, i);
+    m = m + feed_part("seedc/" + u, path_join(G_TMP, u));
+    i = i + 1;
+  }
+  m = m + feed_text("c-compiler", cc_bin);
+  m = m + feed_text("c-compiler-version", cc_ver);
+  m = m + feed_text("c-flags", flags);
+  m = m + feed_text("platform", trim(sh_cap("uname -s")) + "/" + trim(sh_cap("uname -m")));
+  m = m + feed_text("target", G_TARGET);
+  m = m + feed_text("SEED_ALLOC", env("SEED_ALLOC"));
+  m = m + feed_text("SEED_STACK", env("SEED_STACK"));
+  let bf = bootstrap_files();
+  i = 0;
+  while i < len(bf) {
+    let f = get(ref bf, i);
+    m = m + feed_part("stage0/" + f, path_join(path_join(G_ROOT, "bootstrap"), f));
+    i = i + 1;
+  }
+  return hash_text(m);
+}
+
+fn cache_read(cache: string, key: string, out: string) -> int {
+  let entry = path_join(cache, key);
+  if !file_exists(entry) { return 0; }
+  let data = read_file(entry);
+  if len(data) <= 144 { return 0; }
+  if data[0 .. 16] != "seed-sd-cache-v1" { return 0; }
+  let digest = data[16 .. 144];
+  let payload = data[144 .. len(data)];
+  let want = hash_text(key) + hash_text(payload);
+  if digest != want { return 0; }
+  write_file(out, payload);
+  return 1;
+}
+
+fn cache_write(cache: string, key: string, src: string) -> int {
+  let payload = read_file(src);
+  let digest = hash_text(key) + hash_text(payload);
+  let entry = trim(sh_cap("mktemp " + q(path_join(cache, ".seed-sd-XXXXXX"))));
+  if len(entry) == 0 { return 1; }
+  write_file(entry, "seed-sd-cache-v1" + digest + payload);
+  if sh_run("mv -f " + q(entry) + " " + q(path_join(cache, key))) != 0 { return 1; }
+  return 0;
+}
+
+fn copy_unit(root: string, rel: string) -> int {
+  let dst = path_join(G_TMP, rel);
+  let d = dirname(dst);
+  if sh_run("mkdir -p " + q(d) + " && cp " + q(path_join(root, rel)) + " " + q(dst)) != 0 {
+    return 1;
+  }
+  return 0;
+}
+
+fn bootstrap_compiler(out: string, seedc_snap: string, cc_bin: string,
+                      flags: string) -> int {
+  let raw = sh_cap("ls " + q(path_join(G_ROOT, "bootstrap")) + "/*.c");
+  let src = lines(raw);
+  if len(src) == 0 { die("seed build: stage-0 sources not found"); }
+  let cmd = q(cc_bin) + " " + flags + " -I " + q(path_join(G_ROOT, "bootstrap"));
+  let i = 0;
+  while i < len(src) {
+    if len(get(ref src, i)) > 0 { cmd = cmd + " " + q(get(ref src, i)); }
+    i = i + 1;
+  }
+  cmd = cmd + " -o " + q(path_join(G_TMP, "seed0")) + " 2>" + q(path_join(G_TMP, "stage0.err"));
+  if sh_run(cmd) != 0 {
+    let e = read_file(path_join(G_TMP, "stage0.err"));
+    if len(e) > 0 { print(e); }
+    die("seed build: the stage-0 (seed0) build failed");
+  }
+  let s0 = path_join(G_TMP, "seed0");
+  let chain = q(s0) + " " + q(seedc_snap) + " -- " + q(seedc_snap) + " " + q(out);
+  if len(G_TARGET) > 0 { chain = chain + " " + q(G_TARGET); }
+  chain = chain + " 2>" + q(path_join(G_TMP, "chain.err"));
+  if sh_run(chain) != 0 {
+    let e2 = read_file(path_join(G_TMP, "chain.err"));
+    if len(e2) > 0 { print(e2); }
+    die("seed build: seedc did not compile under seed0");
+  }
+  if !file_exists(out) { die("seed build: the cold chain produced no compiler"); }
+  if file_size(out) == 0 { die("seed build: the cold chain produced an empty compiler"); }
+  return 0;
+}
+
+fn sign_mac(path: string) {
+  if trim(sh_cap("uname -s")) == "Darwin" {
+    sh_run("codesign --force --sign - " + q(path) + " 2>/dev/null");
+  }
+}
+
+fn octal(s: string) -> int {
+  let v = 0;
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b < 48 || b > 55 { break; }
+    v = v * 8 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn usage() {
+  die("usage: seedbuild.sd build SOURCE --out OUTPUT [--cache DIR] [--target TARGET]");
+}
+
+fn main() {
+  let a = args();
+  if len(a) < 4 || get(ref a, 0) != "build" { usage(); }
+  let source = get(ref a, 1);
+  let out = "";
+  let cache = "";
+  let i = 2;
+  while i < len(a) {
+    if get(ref a, i) == "--out" && i + 1 < len(a) {
+      out = get(ref a, i + 1);
+      i = i + 2;
+    } else if get(ref a, i) == "--cache" && i + 1 < len(a) {
+      cache = get(ref a, i + 1);
+      i = i + 2;
+    } else if get(ref a, i) == "--target" && i + 1 < len(a) {
+      G_TARGET = get(ref a, i + 1);
+      i = i + 2;
+    } else {
+      usage();
+    }
+  }
+  if len(out) == 0 { usage(); }
+  if len(cache) == 0 {
+    let x = env("XDG_CACHE_HOME");
+    if len(x) > 0 {
+      cache = path_join(x, "seed");
+    } else {
+      cache = path_join(env("HOME"), ".cache/seed");
+    }
+  }
+  if !file_exists(source) { die("seed build: source not found: " + source); }
+  G_ROOT = env("SEED_ROOT");
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  let seedc = path_join(path_join(G_ROOT, "compiler"), "seedc.sd");
+  let bootstrap = path_join(G_ROOT, "bootstrap");
+  let flags = env("STAGE0_CFLAGS");
+  if len(flags) == 0 { flags = "-std=c11 -O2 -Wall -Wextra"; }
+
+  let src_real = trim(sh_cap("realpath " + q(source)));
+  let out_real = trim(sh_cap("realpath " + q(out)));
+  if len(out_real) == 0 { out_real = out; }
+  if src_real == out_real { die("seed build: output cannot be the source file"); }
+
+  if sh_run("mkdir -p -m 700 " + q(cache)) != 0 {
+    die("seed build: cannot create the cache directory");
+  }
+  let uid = trim(sh_cap("id -u"));
+  let cuid = trim(sh_cap("stat -c%u " + q(cache) + " 2>/dev/null || stat -f%u " + q(cache)));
+  if uid != cuid { die("seed build: cache must belong to the user"); }
+  let mode = trim(sh_cap("stat -c%a " + q(cache) + " 2>/dev/null || stat -f%Lp " + q(cache)));
+  if (octal(mode) & 18) != 0 {
+    die("seed build: cache must not be group or world writable");
+  }
+
+  G_TMP = trim(sh_cap("mktemp -d"));
+  if len(G_TMP) == 0 { die("seed build: cannot create a temporary directory"); }
+  G_HASH = hash_cmd();
+
+  let seedc_units = units(dirname(seedc), base(seedc));
+  let source_units = units(dirname(source), base(source));
+  if base(seedc) == base(source) && src_real != trim(sh_cap("realpath " + q(seedc))) {
+    die("seed build: source and seedc snapshots share the basename " + base(source));
+  }
+  let k = 0;
+  while k < len(seedc_units) {
+    if copy_unit(dirname(seedc), get(ref seedc_units, k)) != 0 {
+      die("seed build: cannot snapshot the compiler closure");
+    }
+    k = k + 1;
+  }
+  let same = src_real == trim(sh_cap("realpath " + q(seedc)));
+  if !same {
+    let sj = 0;
+    while sj < len(source_units) {
+      let u = get(ref source_units, sj);
+      if file_exists(path_join(G_TMP, u)) {
+        die("seed build: source module shadows seedc unit: " + u);
+      }
+      if copy_unit(dirname(source), u) != 0 {
+        die("seed build: cannot snapshot the source closure");
+      }
+      sj = sj + 1;
+    }
+  }
+  let seedc_snap = path_join(G_TMP, base(seedc));
+  let source_snap = path_join(G_TMP, base(source));
+
+  let cc = env("CC");
+  if len(cc) == 0 { cc = "cc"; }
+  let cc_bin = trim(sh_cap("command -v " + q(cc)));
+  if len(cc_bin) == 0 { die("seed build: C compiler not found: " + cc); }
+  let cc_ver = trim(sh_cap(q(cc_bin) + " --version 2>/dev/null"));
+
+  let ckey = compiler_key(ref seedc_units, cc_bin, cc_ver, flags);
+  let native = path_join(G_TMP, "compiler.elf");
+  if cache_read(cache, ckey, native) == 0 {
+    bootstrap_compiler(native, seedc_snap, cc_bin, flags);
+    sign_mac(native);
+    if cache_write(cache, ckey, native) != 0 {
+      die("seed build: cannot write the compiler cache");
+    }
+  }
+  sign_mac(native);
+  sh_run("chmod +x " + q(native));
+
+  let key = source_key(ref source_units, ref seedc_units, cc_bin, cc_ver, flags);
+  let artifact = path_join(G_TMP, "artifact");
+  let state = "miss";
+  if cache_read(cache, key, artifact) != 0 {
+    let key2 = source_key(ref source_units, ref seedc_units, cc_bin, cc_ver, flags);
+    if key2 != key { die("seed build: source or toolchain changed while reading the cache"); }
+    state = "hit";
+  } else {
+    let cmd = "cd " + q(G_TMP) + " && " + q(native) + " " + q(source_snap) + " " + q(artifact);
+    if len(G_TARGET) > 0 { cmd = cmd + " " + q(G_TARGET); }
+    if sh_run(cmd) != 0 { die("seed build: the native compiler failed"); }
+    let key2 = source_key(ref source_units, ref seedc_units, cc_bin, cc_ver, flags);
+    if key2 != key { die("seed build: source or toolchain changed during compilation"); }
+    if !file_exists(artifact) || file_size(artifact) == 0 {
+      die("seed build: compiler did not produce an artifact");
+    }
+    sign_mac(artifact);
+    if cache_write(cache, key, artifact) != 0 {
+      die("seed build: cannot write the artifact cache");
+    }
+  }
+  sign_mac(artifact);
+  sh_run("chmod 755 " + q(artifact));
+  if sh_run("mv -f " + q(artifact) + " " + q(out)) != 0 {
+    die("seed build: cannot install " + out);
+  }
+  let msg = "seed build: " + state + " (" + base(out) + ")";
+  sh_run("printf '%s\\n' " + q(msg));
+  sh_run("rm -rf " + q(G_TMP));
+}

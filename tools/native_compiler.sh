@@ -8,7 +8,7 @@
 #   "$NC_PATH" program.sd output.elf
 #
 # SEEDC_NATIVE points at a prebuilt compiler; if it is unset or missing, the
-# helper builds compiler/seedc.sd through tools/seedbuild.sh into .build/.
+# helper builds compiler/seedc.sd through tools/seed/seedbuild.sd into .build/.
 # NC_PATH is empty on failure and NC_NOTE explains why.
 set -u
 export LC_ALL=C
@@ -32,11 +32,17 @@ native_compiler() {
         return 0
     fi
     mkdir -p "$(dirname "$MARTIFACT")"
+    if [ ! -x "$MROOT/bootstrap/seed0" ]; then
+        make -C "$MROOT/bootstrap" seed0 >/dev/null 2>&1 || true
+    fi
     echo "native-compiler: resolving compiler/seedc.sd (a cache miss costs several minutes)" >&2
-    local start out rc=0 secs state
+    local start out rc=0 secs state target_arg=""
+    case "$(uname -s)/$(uname -m)" in
+        Darwin/arm64) target_arg="--target macos-arm64" ;;
+    esac
     start=$(_micros)
-    out=$(cd "$MROOT" && timeout 3600 bash tools/seedbuild.sh build \
-        "$MSEEDC_SOURCE" --out "$MARTIFACT" --cache "$MCACHE" 2>&1) || rc=$?
+    out=$(cd "$MROOT" && timeout 3600 "$MROOT/bootstrap/seed0" tools/seed/seedbuild.sd -- build \
+        "$MSEEDC_SOURCE" --out "$MARTIFACT" --cache "$MCACHE" $target_arg 2>&1) || rc=$?
     secs=$(awk -v a="$start" -v b="$(_micros)" 'BEGIN{printf "%d", (b-a)/1e6+0.5}')
     if [ "$rc" -ne 0 ]; then
         local detail

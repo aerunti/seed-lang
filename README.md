@@ -29,7 +29,7 @@ and commands are in [REQUIREMENTS.md](REQUIREMENTS.md) and
 [BUILDING.md](BUILDING.md).
 
 ```sh
-bash tools/seedbuild.sh build compiler/seedc.sd --out /tmp/seedc
+bootstrap/seed0 tools/seed/seedbuild.sd -- build compiler/seedc.sd --out /tmp/seedc
 chmod +x /tmp/seedc
 /tmp/seedc hello.sd /tmp/hello
 chmod +x /tmp/hello
