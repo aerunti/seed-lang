@@ -6,7 +6,12 @@ set -o pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SEEDC_BIN="${SEEDC_BIN:-$HERE/../compiler/seedc-native}"
 SEEDDEPS="${SEEDDEPS:-$HERE/seeddeps.sh}"
-UNITS_SD="${SEED_UNITS_SD:-$HERE/seed_units.sd}"
+UNITS_SD="${SEED_UNITS_SD:-}"
+if [ -z "$UNITS_SD" ]; then
+  for candidate in "$HERE/seed_units.sd" "$HERE/seed/seed_units.sd"; do
+    if [ -f "$candidate" ]; then UNITS_SD="$candidate"; break; fi
+  done
+fi
 SEED0_BIN="${SEED0_BIN:-}"
 if [ -z "$SEED0_BIN" ]; then
   for candidate in "$HERE/seed0" "$HERE/../bootstrap/seed0" "$HERE/../.build/seed0"; do
