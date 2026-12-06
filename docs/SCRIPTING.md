@@ -1,8 +1,8 @@
 # Plano: Seed como linguagem de script (Linux, macOS, Windows)
 
-Status: **Fases 0–3 e `cwd`/`chdir` da Fase 4 implementados e testados nos três
-alvos** (2026-12-06). Próximo: `process` e `fs` mutável, depois portar o runner
-para Seed.
+Status: **Fases 0–3 e `cwd`/`chdir`/`fs` mutável da Fase 4 implementados e
+testados nos três alvos** (2026-12-06). Próximo: `process`, timeout/kill e o
+runner em Seed.
 Objetivo: permitir que um arquivo `.sd` seja executado diretamente, com a
 ergonomia de um `.sh`/`.py`, nos três alvos.
 
@@ -64,6 +64,7 @@ Estado original que bloqueava a trilha (2026-12-06):
 | testes | Linux 22/22 (`tests/scripting/run.sh`), Windows 21/21 (`run.ps1`, PowerShell 5.1), macOS 22/22; corpus nativo 365/365 |
 | caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
 | cwd/chdir | `cwd() -> string` e `chdir(path) -> int` (0 ou negativo) nos três alvos; suíte cobre ida/volta e falha |
+| fs mutável | `mkdir(path)`, `remove(path)` (arquivo ou diretório vazio), `rename(old,new)` e `stat(path)` (−1 ausente, 0 arquivo, 1 diretório, 2 outro) nos três |
 
 Limitações atuais: processo externo, `fs` mutável e o runner em Seed dependem
 do restante da Fase 4/5. O modo script funciona no PowerShell 5.1; o modo
@@ -148,6 +149,8 @@ projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 - `eprintln(string)`: fd 2 direto, sem o caminho de erro do stdout.
 - `cwd() -> string`/`chdir(path) -> int` (0 ou negativo): implementado nos três
   (syscall no Linux, libSystem no macOS, Win32 no Windows).
+- `mkdir`/`remove`/`rename`/`stat`: implementados nos três; `remove` tenta
+  arquivo e depois diretório vazio, `stat` devolve o tipo.
 - Opcional: `pid`, `isatty`.
 
 ### 5.3 Bibliotecas
@@ -295,8 +298,8 @@ com espaço e BOM/CRLF; `env` via Win32 — **verificado**.
 Entregáveis:
 
 1. `process run/capture/spawn` nos três SOs (ou fail-closed documentado);
-2. `fs` mutável (`mkdir`, `remove`, `rename`, `stat`);
-3. `env`/`cwd`/`chdir`/`pid` — `env` e `cwd`/`chdir` **feitos**;
+2. `fs` mutável (`mkdir`, `remove`, `rename`, `stat`) — **feito**;
+3. `env`/`cwd`/`chdir`/`pid` — `env`, `cwd` e `chdir` **feitos**;
 4. timeout/kill, sinais básicos;
 5. testes de integração (um script que chama `git`, lê env, cria/remove dir).
 
@@ -333,7 +336,8 @@ Casos mínimos (rodar em cada SO com adaptação):
    coleta; `--no-cache`; duas execuções concorrentes compilam uma vez.
 10. `space.sd`: diretório com espaço; CRLF/BOM.
 11. `process.sd`: `process capture("printf", ...)`; exit code; stderr.
-12. `fs.sd`: mkdir/rename/remove/stat.
+12. `fs.sd`: mkdir/rename/remove/stat — **coberto** nos três (arquivo,
+    diretório e ausente).
 13. `signal.sd` (fase 3+): Ctrl-C/SIGTERM propaga.
 14. Windows: sem shebang; `.exe`; path com `\`; console.
 

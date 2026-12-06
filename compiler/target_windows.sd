@@ -122,6 +122,10 @@ const SVC_LSTRLEN_A = 1042;
 const SVC_GETENV = 1043;             // GetEnvironmentVariableW
 const SVC_GETCWD = 1044;             // GetCurrentDirectoryW
 const SVC_CHDIR = 1045;              // SetCurrentDirectoryW
+const SVC_MKDIR = 1046;              // CreateDirectoryW
+const SVC_RMDIR = 1047;              // RemoveDirectoryW
+const SVC_RENAME = 1048;             // MoveFileW
+const SVC_GETATTR = 1049;            // GetFileAttributesW
 const SVC_FFI_BASE = 2000;
 const SYS_CLOCK_GETTIME = 228;       // Linux service number routed to GetTickCount64
 const SVC_TIME_EPOCH = 229;          // portable wall clock: epoch milliseconds
@@ -386,6 +390,11 @@ fn w_register() {
   w_register_api("GetEnvironmentVariableW", SVC_GETENV, "kernel32.dll");
   w_register_api("GetCurrentDirectoryW", SVC_GETCWD, "kernel32.dll");
   w_register_api("SetCurrentDirectoryW", SVC_CHDIR, "kernel32.dll");
+  w_register_api("CreateDirectoryW", SVC_MKDIR, "kernel32.dll");
+  w_register_api("RemoveDirectoryW", SVC_RMDIR, "kernel32.dll");
+  w_register_api("MoveFileW", SVC_RENAME, "kernel32.dll");
+  w_register_api("GetFileAttributesW", SVC_GETATTR, "kernel32.dll");
+  w_register_api("DeleteFileW", SVC_DELETE_FILE, "kernel32.dll");
   w_register_api("LocalFree", 1006, "kernel32.dll");
   w_register_api("FindFirstFileW", SVC_FIND_FIRST, "kernel32.dll");
   w_register_api("FindNextFileW", SVC_FIND_NEXT, "kernel32.dll");
@@ -400,7 +409,6 @@ fn w_register() {
   if g_use_windows_dns == 1 {
     w_register_api("GetTempPathW", SVC_GET_TEMP_PATH, "kernel32.dll");
     w_register_api("GetTempFileNameW", SVC_GET_TEMP_FILE_NAME, "kernel32.dll");
-    w_register_api("DeleteFileW", SVC_DELETE_FILE, "kernel32.dll");
     w_register_api("GetSystemDirectoryW", SVC_GET_SYSTEM_DIRECTORY, "kernel32.dll");
     w_register_api("lstrlenA", SVC_LSTRLEN_A, "kernel32.dll");
     w_register_api("GetAdaptersAddresses", SVC_GET_ADAPTERS_ADDRESSES, "iphlpapi.dll");
@@ -3403,6 +3411,203 @@ fn w_chdir(ref em: Buf) {
   w_epi(ref em);
 }
 
+// CreateDirectoryW over the UTF-8/UTF-16 border. 0 or -ENOENT.
+fn w_mkdir(ref em: Buf) {
+  let fail = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x20);                                   // mov [rsp+32],rdi path
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 8256);
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                 // xor edx,edx
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 8288);                                  // mov r8,[rsp+8288]
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x40);                                   // lea rax,[rsp+64]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20);                                   // [rsp+32]=wide
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28); e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                 // test eax,eax
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x40);                                   // lea rcx,[rsp+64]
+  eb(ref em, 0x31); eb(ref em, 0xd2);                 // xor edx,edx (security)
+  w_call(ref em, SVC_MKDIR);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                 // test eax,eax
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x31); eb(ref em, 0xc0);                 // xor eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 8256);
+  w_jmp(ref em, done);
+  w_bind(ref em, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 2);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 8256);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+// DeleteFileW (svc 87) or RemoveDirectoryW (svc 84). 0 or -ENOENT.
+fn w_remove(ref em: Buf, svc: int) {
+  let fail = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x20);                                   // mov [rsp+32],rdi path
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 8256);
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                 // xor edx,edx
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 8288);                                  // mov r8,[rsp+8288]
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x40);                                   // lea rax,[rsp+64]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28); e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                 // test eax,eax
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x40);                                   // lea rcx,[rsp+64]
+  if svc == SYS_UNLINK { w_call(ref em, SVC_DELETE_FILE); }
+  else { w_call(ref em, SVC_RMDIR); }
+  eb(ref em, 0x85); eb(ref em, 0xc0);                 // test eax,eax
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x31); eb(ref em, 0xc0);                 // xor eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 8256);
+  w_jmp(ref em, done);
+  w_bind(ref em, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 2);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 8256);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+// MoveFileW(old, new). Both paths cross the UTF-8/UTF-16 border.
+fn w_rename(ref em: Buf) {
+  let fail = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x20);                                   // [rsp+32]=old
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x74); eb(ref em, 0x24);
+  eb(ref em, 0x28);                                   // [rsp+40]=new
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 16640);
+  // old -> wide at rsp+128
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 16672);                                 // r8=[rsp+16672] old
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 128);                                   // lea rax,[rsp+128]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28); e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  // new -> wide at rsp+8320
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 16680);                                 // r8=[rsp+16680] new
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 8320);                                  // lea rax,[rsp+8320]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28); e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 128);                                   // lea rcx,[rsp+128] old
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+  e32(ref em, 8320);                                  // lea rdx,[rsp+8320] new
+  w_call(ref em, SVC_RENAME);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 16640);
+  w_jmp(ref em, done);
+  w_bind(ref em, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 2);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 16640);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
+// GetFileAttributesW: -1 missing, 0 file, 1 directory.
+fn w_stat_kind(ref em: Buf) {
+  let fail = w_nlabel();
+  let file = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x20);                                   // mov [rsp+32],rdi path
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 8256);
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                 // xor edx,edx
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 8288);                                  // mov r8,[rsp+8288]
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x40);                                   // lea rax,[rsp+64]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28); e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                 // test eax,eax
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x40);                                   // lea rcx,[rsp+64]
+  w_call(ref em, SVC_GETATTR);
+  eb(ref em, 0x3d); e32(ref em, 0 - 1);               // cmp eax,-1
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0xa9); e32(ref em, 0x10);                // test eax,0x10
+  w_jcc(ref em, 0x84, file);
+  eb(ref em, 0xb8); e32(ref em, 1);                   // mov eax,1 (dir)
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 8256);
+  w_jmp(ref em, done);
+  w_bind(ref em, file);
+  eb(ref em, 0x31); eb(ref em, 0xc0);                 // xor eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 8256);
+  w_jmp(ref em, done);
+  w_bind(ref em, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 8256);
+  w_bind(ref em, done);
+  w_epi(ref em);
+}
+
 pub fn win_call(ref em: Buf, svc: int) {
   if svc == SYS_GETRANDOM {
     w_random_u16(ref em);
@@ -3451,6 +3656,22 @@ pub fn win_call(ref em: Buf, svc: int) {
   }
   if svc == SYS_CHDIR {
     w_chdir(ref em);
+    return;
+  }
+  if svc == SYS_MKDIR {
+    w_mkdir(ref em);
+    return;
+  }
+  if svc == SYS_UNLINK || svc == SYS_RMDIR {
+    w_remove(ref em, svc);
+    return;
+  }
+  if svc == SYS_RENAME {
+    w_rename(ref em);
+    return;
+  }
+  if svc == SYS_STAT_KIND {
+    w_stat_kind(ref em);
     return;
   }
   if svc == SYS_READ {

@@ -1,0 +1,23 @@
+#!/usr/bin/env seed
+fn main() {
+  let base = env("TMPDIR");
+  if len(base) == 0 { base = env("TEMP"); }
+  if len(base) == 0 { base = "/tmp"; }
+  let dir = base + "/seed-fs-" + str(clock_epoch_ms());
+  print("mkdir=" + str(mkdir(dir)));
+  let a = dir + "/a.txt";
+  let b = dir + "/b.txt";
+  write_file(a, "payload");
+  print("file_exists=" + str(file_exists(a)));
+  print("stat_dir=" + str(stat(dir)));
+  print("stat_file=" + str(stat(a)));
+  print("rename=" + str(rename(a, b)));
+  print("moved=" + str(file_exists(b)));
+  print("old_gone=" + str(!file_exists(a)));
+  print("rm_file=" + str(remove(b)));
+  print("file_gone=" + str(!file_exists(b)));
+  print("stat_gone=" + str(stat(b)));
+  print("rm_dir=" + str(remove(dir)));
+  print("recreate=" + str(mkdir(dir)));
+  print("rm_dir2=" + str(remove(dir)));
+}

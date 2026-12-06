@@ -3010,6 +3010,54 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_call(ref em, ref patches, g_rt_chdir);
     return;
   }
+  if node.name == "mkdir" && n == 1 {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    pcall(ref em, ref patches, g_rt_pathz);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    lower_call(ref em, ref patches, g_rt_mkdir);
+    return;
+  }
+  if node.name == "remove" && n == 1 {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    pcall(ref em, ref patches, g_rt_pathz);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    lower_call(ref em, ref patches, g_rt_remove);
+    return;
+  }
+  if node.name == "stat" && n == 1 {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    pcall(ref em, ref patches, g_rt_pathz);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    lower_call(ref em, ref patches, g_rt_stat);
+    return;
+  }
+  if node.name == "rename" && n == 2 {
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    pcall(ref em, ref patches, g_rt_pathz);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    lower_push(ref em, REG_ARG0);
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    mem_str_arg_temp(ref em, get(ref kids, 1), ref nodes, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    pcall(ref em, ref patches, g_rt_pathz);
+    lower_mov(ref em, REG_ARG1, REG_ACC);   // mov rsi,rax
+    lower_pop(ref em, REG_ARG0);            // pop rdi
+    lower_call(ref em, ref patches, g_rt_rename);
+    return;
+  }
   if node.name == "write_file" && n == 2 {
     emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);

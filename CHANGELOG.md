@@ -31,6 +31,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   syscall/libSystem function and Win32 `GetCurrentDirectoryW`/
   `SetCurrentDirectoryW`; the scripting suites check a round trip and a failing
   `chdir`.
+- Mutable filesystem: `mkdir`, `remove` (file, then empty directory),
+  `rename(old, new)` and `stat` (-1 missing, 0 file, 1 directory, 2 other) on
+  Linux, macOS arm64 and Windows; `tests/scripting/fs.sd` covers create, rename,
+  remove, re-create and the missing stat.
 - `tests/scripting/` with `run.sh` (22 checks) and `run.ps1` (21 checks),
   green on Linux, Windows (PowerShell 5.1) and macOS arm64, including a
   Unicode directory and a BOM+CRLF source.

@@ -216,7 +216,9 @@ seed run hello.sd a b    # explicit script mode, args forwarded
 
 The first run compiles into the seed binary cache and the following runs exec
 the cached binary. Scripts also get `read_line()`, `env(name)`, `eprintln()`,
-`cwd()` and `chdir(path)` (0 or a negative error). The cache is
+`cwd()`, `chdir(path)`, and the mutable filesystem calls `mkdir(path)`,
+`remove(path)`, `rename(old, new)` and `stat(path)` (-1 missing, 0 file,
+1 directory, 2 other). The cache is
 `<cache>/seed/bin/scripts`, with `SEED_BIN` overriding the root
 (`${XDG_CACHE_HOME:-$HOME/.cache}/seed` on POSIX, `%LOCALAPPDATA%\Seed` on
 Windows). Entries are content-addressed over the source, its relative imports,

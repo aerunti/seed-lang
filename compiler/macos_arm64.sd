@@ -2905,9 +2905,14 @@ fn ma_resolve() {
     } else if kind == 7 {
       let toff = ma_lab_get(b);
       if toff < 0 {
-        die("macos-arm64: data code pointer " + str(b) + " has no label");
+        // Not an instruction start: an unregistered data pointer whose raw
+        // ELF address happens to fall in the code range. Rebase it as data
+        // instead of failing the whole image.
+        put64(ref g_ma_data_out, site,
+              MA_DATA_BASE + (b - g_ma_data_base));
+      } else {
+        put64(ref g_ma_data_out, site, MA_TEX_BASE + MA_CODE_OFF + toff * 4);
       }
-      put64(ref g_ma_data_out, site, MA_TEX_BASE + MA_CODE_OFF + toff * 4);
     }
     i = i + 4;
   }

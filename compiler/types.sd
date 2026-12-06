@@ -615,6 +615,18 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "chdir" {
     return 0;
   }
+  if node.kind == N_CALL && node.name == "mkdir" {
+    return 0;
+  }
+  if node.kind == N_CALL && node.name == "remove" {
+    return 0;
+  }
+  if node.kind == N_CALL && node.name == "rename" {
+    return 0;
+  }
+  if node.kind == N_CALL && node.name == "stat" {
+    return 0;
+  }
   if node.kind == N_CALL && node.name == "aesni_encrypt_blocks" {
     return 1;
   }
@@ -831,6 +843,18 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
       return TAG_STR;
     }
     if node.name == "chdir" {
+      return 0;
+    }
+    if node.name == "mkdir" {
+      return 0;
+    }
+    if node.name == "remove" {
+      return 0;
+    }
+    if node.name == "rename" {
+      return 0;
+    }
+    if node.name == "stat" {
       return 0;
     }
     if node.name == "open" && len(kids) == 2 {

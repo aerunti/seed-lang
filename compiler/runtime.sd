@@ -495,6 +495,139 @@ fn emit_rt_env_windows(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xc3);                                        // ret
 }
 
+// mkdir(path): 0755 on POSIX, CreateDirectoryW on Windows. 0 or -1.
+pub fn emit_rt_mkdir(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0xbe); e32(ref em, 0x1ed);                  // mov esi,0755
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got]
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "mkdir"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    let ok = nlabel(ref labels);
+    pjcc(ref em, ref patches, 0x84, ok);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0 - 1);
+    bindl(ref em, ref labels, ok);
+  } else {
+    eb(ref em, 0xbe); e32(ref em, 0x1ed);                  // mov esi,0755
+    os_num(ref em, SYS_MKDIR);
+    os_enter(ref em);
+  }
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// remove(path): unlink first, then rmdir (DeleteFileW then RemoveDirectoryW on
+// Windows), so one name removes files and empty directories.
+pub fn emit_rt_remove(ref em: Buf, ref labels: List[int],
+                      ref patches: List[int]) {
+  let done = nlabel(ref labels);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got] unlink
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "unlink"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    pjcc(ref em, ref patches, 0x84, done);
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got] rmdir
+    let cg2 = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg2, 2, get(ref g_ext_got, "rmdir"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    pjcc(ref em, ref patches, 0x84, done);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0 - 1);
+  } else {
+    os_num(ref em, SYS_UNLINK);
+    os_enter(ref em);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+    pjcc(ref em, ref patches, 0x89, done);                 // jns done
+    os_num(ref em, SYS_RMDIR);
+    os_enter(ref em);
+  }
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// stat(path): -1 missing, 0 regular file, 1 directory, 2 other. Linux uses
+// newfstatat; macOS the libSystem stat; Windows GetFileAttributesW.
+pub fn emit_rt_stat(ref em: Buf, ref labels: List[int],
+                    ref patches: List[int]) {
+  let file = nlabel(ref labels);
+  let dir = nlabel(ref labels);
+  let other = nlabel(ref labels);
+  let missing = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  if g_windows == 1 {
+    os_service(SYS_STAT_KIND);
+    os_enter(ref em);
+    eb(ref em, 0xc3);                                      // ret
+    return;
+  }
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);    // sub rsp,144
+  e32(ref em, 144);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);  // mov rsi,rsp
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got]
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "stat"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    pjcc(ref em, ref patches, 0x85, missing);              // jnz missing
+    eb(ref em, 0x0f); eb(ref em, 0xb7); eb(ref em, 0x44);  // movzx eax,[rsp+4]
+    eb(ref em, 0x24); eb(ref em, 0x04);
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfe);  // mov rsi,rdi
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);  // mov rdi,-100
+    e32(ref em, 0 - 100);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe2);  // mov rdx,rsp
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);  // xor r10d,r10d
+    os_num(ref em, SYS_NEWFSTATAT);
+    os_enter(ref em);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+    pjcc(ref em, ref patches, 0x88, missing);              // js missing
+    eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);  // mov eax,[rsp+24]
+    eb(ref em, 0x18);
+  }
+  eb(ref em, 0x25); e32(ref em, 0xf000);                   // and eax,0xF000
+  eb(ref em, 0x3d); e32(ref em, 0x8000);                   // cmp eax,0x8000
+  pjcc(ref em, ref patches, 0x84, file);
+  eb(ref em, 0x3d); e32(ref em, 0x4000);                   // cmp eax,0x4000
+  pjcc(ref em, ref patches, 0x84, dir);
+  eb(ref em, 0xb8); e32(ref em, 2);                        // mov eax,2
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, file);
+  eb(ref em, 0x31); eb(ref em, 0xc0);                      // xor eax,eax
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, dir);
+  eb(ref em, 0xb8); e32(ref em, 1);                        // mov eax,1
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, missing);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);    // mov rax,-1
+  e32(ref em, 0 - 1);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);    // add rsp,144
+  e32(ref em, 144);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// rename(old, new): 0 or -1. Windows converts both paths in the funnel.
+pub fn emit_rt_rename(ref em: Buf, ref labels: List[int],
+                      ref patches: List[int]) {
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got]
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "rename"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    let ok = nlabel(ref labels);
+    pjcc(ref em, ref patches, 0x84, ok);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0 - 1);
+    bindl(ref em, ref labels, ok);
+  } else {
+    os_num(ref em, SYS_RENAME);
+    os_enter(ref em);
+  }
+  eb(ref em, 0xc3);                                        // ret
+}
+
 // cwd(): getcwd into a stack buffer, then the shared string builder. A failed
 // syscall returns the empty string (the caller can tell via a prior chdir or
 // file_exists on a relative path).

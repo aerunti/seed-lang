@@ -135,6 +135,21 @@ chdir_back=0
 at_before=true
 chdir_bad_negative=true"
 
+# 11d. mutable filesystem
+eq "fs mkdir rename remove" "$(bash "$RUN" "$HERE/fs.sd")" "mkdir=0
+file_exists=true
+stat_dir=1
+stat_file=0
+rename=0
+moved=true
+old_gone=true
+rm_file=0
+file_gone=true
+stat_gone=-1
+rm_dir=0
+recreate=0
+rm_dir2=0"
+
 # 12. cache stat and TTL clean
 n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
 [ "${n:-0}" -ge 1 ] && ok || bad "cache stat: $n"

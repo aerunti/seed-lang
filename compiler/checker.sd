@@ -181,6 +181,7 @@ fn par_file_builtin(n: string) -> bool {
     n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
     n == "read_line" || n == "env" ||
     n == "cwd" || n == "chdir" ||
+    n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
     n == "sleep_ms";
 }
 
@@ -478,6 +479,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "try_read_file" || n == "write" || n == "close" || n == "is_open" ||
     n == "file_exists" || n == "read_line" ||
     n == "env" || n == "cwd" || n == "chdir" ||
+    n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
@@ -681,12 +683,14 @@ fn ck_builtin_arity(name: string, k: int) {
      name == "is_open" || name == "pop" || name == "print" ||
      name == "file_exists" ||
      name == "env" || name == "chdir" ||
+     name == "mkdir" || name == "remove" || name == "stat" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
      name == "net_dup" ||
      name == "clone" {
     want = 1;
   } else if name == "write_file" || name == "open" || name == "try_open" ||
+            name == "rename" ||
             name == "try_read_file_beneath" ||
             name == "write" || name == "byte_at" || name == "poke" ||
             name == "outb" ||
@@ -5146,6 +5150,19 @@ pub fn compile(src: string, out_path: string) {
     if program_calls("chdir", ref nodes) == 1 {
       ensure_ffi_import("chdir", "libc.so.6");
     }
+    if program_calls("mkdir", ref nodes) == 1 {
+      ensure_ffi_import("mkdir", "libc.so.6");
+    }
+    if program_calls("remove", ref nodes) == 1 {
+      ensure_ffi_import("unlink", "libc.so.6");
+      ensure_ffi_import("rmdir", "libc.so.6");
+    }
+    if program_calls("rename", ref nodes) == 1 {
+      ensure_ffi_import("rename", "libc.so.6");
+    }
+    if program_calls("stat", ref nodes) == 1 {
+      ensure_ffi_import("stat", "libc.so.6");
+    }
   }
   if g_macos_x64 == 1 {
     // The Darwin target has no user gs base, so the desk is per-thread through
@@ -5459,6 +5476,18 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("chdir", ref nodes) == 1 {
     g_rt_chdir = nlabel(ref labels);
   }
+  if program_calls("mkdir", ref nodes) == 1 {
+    g_rt_mkdir = nlabel(ref labels);
+  }
+  if program_calls("remove", ref nodes) == 1 {
+    g_rt_remove = nlabel(ref labels);
+  }
+  if program_calls("rename", ref nodes) == 1 {
+    g_rt_rename = nlabel(ref labels);
+  }
+  if program_calls("stat", ref nodes) == 1 {
+    g_rt_stat = nlabel(ref labels);
+  }
   if g_use_read_file_beneath == 1 {
     g_rt_read_file_beneath = nlabel(ref labels);
   }
@@ -5584,6 +5613,22 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("chdir", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_chdir);
     emit_rt_chdir(ref em, ref labels, ref patches);
+  }
+  if program_calls("mkdir", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_mkdir);
+    emit_rt_mkdir(ref em, ref labels, ref patches);
+  }
+  if program_calls("remove", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_remove);
+    emit_rt_remove(ref em, ref labels, ref patches);
+  }
+  if program_calls("rename", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_rename);
+    emit_rt_rename(ref em, ref labels, ref patches);
+  }
+  if program_calls("stat", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_stat);
+    emit_rt_stat(ref em, ref labels, ref patches);
   }
   if g_use_read_file_beneath == 1 {
     bindl(ref em, ref labels, g_rt_read_file_beneath);
