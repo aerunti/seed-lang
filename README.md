@@ -68,8 +68,9 @@ produces a portable ZIP and a standard installer with a directory page, an
 all-users/current-user choice and an uninstall entry in Programs and Features;
 see [docs/TOOLS.md](docs/TOOLS.md).
 
-For installation, use `bash tools/seed_install.sh PREFIX` on Linux/macOS and
-`pwsh -NoProfile -File .\tools\seed_install.ps1 PREFIX` on Windows. For a guided
+For installation, use `make install PREFIX=PREFIX` on Linux/macOS. On Windows,
+run `pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe`
+and then `.\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- PREFIX`. For a guided
 introduction, see [docs/START_HERE.md](docs/START_HERE.md). The installed
 project commands (`seed new`, `check`, `build`, `run`, `test`, `pkg`) are
 documented in [docs/TOOLS.md](docs/TOOLS.md).

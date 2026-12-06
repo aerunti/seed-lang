@@ -14,6 +14,7 @@
 #else
 #define popen _popen
 #define pclose _pclose
+#include <process.h>
 #endif
 #include <errno.h>
 #include <setjmp.h>
@@ -590,6 +591,28 @@ static char *cmd_from_list(Value *lv) {
     return buf;
 }
 
+/* NUL-terminated argv for the argv-based runner. */
+static char **argv_from_list(Value *lv) {
+    char **argv = xmalloc(sizeof(char *) * (size_t)(lv->list->len + 1));
+    for (int64_t k = 0; k < lv->list->len; k++) {
+        Value *item = lv->list->items[k];
+        const uint8_t *s = item->tag == V_BYTES ? item->by.d : (const uint8_t *)"";
+        int64_t n = item->tag == V_BYTES ? item->by.n : 0;
+        char *a = xmalloc((size_t)n + 1);
+        if (n) memcpy(a, s, (size_t)n);
+        a[n] = 0;
+        argv[k] = a;
+    }
+    argv[lv->list->len] = NULL;
+    return argv;
+}
+
+static void free_argv(char **argv) {
+    if (!argv) return;
+    for (int64_t k = 0; argv[k]; k++) free(argv[k]);
+    free(argv);
+}
+
 static Value *process_capture_value(Node *n, Frame *fr) {
     bool pfr;
     Value *lv = eval_node(n->kids[0], fr, false, &pfr);
@@ -921,12 +944,24 @@ static Value *call_builtin(Node *n, Frame *fr) {
         bool pfr;
         Value *lv = eval_node(n->kids[0], fr, false, &pfr);
         if (lv->tag != V_LIST) rterr(n, "process_run expects List[string]");
+#ifdef _WIN32
+        /* system() hands the line to cmd.exe, which mangles single quotes and
+         * paths with spaces. _spawnvp quotes an argv directly, the same shape
+         * the compiled Windows runtime uses. */
+        char **argv = argv_from_list(lv);
+        if (pfr) destroy_value(lv);
+        intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+        free_argv(argv);
+        g_last_process_status = rc < 0 ? 127 : (int64_t)rc;
+        return v_int(g_last_process_status);
+#else
         char *cmd = cmd_from_list(lv);
         if (pfr) destroy_value(lv);
         int rc = system(cmd);
         free(cmd);
         g_last_process_status = fold_wait_status(rc);
         return v_int(g_last_process_status);
+#endif
     }
     case B_PROCESS_CAPTURE:
         return process_capture_value(n, fr);

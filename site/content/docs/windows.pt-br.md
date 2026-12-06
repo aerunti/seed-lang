@@ -42,7 +42,8 @@ Sem `-o`, o wrapper grava o binário ao lado do fonte; `seed
 winget install --id BrechtSanders.WinLibs.POSIX.UCRT --exact
 # coloque o diretório mingw64\bin indicado pelo winget no PATH
 gcc --version
-pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
+pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
 ```

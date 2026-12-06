@@ -23,7 +23,7 @@ chmod +x /tmp/hello
 explicit `make -C bootstrap seed0` above builds it). To install the toolchain:
 
 ```sh
-bash tools/seed_install.sh /tmp/seed-prefix
+make install PREFIX=/tmp/seed-prefix
 export PATH=/tmp/seed-prefix/bin:$PATH
 seed --version
 ```
@@ -65,7 +65,8 @@ support-level definitions are in
 ### Build and install with PowerShell
 
 ```powershell
-pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
+pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
 seed .\examples\01_hello.sd -o .\hello.exe

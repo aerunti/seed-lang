@@ -5,7 +5,7 @@
 [PLATFORMS.md](PLATFORMS.md#support-levels) for the definitions.
 
 > **Windows path (2026-11-30).** The supported Windows workflow is PowerShell 7
-> only: `tools/seedbuild.ps1`, `tools/seed_install.ps1`, `tests/gates.ps1` and
+> only: `tools/seedbuild.ps1`, `tests/gates.ps1` and
 > `seed-libs/run-tests.ps1`. Git Bash, MSYS2, GNU make and the POSIX shell tools
 > are **not** part of the Windows contract; they remain the Linux/macOS path.
 > Historical sections below may mention `windows_corpus.sh` and Git Bash
@@ -231,7 +231,7 @@ Consequências diretas:
 
 - O contrato Windows é **PowerShell 7**, não Git Bash. O build, a instalação,
   os gates e os testes das bibliotecas têm runners `.ps1`
-  (`tools/seedbuild.ps1`, `tools/seed_install.ps1`, `tests/gates.ps1`,
+  (`tools/seedbuild.ps1`, `tests/gates.ps1`,
   `seed-libs/run-tests.ps1`). Os scripts POSIX continuam existindo para
   Linux/macOS, mas não são o caminho Windows.
 - Armadilha de PATH: no `cmd`/PowerShell, `timeout` é

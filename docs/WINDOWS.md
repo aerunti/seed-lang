@@ -70,7 +70,8 @@ gcc --version
 Build and install the toolchain into a prefix:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
+pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
 seed .\examples\01_hello.sd -o .\hello.exe

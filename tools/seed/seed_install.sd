@@ -1,0 +1,282 @@
+// seed_install.sd — install the Seed toolchain into a prefix.
+//
+//   seed_install DEST [--cache DIR]
+//
+// POSIX installs the compiler, the project/run tools and the stage-0
+// interpreter. Windows uses tools/seedbuild.ps1 for the compiler build and
+// installs the PowerShell wrapper, seed0.exe and seed_units.sd. The layout is
+// the one tools/seed_install.sh and tools/seed_install.ps1 produced.
+let G_ROOT = ".";
+let G_CACHE = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn is_windows() -> bool {
+  return env("OS") == "Windows_NT";
+}
+
+fn win_path(p: string) -> string {
+  if !is_windows() { return p; }
+  let out = "";
+  let i = 0;
+  while i < len(p) {
+    if byte_at(p, i) == 47 {
+      out = out + "\\";
+    } else {
+      out = out + p[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn run(args: List[string]) -> int {
+  return process_run(args);
+}
+
+fn die_install(msg: string) {
+  die("seed_install: " + msg);
+}
+
+fn check(label: string, args: List[string]) -> int {
+  let rc = run(args);
+  if rc != 0 { die_install(label + " failed (rc=" + str(rc) + ")"); }
+  return rc;
+}
+
+fn make_dir(path: string) {
+  if len(path) == 0 { return; }
+  if is_windows() {
+    let a = List[string]();
+    push(ref a, "cmd.exe");
+    push(ref a, "/c");
+    push(ref a, "mkdir");
+    push(ref a, win_path(path));
+    if run(a) != 0 && !file_exists(path) {
+      die_install("cannot create " + path);
+    }
+  } else {
+    let a = List[string]();
+    push(ref a, "mkdir");
+    push(ref a, "-p");
+    push(ref a, path);
+    if run(a) != 0 { die_install("cannot create " + path); }
+  }
+}
+
+fn copy_file(src: string, dst: string) {
+  if !file_exists(src) { die_install("missing input: " + src); }
+  write_file(dst, read_file(src));
+}
+
+fn install_file(src: string, dst: string, mode: string) {
+  copy_file(src, dst);
+  if !is_windows() {
+    let a = List[string]();
+    push(ref a, "chmod");
+    push(ref a, mode);
+    push(ref a, dst);
+    if run(a) != 0 { die_install("cannot chmod " + dst); }
+  }
+}
+
+fn posix_wrapper(version: string) -> string {
+  let w = "#!/usr/bin/env bash\n";
+  w = w + "set -u\n";
+  w = w + "self=$(readlink -f \"$0\" 2>/dev/null || printf '%s' \"$0\")\n";
+  w = w + "libdir=$(dirname \"$self\")/../lib/seed\n";
+  w = w + "compiler=\"$libdir/seedc\"\n";
+  w = w + "helper=\"$libdir/seed_project.sh\"\n";
+  w = w + "if [ ! -x \"$compiler\" ]; then echo \"seed: compiler not found at $compiler\" >&2; exit 1; fi\n";
+  w = w + "if [ ! -x \"$helper\" ]; then echo \"seed: project tools not found at $helper\" >&2; exit 1; fi\n";
+  w = w + "export SEEDC_BIN=\"$compiler\" SEEDDEPS=\"$libdir/seeddeps.sh\" SEED_UNITS_SD=\"$libdir/seed_units.sd\" SEED0_BIN=\"$libdir/seed0\"\n";
+  w = w + "if [ $# -eq 0 ]; then echo \"usage: seed <command> ... | seed FILE.sd [-- args...] [-o OUT]\" >&2; exit 2; fi\n";
+  w = w + "case \"$1\" in\n";
+  w = w + "  --version|-V) echo \"seed " + version + "\"; exit 0 ;;\n";
+  w = w + "  --help|-h|help) exec bash \"$helper\" --help ;;\n";
+  w = w + "  new|init|check|build|run|test|doc|pkg|cache) exec bash \"$helper\" \"$@\" ;;\n";
+  w = w + "esac\n";
+  w = w + "src=\"\"; out=\"\"; script_args=()\n";
+  w = w + "while [ $# -gt 0 ]; do\n";
+  w = w + "  case \"$1\" in\n";
+  w = w + "    -o) [ $# -ge 2 ] || { echo \"seed: -o needs a path\" >&2; exit 2; }; out=\"$2\"; shift 2 ;;\n";
+  w = w + "    -o*) out=\"${1#-o}\"; shift ;;\n";
+  w = w + "    -h|--help) echo \"usage: seed FILE.sd [-- args...] [-o OUT]\" >&2; exit 0 ;;\n";
+  w = w + "    -*) if [ -z \"$src\" ]; then echo \"seed: unknown option $1\" >&2; exit 2; fi\n";
+  w = w + "        script_args+=(\"$1\"); shift ;;\n";
+  w = w + "    *) if [ -z \"$src\" ]; then src=\"$1\"; else script_args+=(\"$1\"); fi; shift ;;\n";
+  w = w + "  esac\n";
+  w = w + "done\n";
+  w = w + "[ -n \"$src\" ] || { echo \"usage: seed FILE.sd [-- args...] [-o OUT]\" >&2; exit 2; }\n";
+  w = w + "if [ -z \"$out\" ]; then\n";
+  w = w + "  exec bash \"$libdir/seed_run.sh\" \"$src\" ${script_args[@]+\"${script_args[@]}\"}\n";
+  w = w + "fi\n";
+  w = w + "\"$compiler\" \"$src\" \"$out\" || exit $?\n";
+  w = w + "chmod +x \"$out\" 2>/dev/null || true\n";
+  return w;
+}
+
+fn build_posix(dest: string, cache: string) -> string {
+  let seedc = dest + "/lib/seed/seedc";
+  let args = List[string]();
+  push(ref args, G_ROOT + "/bootstrap/seed0");
+  push(ref args, G_ROOT + "/tools/seed/seedbuild.sd");
+  push(ref args, "--");
+  push(ref args, "build");
+  push(ref args, G_ROOT + "/compiler/seedc.sd");
+  push(ref args, "--out");
+  push(ref args, seedc);
+  if len(cache) > 0 {
+    push(ref args, "--cache");
+    push(ref args, cache);
+  }
+  let ua = List[string]();
+  push(ref ua, "/bin/sh");
+  push(ref ua, "-c");
+  push(ref ua, "uname -s");
+  let os = trim(process_capture(ua));
+  let ub = List[string]();
+  push(ref ub, "/bin/sh");
+  push(ref ub, "-c");
+  push(ref ub, "uname -m");
+  let arch = trim(process_capture(ub));
+  if os == "Darwin" && arch == "arm64" {
+    push(ref args, "--target");
+    push(ref args, "macos-arm64");
+  }
+  check("the compiler build", args);
+  let ch = List[string]();
+  push(ref ch, "chmod");
+  push(ref ch, "755");
+  push(ref ch, seedc);
+  check("chmod seedc", ch);
+  if os == "Darwin" {
+    let cs = List[string]();
+    push(ref cs, "codesign");
+    push(ref cs, "--force");
+    push(ref cs, "--sign");
+    push(ref cs, "-");
+    push(ref cs, seedc);
+    run(cs);
+  }
+  return seedc;
+}
+
+fn build_windows(dest: string, cache: string) -> string {
+  let seedc = win_path(dest + "/lib/seed/seedc.exe");
+  let args = List[string]();
+  push(ref args, "pwsh");
+  push(ref args, "-NoProfile");
+  push(ref args, "-ExecutionPolicy");
+  push(ref args, "Bypass");
+  push(ref args, "-File");
+  push(ref args, G_ROOT + "/tools/seedbuild.ps1");
+  push(ref args, "build");
+  push(ref args, G_ROOT + "/compiler/seedc.sd");
+  push(ref args, "--out");
+  push(ref args, seedc);
+  if len(cache) > 0 {
+    push(ref args, "--cache");
+    push(ref args, cache);
+  }
+  check("the compiler build", args);
+  return seedc;
+}
+
+fn install_posix(dest: string, version: string) {
+  let lib = dest + "/lib/seed";
+  install_file(G_ROOT + "/tools/seed_project.sh", lib + "/seed_project.sh", "755");
+  install_file(G_ROOT + "/tools/seed_run.sh", lib + "/seed_run.sh", "755");
+  install_file(G_ROOT + "/tools/seed_test.sh", lib + "/seed_test.sh", "755");
+  install_file(G_ROOT + "/tools/seed_doc.sd", lib + "/seed_doc.sd", "644");
+  install_file(G_ROOT + "/tools/seed_doc_markdown.sd", lib + "/seed_doc_markdown.sd", "644");
+  install_file(G_ROOT + "/tools/seeddeps.sh", lib + "/seeddeps.sh", "755");
+  install_file(G_ROOT + "/bootstrap/seed0", lib + "/seed0", "755");
+  install_file(G_ROOT + "/tools/seed/seed_units.sd", lib + "/seed_units.sd", "644");
+  write_file(dest + "/bin/seed", posix_wrapper(version));
+  let ch = List[string]();
+  push(ref ch, "chmod");
+  push(ref ch, "755");
+  push(ref ch, dest + "/bin/seed");
+  check("chmod seed wrapper", ch);
+}
+
+fn install_windows(dest: string, version: string) {
+  let lib = dest + "/lib/seed";
+  install_file(G_ROOT + "/tools/seed_project.ps1", lib + "/seed_project.ps1", "644");
+  install_file(G_ROOT + "/tools/seed_run.ps1", lib + "/seed_run.ps1", "644");
+  install_file(G_ROOT + "/tools/seed_doc.sd", lib + "/seed_doc.sd", "644");
+  install_file(G_ROOT + "/tools/seed_doc_markdown.sd", lib + "/seed_doc_markdown.sd", "644");
+  install_file(G_ROOT + "/tools/seed_wrapper.ps1", dest + "/bin/seed.ps1", "644");
+  install_file(G_ROOT + "/tools/seed_launcher.cmd", dest + "/bin/seed.cmd", "644");
+  install_file(G_ROOT + "/tools/sdrun.cmd", dest + "/bin/sdrun.cmd", "644");
+  install_file(G_ROOT + "/bootstrap/seed0.exe", lib + "/seed0.exe", "644");
+  install_file(G_ROOT + "/tools/seed/seed_units.sd", lib + "/seed_units.sd", "644");
+  install_file(G_ROOT + "/VERSION", lib + "/VERSION", "644");
+}
+
+fn usage() {
+  die("usage: seed_install DEST [--cache DIR]");
+}
+
+fn main() {
+  let a = args();
+  if len(a) == 0 { usage(); }
+  let dest = get(ref a, 0);
+  if len(dest) == 0 { usage(); }
+  let i = 1;
+  while i < len(a) {
+    if get(ref a, i) == "--cache" && i + 1 < len(a) {
+      G_CACHE = get(ref a, i + 1);
+      i = i + 2;
+    } else {
+      usage();
+    }
+  }
+  G_ROOT = env("SEED_ROOT");
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  if len(G_CACHE) == 0 {
+    if is_windows() {
+      let local = env("LOCALAPPDATA");
+      if len(local) > 0 { G_CACHE = local + "/seed"; }
+    } else {
+      let x = env("XDG_CACHE_HOME");
+      if len(x) > 0 {
+        G_CACHE = x + "/seed";
+      } else {
+        G_CACHE = env("HOME") + "/.cache/seed";
+      }
+    }
+  }
+  make_dir(dest);
+  make_dir(dest + "/bin");
+  make_dir(dest + "/lib");
+  make_dir(dest + "/lib/seed");
+  if is_windows() {
+    build_windows(dest, G_CACHE);
+    install_windows(dest, "unknown");
+  } else {
+    build_posix(dest, G_CACHE);
+    let version = trim(read_file(G_ROOT + "/VERSION"));
+    if len(version) == 0 { version = "unknown"; }
+    install_posix(dest, version);
+  }
+  let msg = "seed_install: installed into " + dest;
+  if is_windows() {
+    print(msg + " (bin/seed.cmd, lib/seed/seedc.exe)");
+  } else {
+    print(msg + " (bin/seed, lib/seed/seedc)");
+  }
+}

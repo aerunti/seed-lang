@@ -58,7 +58,9 @@ EOF
 Beginner session — facilitator sheet (introductory reference: docs/START_HERE.md)
 
 Before the participant arrives
-  1. Run: bash tools/seed_install.sh PREFIX        (PREFIX = the directory above)
+  1. Run: make -C bootstrap seed0
+          ./bootstrap/seed0 tools/seed/seed_install.sd -- PREFIX
+     (PREFIX = the directory above)
      then check: PREFIX/bin/seed --version  (or compile the hello example once)
   2. Read docs/START_HERE.md once.
   3. Have tasks.txt open; the CSV is for after each task.
@@ -92,7 +94,10 @@ Afterwards
 EOF
 
   echo "beginner_session: installing the toolchain into $DIR/prefix"
-  if ! bash "$ROOT/tools/seed_install.sh" "$DIR/prefix" >"$DIR/install.log" 2>&1; then
+  [ -x "$ROOT/bootstrap/seed0" ] \
+    || make -C "$ROOT/bootstrap" seed0 >>"$DIR/install.log" 2>&1
+  if ! "$ROOT/bootstrap/seed0" "$ROOT/tools/seed/seed_install.sd" -- \
+      "$DIR/prefix" >>"$DIR/install.log" 2>&1; then
     echo "beginner_session: FAIL — the install failed (see $DIR/install.log)" >&2
     tail -20 "$DIR/install.log" >&2
     exit 1

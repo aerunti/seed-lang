@@ -90,8 +90,9 @@ records its current status in `../seed-libs/README.md`.
   Linux `openat2`.
 - **Windows:** supported subset (beta), not full parity; see
   [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). The supported path is
-  **PowerShell 7 only**: `tools/seedbuild.ps1`, `tools/seed_install.ps1`,
-  `tests/gates.ps1` and `seed-libs/run-tests.ps1`. Git Bash, MSYS2, GNU make and
+  **PowerShell 7 only**: `tools/seedbuild.ps1`, `tests/gates.ps1` and
+  `seed-libs/run-tests.ps1`; the installer itself is the Seed program
+  `tools/seed/seed_install.sd`, run by `bootstrap\seed0.exe`. Git Bash, MSYS2, GNU make and
   the POSIX shell tools are not part of the Windows contract. Windows
   PowerShell 5.1 cannot run the runners because they use
   `ProcessStartInfo.ArgumentList`. The corpus uses `subst` for Unix-style

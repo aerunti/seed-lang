@@ -379,7 +379,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\scripting\run.ps1
 
 - Checkout de implementação: `~/seed-impl` (clone do GitHub, commit da branch).
 - `.build/seedc` construído por `make toolchain` (cc → seed0 → seedc).
-- Instalador validado em `/tmp/p3` (`tools/seed_install.sh`).
+- Instalador validado em `/tmp/p3` (`tools/seed/seed_install.sd`).
 - `tests/scripting/run.sh`: 21 checks verdes; `make test-native`: 365/365.
 
 ### macOS — `macmini`

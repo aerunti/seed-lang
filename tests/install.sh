@@ -13,7 +13,11 @@ trap 'if [ "${KEEP_INSTALL_TMP:-0}" = 1 ]; then echo "install: preserved $TMP"; 
 fail=0
 fail_case() { echo "FAIL $*"; fail=$((fail + 1)); }
 
-bash "$ROOT/tools/seed_install.sh" "$TMP/prefix" --cache "${SEED_BUILD_CACHE:-$TMP/cache}" \
+[ -x "$ROOT/bootstrap/seed0" ] \
+  || make -C "$ROOT/bootstrap" seed0 >/dev/null 2>&1 \
+  || { echo "install: FAIL — the stage-0 (seed0) build failed" >&2; exit 1; }
+"$ROOT/bootstrap/seed0" "$ROOT/tools/seed/seed_install.sd" -- \
+  "$TMP/prefix" --cache "${SEED_BUILD_CACHE:-$TMP/cache}" \
   >"$TMP/install.out" 2>"$TMP/install.err" \
   || { echo "install: FAIL — the install step failed"; sed 's/^/  /' "$TMP/install.err"; exit 1; }
 [ -x "$TMP/prefix/bin/seed" ] || fail_case "bin/seed missing or not executable"
@@ -28,15 +32,12 @@ fi
 
 printf 'fn main() { print("installed"); }\n' > "$TMP/hi.sd"
 if (cd "$TMP" && ./prefix/bin/seed hi.sd) >"$TMP/hi.out" 2>"$TMP/hi.err"; then
-  :
+  [ "$(cat "$TMP/hi.out")" = "installed" ] \
+    || fail_case "seed hi.sd printed '$(cat "$TMP/hi.out")', want 'installed'"
 else
-  fail_case "the installed seed could not compile hi.sd: $(cat "$TMP/hi.err")"
+  fail_case "the installed seed could not run hi.sd: $(cat "$TMP/hi.err")"
 fi
-[ -x "$TMP/hi" ] || fail_case "seed did not produce an executable"
-if [ -x "$TMP/hi" ]; then
-  out="$(cd "$TMP" && ./hi)"
-  [ "$out" = "installed" ] || fail_case "hi printed '$out', want 'installed'"
-fi
+[ ! -e "$TMP/hi" ] || fail_case "single-file mode left a binary next to the source"
 # -o output path
 if (cd "$TMP" && ./prefix/bin/seed hi.sd -o other) >/dev/null 2>&1; then
   [ -x "$TMP/other" ] || fail_case "-o did not write the output path"
@@ -126,7 +127,7 @@ printf 'fn main() { die("expected test failure"); }\n' > "$TMP/demo/tests/fail.s
 if (cd "$TMP/demo" && SEED_STORE="$TMP/store" XDG_CACHE_HOME="$TMP/xdg-cache" \
     "$TMP/prefix/bin/seed" test) >"$TMP/failtest.out" 2>"$TMP/failtest.err"; then
   fail_case "seed test returned success for a failing test program"
-elif ! grep -q 'test failed (1): tests/fail.sd' "$TMP/failtest.err"; then
+elif ! grep -q 'test failed (tests/fail.sd): exit 1' "$TMP/failtest.err"; then
   fail_case "seed test failure did not identify the test: $(cat "$TMP/failtest.err")"
 fi
 

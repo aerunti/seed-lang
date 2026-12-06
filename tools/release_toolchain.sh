@@ -25,7 +25,10 @@ mkdir -p "$OUT"
 rm -rf "$STAGE"
 
 echo "release: installing the $TARGET toolchain into $STAGE"
-bash "$ROOT/tools/seed_install.sh" "$STAGE"
+[ -x "$ROOT/bootstrap/seed0" ] \
+  || make -C "$ROOT/bootstrap" seed0 \
+  || fail "the stage-0 (seed0) build failed"
+"$ROOT/bootstrap/seed0" "$ROOT/tools/seed/seed_install.sd" -- "$STAGE"
 
 SHARE="$STAGE/share/seed"
 mkdir -p "$SHARE"

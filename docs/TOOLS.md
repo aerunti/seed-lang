@@ -16,7 +16,7 @@ From a checkout, install into a prefix and add its `bin` directory to `PATH`.
 Linux and macOS:
 
 ```sh
-bash tools/seed_install.sh "$HOME/.local"
+make install PREFIX="$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 seed --version
 ```
@@ -24,7 +24,8 @@ seed --version
 Windows PowerShell 7:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seed_install.ps1 .\prefix
+pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
 ```

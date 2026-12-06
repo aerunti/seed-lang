@@ -48,13 +48,27 @@ $stage = Join-Path $Out $name
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 
 Write-Host "release: installing the $Target toolchain into $stage"
+$installer = Join-Path $Root 'tools/seed/seed_install.sd'
 if ($Target -eq 'windows-x86_64') {
-    & (Join-Path $PSScriptRoot 'seed_install.ps1') $stage
-    if ($LASTEXITCODE -ne 0) { Fail "seed_install.ps1 failed (exit $LASTEXITCODE)" }
+    $seed0 = Join-Path $Root 'bootstrap/seed0.exe'
+    if (-not (Test-Path -LiteralPath $seed0 -PathType Leaf)) {
+        & (Join-Path $PSScriptRoot 'seedbuild.ps1') 'build' `
+            (Join-Path $Root 'compiler/seedc.sd') `
+            '--out' (Join-Path $Root '.build/release-seedc.exe')
+        if ($LASTEXITCODE -ne 0) { Fail "the stage-0 build failed (exit $LASTEXITCODE)" }
+    }
+    if (-not (Test-Path -LiteralPath $seed0 -PathType Leaf)) { Fail 'seed0.exe is missing' }
+    & $seed0 $installer '--' $stage
+    if ($LASTEXITCODE -ne 0) { Fail "seed_install.sd failed (exit $LASTEXITCODE)" }
 }
 else {
-    & bash (Join-Path $PSScriptRoot 'seed_install.sh') $stage
-    if ($LASTEXITCODE -ne 0) { Fail "seed_install.sh failed (exit $LASTEXITCODE)" }
+    $seed0 = Join-Path $Root 'bootstrap/seed0'
+    if (-not (Test-Path -LiteralPath $seed0 -PathType Leaf)) {
+        & make -C (Join-Path $Root 'bootstrap') seed0
+        if ($LASTEXITCODE -ne 0) { Fail "the stage-0 build failed (exit $LASTEXITCODE)" }
+    }
+    & $seed0 $installer '--' $stage
+    if ($LASTEXITCODE -ne 0) { Fail "seed_install.sd failed (exit $LASTEXITCODE)" }
 }
 
 # Keep the source docs, examples and spec with the toolchain so a release is
