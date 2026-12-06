@@ -183,6 +183,7 @@ fn par_file_builtin(n: string) -> bool {
     n == "cwd" || n == "chdir" ||
     n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
     n == "process_run" || n == "process_capture" ||
+    n == "process_run_timeout" ||
     n == "sleep_ms";
 }
 
@@ -482,7 +483,7 @@ fn is_ck_builtin(n: string) -> bool {
     n == "env" || n == "cwd" || n == "chdir" ||
     n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
     n == "process_run" || n == "process_capture" ||
-    n == "process_status" ||
+    n == "process_run_timeout" || n == "process_status" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
@@ -706,6 +707,8 @@ fn ck_builtin_arity(name: string, k: int) {
     want = 2;
   } else if name == "net_wait_readable" {
     want = 3;
+  } else if name == "process_run_timeout" {
+    want = 2;
   } else if name == "net_accept_wait" {
     want = 2;
   } else if name == "net_accept_wait_signal" {
@@ -5174,7 +5177,8 @@ pub fn compile(src: string, out_path: string) {
       ensure_ffi_import("stat", "libc.so.6");
     }
     if program_calls("process_run", ref nodes) == 1 ||
-       program_calls("process_capture", ref nodes) == 1 {
+       program_calls("process_capture", ref nodes) == 1 ||
+       program_calls("process_run_timeout", ref nodes) == 1 {
       ensure_ffi_import("posix_spawn", "libc.so.6");
       ensure_ffi_import("waitpid", "libc.so.6");
     }
@@ -5516,6 +5520,9 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("process_capture", ref nodes) == 1 {
     g_rt_process_capture = nlabel(ref labels);
   }
+  if program_calls("process_run_timeout", ref nodes) == 1 {
+    g_rt_process_run_timeout = nlabel(ref labels);
+  }
   if program_calls("process_status", ref nodes) == 1 {
     g_rt_process_status = nlabel(ref labels);
   }
@@ -5668,6 +5675,10 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("process_capture", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_process_capture);
     emit_rt_process_capture(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_run_timeout", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_run_timeout);
+    emit_rt_process_run_timeout(ref em, ref labels, ref patches);
   }
   if program_calls("process_status", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_process_status);

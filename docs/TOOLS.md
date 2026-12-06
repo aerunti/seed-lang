@@ -221,7 +221,8 @@ the cached binary. Scripts also get `read_line()`, `env(name)`, `eprintln()`,
 1 directory, 2 other). On Linux, macOS arm64 and Windows, `process_run(argv)`
 runs a command with inherited stdio and returns its exit code,
 `process_capture(argv)` returns stdout, and `process_status()` reports the last
-status. The cache is
+status. `process_run_timeout(argv, ms)` kills a child that outlives the
+deadline and returns 124. The cache is
 `<cache>/seed/bin/scripts`, with `SEED_BIN` overriding the root
 (`${XDG_CACHE_HOME:-$HOME/.cache}/seed` on POSIX, `%LOCALAPPDATA%\Seed` on
 Windows). Entries are content-addressed over the source, its relative imports,

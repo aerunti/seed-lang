@@ -44,7 +44,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   `GetExitCodeProcess`. The Windows command line quotes only arguments that
   need it, so `cmd.exe /c "..."` works. `tests/scripting/process.sd` and
   `process_win.sd` cover capture, a non-zero exit and a missing binary.
-- `tests/scripting/` with `run.sh` (25 checks) and `run.ps1` (24 checks),
+- `process_run_timeout(argv, ms)`: a POSIX child that outlives the deadline is
+  killed with SIGKILL after 10 ms polling; Windows uses `WaitForSingleObject`
+  plus `TerminateProcess`. The timeout status and return value are 124.
+- `tests/scripting/` with `run.sh` (26 checks) and `run.ps1` (25 checks),
   green on Linux, Windows (PowerShell 5.1) and macOS arm64, including a
   Unicode directory and a BOM+CRLF source.
 - `sdrun.cmd` and a launcher that falls back to Windows PowerShell 5.1 when

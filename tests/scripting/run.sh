@@ -167,6 +167,12 @@ run_status=7
 missing=-1"
 fi
 
+if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
+  eq "process timeout" "$(bash "$RUN" "$HERE/timeout.sd")" "rc=124
+fast=true
+status=124"
+fi
+
 # 12. cache stat and TTL clean
 n=$(bash "$RUN" cache stat | sed -n 's/^scripts=\([0-9]*\).*/\1/p')
 [ "${n:-0}" -ge 1 ] && ok || bad "cache stat: $n"

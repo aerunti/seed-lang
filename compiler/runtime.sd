@@ -636,6 +636,129 @@ fn emit_proc_store_status(ref em: Buf, ref patches: List[int]) {
   add_patch(ref patches, s, 2, g_process_status_off);
 }
 
+// Wait for `pid` in rdi with a deadline of `ms` in rsi. Polls wait4(WNOHANG)
+// every 10 ms; on timeout sends SIGKILL and reaps, returning 124. Writes the
+// status and returns it in rax.
+fn emit_proc_wait_timeout(ref em: Buf, ref labels: List[int],
+                          ref patches: List[int]) {
+  let loop = nlabel(ref labels);
+  let have_counter = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  let timeout = nlabel(ref labels);
+  let store = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  eb(ref em, 0x53);                                      // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                    // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                    // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                    // push r14
+  eb(ref em, 0x41); eb(ref em, 0x57);                    // push r15
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfb);  // mov rbx,rdi (pid)
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf4);  // mov r12,rsi (ms)
+  // counter = max(1, ms / 10), so a small timeout still polls once.
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0);  // mov rax,r12
+  eb(ref em, 0x31); eb(ref em, 0xd2);                    // xor edx,edx
+  eb(ref em, 0xb9); e32(ref em, 10);                     // mov ecx,10
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);  // div rcx
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+  pjcc(ref em, ref patches, 0x85, have_counter);         // jnz
+  eb(ref em, 0xb8); e32(ref em, 1);                      // mov eax,1
+  bindl(ref em, ref labels, have_counter);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x10);                                      // [rsp+16]=counter
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xdf);  // mov rdi,rbx
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);  // mov rsi,rsp
+  eb(ref em, 0xba); e32(ref em, 1);                      // edx=WNOHANG
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);
+  os_num(ref em, SYS_WAIT4);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+  pjcc(ref em, ref patches, 0x85, done);                 // jnz done
+  // nanosleep({0, 10ms})
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24);
+  e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x08); e32(ref em, 10000000);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);  // rdi=rsp
+  eb(ref em, 0x31); eb(ref em, 0xf6);                    // xor esi,esi
+  os_num(ref em, SYS_NANOSLEEP);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x6c); eb(ref em, 0x24);
+  eb(ref em, 0x10); eb(ref em, 0x01);                    // sub qword [rsp+16],1
+  pjcc(ref em, ref patches, 0x8f, loop);                 // jg loop
+  bindl(ref em, ref labels, timeout);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xdf);  // mov rdi,rbx
+  eb(ref em, 0xbe); e32(ref em, 9);                      // mov esi,SIGKILL
+  os_num(ref em, SYS_KILL);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xdf);  // mov rdi,rbx
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);  // mov rsi,rsp
+  eb(ref em, 0x31); eb(ref em, 0xd2);                    // options 0
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);
+  os_num(ref em, SYS_WAIT4);
+  os_enter(ref em);
+  eb(ref em, 0xb8); e32(ref em, 124);                    // timed out
+  pjmp(ref em, ref patches, store);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+  pjcc(ref em, ref patches, 0x88, fail);                 // js fail
+  eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);  // mov eax,[rsp]
+  eb(ref em, 0xc1); eb(ref em, 0xe8); eb(ref em, 0x08);  // shr eax,8
+  eb(ref em, 0x25); e32(ref em, 0xff);                   // and eax,0xff
+  pjmp(ref em, ref patches, store);
+  bindl(ref em, ref labels, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+  bindl(ref em, ref labels, store);
+  emit_proc_store_status(ref em, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x20);
+  eb(ref em, 0x41); eb(ref em, 0x5f);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+}
+
+pub fn emit_rt_process_run_timeout(ref em: Buf, ref labels: List[int],
+                                   ref patches: List[int]) {
+  if g_windows == 1 {
+    emit_win_process_run_timeout(ref em, ref labels, ref patches);
+    return;
+  }
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    emit_rt_process_run_timeout_macos(ref em, ref labels, ref patches);
+    return;
+  }
+  let child = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  eb(ref em, 0x53);                                      // push rbx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x34); eb(ref em, 0x24);
+  emit_proc_argv(ref em, ref labels, ref patches);       // rax=argv
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);  // mov rbx,rax
+  os_num(ref em, SYS_FORK);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+  pjcc(ref em, ref patches, 0x88, fail);                 // js fail
+  pjcc(ref em, ref patches, 0x84, child);                // jz child
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);  // mov rdi,rax (pid)
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x34); eb(ref em, 0x24);
+  emit_proc_wait_timeout(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+  bindl(ref em, ref labels, fail);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+  emit_proc_store_status(ref em, ref patches);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+  bindl(ref em, ref labels, child);
+  emit_proc_exec_child(ref em, ref patches);
+}
+
 pub fn emit_rt_process_run(ref em: Buf, ref labels: List[int],
                            ref patches: List[int]) {
   if g_windows == 1 {
@@ -839,6 +962,46 @@ pub fn emit_rt_process_run_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
   emit_proc_store_status(ref em, ref patches);
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x20);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_process_run_timeout_macos(ref em: Buf, ref labels: List[int],
+                                         ref patches: List[int]) {
+  let fail = nlabel(ref labels);
+  eb(ref em, 0x53);                                      // push rbx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x74); eb(ref em, 0x24);
+  eb(ref em, 0x10);                                      // [rsp+16]=timeout
+  emit_proc_argv(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);  // mov rbx,rax
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3c); eb(ref em, 0x24);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x33);  // mov rsi,[rbx]
+  eb(ref em, 0x31); eb(ref em, 0xd2);                    // file actions NULL
+  eb(ref em, 0x31); eb(ref em, 0xc9);                    // attrs NULL
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd8);  // r8=argv
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x15);
+  let e0 = len(em); e32(ref em, 0); add_patch(ref patches, e0, 2, g_argv_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05);
+  let e1 = len(em); e32(ref em, 0); add_patch(ref patches, e1, 2, g_argc_off);
+  eb(ref em, 0x4d); eb(ref em, 0x8d); eb(ref em, 0x4c);
+  eb(ref em, 0xc2); eb(ref em, 0x08);                    // r9=envp
+  eb(ref em, 0xff); eb(ref em, 0x15);
+  let p0 = len(em); e32(ref em, 0);
+  add_patch(ref patches, p0, 2, get(ref g_ext_got, "posix_spawn"));
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x85, fail);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x3c); eb(ref em, 0x24);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x74); eb(ref em, 0x24);
+  eb(ref em, 0x10);
+  emit_proc_wait_timeout(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x20);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+  bindl(ref em, ref labels, fail);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+  emit_proc_store_status(ref em, ref patches);
   eb(ref em, 0x5b);
   eb(ref em, 0xc3);
 }
@@ -1123,6 +1286,74 @@ pub fn emit_win_process_run(ref em: Buf, ref labels: List[int],
   pjcc(ref em, ref patches, 0x84, fail);
   emit_win_process_finish(ref em, ref patches, ref labels, fail);
   eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x128);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 512);
+  emit_proc_store_status(ref em, ref patches);
+  w_epi(ref em);
+  eb(ref em, 0xc3);
+  bindl(ref em, ref labels, fail);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 512);
+  emit_proc_store_status(ref em, ref patches);
+  w_epi(ref em);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_win_process_run_timeout(ref em: Buf, ref labels: List[int],
+                                    ref patches: List[int]) {
+  let fail = nlabel(ref labels);
+  let got_exit = nlabel(ref labels);
+  let exit_fail = nlabel(ref labels);
+  let close = nlabel(ref labels);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf5);  // mov r13,rsi (ms)
+  emit_proc_argv(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);  // mov rbx,rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xdf);  // mov rdi,rbx
+  emit_win_cmdline_ptr(ref em, ref labels, ref patches);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);  // mov r12,rax
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 512);
+  emit_win_zero_si(ref em);
+  emit_win_create_process_a(ref em, ref patches);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, fail);
+  // WaitForSingleObject(process, ms); on WAIT_TIMEOUT kill with 124.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  eb(ref em, 0x44); eb(ref em, 0x89); eb(ref em, 0xea);  // mov edx,r13d
+  w_call(ref em, SVC_THREAD_WAIT);
+  eb(ref em, 0x3d); e32(ref em, 258);                    // cmp eax,WAIT_TIMEOUT
+  pjcc(ref em, ref patches, 0x85, got_exit);             // jne
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  eb(ref em, 0xba); e32(ref em, 124);                    // mov edx,124
+  w_call(ref em, SVC_TERMINATE_PROCESS);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  eb(ref em, 0xba); e32(ref em, 0 - 1);                  // INFINITE
+  w_call(ref em, SVC_THREAD_WAIT);
+  bindl(ref em, ref labels, got_exit);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+  e32(ref em, 0x128);
+  w_call(ref em, SVC_GET_EXIT_CODE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, exit_fail);            // status = -1
+  eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x128);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 0x130);
+  pjmp(ref em, ref patches, close);
+  bindl(ref em, ref labels, exit_fail);
+  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x130);
+  e32(ref em, 0 - 1);
+  bindl(ref em, ref labels, close);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xe8);
+  w_call(ref em, SYS_CLOSE);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
+  e32(ref em, 0xf0);
+  w_call(ref em, SYS_CLOSE);
+  eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 0x130);
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 512);
   emit_proc_store_status(ref em, ref patches);
   w_epi(ref em);

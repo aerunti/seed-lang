@@ -3048,6 +3048,29 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_call(ref em, ref patches, g_rt_process_run);
     return;
   }
+  if node.name == "process_run_timeout" && n == 2 {
+    if g_bare == 1 || g_macos_x64 == 1 {
+      die("seedc: check: process_run_timeout is not available on this target yet in '" +
+          g_ck_fn + "' (Linux, macOS arm64 and Windows only)");
+    }
+    // Evaluate the timeout first and keep it across argv evaluation.
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);
+    let parg = get(ref kids, 0);
+    let pan = get(ref nodes, parg);
+    if pan.kind == N_VAR && enc_tag(slot_of(ref slots, pan.name)) == TAG_LIST {
+      lea_var_rcx(ref em, ref patches, slot_of(ref slots, pan.name));
+      lower_mov(ref em, REG_ARG0, REG_IDX);   // mov rdi,rcx (descriptor)
+    } else {
+      emit_expr(ref em, parg, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      lower_mov(ref em, REG_ARG0, REG_ACC);
+    }
+    lower_pop(ref em, REG_ARG1);              // mov rsi,timeout_ms
+    lower_call(ref em, ref patches, g_rt_process_run_timeout);
+    return;
+  }
   if node.name == "process_capture" && n == 1 {
     if g_bare == 1 || g_macos_x64 == 1 {
       die("seedc: check: process_capture is not available on this target yet in '" +

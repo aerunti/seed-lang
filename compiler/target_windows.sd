@@ -130,6 +130,7 @@ const SVC_CREATE_PROCESS_A = 1051;   // CreateProcessA
 const SVC_CREATE_PIPE = 1052;        // CreatePipe
 const SVC_SET_HANDLE_INFO = 1053;    // SetHandleInformation
 const SVC_GET_EXIT_CODE = 1054;      // GetExitCodeProcess
+const SVC_TERMINATE_PROCESS = 1055;  // TerminateProcess
 const SVC_FFI_BASE = 2000;
 const SYS_CLOCK_GETTIME = 228;       // Linux service number routed to GetTickCount64
 const SVC_TIME_EPOCH = 229;          // portable wall clock: epoch milliseconds
@@ -402,6 +403,7 @@ fn w_register() {
   w_register_api("CreatePipe", SVC_CREATE_PIPE, "kernel32.dll");
   w_register_api("SetHandleInformation", SVC_SET_HANDLE_INFO, "kernel32.dll");
   w_register_api("GetExitCodeProcess", SVC_GET_EXIT_CODE, "kernel32.dll");
+  w_register_api("TerminateProcess", SVC_TERMINATE_PROCESS, "kernel32.dll");
   w_register_api("DeleteFileW", SVC_DELETE_FILE, "kernel32.dll");
   w_register_api("LocalFree", 1006, "kernel32.dll");
   w_register_api("FindFirstFileW", SVC_FIND_FIRST, "kernel32.dll");

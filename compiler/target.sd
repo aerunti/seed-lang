@@ -75,6 +75,7 @@ const SYS_DUP2 = 33;
 const SYS_FORK = 57;
 const SYS_EXECVE = 59;
 const SYS_WAIT4 = 61;
+const SYS_KILL = 62;
 const SYS_POLL = 7;
 const SYS_FCNTL = 72;
 const SYS_OPENAT2 = 437;

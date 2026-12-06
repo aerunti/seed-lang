@@ -630,6 +630,9 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "process_run" {
     return 0;
   }
+  if node.kind == N_CALL && node.name == "process_run_timeout" {
+    return 0;
+  }
   if node.kind == N_CALL && node.name == "process_capture" {
     return TAG_STR;
   }
@@ -867,6 +870,9 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
       return 0;
     }
     if node.name == "process_run" {
+      return 0;
+    }
+    if node.name == "process_run_timeout" {
       return 0;
     }
     if node.name == "process_capture" {

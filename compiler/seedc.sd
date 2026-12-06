@@ -341,6 +341,7 @@ let g_rt_rename = 0;
 let g_rt_stat = 0;
 let g_rt_process_run = 0;
 let g_rt_process_capture = 0;
+let g_rt_process_run_timeout = 0;
 let g_rt_process_status = 0;
 let g_process_status_off = 0;
 let g_use_read_file_beneath = 0;

@@ -1,0 +1,13 @@
+#!/usr/bin/env seed
+fn main() {
+  let a = List[string]();
+  push(ref a, "cmd.exe");
+  push(ref a, "/c");
+  push(ref a, "ping -n 6 127.0.0.1 >nul");
+  let start = clock_monotonic_ms();
+  let rc = process_run_timeout(a, 100);
+  let elapsed = clock_monotonic_ms() - start;
+  print("rc=" + str(rc));
+  print("fast=" + str(elapsed < 3000));
+  print("status=" + str(process_status()));
+}
