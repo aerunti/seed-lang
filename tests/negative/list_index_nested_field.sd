@@ -1,0 +1,7 @@
+struct Inner { data: List[int]; }
+struct Outer { inner: Inner; }
+fn main() {
+  let inner = Inner { data: List[int]() };
+  let outer = Outer { inner: inner };
+  print(outer.inner.data[0]);
+}

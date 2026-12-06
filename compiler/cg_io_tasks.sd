@@ -705,8 +705,8 @@ pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
     }
     }
   } else {
-    if node.kind != N_VAR && node.kind != N_SLICE {
-      die("seedc: bytes copy accepts variable or slice");
+    if node.kind != N_VAR && node.kind != N_SLICE && node.kind != N_FIELD {
+      die("seedc: bytes copy accepts variable, field or slice");
     }
     if node.kind == N_VAR {
       let source = slot_of(ref slots, node.name);
@@ -718,7 +718,7 @@ pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
               ref flabels, rt, ref next_slot);
     lower_ld(ref em, REG_RDX, REG_ACC, 0);   // mov rdx,[rax]
     let hd = 8;
-    if node.kind == N_VAR { hd = 0 - 8; }
+    if node.kind == N_VAR || node.kind == N_FIELD { hd = 0 - 8; }
     lower_ld8(ref em, REG_ARG1, REG_ACC, hd);  // mov rsi,[rax+disp8]
   }
   lower_mov(ref em, REG_ACC, REG_RDX);     // mov rax,rdx

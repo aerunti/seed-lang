@@ -1,0 +1,28 @@
+// E5 pilot: the threshold is captured once by a local closure.
+fn count_above(ref xs: List[int], limit: int) -> int {
+  let above = fn(x: int) -> int {
+    if x > limit {
+      return 1;
+    }
+    return 0;
+  };
+  let n = 0;
+  let i = 0;
+  while i < len(xs) {
+    n = n + above(xs[i]);
+    i = i + 1;
+  }
+  return n;
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let xs = List[int]();
+    push(ref xs, 1);
+    push(ref xs, 5);
+    push(ref xs, 9);
+    print(count_above(ref xs, 4));
+  }
+  print(mem_live() == before);
+}

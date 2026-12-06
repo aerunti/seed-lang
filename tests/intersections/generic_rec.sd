@@ -1,0 +1,9 @@
+fn countdown[T](x: T, n: int) -> T {
+  if n <= 0 { return x; }
+  return countdown(x, n - 1);
+}
+
+fn main() {
+  print(countdown[int](9, 3));
+  print(countdown("done", 2));
+}

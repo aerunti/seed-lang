@@ -1,0 +1,9 @@
+enum Maybe[T] {
+  Some(T);
+  None;
+}
+
+fn main() {
+  let x = Maybe.None;
+  print(1);
+}

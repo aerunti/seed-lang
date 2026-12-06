@@ -1,0 +1,6 @@
+pub fn which() -> int {
+  return 0;
+}
+pub fn common() -> int {
+  return 7;
+}

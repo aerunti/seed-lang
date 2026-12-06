@@ -1,0 +1,8 @@
+import "e3_generic_struct_lib.sd";
+
+pub fn sum_int_stack_g() -> int {
+  let s = Stack[int] { items: List[int]() };
+  push(ref s.items, 10);
+  push(ref s.items, 20);
+  return pop(ref s.items) + pop(ref s.items);
+}

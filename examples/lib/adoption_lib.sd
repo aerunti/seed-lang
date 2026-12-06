@@ -1,0 +1,4 @@
+// Portable declaration: target files override this with tag() == 1.
+pub fn tag() -> int {
+  return 0;
+}

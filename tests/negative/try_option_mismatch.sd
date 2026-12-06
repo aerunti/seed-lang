@@ -1,0 +1,6 @@
+fn source() -> Option[int] { return Option.Some(1); }
+fn convert() -> Option[bool] {
+  let n = source()?;
+  return Option.Some(n > 0);
+}
+fn main() { match convert() { Option.Some(x) => { print(x); } Option.None => { print(false); } } }

@@ -1,0 +1,22 @@
+fn main() {
+  let before = mem_live();
+  {
+    let grid = List[List[int]]();
+    let a = List[int]();
+    push(ref a, 1);
+    push(ref a, 2);
+    let b = List[int]();
+    push(ref b, 3);
+    push(ref grid, a);
+    push(ref grid, b);
+    let r = grid[0];
+    print(len(r));
+    print(r[0]);
+    print(r[1]);
+    r[0] = 9;
+    print(r[0]);
+    print(len(grid[1]));
+    print(len(grid[0]));
+  }
+  print(mem_live() == before);
+}

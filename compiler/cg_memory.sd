@@ -1,6 +1,8 @@
 pub fn list_owned_sidx(t: string) -> int {
   if !is_list_type(t) { return 0; }
   let inner = t[5..len(t) - 1];
+  if inner == "file" { return 0 - 1; }
+  if is_list_type(inner) { return 0 - 2; }   // C2.1: elements are List descriptors
   if has(ref g_sindex, inner) { return struct_sidx(inner); }
   return 0;
 }
@@ -47,18 +49,29 @@ fn list_walk_label(ref labels: List[int], sidx: int, hold: bool) -> int {
 
 pub fn mem_list_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
                       sidx: int, hold: bool) {
-  if sidx > 0 {
-    lower_call(ref em, ref patches, list_walk_label(ref labels, sidx, hold));
-    return;
+  let done = 0;
+  if !hold {
+    // A partially initialized or moved field has length -1; no hold was
+    // acquired for it, even though an empty initialized List has length 0.
+    done = nlabel(ref labels);
+    lower_ld(ref em, REG_ACC, REG_ARG0, 0);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+    lower_jcond(ref em, ref patches, CC_E, done);
   }
-  lower_movi(ref em, REG_ARG1, RK_LIST, 0);
-  if hold { lower_call(ref em, ref patches, g_rt_mem_hold); }
-  else { lower_call(ref em, ref patches, g_rt_mem_release); }
+  if sidx != 0 {
+    lower_call(ref em, ref patches, list_walk_label(ref labels, sidx, hold));
+  } else {
+    lower_movi(ref em, REG_ARG1, RK_LIST, 0);
+    if hold { lower_call(ref em, ref patches, g_rt_mem_hold); }
+    else { lower_call(ref em, ref patches, g_rt_mem_release); }
+  }
+  if !hold { bindl(ref em, ref labels, done); }
 }
 
-fn mem_field_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
+pub fn mem_field_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int],
                        t: string, offset: int, hold: bool) {
-  if !is_list_type(t) && !has(ref g_sindex, t) && t != "file" && t != "string" {
+  if !is_list_type(t) && !has(ref g_sindex, t) && t != "file" &&
+     t != "string" && t != "bytes" {
     return;
   }
   // The accounting dispatcher rewrites rsi (and rdi becomes the delta), so
@@ -68,6 +81,10 @@ fn mem_field_lifetime(ref em: Buf, ref labels: List[int], ref patches: List[int]
   if offset != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, offset); }
   if is_list_type(t) {
     mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(t), hold);
+  } else if t == "bytes" {
+    lower_movi(ref em, REG_ARG1, RK_BYTES, 0);
+    if hold { lower_call(ref em, ref patches, g_rt_mem_hold); }
+    else { lower_call(ref em, ref patches, g_rt_mem_release); }
   } else if t == "file" {
     if !hold { lower_call(ref em, ref patches, g_rt_file_release); }
   } else if t == "string" {
@@ -128,7 +145,9 @@ pub fn emit_list_walks(ref em: Buf, ref labels: List[int], ref patches: List[int
   while i < len(g_list_walk_sidx) {
     let sidx = get(ref g_list_walk_sidx, i);
     let hold = get(ref g_list_walk_hold, i) == 1;
-    let width = 8 * struct_size(sidx);
+    let width = 8;
+    if sidx == 0 - 2 { width = 16; }
+    if sidx > 0 { width = 8 * struct_size(sidx); }
     bindl(ref em, ref labels, get(ref g_list_walk_labels, i));
     // Same per-thread floor/panic and spill discipline as the copy helper:
     // every cursor survives the nested hold/release calls.
@@ -163,7 +182,16 @@ pub fn emit_list_walks(ref em: Buf, ref labels: List[int], ref patches: List[int
     lower_st(ref em, REG_ACC, REG_FP, 0 - 48);
     bindl(ref em, ref labels, loop);
     lower_ld(ref em, REG_ARG0, REG_FP, 0 - 48);
-    mem_struct_lifetime(ref em, ref labels, ref patches, sidx, hold);
+    if sidx == 0 - 1 {
+      if !hold { lower_call(ref em, ref patches, g_rt_file_release); }
+    } else if sidx == 0 - 2 {
+      // C2.1: each element is a List descriptor (len at cursor, data at -8).
+      // Release/hold the inner list with the plain (scalar/string) element
+      // rule; nested owning elements are refused by the checker.
+      mem_list_lifetime(ref em, ref labels, ref patches, 0, hold);
+    } else {
+      mem_struct_lifetime(ref em, ref labels, ref patches, sidx, hold);
+    }
     lower_ld(ref em, REG_ACC, REG_FP, 0 - 48);
     lower_lea(ref em, REG_ACC, REG_ACC, width);
     lower_st(ref em, REG_ACC, REG_FP, 0 - 48);
@@ -292,6 +320,9 @@ pub fn mem_release_site(ref em: Buf, ref labels: List[int], ref patches: List[in
       if ft == "file" {
         lea_rdi_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
         lower_call(ref em, ref patches, g_rt_file_release);
+      } else if ft == "string" {
+        lea_rdi_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
+        lower_call(ref em, ref patches, g_rt_str_release);
       } else if is_list_type(ft) {
         lea_rdi_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
         mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(ft), false);
@@ -311,6 +342,10 @@ pub fn mem_release_site(ref em: Buf, ref labels: List[int], ref patches: List[in
       } else if has(ref g_isres, ft) {
         // Inline nested resource: shift the encoding by the field offset so
         // slot_addr lands on the field, then recurse in declaration order.
+        mem_release_site(ref em, ref labels, ref patches,
+                         enc + get(ref foffs, i) * TAG_SCALE,
+                         RK_USER_BASE + struct_sidx(ft));
+      } else if has(ref g_sindex, ft) && enum_variants(struct_sidx(ft)) == 0 {
         mem_release_site(ref em, ref labels, ref patches,
                          enc + get(ref foffs, i) * TAG_SCALE,
                          RK_USER_BASE + struct_sidx(ft));
@@ -344,12 +379,27 @@ pub fn emit_res_invalidate(ref em: Buf, enc: int, sidx: int) {
       lea_rcx_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
       eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
       e32(ref em, 0 - 1);                                 // mov [rcx],-1
-    } else if has(ref g_isres, ft) {
+    } else if is_list_type(ft) {
+      lea_rcx_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
+      e32(ref em, 0 - 1);                                 // uninitialized List
+    } else if has(ref g_sindex, ft) {
       emit_res_invalidate(ref em, enc + get(ref foffs, i) * TAG_SCALE,
                           struct_sidx(ft));
     }
     i = i + 1;
   }
+}
+
+// A moved aggregate no longer owns any field, including lists and strings.
+pub fn emit_res_clear(ref em: Buf, enc: int, sidx: int) {
+  lower_movi(ref em, REG_ACC, 0, 0);
+  let i = 0;
+  while i < struct_size(sidx) {
+    store_disp(ref em, slot_addr(enc) - 8 * i);
+    i = i + 1;
+  }
+  emit_res_invalidate(ref em, enc, sidx);
 }
 
 // Hold every List field of a frame struct local, so the drop at scope exit can
@@ -383,7 +433,7 @@ pub fn struct_has_list(sidx: int) -> bool {
   let i = 0;
   while i < len(ftypes) {
     let ft = get(ref ftypes, i);
-    if is_list_type(ft) {
+    if is_list_type(ft) || ft == "bytes" {
       return true;
     }
     if has(ref g_sindex, ft) && !is_user_resource(ft) &&
@@ -478,8 +528,8 @@ pub fn mem_str_arg_temp(ref em: Buf, id: int, ref nodes: List[Node],
                     ref next_slot: int) {  // A builtin argument that produced a fresh string descriptor (literal,
   // slice, concat, call result) dies once the builtin has consumed it: spill
   // the descriptor pointer into a temp slot so the enclosing drain releases
-  // it after the call. An alias read (var/field/index) shares a descriptor
-  // someone else owns and must not be released here.
+  // it after the call. Variable and field aliases are borrowed. Indexed List
+  // string reads register their own temporary in emit_expr.
   let an = get(ref nodes, id);
   if an.kind == N_VAR || an.kind == N_FIELD || an.kind == N_INDEX {
     return;
@@ -503,11 +553,18 @@ pub fn mem_temp_release(ref em: Buf, ref labels: List[int], ref patches: List[in
   while i >= mark {
     let enc = get(ref g_temp_slots, i);
     let kind = get(ref g_temp_kinds, i);
-    if kind == RK_STR {
+    if kind == RK_FILE {
+      mem_release_site(ref em, ref labels, ref patches, enc, RK_FILE);
+    } else if kind == RK_LIST_FRAME {
+      mem_release_site(ref em, ref labels, ref patches, enc, RK_LIST);
+    } else if kind == RK_STR {
       // A string temp stores the descriptor pointer at slot_addr, the same
       // convention a let binding uses. There is nothing to adopt: the RC
       // release reads the slot word directly and dead-marks the header.
       mem_release_site(ref em, ref labels, ref patches, enc, kind);
+    } else if kind >= RK_USER_BASE && kind < RK_ENUM_BASE {
+      lea_rdi_disp(ref em, slot_addr(enc));
+      mem_struct_lifetime(ref em, ref labels, ref patches, kind - RK_USER_BASE, false);
     } else if kind == RK_SLICE {
       // A bytes-slice descriptor passed by value dies once the callee has
       // consumed the frame copy bytes_arg_frame built. Dead-mark only the
@@ -691,6 +748,36 @@ pub fn emit_rt_mem_release(ref em: Buf, ref labels: List[int],
 // Native file handles: a handle is one frame word holding the fd; the
 // closed/moved-out state is the fd value -1. The helpers mirror the
 // interpreter's open/write/close and the live_files counter.
+pub fn emit_rt_file_exists(ref em: Buf, ref labels: List[int],
+                           ref patches: List[int]) {
+  // rdi = path descriptor -> rax = 1 when the host can open it for reading.
+  // Opening and closing is the portable probe: it uses the same open/close
+  // services as every file builtin, so Windows and macOS need no new mapping.
+  lower_call(ref em, ref patches, g_rt_pathz);            // rax = C path
+  lower_mov(ref em, REG_ARG0, REG_ACC);                   // rdi = path
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x47);   // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                   //   [rdi-8],-1 (dead)
+  eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (O_RDONLY)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, 420);
+  lower_movi(ref em, REG_ACC, SYS_OPEN, 0);
+  os_service(SYS_OPEN);
+  os_enter(ref em);
+  let fail = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);   // test rax,rax
+  lower_jcond(ref em, ref patches, CC_S, fail);           // js fail
+  lower_mov(ref em, REG_ARG0, REG_ACC);                   // rdi = fd
+  lower_movi(ref em, REG_ACC, SYS_CLOSE, 0);
+  os_service(SYS_CLOSE);
+  os_enter(ref em);
+  lower_movi(ref em, REG_ACC, 1, 0);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, fail);
+  lower_movi(ref em, REG_ACC, 0, 0);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0xc3);                                       // ret
+}
+
 pub fn emit_rt_file_open_raw(ref em: Buf, ref labels: List[int],
                      ref patches: List[int]) {
   // rdi = path descriptor, rsi = mode descriptor -> rax = fd or -errno.

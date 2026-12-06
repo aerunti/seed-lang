@@ -39,8 +39,15 @@ fi
 
 pass=0
 fail=0
+skip=0
 for src in "$ROOT"/tests/intersections/*.sd; do
   name="$(basename "$src" .sd)"
+  if [ "${SEED_TEST_TARGET:-}" = "macos-arm64" ] &&
+     { [ "$name" = "function_value" ] || [ "$name" = "closure_capture" ]; }; then
+    echo "SKIP $name (function values/closures are x86-64-only and refused by design)"
+    skip=$((skip + 1))
+    continue
+  fi
   golden="$ROOT/tests/intersections/$name.out"
   wd="$TMP/$name"
   mkdir -p "$wd"
@@ -67,6 +74,6 @@ for src in "$ROOT"/tests/intersections/*.sd; do
   pass=$((pass + 1))
 done
 
-echo "intersections: pass=$pass fail=$fail"
+echo "intersections: pass=$pass fail=$fail skip=$skip"
 [ "$fail" -eq 0 ] || { echo "intersections: FAIL"; exit 1; }
-echo "intersections: ok ($pass pairwise cases)"
+echo "intersections: ok ($pass pairwise cases, $skip platform skips)"

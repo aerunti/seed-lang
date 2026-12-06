@@ -1115,6 +1115,28 @@ pub fn try_ok_payload(sidx: int) -> string {
   return get(ref g_epflat_t, tb + get(ref g_epflat_s, sb + okv));
 }
 
+// Only standard Result instantiations can propagate between distinct enums.
+pub fn try_result_compatible(source: int, dest: int) -> bool {
+  if source <= 0 || dest <= 0 || source > len(g_structs) ||
+     dest > len(g_structs) { return false; }
+  let sn = struct_def(source).name;
+  let dn = struct_def(dest).name;
+  if len(sn) < 7 || len(dn) < 7 { return false; }
+  if sn[0..7] != "Result[" || dn[0..7] != "Result[" { return false; }
+  let se = variant_index(source, "Err");
+  let de = variant_index(dest, "Err");
+  if se < 0 || de < 0 { return false; }
+  let ss = get(ref g_epbase_s, source - 1);
+  let ds = get(ref g_epbase_s, dest - 1);
+  let sp = get(ref g_epflat_s, ss + se);
+  let dp = get(ref g_epflat_s, ds + de);
+  if get(ref g_epflat_s, ss + se + 1) - sp != 1 ||
+     get(ref g_epflat_s, ds + de + 1) - dp != 1 { return false; }
+  let st = get(ref g_epbase_t, source - 1);
+  let dt = get(ref g_epbase_t, dest - 1);
+  return get(ref g_epflat_t, st + sp) == get(ref g_epflat_t, dt + dp);
+}
+
 // Validate the Ok/Err or Some/None shape for '?'; returns the error index.
 pub fn try_shape(sidx: int) -> int {
   let okv = variant_index(sidx, "Ok");
@@ -1151,12 +1173,64 @@ pub fn try_shape(sidx: int) -> int {
 
 
 // Returns empty when the form does not yet have a recoverable type.
+pub fn map_vtype_set(key: string, vt: string) {
+  let i = 0;
+  while i < len(g_map_vtype_names) {
+    if get(ref g_map_vtype_names, i) == key {
+      set(ref g_map_vtype_vals, i, vt);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_map_vtype_names, key);
+  push(ref g_map_vtype_vals, vt);
+}
+
+pub fn map_vtype_get(key: string) -> string {
+  let i = 0;
+  while i < len(g_map_vtype_names) {
+    if get(ref g_map_vtype_names, i) == key {
+      return get(ref g_map_vtype_vals, i);
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+pub fn map_value_type(fname: string, name: string) -> string {
+  let mv = map_vtype_get(fname + ":" + name);
+  if mv != "" { return mv; }
+  return "int";
+}
+
+pub fn list_type_by_name(name: string) -> string {
+  let i = len(g_list_names);
+  while i > g_list_local_start {
+    i = i - 1;
+    if get(ref g_list_names, i) == name { return get(ref g_list_types, i); }
+  }
+  i = g_list_global_end;
+  while i > 0 {
+    i = i - 1;
+    if get(ref g_list_names, i) == name { return get(ref g_list_types, i); }
+  }
+  return "";
+}
+
 pub fn list_expr_type(id: int, ref nodes: List[Node],
                   ref slots: Map[string, int]) -> string {
   let node = get(ref nodes, id);
   if node.kind == N_LISTNEW { return "List[" + node.name + "]"; }
   if node.kind == N_CALL && node.name == "args" { return "List[string]"; }
   if node.kind == N_CALL {
+    if (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
+      let lk = node.kids;
+      let mb = get(ref nodes, get(ref lk, 0));
+      if mb.kind == N_VAR {
+        let mv = map_value_type(g_current_fn, mb.name);
+        if is_list_type(mv) { return mv; }
+      }
+    }
     let rt = fn_ret_type(node.name);
     if is_list_type(rt) { return rt; }
   }
@@ -1182,6 +1256,14 @@ pub fn list_expr_type(id: int, ref nodes: List[Node],
     let ft = sd.ftypes;
     let t = get(ref ft, field_index(fs, node.name));
     if is_list_type(t) { return t; }
+  }
+  if node.kind == N_INDEX {
+    let ik = node.kids;
+    let bt = list_expr_type(get(ref ik, 0), ref nodes, ref slots);
+    if is_list_type(bt) {
+      let inner = bt[5..len(bt) - 1];
+      if is_list_type(inner) { return inner; }
+    }
   }
   if node.kind == N_TRY {
     // `?` on a Result/Option whose success payload is a List yields that List.
@@ -1355,20 +1437,29 @@ pub fn list_elem_words(id: int, ref nodes: List[Node],
                    ref slots: Map[string, int]) -> int {
   let node = get(ref nodes, id);
   if node.kind == N_LISTNEW {
-    if node.name == "int" || node.name == "string" || node.name == "f64" {
-      return 1;
-    }
-    return struct_size(struct_sidx(node.name));
+    return type_words(node.name, 0);
   }
   if node.kind == N_VAR && has(ref g_lel, node.name) {
     return get(ref g_lel, node.name);
   }
+  if node.kind == N_INDEX {
+    let lt = list_expr_type(id, ref nodes, ref slots);
+    if is_list_type(lt) {
+      return type_words(lt[5..len(lt) - 1], 0);
+    }
+    return 1;
+  }
   if node.kind == N_CALL {
+    if (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
+      let lt = list_expr_type(id, ref nodes, ref slots);
+      if is_list_type(lt) {
+        return type_words(lt[5..len(lt) - 1], 0);
+      }
+    }
     let rt = fn_ret_type(node.name);
     if is_list_type(rt) {
       let inner = rt[5..len(rt) - 1];
-      if inner == "int" || inner == "string" || inner == "f64" { return 1; }
-      return struct_size(struct_sidx(inner));
+      return type_words(inner, 0);
     }
   }
   if node.kind == N_FIELD {
@@ -1383,8 +1474,7 @@ pub fn list_elem_words(id: int, ref nodes: List[Node],
     let lt = list_expr_type(id, ref nodes, ref slots);
     if is_list_type(lt) {
       let inner = lt[5..len(lt) - 1];
-      if inner == "int" || inner == "string" || inner == "f64" { return 1; }
-      return struct_size(struct_sidx(inner));
+      return type_words(inner, 0);
     }
   }
   return 1;
@@ -1414,6 +1504,15 @@ pub fn is_map_expr(id: int, ref nodes: List[Node],
 pub fn is_str_expr(id: int, ref nodes: List[Node],
                ref slots: Map[string, int]) -> bool {
   return expr_tag(id, ref nodes, ref slots) == TAG_STR;
+}
+
+// List string reads already hold the returned descriptor, like get(ref l, i).
+pub fn is_list_index_expr(id: int, ref nodes: List[Node],
+                           ref slots: Map[string, int]) -> bool {
+  let node = get(ref nodes, id);
+  if node.kind != N_INDEX { return false; }
+  let kids = node.kids;
+  return expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_LIST;
 }
 
 pub fn emit_str_concat(ref em: Buf, kids: List[int], ref nodes: List[Node],

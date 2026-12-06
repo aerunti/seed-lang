@@ -106,7 +106,7 @@ llm-refs:
 llm-baseline:
 	./tools/llm_baseline.sh
 
-.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native test-runner surface-exists shared-lib install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
+.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native test-runner surface-exists shared-lib install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain gates gates-smoke gates-fast gates-broad cold-chain gates-full r8 r8-cold r8-nodeps r8-control r8h5 fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
 
 test-native:
 	bash tests/run_tests_native.sh
@@ -184,7 +184,7 @@ gates-fast: gates-smoke toolchain
 	@echo "gates-fast: ok"
 
 gates-broad: gates-fast
-	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc ffi codegen-native r8-control seed-deps
+	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc http-adoption ffi codegen-native r8-control seed-deps
 	@echo "gates-broad: ok"
 
 cold-chain:
@@ -229,6 +229,9 @@ seedc-io:
 
 seedc-net:
 	bash tests/seedc_net.sh
+
+http-adoption:
+	bash tests/http_adoption.sh
 
 ffi:
 	bash tests/ffi.sh

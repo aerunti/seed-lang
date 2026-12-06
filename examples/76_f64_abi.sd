@@ -27,5 +27,5 @@ fn main() {
   let l = List[f64]();
   push(ref l, 1.5);
   push(ref l, 2.5);
-  print(get(ref l, 0) + get(ref l, 1));  // 5
+  print(get(ref l, 0) + get(ref l, 1));  // 4
 }

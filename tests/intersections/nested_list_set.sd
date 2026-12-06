@@ -1,0 +1,21 @@
+fn main() {
+  let before = mem_live();
+  {
+    let g = List[List[int]]();
+    let a = List[int]();
+    push(ref a, 1);
+    push(ref a, 2);
+    let b = List[int]();
+    push(ref b, 3);
+    push(ref g, a);
+    push(ref g, b);
+    g[0][1] = 9;
+    g[1][0] = 7;
+    let r0 = g[0];
+    let r1 = g[1];
+    print(r0[0]);
+    print(r0[1]);
+    print(r1[0]);
+  }
+  print(mem_live() == before);
+}

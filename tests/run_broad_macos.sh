@@ -33,6 +33,25 @@ fi
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-broad-macos.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
+# macOS has no timeout(1). The behavior gates call it with integer seconds, so
+# a tiny POSIX shim keeps those gates available on this host.
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/timeout" <<'EOF'
+#!/bin/sh
+d=$1
+shift
+"$@" &
+pid=$!
+( sleep "$d"; kill -TERM "$pid" 2>/dev/null ) &
+watch=$!
+wait "$pid"
+rc=$?
+kill "$watch" 2>/dev/null
+exit "$rc"
+EOF
+chmod +x "$TMP/bin/timeout"
+export PATH="$TMP/bin:$PATH"
+
 # The shim maps the `seedc SOURCE OUTPUT [TARGET]` CLI onto
 #   seed0 compiler/seedc.sd -- SOURCE OUTPUT macos-arm64
 # and signs the result, so the behavior gates reuse their ordinary calls.
@@ -63,6 +82,7 @@ run() { # run NAME COMMAND...
 
 run truncation bash tests/truncation.sh
 run intersections bash tests/intersections.sh
+run http-adoption bash tests/http_adoption.sh
 run diagnostics bash tests/diagnostics.sh
 run parked bash tests/parked.sh
 run surface-coverage sh tools/surface_coverage.sh

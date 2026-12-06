@@ -1,0 +1,11 @@
+import "e3_consumer_a.sd";
+import "e3_consumer_b.sd";
+
+fn main() {
+  let before = mem_live();
+  {
+    print(sum_int_stack());
+    print(write_fs_stack());
+  }
+  print(mem_live() == before);
+}

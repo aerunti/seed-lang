@@ -78,7 +78,7 @@ fn n_str(text: string, off: int) -> Node {
   return n;
 }
 
-fn n_var(name: string) -> Node {
+pub fn n_var(name: string) -> Node {
   let n = n0(N_VAR);
   n.name = name;
   return n;
@@ -95,22 +95,147 @@ fn n_bin(op: int, a: int, b: int) -> Node {
   return n;
 }
 
-fn add_node(ref nodes: List[Node], node: Node) -> int {
+pub fn add_node(ref nodes: List[Node], node: Node) -> int {
   push(ref nodes, node);
   return len(nodes) - 1;
 }
 
+// Represent a single-index statement using the same operands as set(ref l, i, v).
+pub fn list_store_operands(base: int, index: int, value: int) -> Node {
+  let kids = List[int]();
+  push(ref kids, base);
+  push(ref kids, index);
+  push(ref kids, value);
+  return Node { kind: N_CALL, line: 0, col: 0, ival: 0, op: 0, name: "",
+                kids: kids, fields: List[string]() };
+}
+
+pub fn list_indexset_operands(ref nodes: List[Node], node: Node) -> Node {
+  let base = add_node(ref nodes, n_var(node.name));
+  let kids = node.kids;
+  return list_store_operands(base, get(ref kids, 0), get(ref kids, 1));
+}
+
 // precedence levels: comparison < sum < product < unary < primary
+
+fn clo_in_list(ref names: List[string], name: string) -> bool {
+  let i = 0;
+  while i < len(names) {
+    if get(ref names, i) == name { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn clo_scan(id: int, ref nodes: List[Node],
+            outer_count: int, ref shadow: List[string], ref caps: List[string]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR && !clo_in_list(ref shadow, n.name) &&
+     !clo_in_list(ref caps, n.name) {
+    let i = 0;
+    while i < outer_count {
+      if get(ref g_parse_local_names, i) == n.name {
+        push(ref caps, n.name);
+        i = outer_count;
+      } else {
+        i = i + 1;
+      }
+    }
+  }
+  let kids = n.kids;
+  let k = 0;
+  while k < len(kids) {
+    clo_scan(get(ref kids, k), ref nodes, outer_count, ref shadow, ref caps);
+    k = k + 1;
+  }
+}
+
+fn parse_closure(src: string, ref tokens: List[Token], ref pos: int,
+                 ref data: Buf, ref nodes: List[Node]) -> int {
+  if g_in_closure > 0 {
+    fail_at(ref tokens, pos, "nested closures are not supported in this slice");
+  }
+  pos = pos + 1;                                  // 'fn'
+  expect_punct(ref tokens, ref pos, src, "(");
+  let pnames = List[string]();
+  let ptypes = List[string]();
+  if !is_punct(ref tokens, pos, src, ")") {
+    push(ref pnames, take_ident(ref tokens, ref pos, src));
+    expect_punct(ref tokens, ref pos, src, ":");
+    push(ref ptypes, parse_type(src, ref tokens, ref pos));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      push(ref pnames, take_ident(ref tokens, ref pos, src));
+      expect_punct(ref tokens, ref pos, src, ":");
+      push(ref ptypes, parse_type(src, ref tokens, ref pos));
+    }
+  }
+  expect_punct(ref tokens, ref pos, src, ")");
+  if !punct2(ref tokens, pos, src, "-", ">") {
+    fail_at(ref tokens, pos, "a closure needs an explicit '->' return type");
+  }
+  pos = pos + 2;
+  let ret = parse_type(src, ref tokens, ref pos);
+  let outer_count = len(g_parse_local_names);
+  let i = 0;
+  while i < len(pnames) {
+    reg_local(get(ref pnames, i));
+    i = i + 1;
+  }
+  let start = len(nodes);
+  let saved_ret = g_cur_ret;
+  g_cur_ret = ret;
+  g_in_closure = 1;
+  let body = parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+  g_in_closure = 0;
+  g_cur_ret = saved_ret;
+  let shadow = List[string]();
+  i = 0;
+  while i < len(pnames) {
+    push(ref shadow, get(ref pnames, i));
+    i = i + 1;
+  }
+  i = outer_count;
+  while i < len(g_parse_local_names) {
+    push(ref shadow, get(ref g_parse_local_names, i));
+    i = i + 1;
+  }
+  let caps = List[string]();
+  i = start;
+  while i < len(nodes) {
+    clo_scan(i, ref nodes, outer_count, ref shadow, ref caps);
+    i = i + 1;
+  }
+  let flds = List[string]();
+  push(ref flds, ret);
+  push(ref flds, str(len(pnames)));
+  i = 0;
+  while i < len(pnames) {
+    push(ref flds, get(ref pnames, i));
+    push(ref flds, get(ref ptypes, i));
+    i = i + 1;
+  }
+  push(ref flds, str(len(caps)));
+  i = 0;
+  while i < len(caps) {
+    push(ref flds, get(ref caps, i));
+    i = i + 1;
+  }
+  let kids = List[int]();
+  push(ref kids, body);
+  return add_node(ref nodes, Node { kind: N_CLOSURE, line: 0, col: 0, ival: 0,
+                                    op: 0, name: "", kids: kids, fields: flds });
+}
 
 fn parse_primary(src: string, ref tokens: List[Token], ref pos: int,
                  ref data: Buf, ref nodes: List[Node]) -> int {
   let t = tok(ref tokens, pos);
   let id = parse_primary_inner(src, ref tokens, ref pos, ref data, ref nodes);
-  let n = get(ref nodes, id);
+  let n = nodes[id];
   if n.line == 0 {
     n.line = t.line;
     n.col = t.col;
-    set(ref nodes, id, n);
+    nodes[id] = n;
   }
   return id;
 }
@@ -118,6 +243,9 @@ fn parse_primary(src: string, ref tokens: List[Token], ref pos: int,
 fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
                        ref data: Buf, ref nodes: List[Node]) -> int {
   let t = tok(ref tokens, pos);
+  if t.kind == TK_IDENT && ttext(ref tokens, pos, src) == "fn" {
+    return parse_closure(src, ref tokens, ref pos, ref data, ref nodes);
+  }
   if t.kind == TK_INT {
     let v = tonum(ttext(ref tokens, pos, src));
     pos = pos + 1;
@@ -226,6 +354,63 @@ fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
       return add_node(ref nodes, n_int(get(ref g_const, name)));
     }
     pos = pos + 1;
+    if is_punct(ref tokens, pos, src, "[") &&
+       (has(ref g_generic_struct_index, name) || has(ref g_generic_enum_index, name)) {
+      pos = pos + 1;
+      let type_args = List[string]();
+      push(ref type_args, parse_type(src, ref tokens, ref pos));
+      while is_punct(ref tokens, pos, src, ",") {
+        pos = pos + 1;
+        push(ref type_args, parse_type(src, ref tokens, ref pos));
+      }
+      expect_punct(ref tokens, ref pos, src, "]");
+      if has(ref g_generic_struct_index, name) {
+        name = instantiate_generic_struct(name, ref type_args);
+      } else {
+        name = instantiate_generic_enum(name, ref type_args);
+      }
+    }
+    if is_punct(ref tokens, pos, src, "[") && has(ref g_generic_index, name) {
+      pos = pos + 1;
+      let targs = List[string]();
+      push(ref targs, parse_type(src, ref tokens, ref pos));
+      while is_punct(ref tokens, pos, src, ",") {
+        pos = pos + 1;
+        push(ref targs, parse_type(src, ref tokens, ref pos));
+      }
+      expect_punct(ref tokens, ref pos, src, "]");
+      if !is_punct(ref tokens, pos, src, "(") {
+        fail_at(ref tokens, pos, "generic function call requires '(...)' after type arguments");
+      }
+      pos = pos + 1;
+      let gargs = List[int]();
+      let gargrefs = 0;
+      if !is_punct(ref tokens, pos, src, ")") {
+        if is_word(ref tokens, pos, src, "ref") {
+          pos = pos + 1;
+          gargrefs = 1;
+        }
+        push(ref gargs, parse_expr(src, ref tokens, ref pos, ref data,
+                                   ref nodes));
+        while is_punct(ref tokens, pos, src, ",") {
+          pos = pos + 1;
+          if is_word(ref tokens, pos, src, "ref") {
+            pos = pos + 1;
+            if len(gargs) >= 63 {
+              die("seedc: too many ref arguments");
+            }
+            gargrefs = gargrefs + (1 << len(gargs));
+          }
+          push(ref gargs, parse_expr(src, ref tokens, ref pos, ref data,
+                                     ref nodes));
+        }
+      }
+      expect_punct(ref tokens, ref pos, src, ")");
+      let gcall = n_call(name, gargs);
+      gcall.ival = gargrefs;
+      gcall.fields = targs;
+      return add_node(ref nodes, gcall);
+    }
     if is_punct(ref tokens, pos, src, "(") {
       pos = pos + 1;
       let args = List[int]();
@@ -286,13 +471,15 @@ fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
       if name == "Map" {
         expect_ident(ref tokens, ref pos, src, "string");
         expect_punct(ref tokens, ref pos, src, ",");
-        expect_ident(ref tokens, ref pos, src, "int");
+        let mvt = parse_type(src, ref tokens, ref pos);
         expect_punct(ref tokens, ref pos, src, "]");
         expect_punct(ref tokens, ref pos, src, "(");
         expect_punct(ref tokens, ref pos, src, ")");
-        return add_node(ref nodes, n0(N_MAPNEW));
+        let mn = n0(N_MAPNEW);
+        mn.name = mvt;
+        return add_node(ref nodes, mn);
       }
-      let elem = take_type(ref tokens, ref pos, src);
+      let elem = parse_type(src, ref tokens, ref pos);
       expect_punct(ref tokens, ref pos, src, "]");
       expect_punct(ref tokens, ref pos, src, "(");
       let list_args = List[int]();
@@ -309,7 +496,8 @@ fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
       ln.kids = list_args;
       return add_node(ref nodes, ln);
     }
-    if is_punct(ref tokens, pos, src, "{") && has(ref g_sindex, name) {
+    if is_punct(ref tokens, pos, src, "{") &&
+       (has(ref g_sindex, name) || has(ref g_generic_struct_index, name)) {
       pos = pos + 1;
       let kids = List[int]();
       let fnames = List[string]();
@@ -323,9 +511,20 @@ fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
         }
       }
       expect_punct(ref tokens, ref pos, src, "}");
+      if has(ref g_generic_struct_index, name) {
+        let targs = infer_generic_struct_literal(name, ref fnames, ref kids,
+                                                 ref nodes);
+        name = instantiate_generic_struct(name, ref targs);
+      }
       let lit = Node { kind: N_STRUCTLIT, line: 0, col: 0, ival: 0, op: 0, name: name,
                        kids: kids, fields: fnames };
       return add_node(ref nodes, lit);
+    }
+    if has(ref g_farity, name) && !has(ref g_parse_locals, name) {
+      let fnv = Node { kind: N_FNVAL, line: 0, col: 0, ival: 0, op: 0,
+                       name: name, kids: List[int](),
+                       fields: List[string]() };
+      return add_node(ref nodes, fnv);
     }
     return add_node(ref nodes, n_var(name));
   }
@@ -404,10 +603,63 @@ fn parse_unary(src: string, ref tokens: List[Token], ref pos: int,
       pos = pos + 1;
       let field = take_ident(ref tokens, ref pos, src);
       let bnode = get(ref nodes, base);
+      // C7.2: `alias.name(args)` resolves the name in the module the alias
+      // names. Only exported functions are reachable; an unexported one and a
+      // name outside the module are refused with the alias and module in the
+      // diagnostic. Unqualified calls keep the compatibility window.
+      if bnode.kind == N_VAR && !has(ref g_parse_locals, bnode.name) {
+        let qmid = alias_mod_get(bnode.name);
+        if qmid >= 0 {
+          if !is_punct(ref tokens, pos, src, "(") {
+            fail_at(ref tokens, pos, "qualified name '" + bnode.name + "." +
+                    field + "' must be a call");
+          }
+          if !has(ref g_fnmod, field) || get(ref g_fnmod, field) != qmid {
+            fail_at(ref tokens, pos, "module '" + bnode.name + "' has no " +
+                    "function '" + field + "'");
+          }
+          if get(ref g_fnpub, field) == 0 {
+            fail_at(ref tokens, pos, "function '" + field +
+                    "' is private to module '" + bnode.name + "'");
+          }
+          pos = pos + 1;
+          let qargs = List[int]();
+          let qrefs = 0;
+          if !is_punct(ref tokens, pos, src, ")") {
+            if is_word(ref tokens, pos, src, "ref") {
+              pos = pos + 1;
+              qrefs = 1;
+            }
+            push(ref qargs, parse_expr(src, ref tokens, ref pos, ref data,
+                                       ref nodes));
+            while is_punct(ref tokens, pos, src, ",") {
+              pos = pos + 1;
+              if is_word(ref tokens, pos, src, "ref") {
+                pos = pos + 1;
+                if len(qargs) >= 63 {
+                  die("seedc: too many ref arguments");
+                }
+                qrefs = qrefs + (1 << len(qargs));
+              }
+              push(ref qargs, parse_expr(src, ref tokens, ref pos, ref data,
+                                         ref nodes));
+            }
+          }
+          expect_punct(ref tokens, ref pos, src, ")");
+          let qcall = n_call(field, qargs);
+          qcall.ival = qrefs;
+          base = add_node(ref nodes, qcall);
+          continue;
+        }
+      }
       let enumish = false;
+      let generic_enum_name = "";
       let expected = -1;
       if bnode.kind == N_VAR {
-        if has(ref g_sindex, bnode.name) {
+        if has(ref g_generic_enum_index, bnode.name) {
+          enumish = true;
+          generic_enum_name = bnode.name;
+        } else if has(ref g_sindex, bnode.name) {
           if enum_variants(struct_sidx(bnode.name)) > 0 {
             enumish = true;
           }
@@ -431,17 +683,6 @@ fn parse_unary(src: string, ref tokens: List[Token], ref pos: int,
         }
       }
       if enumish {
-        let esidx = -1;
-        if expected >= 0 {
-          esidx = expected;
-        } else {
-          esidx = variant_sidx(bnode.name);
-        }
-        let vi = variant_index(esidx, field);
-        if vi < 0 {
-          die("seedc: unknown variant '" + field + "' in enum '" +
-              bnode.name + "'");
-        }
         let vkids = List[int]();
         if is_punct(ref tokens, pos, src, "(") {
           pos = pos + 1;
@@ -455,6 +696,23 @@ fn parse_unary(src: string, ref tokens: List[Token], ref pos: int,
             }
           }
           expect_punct(ref tokens, ref pos, src, ")");
+        }
+        let esidx = -1;
+        if generic_enum_name != "" {
+          let targs = infer_generic_enum_construct(generic_enum_name, field,
+                                                   ref vkids, ref nodes);
+          let cname = instantiate_generic_enum(generic_enum_name, ref targs);
+          bnode.name = cname;
+          esidx = struct_sidx(cname);
+        } else if expected >= 0 {
+          esidx = expected;
+        } else {
+          esidx = variant_sidx(bnode.name);
+        }
+        let vi = variant_index(esidx, field);
+        if vi < 0 {
+          die("seedc: unknown variant '" + field + "' in enum '" +
+              bnode.name + "'");
         }
         // Store the resolved instantiation, not the bare base: a later
         // `try_open` may register a second `Result`, and the checker/codegen
@@ -681,6 +939,16 @@ fn parse_for(src: string, ref tokens: List[Token], ref pos: int,
              ref data: Buf, ref nodes: List[Node], par: int) -> int {
   pos = pos + 1;                                  // 'for'
   let var = take_ident(ref tokens, ref pos, src);
+  reg_local(var);
+  let vvar = "";
+  if is_punct(ref tokens, pos, src, ",") {
+    if par == 1 {
+      fail_at(ref tokens, pos, "parallel for does not accept a value binding");
+    }
+    pos = pos + 1;
+    vvar = take_ident(ref tokens, ref pos, src);
+    reg_local(vvar);
+  }
   expect_ident(ref tokens, ref pos, src, "in");
   let start = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
   let kids = List[int]();
@@ -731,8 +999,12 @@ fn parse_for(src: string, ref tokens: List[Token], ref pos: int,
     // form 3 and skipped it entirely.
     mark_tasks_used();
   }
+  let flds = List[string]();
+  if vvar != "" {
+    push(ref flds, vvar);
+  }
   let n = Node { kind: N_FOR, line: 0, col: 0, ival: form, op: 0, name: var, kids: kids,
-                 fields: List[string]() };
+                 fields: flds };
   return add_node(ref nodes, n);
 }
 
@@ -768,6 +1040,7 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
     fail_at(ref tokens, pos, "expected statement");
   }
   let name = ttext(ref tokens, pos, src);
+  let stmt_start = pos;
 
   if name == "let" {
     pos = pos + 1;
@@ -783,6 +1056,18 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
     let expr = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
     g_cur_ann = saved_ann;
     expect_punct(ref tokens, ref pos, src, ";");
+    let en = get(ref nodes, expr);
+    if en.kind == N_CLOSURE {
+      if ann != "" {
+        fail_at(ref tokens, pos, "a closure local is written 'let f = fn(...) ...;' without an annotation");
+      }
+      let ckey = g_parse_fn + ":" + var;
+      if has(ref g_closure_defs, ckey) {
+        fail_at(ref tokens, pos, "closure '" + var + "' is reassigned or redeclared");
+      }
+      set(ref g_closure_defs, ckey, expr);
+    }
+    reg_local(var);
     let n = n1(N_LET, expr);
     n.name = var;
     if ann != "" {
@@ -841,6 +1126,23 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
         enc = "*;";
       } else {
         let base = take_ident(ref tokens, ref pos, src);
+        if is_punct(ref tokens, pos, src, "[") &&
+           (has(ref g_generic_struct_index, base) ||
+            has(ref g_generic_enum_index, base)) {
+          pos = pos + 1;
+          let type_args = List[string]();
+          push(ref type_args, parse_type(src, ref tokens, ref pos));
+          while is_punct(ref tokens, pos, src, ",") {
+            pos = pos + 1;
+            push(ref type_args, parse_type(src, ref tokens, ref pos));
+          }
+          expect_punct(ref tokens, ref pos, src, "]");
+          if has(ref g_generic_enum_index, base) {
+            base = instantiate_generic_enum(base, ref type_args);
+          } else {
+            base = instantiate_generic_struct(base, ref type_args);
+          }
+        }
         if !is_punct(ref tokens, pos, src, ".") {
           // `Ok(n) =>` reads as if the variant were a function. The pattern needs
           // the enum name, and a bare "expected '.'" says nothing about that
@@ -861,13 +1163,18 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
         // The scrutinee's type decides the instantiation; the checker binds
         // this name against it, so two `Result` instantiations can coexist.
         enc = vname + ";";
+        reg_local(vname);
         if is_punct(ref tokens, pos, src, "(") {
           pos = pos + 1;
           if !is_punct(ref tokens, pos, src, ")") {
-            enc = enc + take_ident(ref tokens, ref pos, src);
+            let b1 = take_ident(ref tokens, ref pos, src);
+            reg_local(b1);
+            enc = enc + b1;
             while is_punct(ref tokens, pos, src, ",") {
               pos = pos + 1;
-              enc = enc + "," + take_ident(ref tokens, ref pos, src);
+              let b2 = take_ident(ref tokens, ref pos, src);
+              reg_local(b2);
+              enc = enc + "," + b2;
             }
           }
           expect_punct(ref tokens, ref pos, src, ")");
@@ -920,6 +1227,21 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
         more = 0;
       }
     }
+    if is_punct(ref tokens, pos, src, ".") {
+      // C3.2: a field suffix after an index chain is an assignment/read of a
+      // List element field. Reparse the whole postfix target from the name so
+      // the generic field path builds N_FIELD(N_INDEX(...), field).
+      pos = stmt_start;
+      let target = parse_unary(src, ref tokens, ref pos, ref data, ref nodes);
+      if is_punct(ref tokens, pos, src, "=") {
+        pos = pos + 1;
+        let value = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+        expect_punct(ref tokens, ref pos, src, ";");
+        return add_node(ref nodes, n2(N_ASSIGN, target, value));
+      }
+      expect_punct(ref tokens, ref pos, src, ";");
+      return add_node(ref nodes, n1(N_EXPRSTMT, target));
+    }
     if is_punct(ref tokens, pos, src, "=") {
       pos = pos + 1;
       let value = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
@@ -931,9 +1253,9 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
         ci = ci + 1;
       }
       push(ref kids, value);
-      let n = Node { kind: N_INDEXSET, line: 0, col: 0, ival: len(chain), op: 0, name: vname,
-                     kids: kids, fields: List[string]() };
-      return add_node(ref nodes, n);
+      return add_node(ref nodes, Node { kind: N_INDEXSET, line: 0, col: 0,
+                      ival: len(chain), op: 0, name: vname, kids: kids,
+                      fields: List[string]() });
     }
     fail_at(ref tokens, pos, "index only in assignment");
   }
@@ -960,71 +1282,63 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
   return add_node(ref nodes, n1(N_EXPRSTMT, expr));
 }
 
-fn parse_fn(src: string, ref tokens: List[Token], ref pos: int,
-            ref data: Buf, ref nodes: List[Node], is_extern: int) -> Fn {
-  expect_ident(ref tokens, ref pos, src, "fn");
-  let name = take_ident(ref tokens, ref pos, src);
-  expect_punct(ref tokens, ref pos, src, "(");
-  let params = List[string]();
-  let ptypes = List[string]();
-  let refmask = 0;
-  if !is_punct(ref tokens, pos, src, ")") {
-    if is_word(ref tokens, pos, src, "ref") {
-      pos = pos + 1;
-      refmask = refmask + 1;
-    }
-    push(ref params, take_ident(ref tokens, ref pos, src));
-    expect_punct(ref tokens, ref pos, src, ":");
-    push(ref ptypes, parse_type(src, ref tokens, ref pos));
-    while is_punct(ref tokens, pos, src, ",") {
-      pos = pos + 1;
-      if is_word(ref tokens, pos, src, "ref") {
-        pos = pos + 1;
-        refmask = refmask + (1 << len(params));
-      }
-      push(ref params, take_ident(ref tokens, ref pos, src));
-      expect_punct(ref tokens, ref pos, src, ":");
-      push(ref ptypes, parse_type(src, ref tokens, ref pos));
-    }
+pub fn reg_local(name: string) {
+  set(ref g_parse_locals, name, 1);
+  push(ref g_parse_local_names, name);
+}
+
+pub fn intern_sig(sig: string) -> int {
+  if has(ref g_sig_map, sig) {
+    return get(ref g_sig_map, sig);
   }
-  expect_punct(ref tokens, ref pos, src, ")");
-  let ret = "";
-  if punct2(ref tokens, pos, src, "-", ">") {
-    pos = pos + 2;
-    ret = parse_type(src, ref tokens, ref pos);
+  let idx = len(g_sig_names);
+  push(ref g_sig_names, sig);
+  set(ref g_sig_map, sig, idx);
+  return idx;
+}
+
+pub fn sig_arity(sig: string) -> int {
+  let i = 3;
+  let commas = 0;
+  let any = 0;
+  while i < len(sig) {
+    let c = byte_at(sig, i);
+    if c == 41 {
+      if any == 1 { return commas + 1; }
+      return 0;
+    }
+    if c == 44 { commas = commas + 1; }
+    else { any = 1; }
+    i = i + 1;
   }
-  let saved_ret = g_cur_ret;
-  g_cur_ret = ret;
-  let body = 0 - 1;
-  if is_extern == 1 {
-    expect_ident(ref tokens, ref pos, src, "from");
-    if tok(ref tokens, pos).kind != TK_STRING {
-      fail_at(ref tokens, pos, "extern function expects a library string after 'from'");
+  return 0;
+}
+
+fn signature_text(ref ptypes: List[string], ret: string) -> string {
+  let sig = "fn(";
+  let i = 0;
+  while i < len(ptypes) {
+    let pt = get(ref ptypes, i);
+    if pt != "int" && pt != "bool" && pt != "string" {
+      return "";
     }
-    let library = ttext(ref tokens, pos, src);
-    if library == "" || len(library) > 255 {
-      fail_at(ref tokens, pos, "extern library name must contain 1..255 bytes");
-    }
-    let li = 0;
-    while li < len(library) {
-      let c = byte_at(library, li);
-      if c < 33 || c > 126 || c == 92 {
-        fail_at(ref tokens, pos, "extern library name must use visible ASCII without escapes");
-      }
-      li = li + 1;
-    }
-    set(ref g_fextern, name, 1);
-    push(ref g_ext_names, name);
-    push(ref g_ext_libs, library);
-    pos = pos + 1;
-    expect_punct(ref tokens, ref pos, src, ";");
-    g_parse_unsafe = 1;
-  } else {
-    body = parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+    if i > 0 { sig = sig + ","; }
+    sig = sig + pt;
+    i = i + 1;
   }
-  g_cur_ret = saved_ret;
-  set(ref g_fref, name, refmask);
-  set(ref g_farity, name, len(params));
+  sig = sig + ")->";
+  if ret == "" { return sig + "void"; }
+  if ret != "int" && ret != "bool" && ret != "string" {
+    return "";
+  }
+  return sig + ret;
+}
+
+fn set_fn_sig(f: Fn) {
+  let name = f.name;
+  let ptypes = f.ptypes;
+  set(ref g_fref, name, f.refmask);
+  set(ref g_farity, name, f.nparams);
   let ti = 0;
   let ints = 0;
   let bools = 0;
@@ -1068,8 +1382,131 @@ fn parse_fn(src: string, ref tokens: List[Token], ref pos: int,
   set(ref g_fmaps, name, maps);
   set(ref g_fbytes, name, bytess);
   set(ref g_ffiles, name, files);
-  return Fn { name: name, nparams: len(params), params: params,
-              ptypes: ptypes, ret: ret, body: body };
+  if !has(ref g_fextern, name) && f.refmask == 0 && !has(ref g_fnsig_idx, name) {
+    let sig = signature_text(ref ptypes, f.ret);
+    if sig != "" {
+      set(ref g_fnsig_idx, name, intern_sig(sig));
+      push(ref g_fn_order, name);
+    }
+  }
+}
+
+fn parse_fn(src: string, ref tokens: List[Token], ref pos: int,
+            ref data: Buf, ref nodes: List[Node], is_extern: int) -> Fn {
+  expect_ident(ref tokens, ref pos, src, "fn");
+  let name = take_ident(ref tokens, ref pos, src);
+  g_parse_fn = name;
+  let tparams = List[string]();
+  if is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    if is_punct(ref tokens, pos, src, "]") {
+      fail_at(ref tokens, pos, "generic function requires a type parameter");
+    }
+    push(ref tparams, take_ident(ref tokens, ref pos, src));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      push(ref tparams, take_ident(ref tokens, ref pos, src));
+    }
+    expect_punct(ref tokens, ref pos, src, "]");
+    let ti0 = 0;
+    while ti0 < len(tparams) {
+      let ti1 = ti0 + 1;
+      while ti1 < len(tparams) {
+        if get(ref tparams, ti0) == get(ref tparams, ti1) {
+          fail_at(ref tokens, pos, "duplicate generic type parameter '" +
+                  get(ref tparams, ti0) + "'");
+        }
+        ti1 = ti1 + 1;
+      }
+      ti0 = ti0 + 1;
+    }
+    if is_extern == 1 {
+      fail_at(ref tokens, pos, "extern functions cannot be generic");
+    }
+  }
+  expect_punct(ref tokens, ref pos, src, "(");
+  g_parse_locals = Map[string,int]();
+  g_parse_local_names = List[string]();
+  let params = List[string]();
+  let ptypes = List[string]();
+  let refmask = 0;
+  if !is_punct(ref tokens, pos, src, ")") {
+    if is_word(ref tokens, pos, src, "ref") {
+      pos = pos + 1;
+      refmask = refmask + 1;
+    }
+    push(ref params, take_ident(ref tokens, ref pos, src));
+    reg_local(get(ref params, len(params) - 1));
+    expect_punct(ref tokens, ref pos, src, ":");
+    push(ref ptypes, parse_type(src, ref tokens, ref pos));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      if is_word(ref tokens, pos, src, "ref") {
+        pos = pos + 1;
+        refmask = refmask + (1 << len(params));
+      }
+      push(ref params, take_ident(ref tokens, ref pos, src));
+      reg_local(get(ref params, len(params) - 1));
+      expect_punct(ref tokens, ref pos, src, ":");
+      push(ref ptypes, parse_type(src, ref tokens, ref pos));
+    }
+  }
+  expect_punct(ref tokens, ref pos, src, ")");
+  let ret = "";
+  if punct2(ref tokens, pos, src, "-", ">") {
+    pos = pos + 2;
+    ret = parse_type(src, ref tokens, ref pos);
+  }
+  let saved_ret = g_cur_ret;
+  g_cur_ret = ret;
+  if len(tparams) > 0 {
+    if has(ref g_generic_index, name) {
+      die("seedc: duplicate generic function '" + name + "'");
+    }
+    let placeholder = Fn { name: name, nparams: len(params), params: params,
+                           ptypes: ptypes, ret: ret, body: 0 - 1,
+                           tparams: tparams, refmask: refmask };
+    set(ref g_generic_index, name, len(g_generic_fns));
+    push(ref g_generic_fns, placeholder);
+  }
+  let body = 0 - 1;
+  if is_extern == 1 {
+    expect_ident(ref tokens, ref pos, src, "from");
+    if tok(ref tokens, pos).kind != TK_STRING {
+      fail_at(ref tokens, pos, "extern function expects a library string after 'from'");
+    }
+    let library = ttext(ref tokens, pos, src);
+    if library == "" || len(library) > 255 {
+      fail_at(ref tokens, pos, "extern library name must contain 1..255 bytes");
+    }
+    let li = 0;
+    while li < len(library) {
+      let c = byte_at(library, li);
+      if c < 33 || c > 126 || c == 92 {
+        fail_at(ref tokens, pos, "extern library name must use visible ASCII without escapes");
+      }
+      li = li + 1;
+    }
+    set(ref g_fextern, name, 1);
+    push(ref g_ext_names, name);
+    push(ref g_ext_libs, library);
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, ";");
+    g_parse_unsafe = 1;
+  } else {
+    body = parse_block(src, ref tokens, ref pos, ref data, ref nodes);
+  }
+  g_cur_ret = saved_ret;
+  let f = Fn { name: name, nparams: len(params), params: params,
+               ptypes: ptypes, ret: ret, body: body,
+               tparams: tparams, refmask: refmask };
+  if len(tparams) == 0 {
+    set_fn_sig(f);
+  } else {
+    let gi = get(ref g_generic_index, name);
+    set(ref g_generic_fns, gi, f);
+  }
+  return f;
 }
 
 fn parse_struct(src: string, ref tokens: List[Token], ref pos: int,
@@ -1080,6 +1517,46 @@ fn parse_struct(src: string, ref tokens: List[Token], ref pos: int,
     expect_ident(ref tokens, ref pos, src, "struct");
   }
   let name = take_ident(ref tokens, ref pos, src);
+  let tparams = List[string]();
+  if is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    push(ref tparams, take_ident(ref tokens, ref pos, src));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      push(ref tparams, take_ident(ref tokens, ref pos, src));
+    }
+    expect_punct(ref tokens, ref pos, src, "]");
+    let ti0 = 0;
+    while ti0 < len(tparams) {
+      let ti1 = ti0 + 1;
+      while ti1 < len(tparams) {
+        if get(ref tparams, ti0) == get(ref tparams, ti1) {
+          fail_at(ref tokens, pos, "duplicate generic type parameter '" +
+                  get(ref tparams, ti0) + "'");
+        }
+        ti1 = ti1 + 1;
+      }
+      ti0 = ti0 + 1;
+    }
+  }
+  if len(tparams) > 0 {
+    expect_punct(ref tokens, ref pos, src, "{");
+    let fields = List[string]();
+    let ftypes = List[string]();
+    while !is_punct(ref tokens, pos, src, "}") {
+      push(ref fields, take_ident(ref tokens, ref pos, src));
+      expect_punct(ref tokens, ref pos, src, ":");
+      push(ref ftypes, parse_type(src, ref tokens, ref pos));
+      expect_punct(ref tokens, ref pos, src, ";");
+    }
+    expect_punct(ref tokens, ref pos, src, "}");
+    if is_punct(ref tokens, pos, src, ";") {
+      pos = pos + 1;
+    }
+    return StructDef { name: name, fields: fields, ftypes: ftypes,
+                       foffs: List[int](), felem: List[int](), size: 0,
+                       tparams: tparams, isres: isres };
+  }
   expect_punct(ref tokens, ref pos, src, "{");
   let fields = List[string]();
   let ftypes = List[string]();
@@ -1096,16 +1573,16 @@ fn parse_struct(src: string, ref tokens: List[Token], ref pos: int,
       expect_punct(ref tokens, ref pos, src, "[");
       let et = take_type(ref tokens, ref pos, src);
       expect_punct(ref tokens, ref pos, src, "]");
-      if has(ref g_isres, et) {
-        die("seedc: a List of user resources is not supported yet");
-      }
       t = "List[" + et + "]";
       words = 2;
-      if et != "int" && et != "string" && et != "f64" {
+      if et != "int" && et != "string" && et != "f64" && et != "file" {
         el = struct_size(struct_sidx(et));
       }
     } else if t == "Buf" || t == "Map" {
       die("seedc: field '" + t + "' in struct still outside the subset");
+    } else if t == "bytes" {
+      words = 2;
+      el = 1;
     } else if t == "file" {
       if isres == 0 {
         die("seedc: a file field requires a resource declaration");
@@ -1143,12 +1620,76 @@ fn parse_struct(src: string, ref tokens: List[Token], ref pos: int,
     pos = pos + 1;
   }
   return StructDef { name: name, fields: fields, ftypes: ftypes, foffs: foffs,
-                     felem: felem, size: size };
+                     felem: felem, size: size, tparams: List[string](),
+                     isres: isres };
 }
 
 fn parse_enum(src: string, ref tokens: List[Token], ref pos: int) -> StructDef {
   expect_ident(ref tokens, ref pos, src, "enum");
   let name = take_ident(ref tokens, ref pos, src);
+  let tparams = List[string]();
+  if is_punct(ref tokens, pos, src, "[") {
+    pos = pos + 1;
+    push(ref tparams, take_ident(ref tokens, ref pos, src));
+    while is_punct(ref tokens, pos, src, ",") {
+      pos = pos + 1;
+      push(ref tparams, take_ident(ref tokens, ref pos, src));
+    }
+    expect_punct(ref tokens, ref pos, src, "]");
+    let ti0 = 0;
+    while ti0 < len(tparams) {
+      let ti1 = ti0 + 1;
+      while ti1 < len(tparams) {
+        if get(ref tparams, ti0) == get(ref tparams, ti1) {
+          fail_at(ref tokens, pos, "duplicate generic type parameter '" +
+                  get(ref tparams, ti0) + "'");
+        }
+        ti1 = ti1 + 1;
+      }
+      ti0 = ti0 + 1;
+    }
+  }
+  if len(tparams) > 0 {
+    if has(ref g_sindex, name) || has(ref g_generic_enum_index, name) {
+      die("seedc: duplicate type name '" + name + "'");
+    }
+    expect_punct(ref tokens, ref pos, src, "{");
+    let variants = List[string]();
+    let starts = List[int]();
+    let ptypes = List[string]();
+    while !is_punct(ref tokens, pos, src, "}") {
+      push(ref variants, take_ident(ref tokens, ref pos, src));
+      push(ref starts, len(ptypes));
+      if is_punct(ref tokens, pos, src, "(") {
+        pos = pos + 1;
+        if !is_punct(ref tokens, pos, src, ")") {
+          push(ref ptypes, parse_type(src, ref tokens, ref pos));
+          while is_punct(ref tokens, pos, src, ",") {
+            pos = pos + 1;
+            push(ref ptypes, parse_type(src, ref tokens, ref pos));
+          }
+        }
+        expect_punct(ref tokens, ref pos, src, ")");
+      }
+      if is_punct(ref tokens, pos, src, ";") ||
+         is_punct(ref tokens, pos, src, ",") {
+        pos = pos + 1;
+      }
+    }
+    expect_punct(ref tokens, ref pos, src, "}");
+    if is_punct(ref tokens, pos, src, ";") {
+      pos = pos + 1;
+    }
+    push(ref starts, len(ptypes));
+    let ge = GenericEnum { name: name, tparams: tparams, variants: variants,
+                           starts: starts, ptypes: ptypes };
+    set(ref g_generic_enum_index, name, len(g_generic_enums));
+    push(ref g_generic_enums, ge);
+    return StructDef { name: name, fields: List[string](),
+                       ftypes: List[string](), foffs: List[int](),
+                       felem: List[int](), size: 0, tparams: tparams,
+                       isres: 0 };
+  }
   if has(ref g_sindex, name) {
     die("seedc: duplicate type name '" + name + "'");
   }
@@ -1198,11 +1739,22 @@ fn parse_enum(src: string, ref tokens: List[Token], ref pos: int) -> StructDef {
   }
   push(ref pstart, len(ptypes));
   let sd = StructDef { name: name, fields: fields, ftypes: ftypes,
-                       foffs: foffs, felem: felem, size: size };
+                       foffs: foffs, felem: felem, size: size,
+                       tparams: List[string](), isres: 0 };
   set(ref g_sindex, name, len(g_structs));
   push(ref g_structs, sd);
   register_ep(penames, pstart, ptypes);
   return sd;
+}
+
+// C7.1: the target word for import resolution. The compiler sets one of these
+// flags before parsing; a target file named after the word overrides the
+// portable declaration.
+pub fn target_word() -> string {
+  if g_bare == 1 { return "bare"; }
+  if g_windows == 1 { return "windows"; }
+  if g_macos_arm64 == 1 || g_macos_x64 == 1 { return "macos"; }
+  return "linux";
 }
 
 fn path_is_sep(c: int) -> bool {
@@ -1219,6 +1771,132 @@ fn path_is_drive(s: string) -> bool {
   if byte_at(s, 1) != 58 { return false; }
   if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return true; }
   return false;
+}
+
+// C7.1: a target override is `<base>/<target>.sd`; the portable declaration is
+// `<base>.sd`. The resolver prefers the override, falls back to the portable
+// file, and reports every tried path when neither exists. A module imported
+// twice must resolve to the same file, so a mixed explicit/implicit spelling
+// is refused instead of silently parsing two versions.
+fn import_read(path: string, ref found: bool) -> string {
+  // The bootstrap subset has no Result/match, so presence is probed first and
+  // the file is read only when it exists.
+  if !file_exists(path) {
+    found = false;
+    return "";
+  }
+  found = true;
+  return read_file(path);
+}
+
+fn import_base_of(full: string) -> string {
+  if len(full) >= 3 && full[len(full) - 3..len(full)] == ".sd" {
+    return full[0..len(full) - 3];
+  }
+  return full;
+}
+
+// C7.2: the default namespace alias is the imported file's stem.
+fn import_stem(full: string) -> string {
+  let b = import_base_of(full);
+  let i = len(b) - 1;
+  while i >= 0 {
+    if path_is_sep(byte_at(b, i)) {
+      return b[i + 1..len(b)];
+    }
+    i = i - 1;
+  }
+  return b;
+}
+
+fn alias_mod_get(name: string) -> int {
+  let i = 0;
+  while i < len(g_alias_names) {
+    if get(ref g_alias_names, i) == name { return get(ref g_alias_mods, i); }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn alias_mod_set(name: string, mod_id: int) {
+  let i = 0;
+  while i < len(g_alias_names) {
+    if get(ref g_alias_names, i) == name {
+      set(ref g_alias_mods, i, mod_id);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_alias_names, name);
+  push(ref g_alias_mods, mod_id);
+}
+
+fn mod_id_get(path: string) -> int {
+  let i = 0;
+  while i < len(g_mod_id_names) {
+    if get(ref g_mod_id_names, i) == path { return get(ref g_mod_id_vals, i); }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn mod_id_set(path: string, mod_id: int) {
+  push(ref g_mod_id_names, path);
+  push(ref g_mod_id_vals, mod_id);
+}
+
+fn import_res_get(key: string) -> string {
+  let i = 0;
+  while i < len(g_modres_names) {
+    if get(ref g_modres_names, i) == key { return get(ref g_modres_vals, i); }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn import_res_set(key: string, val: string) {
+  let i = 0;
+  while i < len(g_modres_names) {
+    if get(ref g_modres_names, i) == key {
+      set(ref g_modres_vals, i, val);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref g_modres_names, key);
+  push(ref g_modres_vals, val);
+}
+
+fn import_resolve(ref tokens: List[Token], pos: int, src: string,
+                  rel: string, ref chosen: string) {
+  let full = path_norm(g_cur_dir + rel);
+  let base = import_base_of(full);
+  let tw = target_word();
+  let override = base + "/" + tw + ".sd";
+  let portable = base + ".sd";
+  let logical = base;
+  let got = false;
+  let msrc = import_read(override, ref got);
+  let used = override;
+  if !got {
+    msrc = import_read(portable, ref got);
+    used = portable;
+  }
+  if !got {
+    fail_at(ref tokens, pos, "cannot resolve import '" + rel + "' for target '" +
+            tw + "': tried '" + override + "' and '" + portable + "'");
+  }
+  let prev = import_res_get(logical);
+  if prev != "" {
+    if prev != used {
+      fail_at(ref tokens, pos, "ambiguous import '" + rel + "' for target '" +
+              tw + "': already resolved to '" + prev + "', now '" + used +
+              "'");
+    }
+  } else {
+    import_res_set(logical, used);
+  }
+  chosen = used;
 }
 
 pub fn dir_of(path: string) -> string {
@@ -1398,6 +2076,559 @@ fn const_sum(src: string, ref tokens: List[Token], ref pos: int) -> int {
   return v;
 }
 
+fn generic_ident_start(c: u8) -> bool {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+fn generic_ident_char(c: u8) -> bool {
+  return generic_ident_start(c) || (c >= 48 && c <= 57);
+}
+
+fn generic_index_of(ref names: List[string], name: string) -> int {
+  let i = 0;
+  while i < len(names) {
+    if get(ref names, i) == name { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn generic_type_subst(t: string, ref tparams: List[string],
+                      ref targs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(t) {
+    let c = byte_at(t, i);
+    if generic_ident_start(c) {
+      let start = i;
+      while i < len(t) && generic_ident_char(byte_at(t, i)) { i = i + 1; }
+      let word = t[start..i];
+      let idx = generic_index_of(ref tparams, word);
+      if idx >= 0 { out = out + get(ref targs, idx); }
+      else { out = out + word; }
+    } else {
+      out = out + t[i..i + 1];
+      i = i + 1;
+    }
+  }
+  return out;
+}
+
+fn generic_type_ok(t: string) -> bool {
+  if has(ref g_sindex, t) { return true; }
+  if t == "int" || t == "bool" || t == "string" || t == "rune" ||
+     t == "f64" || t == "u8" || t == "u32" || t == "u64" || t == "i32" ||
+     t == "bytes" || t == "file" || t == "Buf" { return true; }
+  if is_list_type(t) {
+    return generic_type_ok(t[5..len(t) - 1]);
+  }
+  if t == "Map[string,int]" { return true; }
+  return false;
+}
+
+fn generic_mangle(t: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(t) {
+    let c = byte_at(t, i);
+    if generic_ident_char(c) { out = out + t[i..i + 1]; }
+    else { out = out + "_"; }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn build_struct_def(name: string, fields: List[string], ftypes: List[string],
+                    isres: int) -> StructDef {
+  let foffs = List[int]();
+  let felem = List[int]();
+  let size = 0;
+  let i = 0;
+  while i < len(ftypes) {
+    let t = get(ref ftypes, i);
+    let words = 1;
+    let el = 1;
+    if is_list_type(t) {
+      words = 2;
+      let et = t[5..len(t) - 1];
+      if et != "int" && et != "string" && et != "f64" && et != "file" {
+        el = struct_size(struct_sidx(et));
+      }
+    } else if t == "Buf" || t == "Map" {
+      die("seedc: field '" + t + "' in struct still outside the subset");
+    } else if t == "bytes" {
+      words = 2;
+      el = 1;
+    } else if t == "file" {
+      if isres == 0 {
+        die("seedc: a file field requires a resource declaration");
+      }
+      el = 0;
+    } else if has(ref g_isres, t) {
+      words = struct_size(struct_sidx(t));
+      el = words;
+    } else if is_array_type(t) {
+      let et2 = arr_elem(t);
+      if !(width_of(et2) > 0 || et2 == "int") {
+        die("seedc: field array element type not supported");
+      }
+      words = arr_size(t) * type_words(et2, 0);
+    } else if t == "f64" {
+      die("seedc: an f64 struct field is not supported yet " +
+          "(fail-closed); keep it in a local or a List[f64]");
+    } else if width_of(t) == 0 && t != "int" && t != "string" && t != "bool" {
+      words = struct_size(struct_sidx(t));
+    }
+    push(ref foffs, size);
+    push(ref felem, el);
+    size = size + words;
+    i = i + 1;
+  }
+  return StructDef { name: name, fields: fields, ftypes: ftypes, foffs: foffs,
+                     felem: felem, size: size, tparams: List[string](),
+                     isres: isres };
+}
+
+pub fn instantiate_generic_struct(name: string, ref targs: List[string]) -> string {
+  if !has(ref g_generic_struct_index, name) {
+    die("seedc: unknown generic struct '" + name + "'");
+  }
+  let ti = get(ref g_generic_struct_index, name);
+  let tmpl = get(ref g_generic_structs, ti);
+  if len(targs) != len(tmpl.tparams) {
+    die("seedc: generic struct '" + name + "' expects " + str(len(tmpl.tparams)) +
+        " type argument(s), got " + str(len(targs)));
+  }
+  let key = name + "$";
+  let i = 0;
+  while i < len(targs) {
+    if !generic_type_ok(get(ref targs, i)) {
+      die("seedc: unknown generic type argument '" + get(ref targs, i) + "'");
+    }
+    if i > 0 { key = key + ","; }
+    key = key + get(ref targs, i);
+    i = i + 1;
+  }
+  if has(ref g_generic_struct_instances, key) {
+    let idx = get(ref g_generic_struct_instances, key);
+    return get(ref g_generic_struct_names, idx);
+  }
+  let cname = name + "__g_";
+  i = 0;
+  while i < len(targs) {
+    if i > 0 { cname = cname + "_"; }
+    cname = cname + generic_mangle(get(ref targs, i));
+    i = i + 1;
+  }
+  let ftypes = List[string]();
+  let tmpl_ftypes = tmpl.ftypes;
+  let tmpl_tparams = tmpl.tparams;
+  i = 0;
+  while i < len(tmpl_ftypes) {
+    push(ref ftypes, generic_type_subst(get(ref tmpl_ftypes, i),
+                                        ref tmpl_tparams, ref targs));
+    i = i + 1;
+  }
+  let sd = build_struct_def(cname, tmpl.fields, ftypes, tmpl.isres);
+  set(ref g_sindex, cname, len(g_structs));
+  if tmpl.isres == 1 { set(ref g_isres, cname, 1); }
+  push(ref g_structs, sd);
+  register_ep_zero();
+  set(ref g_generic_struct_instances, key, len(g_generic_struct_names));
+  push(ref g_generic_struct_names, cname);
+  return cname;
+}
+
+pub fn instantiate_generic_enum(name: string, ref targs: List[string]) -> string {
+  if !has(ref g_generic_enum_index, name) {
+    die("seedc: unknown generic enum '" + name + "'");
+  }
+  let ti = get(ref g_generic_enum_index, name);
+  let tmpl = get(ref g_generic_enums, ti);
+  if len(targs) != len(tmpl.tparams) {
+    die("seedc: generic enum '" + name + "' expects " + str(len(tmpl.tparams)) +
+        " type argument(s), got " + str(len(targs)));
+  }
+  let key = name + "$";
+  let i = 0;
+  while i < len(targs) {
+    if !generic_type_ok(get(ref targs, i)) {
+      die("seedc: unknown generic type argument '" + get(ref targs, i) + "'");
+    }
+    if i > 0 { key = key + ","; }
+    key = key + get(ref targs, i);
+    i = i + 1;
+  }
+  if has(ref g_generic_enum_instances, key) {
+    let idx = get(ref g_generic_enum_instances, key);
+    return get(ref g_generic_enum_names, idx);
+  }
+  let cname = name + "__g_";
+  i = 0;
+  while i < len(targs) {
+    if i > 0 { cname = cname + "_"; }
+    cname = cname + generic_mangle(get(ref targs, i));
+    i = i + 1;
+  }
+  let ptypes = List[string]();
+  let tmpl_ptypes = tmpl.ptypes;
+  let tmpl_tparams = tmpl.tparams;
+  i = 0;
+  while i < len(tmpl_ptypes) {
+    push(ref ptypes, generic_type_subst(get(ref tmpl_ptypes, i),
+                                        ref tmpl_tparams, ref targs));
+    i = i + 1;
+  }
+  let size = 1;
+  let vi = 0;
+  let tmpl_variants = tmpl.variants;
+  let tmpl_starts = tmpl.starts;
+  while vi < len(tmpl_variants) {
+    let start = get(ref tmpl_starts, vi);
+    let stop = get(ref tmpl_starts, vi + 1);
+    let vw = 0;
+    let pi = start;
+    while pi < stop {
+      vw = vw + enum_payload_words(get(ref ptypes, pi));
+      pi = pi + 1;
+    }
+    if 1 + vw > size { size = 1 + vw; }
+    vi = vi + 1;
+  }
+  let fields = List[string]();
+  push(ref fields, "$tag");
+  let ftypes = List[string]();
+  push(ref ftypes, "int");
+  let foffs = List[int]();
+  push(ref foffs, 0);
+  let felem = List[int]();
+  push(ref felem, 1);
+  let sd = StructDef { name: cname, fields: fields, ftypes: ftypes,
+                       foffs: foffs, felem: felem, size: size,
+                       tparams: List[string](), isres: 0 };
+  set(ref g_sindex, cname, len(g_structs));
+  push(ref g_structs, sd);
+  register_ep(tmpl.variants, tmpl.starts, ptypes);
+  set(ref g_generic_enum_instances, key, len(g_generic_enum_names));
+  push(ref g_generic_enum_names, cname);
+  return cname;
+}
+
+fn clone_generic_node(id: int, ref nodes: List[Node],
+                      ref tparams: List[string], ref targs: List[string],
+                      self_name: string, depth: int) -> int {
+  if depth > 256 {
+    die("seedc: generic body nesting limit exceeded");
+  }
+  let n = get(ref nodes, id);
+  let nkids = n.kids;
+  let nfields = n.fields;
+  let kids = List[int]();
+  let ki = 0;
+  while ki < len(nkids) {
+    push(ref kids, clone_generic_node(get(ref nkids, ki), ref nodes,
+                                      ref tparams, ref targs, self_name,
+                                      depth + 1));
+    ki = ki + 1;
+  }
+  let fields = List[string]();
+  let fi = 0;
+  while fi < len(nfields) {
+    push(ref fields, generic_type_subst(get(ref nfields, fi), ref tparams, ref targs));
+    fi = fi + 1;
+  }
+  let nn = n;
+  nn.kids = kids;
+  nn.fields = fields;
+  if nn.kind == N_CALL && nn.name == self_name && len(nn.fields) == 0 {
+    let self_args = List[string]();
+    fi = 0;
+    while fi < len(targs) {
+      push(ref self_args, get(ref targs, fi));
+      fi = fi + 1;
+    }
+    nn.fields = self_args;
+  }
+  return add_node(ref nodes, nn);
+}
+
+fn instantiate_generic(name: string, ref targs: List[string], ref fns: List[Fn],
+                       ref nodes: List[Node], ref roots: List[int]) -> string {
+  if !has(ref g_generic_index, name) {
+    die("seedc: unknown generic function '" + name + "'");
+  }
+  let tmpl_index = get(ref g_generic_index, name);
+  let tmpl = get(ref g_generic_fns, tmpl_index);
+  let tps = tmpl.tparams;
+  if len(targs) != len(tps) {
+    die("seedc: generic function '" + name + "' expects " + str(len(tps)) +
+        " type argument(s), got " + str(len(targs)));
+  }
+  let key = name + "$";
+  let vi = 0;
+  while vi < len(targs) {
+    if !generic_type_ok(get(ref targs, vi)) {
+      die("seedc: unknown generic type argument '" + get(ref targs, vi) + "'");
+    }
+    if vi > 0 { key = key + ","; }
+    key = key + get(ref targs, vi);
+    vi = vi + 1;
+  }
+  if has(ref g_generic_instances, key) {
+    let found = get(ref g_generic_instances, key);
+    return get(ref g_generic_instance_names, found);
+  }
+  if len(g_generic_instance_names) >= 256 {
+    die("seedc: generic instantiation limit exceeded");
+  }
+  let sname = name + "__g_";
+  vi = 0;
+  while vi < len(targs) {
+    if vi > 0 { sname = sname + "_"; }
+    sname = sname + generic_mangle(get(ref targs, vi));
+    vi = vi + 1;
+  }
+  let body = clone_generic_node(tmpl.body, ref nodes, ref tps, ref targs, name, 0);
+  let ptypes = List[string]();
+  let tmpl_ptypes = tmpl.ptypes;
+  vi = 0;
+  while vi < len(tmpl_ptypes) {
+    push(ref ptypes, generic_type_subst(get(ref tmpl_ptypes, vi), ref tps, ref targs));
+    vi = vi + 1;
+  }
+  let spec = Fn { name: sname, nparams: tmpl.nparams, params: tmpl.params,
+                  ptypes: ptypes,
+                  ret: generic_type_subst(tmpl.ret, ref tps, ref targs),
+                  body: body, tparams: List[string](), refmask: tmpl.refmask };
+  set(ref g_generic_instances, key, len(g_generic_instance_names));
+  push(ref g_generic_instance_names, sname);
+  set_fn_sig(spec);
+  register_fn(ref fns, spec);
+  push(ref roots, body);
+  return sname;
+}
+
+fn infer_expr_type(id: int, ref nodes: List[Node]) -> string {
+  let n = get(ref nodes, id);
+  if n.kind == N_INT { return "int"; }
+  if n.kind == N_BOOL { return "bool"; }
+  if n.kind == N_STR { return "string"; }
+  if n.kind == N_FLOAT { return "f64"; }
+  if n.kind == N_RUNE { return "rune"; }
+  if n.kind == N_BYTESOF { return "bytes"; }
+  if n.kind == N_BUFNEW { return "Buf"; }
+  if n.kind == N_LISTNEW { return "List[" + n.name + "]"; }
+  if n.kind == N_STRUCTLIT { return n.name; }
+  if n.kind == N_VARIANT { return n.name; }
+  return "";
+}
+
+fn infer_pattern_type(ptype: string, arg: int, ref tparams: List[string],
+                      ref targs: List[string], ref nodes: List[Node]) {
+  let idx = generic_index_of(ref tparams, ptype);
+  if idx >= 0 {
+    let at = infer_expr_type(arg, ref nodes);
+    if at == "" {
+      die("seedc: cannot infer generic type argument '" + ptype +
+          "'; write it explicitly");
+    }
+    let old = get(ref targs, idx);
+    if old != "" && old != at {
+      die("seedc: conflicting inferred types for '" + ptype + "': '" +
+          old + "' and '" + at + "'");
+    }
+    set(ref targs, idx, at);
+    return;
+  }
+  if is_list_type(ptype) {
+    let inner = ptype[5..len(ptype) - 1];
+    let li = generic_index_of(ref tparams, inner);
+    if li >= 0 {
+      let an = get(ref nodes, arg);
+      if an.kind != N_LISTNEW {
+        die("seedc: cannot infer generic type argument '" + inner +
+            "' from this argument; write it explicitly");
+      }
+      let at = an.name;
+      let old = get(ref targs, li);
+      if old != "" && old != at {
+        die("seedc: conflicting inferred types for '" + inner + "': '" +
+            old + "' and '" + at + "'");
+      }
+      set(ref targs, li, at);
+    }
+  }
+}
+
+fn infer_generic_struct_literal(name: string, ref fnames: List[string],
+                                ref kids: List[int],
+                                ref nodes: List[Node]) -> List[string] {
+  let ti = get(ref g_generic_struct_index, name);
+  let tmpl = get(ref g_generic_structs, ti);
+  let tparams = tmpl.tparams;
+  let targs = List[string]();
+  let i = 0;
+  while i < len(tparams) {
+    push(ref targs, "");
+    i = i + 1;
+  }
+  let ftypes = tmpl.ftypes;
+  let tfields = tmpl.fields;
+  i = 0;
+  while i < len(tfields) {
+    let want = get(ref tfields, i);
+    let fi = 0;
+    while fi < len(fnames) {
+      if get(ref fnames, fi) == want {
+        infer_pattern_type(get(ref ftypes, i), get(ref kids, fi),
+                           ref tparams, ref targs, ref nodes);
+      }
+      fi = fi + 1;
+    }
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(tparams) {
+    if get(ref targs, i) == "" {
+      die("seedc: cannot infer generic type argument '" +
+          get(ref tparams, i) + "' for '" + name + "'; write it explicitly");
+    }
+    i = i + 1;
+  }
+  return targs;
+}
+
+fn infer_generic_enum_construct(name: string, variant: string,
+                                ref vkids: List[int],
+                                ref nodes: List[Node]) -> List[string] {
+  let ti = get(ref g_generic_enum_index, name);
+  let tmpl = get(ref g_generic_enums, ti);
+  let tparams = tmpl.tparams;
+  let targs = List[string]();
+  let i = 0;
+  while i < len(tparams) {
+    push(ref targs, "");
+    i = i + 1;
+  }
+  let variants = tmpl.variants;
+  let vi = 0;
+  let found = 0 - 1;
+  while vi < len(variants) {
+    if get(ref variants, vi) == variant { found = vi; }
+    vi = vi + 1;
+  }
+  if found < 0 {
+    die("seedc: unknown variant '" + variant + "' in enum '" + name + "'");
+  }
+  let starts = tmpl.starts;
+  let ptypes = tmpl.ptypes;
+  let start = get(ref starts, found);
+  let stop = get(ref starts, found + 1);
+  i = 0;
+  while i < len(vkids) && start + i < stop {
+    infer_pattern_type(get(ref ptypes, start + i), get(ref vkids, i),
+                       ref tparams, ref targs, ref nodes);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(tparams) {
+    if get(ref targs, i) == "" {
+      die("seedc: cannot infer generic type argument '" +
+          get(ref tparams, i) + "' for '" + name + "'; write it explicitly");
+    }
+    i = i + 1;
+  }
+  return targs;
+}
+
+fn infer_generic_targs(name: string, n: Node, ref nodes: List[Node]) -> List[string] {
+  let ti = get(ref g_generic_index, name);
+  let tmpl = get(ref g_generic_fns, ti);
+  let tparams = tmpl.tparams;
+  let targs = List[string]();
+  let i = 0;
+  while i < len(tparams) {
+    push(ref targs, "");
+    i = i + 1;
+  }
+  let ptypes = tmpl.ptypes;
+  let kids = n.kids;
+  i = 0;
+  while i < len(kids) && i < len(ptypes) {
+    infer_pattern_type(get(ref ptypes, i), get(ref kids, i),
+                       ref tparams, ref targs, ref nodes);
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(tparams) {
+    if get(ref targs, i) == "" {
+      die("seedc: cannot infer generic type argument '" +
+          get(ref tparams, i) + "' for '" + name + "'; write it explicitly");
+    }
+    i = i + 1;
+  }
+  return targs;
+}
+
+fn scan_generic_calls(root: int, ref nodes: List[Node], ref fns: List[Fn],
+                      ref roots: List[int]) {
+  let stack = List[int]();
+  push(ref stack, root);
+  while len(stack) > 0 {
+    let id = pop(ref stack);
+    let n = get(ref nodes, id);
+    if n.kind == N_CALL && has(ref g_generic_index, n.name) {
+      let targs = n.fields;
+      if len(targs) == 0 {
+        targs = infer_generic_targs(n.name, n, ref nodes);
+      }
+      let sname = instantiate_generic(n.name, ref targs, ref fns, ref nodes, ref roots);
+      n.name = sname;
+      n.fields = List[string]();
+      set(ref nodes, id, n);
+    }
+    let kids = n.kids;
+    let ki = 0;
+    while ki < len(kids) {
+      push(ref stack, get(ref kids, ki));
+      ki = ki + 1;
+    }
+  }
+}
+
+pub fn expand_generics(ref nodes: List[Node], ref fns: List[Fn]) {
+  let roots = List[int]();
+  let i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    if f.body >= 0 { push(ref roots, f.body); }
+    i = i + 1;
+  }
+  let wi = 0;
+  while wi < len(roots) {
+    scan_generic_calls(get(ref roots, wi), ref nodes, ref fns, ref roots);
+    wi = wi + 1;
+  }
+}
+
+fn register_parsed_fn(ref fns: List[Fn], f: Fn) {
+  if len(f.tparams) > 0 {
+    if f.name == "main" {
+      die("seedc: 'main' cannot be generic");
+    }
+    if has(ref g_generic_index, f.name) {
+      let gi = get(ref g_generic_index, f.name);
+      set(ref g_generic_fns, gi, f);
+    } else {
+      set(ref g_generic_index, f.name, len(g_generic_fns));
+      push(ref g_generic_fns, f);
+    }
+    g_next_pub = 0;
+    return;
+  }
+  register_fn(ref fns, f);
+}
+
 pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
                  ref fns: List[Fn]) {
   let tokens = List[Token]();
@@ -1406,15 +2637,31 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
   while tok(ref tokens, pos).kind != TK_EOF {
     if is_word(ref tokens, pos, src, "struct") {
       let sd = parse_struct(src, ref tokens, ref pos, 0);
-      set(ref g_sindex, sd.name, len(g_structs));
-      push(ref g_structs, sd);
-      register_ep_zero();
+      if len(sd.tparams) > 0 {
+        if has(ref g_generic_struct_index, sd.name) || has(ref g_sindex, sd.name) {
+          die("seedc: duplicate type name '" + sd.name + "'");
+        }
+        set(ref g_generic_struct_index, sd.name, len(g_generic_structs));
+        push(ref g_generic_structs, sd);
+      } else {
+        set(ref g_sindex, sd.name, len(g_structs));
+        push(ref g_structs, sd);
+        register_ep_zero();
+      }
     } else if is_word(ref tokens, pos, src, "resource") {
       let sd = parse_struct(src, ref tokens, ref pos, 1);
-      set(ref g_isres, sd.name, 1);
-      set(ref g_sindex, sd.name, len(g_structs));
-      push(ref g_structs, sd);
-      register_ep_zero();
+      if len(sd.tparams) > 0 {
+        if has(ref g_generic_struct_index, sd.name) || has(ref g_sindex, sd.name) {
+          die("seedc: duplicate type name '" + sd.name + "'");
+        }
+        set(ref g_generic_struct_index, sd.name, len(g_generic_structs));
+        push(ref g_generic_structs, sd);
+      } else {
+        set(ref g_isres, sd.name, 1);
+        set(ref g_sindex, sd.name, len(g_structs));
+        push(ref g_structs, sd);
+        register_ep_zero();
+      }
     } else if is_word(ref tokens, pos, src, "enum") {
       parse_enum(src, ref tokens, ref pos);
     } else if is_word(ref tokens, pos, src, "const") {
@@ -1582,7 +2829,7 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       } else if gkind == TK_IDENT && ttext(ref tokens, pos, src) == "List" {
         pos = pos + 1;
         expect_punct(ref tokens, ref pos, src, "[");
-        let et = take_type(ref tokens, ref pos, src);
+        let et = parse_type(src, ref tokens, ref pos);
         expect_punct(ref tokens, ref pos, src, "]");
         expect_punct(ref tokens, ref pos, src, "(");
         expect_punct(ref tokens, ref pos, src, ")");
@@ -1603,7 +2850,11 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         set(ref g_gvar, gname, off + 8);
         set(ref g_gtag, gname, TAG_LIST);
         set(ref g_lel, gname, el);
-        set(ref g_ltag, gname, type_tag(et));
+        if is_list_type(et) {
+          set(ref g_ltag, gname, TAG_LIST);
+        } else {
+          set(ref g_ltag, gname, type_tag(et));
+        }
         push(ref g_list_names, gname);
         push(ref g_list_types, "List[" + et + "]");
         set(ref g_gneg, gname, gs * TAG_SCALE + TAG_LIST);
@@ -1670,11 +2921,22 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       }
     } else if is_word(ref tokens, pos, src, "pub") {
       pos = pos + 1;
+      // The grammar and docs allow `pub` on the other top-level declarations;
+      // only functions record visibility, and type/const visibility is not
+      // enforced, so the marker is consumed and the declaration is parsed by
+      // the next branch. This is what lets a module export `pub struct S[T]`.
+      if is_word(ref tokens, pos, src, "struct") ||
+         is_word(ref tokens, pos, src, "resource") ||
+         is_word(ref tokens, pos, src, "enum") ||
+         is_word(ref tokens, pos, src, "const") ||
+         is_word(ref tokens, pos, src, "let") {
+        continue;
+      }
       if !is_word(ref tokens, pos, src, "fn") {
         fail_at(ref tokens, pos, "only 'pub fn' is exported");
       }
       g_next_pub = 1;
-      register_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
+      register_parsed_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
                                     ref nodes, 0));
     } else if is_word(ref tokens, pos, src, "unsafe") {
       pos = pos + 1;
@@ -1682,14 +2944,14 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         fail_at(ref tokens, pos, "'unsafe' is only valid as 'unsafe fn'");
       }
       g_parse_unsafe = 1;
-      register_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
+      register_parsed_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
                                     ref nodes, 0));
     } else if is_word(ref tokens, pos, src, "extern") {
       pos = pos + 1;
       if !is_word(ref tokens, pos, src, "fn") {
         fail_at(ref tokens, pos, "expected 'fn' after 'extern'");
       }
-      register_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
+      register_parsed_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
                                     ref nodes, 1));
     } else if is_word(ref tokens, pos, src, "import") {
       pos = pos + 1;
@@ -1698,24 +2960,43 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       }
       let rel = ttext(ref tokens, pos, src);
       pos = pos + 1;
+      // C7.2: `import "path" as alias;`. `as` is contextual, so it adds no
+      // reserved word. Without it the namespace alias is the file stem.
+      let alias = import_stem(rel);
+      if is_word(ref tokens, pos, src, "as") {
+        pos = pos + 1;
+        alias = take_ident(ref tokens, ref pos, src);
+      }
       expect_punct(ref tokens, ref pos, src, ";");
-      let full = path_norm(g_cur_dir + rel);
+      let chosen = "";
+      import_resolve(ref tokens, pos, src, rel, ref chosen);
+      let mid = mod_id_get(chosen);
+      if mid < 0 {
+        mid = g_mod_next;
+        g_mod_next = g_mod_next + 1;
+        mod_id_set(chosen, mid);
+      }
+      let prev_alias = alias_mod_get(alias);
+      if prev_alias >= 0 && prev_alias != mid {
+        fail_at(ref tokens, pos, "duplicate import alias '" + alias +
+                "': it already names another module");
+      }
+      alias_mod_set(alias, mid);
       // A repeated path is skipped, which also stops an import cycle from
       // recursing forever (the reference refuses cycles outright).
-      if !has(ref g_modseen, full) {
-        set(ref g_modseen, full, 1);
-        let msrc = read_file(full);
+      if !has(ref g_modseen, chosen) {
+        set(ref g_modseen, chosen, 1);
+        let msrc = read_file(chosen);
         let saved_dir = g_cur_dir;
         let saved_mod = g_cur_mod;
-        g_cur_mod = g_mod_next;
-        g_mod_next = g_mod_next + 1;
-        g_cur_dir = dir_of(full);
+        g_cur_mod = mid;
+        g_cur_dir = dir_of(chosen);
         parse_program(msrc, ref data, ref nodes, ref fns);
         g_cur_dir = saved_dir;
         g_cur_mod = saved_mod;
       }
     } else {
-      register_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
+      register_parsed_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,
                                     ref nodes, 0));
     }
   }

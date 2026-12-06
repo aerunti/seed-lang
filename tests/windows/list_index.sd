@@ -1,0 +1,111 @@
+struct Box { items: List[int]; n: int; }
+struct Point { x: int; }
+
+fn value() -> int { print(1); return 9; }
+fn index() -> int { print(2); return 0; }
+fn replace_first(ref points: List[Point]) -> int {
+  let replacement = Point { x: 9 };
+  set(ref points, 0, replacement);
+  return 0;
+}
+fn show_point(point: Point, ignored: int) { print(point.x); }
+fn indexed_text() -> string {
+  let values = List[string]();
+  let text = "dynamic " + str(17);
+  push(ref values, text);
+  return values[0];
+}
+fn failed_index() -> Result[int, string] { return Result.Err("index failure"); }
+fn assign_with_failed_index() -> Result[int, string] {
+  let items = List[int]();
+  push(ref items, 5);
+  let boxes = List[Box]();
+  let item = Box { items: items, n: 0 };
+  push(ref boxes, item);
+  boxes[failed_index()?] = item;
+  return Result.Ok(1);
+}
+fn assign_with_failed_value() -> Result[int, string] {
+  let items = List[int]();
+  push(ref items, 5);
+  let boxes = List[Box]();
+  let item = Box { items: items, n: 0 };
+  push(ref boxes, item);
+  boxes[0] = Box { items: items, n: failed_index()? };
+  return Result.Ok(1);
+}
+
+fn main() {
+  let baseline = mem_live();
+  {
+    let values = List[int]();
+    push(ref values, 42);
+    values[index()] = value();
+    print(values[0]);
+    let items = List[int]();
+    push(ref items, 7);
+    let boxes = List[Box]();
+    let original = Box { items: items, n: 1 };
+    push(ref boxes, original);
+    let copy = boxes[0];
+    copy.n = 5;
+    push(ref copy.items, 8);
+    let unchanged = boxes[0];
+    print(len(unchanged.items));
+    boxes[index()] = copy;
+    let result = boxes[0];
+    print(result.n);
+    print(get(ref result.items, 0));
+    print(len(result.items));
+    boxes[0] = boxes[0];
+    let texts = List[string]();
+    push(ref texts, "old");
+    texts[0] = "new";
+    let text = texts[0];
+    print(text);
+    let dynamic_text = indexed_text();
+    print(dynamic_text);
+    texts[0] = dynamic_text;
+    texts[0] = texts[0];
+    print(texts[0]);
+    let floats = List[f64]();
+    push(ref floats, 1.5);
+    print(floats[0] == 1.5);
+    let float_value = 3.5;
+    let float_index = 0;
+    floats[float_index] = float_value;
+    let number = floats[0];
+    print(number > 3.0);
+    let distract: f64 = 7.0;
+    print(get(ref floats, 0) == 3.5);
+    set(ref floats, 0, 2.5);
+    print(pop(ref floats) == 2.5);
+    push(ref floats, 1);
+    floats[0] = 3;
+    print(get(ref floats, 0) == 3.0);
+    set(ref floats, 0, 4);
+    print(pop(ref floats) == 4.0);
+    let flags = List[bool]();
+    push(ref flags, true);
+    flags[0] = false;
+    print(flags[0]);
+    let narrow = List[u8]();
+    push(ref narrow, 1);
+    let wide = 300;
+    narrow[0] = wide;
+    print(narrow[0]);
+    let points = List[Point]();
+    let first = Point { x: 1 };
+    push(ref points, first);
+    show_point(points[0], replace_first(ref points));
+  }
+  match assign_with_failed_index() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  match assign_with_failed_value() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  print(mem_live() == baseline);
+}

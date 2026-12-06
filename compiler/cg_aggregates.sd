@@ -17,6 +17,7 @@ pub fn emit_struct_lit_heap(ref em: Buf, id: int, ref nodes: List[Node],
   let foffs = sd.foffs;
   let fds = sd;
   let vkids = node.kids;
+  let fnames = node.fields;
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);      // mov rdi, 8*k
   e32(ref em, 8 * struct_size(sidx));
   lower_call(ref em, ref patches, g_rt_alloc);
@@ -28,13 +29,10 @@ pub fn emit_struct_lit_heap(ref em: Buf, id: int, ref nodes: List[Node],
   e32(ref em, 8 * struct_size(sidx) - 8);
   let i = 0;
   while i < len(fields) {
-    let j = literal_field_index(node, get(ref fields, i));
-    if j < 0 {
-      die("seedc: unknown field '" + get(ref fields, i) + "'");
-    }
-    let t = get(ref ftypes, i);
-    let off = get(ref foffs, i);
-    let fid = get(ref vkids, j);
+    let field = field_index(sidx, get(ref fnames, i));
+    let t = get(ref ftypes, field);
+    let off = get(ref foffs, field);
+    let fid = get(ref vkids, i);
     check_bool_field(t, fid, ref nodes, ref slots);
     if is_array_type(t) {
       die("seedc: array field in a heap struct is not supported");
@@ -58,7 +56,7 @@ pub fn emit_struct_lit_heap(ref em: Buf, id: int, ref nodes: List[Node],
       lea_rdi_r15(ref em, 0 - 8 * off);
       emit_list_src(ref em, fid, ref nodes, ref slots);
       let fe = fds.felem;
-      let el = get(ref fe, i);
+      let el = get(ref fe, field);
       lower_movi(ref em, REG_RDX, 8 * el, 0);
       emit_list_copy(ref em, ref labels, ref patches, type_tag(t[5..len(t) - 1]));
       i = i + 1;
@@ -94,7 +92,8 @@ pub fn emit_struct_lit_heap(ref em: Buf, id: int, ref nodes: List[Node],
 pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
                      ref slots: Map[string, int], ref labels: List[int],
                      ref patches: List[int], ref flabels: Map[string, int],
-                     rt: int, dest: int, sidx: int, ref next_slot: int) {
+                     rt: int, dest: int, sidx: int, ref next_slot: int,
+                     track_fields: bool) {
   let node = get(ref nodes, id);
   let sd = struct_def(sidx);
   let fields = sd.fields;
@@ -114,13 +113,10 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
     }
     let i = 0;
     while i < k {
-      let j = literal_field_index(node, get(ref fields, i));
-      if j < 0 {
-        die("seedc: unknown field '" + get(ref fields, i) + "'");
-      }
-      let vid = get(ref kids, j);
-      let t = get(ref ftypes, i);
-      let off = get(ref foffs, i);
+      let field = field_index(sidx, get(ref fnames, i));
+      let vid = get(ref kids, i);
+      let t = get(ref ftypes, field);
+      let off = get(ref foffs, field);
       check_bool_field(t, vid, ref nodes, ref slots);
       if is_list_type(t) {
         let actual = list_expr_type(vid, ref nodes, ref slots);
@@ -128,23 +124,78 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
           die("seedc: incompatible List element type in field");
         }
         let vn = get(ref nodes, vid);
+        if ck_linear_list_type(t) && vn.kind == N_VAR {
+          let source = slot_of(ref slots, vn.name);
+          if is_refslot(source) || is_gslot(source) {
+            die("seedc: a resource List field requires a local");
+          }
+          emit_commit_words(ref em, ref patches, dest, 0 - 8 * off, source, 2);
+          lea_rcx_disp(ref em, slot_addr(source));
+          eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
+          e32(ref em, 0 - 1);
+          i = i + 1;
+          continue;
+        }
+        if ck_linear_list_type(t) && (vn.kind == N_CALL || vn.kind == N_TRY) {
+          emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                    ref flabels, rt, ref next_slot);
+          emit_adopt_return(ref em, ref patches, dest, RK_LIST, 0 - 8 * off);
+          mem_temp_forget(vid);
+          i = i + 1;
+          continue;
+        }
         if vn.kind == N_LISTNEW {
-          emit_void_list(ref em, slot_addr(dest) - 8 * off);
+          emit_list_store(ref em, vid, ref nodes, ref slots, ref patches,
+                          ref labels, ref flabels, rt, ref next_slot,
+                          dest + off * TAG_SCALE);
+          if track_fields {
+            lea_rdi_disp(ref em, slot_addr(dest) - 8 * off);
+            mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(t), true);
+          }
         } else {
           if !is_list_expr(vid, ref nodes, ref slots) {
             die("seedc: List field only accepts List");
           }
           if vn.kind == N_CALL || vn.kind == N_TRY {
+            // A call-returned List already carries a creation hold. Transfer
+            // the descriptor into the field instead of copying it and then
+            // trying to account for a second owner; the temp is forgotten so
+            // the statement drain cannot release the moved value.
             emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
                       ref flabels, rt, ref next_slot);
-            lower_mov(ref em, REG_ARG1, REG_ACC);
-          } else {
-            emit_list_src(ref em, vid, ref nodes, ref slots);
+            emit_adopt_return(ref em, ref patches, dest, RK_LIST, 0 - 8 * off);
+            mem_temp_forget(vid);
+            i = i + 1;
+            continue;
           }
+          emit_list_src(ref em, vid, ref nodes, ref slots);
           lea_rdi_disp(ref em, slot_addr(dest) - 8 * off);
-          let el = get(ref felem, i);
+          let el = get(ref felem, field);
           lower_movi(ref em, REG_RDX, 8 * el, 0);
           emit_list_copy(ref em, ref labels, ref patches, type_tag(t[5..len(t) - 1]));
+          if track_fields {
+            lea_rdi_disp(ref em, slot_addr(dest) - 8 * off);
+            mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(t), true);
+          }
+        }
+        i = i + 1;
+        continue;
+      }
+      if t == "bytes" {
+        let btmp = next_slot * TAG_SCALE + TAG_BYTES;
+        slot_bump(ref next_slot, 2);
+        if next_slot > MAX_SLOTS {
+          die("seedc: bytes field temporary does not fit in the frame");
+        }
+        emit_bytes_store(ref em, vid, ref nodes, ref slots, ref labels,
+                         ref patches, ref flabels, rt, btmp, ref next_slot);
+        load_disp(ref em, slot_addr(btmp));
+        store_disp(ref em, slot_addr(dest) - 8 * off);
+        load_disp(ref em, slot_addr(btmp) - 8);
+        store_disp(ref em, slot_addr(dest) - 8 * (off + 1));
+        if track_fields {
+          mem_field_lifetime(ref em, ref labels, ref patches, "bytes",
+                             0 - 8 * off, true);
         }
         i = i + 1;
         continue;
@@ -192,14 +243,14 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
         if is_user_resource(t) {
           emit_struct_store(ref em, vid, ref nodes, ref slots, ref labels,
                             ref patches, ref flabels, rt,
-                            dest + off * TAG_SCALE, fsidx3, ref next_slot);
+                            dest + off * TAG_SCALE, fsidx3, ref next_slot, track_fields);
           i = i + 1;
           continue;
         }
         if vn3.kind == N_STRUCTLIT {
           emit_struct_store(ref em, vid, ref nodes, ref slots, ref labels,
                             ref patches, ref flabels, rt,
-                            dest + off * TAG_SCALE, fsidx3, ref next_slot);
+                            dest + off * TAG_SCALE, fsidx3, ref next_slot, track_fields);
           i = i + 1;
           continue;
         }
@@ -219,11 +270,15 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
                              slot_addr(dest) - 8 * off, false,
                              slot_addr(src3), false);
           }
+          if track_fields {
+            lea_rdi_disp(ref em, slot_addr(dest) - 8 * off);
+            mem_struct_lifetime(ref em, ref labels, ref patches, fsidx3, true);
+          }
           i = i + 1;
           continue;
         }
         if vn3.kind == N_CALL || vn3.kind == N_VARIANT || vn3.kind == N_TRY ||
-           vn3.kind == N_FIELD {
+           vn3.kind == N_FIELD || vn3.kind == N_INDEX {
           // The expression yields the address of a struct (a field access does
           // too: lea rax,[rcx+off]).
           emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
@@ -231,6 +286,10 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
           lower_mov(ref em, REG_TASK, REG_ACC);   // mov r15,rax
           emit_struct_copy(ref em, ref labels, ref patches, fsidx3,
                            slot_addr(dest) - 8 * off, false, 0, true);
+          if track_fields {
+            lea_rdi_disp(ref em, slot_addr(dest) - 8 * off);
+            mem_struct_lifetime(ref em, ref labels, ref patches, fsidx3, true);
+          }
           i = i + 1;
           continue;
         }
@@ -240,8 +299,7 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
         let fvn = get(ref nodes, vid);
         if fvn.kind == N_VAR {
           // The literal takes over a handle that is already counted: store the
-          // word, invalidate the source, and cancel the +1 below so the live
-          // count does not change (the ownership only moves).
+          // word and invalidate the source. The existing hold transfers.
           let fsenc = slot_of(ref slots, fvn.name);
           if is_refslot(fsenc) || is_gslot(fsenc) {
             die("seedc: a file field requires a local handle");
@@ -252,7 +310,6 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
           lea_rcx_disp(ref em, slot_addr(fsenc));
           eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
           e32(ref em, 0 - 1);                             // mov [rcx],-1
-          mem_delta(ref em, ref patches, 0 - 1);
           i = i + 1;
           continue;
         }
@@ -266,22 +323,26 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
         eb(ref em, 0xc0);                                   // movq rax,xmm0
       }
       store_disp(ref em, slot_addr(dest) - 8 * off);
-      if t == "string" {
-        // A string field literal aliases the descriptor: hold it.
+      if t == "file" && get(ref nodes, vid).kind != N_TRY &&
+         !ck_owned_list_take(get(ref nodes, vid)) {
+        // open() acquires an uncounted handle. Account as soon as the field
+        // owns it, so a later error can release the partially built value.
+        mem_delta(ref em, ref patches, 1);
+      }
+      if t == "file" && ck_owned_list_take(get(ref nodes, vid)) {
+        mem_temp_forget(vid);
+      }
+      let alias_string = true;
+      if track_fields && t == "string" {
+        let sv = get(ref nodes, vid);
+        alias_string = sv.kind == N_VAR || sv.kind == N_FIELD || sv.kind == N_INDEX;
+      }
+      if t == "string" && alias_string {
+        // A borrowed string descriptor needs its own hold in the field.
         lower_mov(ref em, REG_ARG0, REG_ACC);
         lower_call(ref em, ref patches, g_rt_str_retain);
       }
       i = i + 1;
-    }
-    if is_user_resource(sd.name) {
-      let htypes = sd.ftypes;
-      let hf = 0;
-      while hf < len(htypes) {
-        if get(ref htypes, hf) == "file" {
-          mem_delta(ref em, ref patches, 1);
-        }
-        hf = hf + 1;
-      }
     }
     return;
   }
@@ -422,12 +483,42 @@ pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
     return;
   }
   if node.kind == N_VAR || node.kind == N_FIELD {
+    if node.kind == N_VAR && ck_linear_list_type(list_expr_type(id, ref nodes, ref slots)) {
+      let source = slot_of(ref slots, node.name);
+      if is_refslot(source) || is_gslot(source) {
+        die("seedc: a resource List move requires a local");
+      }
+      emit_commit_words(ref em, ref patches, dest, 0, source, 2);
+      lea_rcx_disp(ref em, slot_addr(source));
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
+      e32(ref em, 0 - 1);
+      return;
+    }
     let words = list_elem_words(id, ref nodes, ref slots);
     lea_var_rdi(ref em, ref patches, dest);
     emit_list_src(ref em, id, ref nodes, ref slots);
     lower_movi(ref em, REG_RDX, 8 * words, 0);
     emit_list_copy(ref em, ref labels, ref patches, list_elem_tag(ref slots, id, ref nodes));
     return;
+  }
+  if node.kind == N_CALL &&
+     (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
+    let gk = node.kids;
+    let gb = get(ref nodes, get(ref gk, 0));
+    if gb.kind == N_VAR {
+      let gmv = map_value_type(g_current_fn, gb.name);
+      if is_list_type(gmv) {
+        emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+        lower_mov(ref em, REG_ARG1, REG_ACC);
+        lea_rdi_disp(ref em, slot_addr(dest));
+        let ginner = gmv[5..len(gmv) - 1];
+        lower_movi(ref em, REG_RDX, 8 * type_words(ginner, 0), 0);
+        emit_list_copy(ref em, ref labels, ref patches, type_tag(ginner));
+        mem_list_type(dest, list_owned_sidx(gmv));
+        return;
+      }
+    }
   }
   if node.kind == N_CALL || node.kind == N_TRY {
     emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
@@ -454,6 +545,20 @@ pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
       mem_temp_forget(id);
     }
     return;
+  }
+  if node.kind == N_INDEX {
+    let lt = list_expr_type(id, ref nodes, ref slots);
+    if is_list_type(lt) {
+      // C2.2: copy the materialized inner-list temp into the destination.
+      emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      lower_mov(ref em, REG_ARG1, REG_ACC);
+      lea_rdi_disp(ref em, slot_addr(dest));
+      let inner = lt[5..len(lt) - 1];
+      lower_movi(ref em, REG_RDX, 8 * type_words(inner, 0), 0);
+      emit_list_copy(ref em, ref labels, ref patches, type_tag(inner));
+      return;
+    }
   }
   die("seedc: List value only from List[...](), variable, field or call");
 }
@@ -679,6 +784,48 @@ pub fn emit_map_set(ref em: Buf, node: Node, ref nodes: List[Node],
                 ref slots: Map[string, int], ref labels: List[int],
                 ref patches: List[int], ref flabels: Map[string, int],
                 rt: int, ref next_slot: int) {
+  let mk = node.kids;
+  let mbase = get(ref nodes, get(ref mk, 0));
+  if mbase.kind == N_VAR &&
+     is_list_type(map_value_type(g_current_fn, mbase.name)) {
+    let stname = mbase.name + "$vals";
+    let stid = add_node(ref nodes, n_var(stname));
+    let pk = List[int]();
+    push(ref pk, stid);
+    push(ref pk, get(ref mk, 2));
+    let pn = Node { kind: N_CALL, line: 0, col: 0, ival: 1, op: 0,
+                    name: "push", kids: pk, fields: List[string]() };
+    emit_list_push(ref em, pn, ref nodes, ref slots, ref labels, ref patches,
+                   ref flabels, rt, ref next_slot);
+    let senc = slot_of(ref slots, stname);
+    lea_var_rcx(ref em, ref patches, senc);
+    lower_ld(ref em, REG_ACC, REG_IDX, 0);
+    lower_movi(ref em, REG_RDX, 1, 0);
+    eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xd0);  // sub rax,rdx
+    let islot = next_slot;
+    slot_bump(ref next_slot, 1);
+    store_slot(ref em, islot * TAG_SCALE);
+    let idxname = "$mapidx" + str(islot);
+    set(ref slots, idxname, islot * TAG_SCALE);
+    let idxid = add_node(ref nodes, n_var(idxname));
+    let sk = List[int]();
+    push(ref sk, get(ref mk, 0));
+    push(ref sk, get(ref mk, 1));
+    push(ref sk, idxid);
+    let sn = Node { kind: N_CALL, line: 0, col: 0, ival: 1, op: 0,
+                    name: "set", kids: sk, fields: List[string]() };
+    emit_map_set_int(ref em, sn, ref nodes, ref slots, ref labels, ref patches,
+                     ref flabels, rt, ref next_slot);
+    return;
+  }
+  emit_map_set_int(ref em, node, ref nodes, ref slots, ref labels, ref patches,
+                   ref flabels, rt, ref next_slot);
+}
+
+fn emit_map_set_int(ref em: Buf, node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int], ref labels: List[int],
+                ref patches: List[int], ref flabels: Map[string, int],
+                rt: int, ref next_slot: int) {
   let kids = node.kids;
   let enc = map_target(ref nodes, node, ref slots);
   emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
@@ -762,6 +909,36 @@ pub fn emit_map_set(ref em: Buf, node: Node, ref nodes: List[Node],
 }
 
 pub fn emit_map_get(ref em: Buf, node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int], ref labels: List[int],
+                ref patches: List[int], ref flabels: Map[string, int],
+                rt: int, ref next_slot: int) {
+  let mk = node.kids;
+  let mbase = get(ref nodes, get(ref mk, 0));
+  if mbase.kind == N_VAR &&
+     is_list_type(map_value_type(g_current_fn, mbase.name)) {
+    emit_map_get_int(ref em, node, ref nodes, ref slots, ref labels, ref patches,
+                     ref flabels, rt, ref next_slot);
+    let islot = next_slot;
+    slot_bump(ref next_slot, 1);
+    store_slot(ref em, islot * TAG_SCALE);
+    let idxname = "$mapidx" + str(islot);
+    set(ref slots, idxname, islot * TAG_SCALE);
+    let stid = add_node(ref nodes, n_var(mbase.name + "$vals"));
+    let idxid = add_node(ref nodes, n_var(idxname));
+    let nk = List[int]();
+    push(ref nk, stid);
+    push(ref nk, idxid);
+    let nin = Node { kind: N_INDEX, line: 0, col: 0, ival: 0, op: 0,
+                     name: "", kids: nk, fields: List[string]() };
+    emit_list_get(ref em, nin, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+    return;
+  }
+  emit_map_get_int(ref em, node, ref nodes, ref slots, ref labels, ref patches,
+                   ref flabels, rt, ref next_slot);
+}
+
+fn emit_map_get_int(ref em: Buf, node: Node, ref nodes: List[Node],
                 ref slots: Map[string, int], ref labels: List[int],
                 ref patches: List[int], ref flabels: Map[string, int],
                 rt: int, ref next_slot: int) {
@@ -1078,6 +1255,10 @@ pub fn emit_struct_copy(ref em: Buf, ref labels: List[int], ref patches: List[in
   while i < k {
     let t = get(ref ftypes, i);
     let off = get(ref foffs, i);
+    if t == "bytes" {
+      die("seedc: copying a struct with a bytes field is not supported; " +
+          "rebuild the struct");
+    }
     if is_list_type(t) {
       if dest_reg {
         lea_rdi_r15(ref em, dest_disp - 8 * off);
@@ -1186,16 +1367,52 @@ pub fn emit_list_push(ref em: Buf, node: Node, ref nodes: List[Node],
   let vid = get(ref kids, 1);
   let vnode = get(ref nodes, vid);
   let vtag = expr_tag(vid, ref nodes, ref slots);
-  if (etag == TAG_STR && vtag != TAG_STR) || (etag != TAG_STR && vtag == TAG_STR) ||
-     (etag == 0 && vtag == 1) {
+  if vtag != etag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes)) {
     die("seedc: push of value incompatible with the List element");
   }
   if st && vtag != etag {
     die("seedc: push of struct incompatible with the List element");
   }
+  if etag == TAG_LIST {
+    // C2.1: move a whole inner List descriptor into the outer List. The
+    // source word is set to the moved sentinel (-1) so its scope release is
+    // skipped; the outer list's walker releases the inner data on drop.
+    if vnode.kind != N_VAR {
+      die("seedc: push of a nested List requires an owned list variable");
+    }
+    let src = slot_of(ref slots, vnode.name);
+    lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
+    lower_mov(ref em, REG_ARG0, REG_IDX);
+    lower_movi(ref em, REG_ARG1, 8 * words, 0);
+    lower_call(ref em, ref patches, g_rt_list_reserve);
+    lower_lea(ref em, REG_IDX, REG_ACC, 8 * words - 8); // rcx = element end
+    lea_rax_disp(ref em, slot_addr(src));               // rax = &source len
+    lower_mov(ref em, REG_RDX, REG_ACC);
+    lower_ld(ref em, REG_ACC, REG_RDX, 0);
+    lower_st(ref em, REG_ACC, REG_IDX, 0);
+    lower_ld8(ref em, REG_ACC, REG_RDX, 0 - 8);
+    lower_st8(ref em, REG_ACC, REG_IDX, 0 - 8);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x02);  // mov qword [rdx],-1
+    e32(ref em, 0 - 1);
+    return;
+  }
   if !st {
-    emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
-              ref flabels, rt, ref next_slot);
+    if etag == TAG_F64 {
+      emit_f64_value(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                     ref flabels, rt, ref next_slot);
+    } else {
+      emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+    }
+    if etag == TAG_F64 {
+      eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x7e); eb(ref em, 0xc0); // movq rax, xmm0
+    }
+    let list_type = list_expr_type(tid, ref nodes, ref slots);
+    if is_list_type(list_type) {
+      let element_type = list_type[5..len(list_type) - 1];
+      if width_of(element_type) > 0 { emit_norm(ref em, width_of(element_type)); }
+    }
     if etag == TAG_STR {
       // The list element aliases the descriptor: hold it (P3 string RC).
       lower_mov(ref em, REG_ARG0, REG_ACC);
@@ -1208,6 +1425,44 @@ pub fn emit_list_push(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_call(ref em, ref patches, g_rt_list_reserve);
     lower_pop(ref em, REG_IDX);                                       // pop rcx (value)
     lower_st(ref em, REG_IDX, REG_ACC, 0);   // mov [rax],rcx
+    if etag == TAG_FILE {
+      if vnode.kind == N_VAR {
+        let source = slot_of(ref slots, vnode.name);
+        lea_rcx_disp(ref em, slot_addr(source));
+        eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01); e32(ref em, 0 - 1);
+      } else if vnode.kind == N_CALL && vnode.name == "open" {
+        mem_delta(ref em, ref patches, 1);
+      } else if ck_owned_list_take(vnode) {
+        mem_temp_forget(vid);
+      }
+    }
+    return;
+  }
+  if vnode.kind != N_VAR {
+    // Finish the element before growing the list. A `?` in the expression
+    // can return without exposing an incomplete element to list cleanup.
+    emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+              ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);
+    lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
+    lower_mov(ref em, REG_ARG0, REG_IDX);
+    lower_movi(ref em, REG_ARG1, 8 * words, 0);
+    lower_call(ref em, ref patches, g_rt_list_reserve);
+    lower_pop(ref em, REG_POOL_B);
+    lower_lea(ref em, REG_TASK, REG_ACC, 8 * words - 8);
+    if vnode.kind == N_CALL || vnode.kind == N_TRY || vnode.kind == N_STRUCTLIT {
+      let iw = 0;
+      while iw < struct_size(etag - 1) {
+        lower_ld32(ref em, REG_ACC, REG_POOL_B, 0 - 8 * iw);
+        lower_st32(ref em, REG_ACC, REG_TASK, 0 - 8 * iw);
+        iw = iw + 1;
+      }
+      if vnode.kind == N_STRUCTLIT || ck_owned_list_take(vnode) { mem_temp_forget(vid); }
+    } else {
+      emit_struct_copy(ref em, ref labels, ref patches, etag - 1, 0, true, 0, true);
+      lower_mov(ref em, REG_ARG0, REG_TASK);
+      mem_struct_lifetime(ref em, ref labels, ref patches, etag - 1, true);
+    }
     return;
   }
   lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
@@ -1218,6 +1473,16 @@ pub fn emit_list_push(ref em: Buf, node: Node, ref nodes: List[Node],
   lower_mov(ref em, REG_TASK, REG_ACC);     // mov r15,rax
   if vnode.kind == N_VAR {
     let src = slot_of(ref slots, vnode.name);
+    if ck_linear_tag(etag) {
+      let word = 0;
+      while word < struct_size(etag - 1) {
+        load_disp(ref em, slot_addr(src) - 8 * word);
+        lower_st32(ref em, REG_ACC, REG_TASK, 0 - 8 * word);
+        word = word + 1;
+      }
+      emit_res_clear(ref em, src, etag - 1);
+      return;
+    }
     if is_refslot(src) {
       lower_ld32(ref em, REG_POOL_B, REG_FP, ref_disp(src));  // mov r14,[rbp+d]
       emit_struct_copy(ref em, ref labels, ref patches, etag - 1, 0, true, 0, true);
@@ -1232,75 +1497,6 @@ pub fn emit_list_push(ref em: Buf, node: Node, ref nodes: List[Node],
     mem_struct_lifetime(ref em, ref labels, ref patches, etag - 1, true);
     return;
   }
-  if vnode.kind != N_STRUCTLIT {
-    lower_push(ref em, REG_TASK);  // push r15
-    emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
-              ref flabels, rt, ref next_slot);
-    lower_mov(ref em, REG_POOL_B, REG_ACC);   // mov r14,rax
-    lower_pop(ref em, REG_TASK);  // pop r15
-    let kw = struct_size(etag - 1);
-    let iw = 0;
-    while iw < kw {
-      lower_ld32(ref em, REG_ACC, REG_POOL_B, 0 - 8 * iw);  // mov rax,[r14-8w]
-      lower_st32(ref em, REG_ACC, REG_TASK, 0 - 8 * iw);  // mov [r15-8w],rax
-      iw = iw + 1;
-    }
-    return;
-  }
-  let sidx = struct_sidx(vnode.name);
-  let sd = struct_def(sidx);
-  let fields = sd.fields;
-  let ftypes = sd.ftypes;
-  let foffs = sd.foffs;
-  let felem = sd.felem;
-  let vkids = vnode.kids;
-  let i = 0;
-  while i < len(fields) {
-    let j = literal_field_index(vnode, get(ref fields, i));
-    if j < 0 {
-      die("seedc: unknown field '" + get(ref fields, i) + "'");
-    }
-    let t = get(ref ftypes, i);
-    let off = get(ref foffs, i);
-    let fid = get(ref vkids, j);
-    check_bool_field(t, fid, ref nodes, ref slots);
-    if is_array_type(t) {
-      die("seedc: array field in a heap struct is not supported");
-    }
-    if is_list_type(t) {
-      let actual = list_expr_type(fid, ref nodes, ref slots);
-      if actual != "" && actual != t {
-        die("seedc: incompatible List element type in field");
-      }
-      let fn2 = get(ref nodes, fid);
-      if fn2.kind == N_LISTNEW {
-        eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);  // xor rax,rax
-        mov_off_r15(ref em, 0 - 8 * off);
-        mov_off_r15(ref em, 0 - 8 * off - 8);
-      } else {
-        if !is_list_expr(fid, ref nodes, ref slots) {
-          die("seedc: List field only accepts List");
-        }
-        lea_rdi_r15(ref em, 0 - 8 * off);
-        emit_list_src(ref em, fid, ref nodes, ref slots);
-        let el = get(ref felem, i);
-        lower_movi(ref em, REG_RDX, 8 * el, 0);
-        emit_list_copy(ref em, ref labels, ref patches, type_tag(t[5..len(t) - 1]));
-      }
-      i = i + 1;
-      continue;
-    }
-    lower_push(ref em, REG_TASK);  // push r15
-    emit_expr(ref em, fid, ref nodes, ref slots, ref labels, ref patches,
-              ref flabels, rt, ref next_slot);
-    lower_pop(ref em, REG_TASK);  // pop r15
-    mov_off_r15(ref em, 0 - 8 * off);
-    i = i + 1;
-  }
-  // The built element owns its (possibly fresh) nested lists: hold them here
-  // so the list's scope drain releases exactly what was charged.
-  lower_mov(ref em, REG_ARG0, REG_TASK);
-  mem_struct_lifetime(ref em, ref labels, ref patches, etag - 1, true);
 }
 
 pub fn emit_list_get(ref em: Buf, node: Node, ref nodes: List[Node],
@@ -1313,6 +1509,45 @@ pub fn emit_list_get(ref em: Buf, node: Node, ref nodes: List[Node],
   let words = list_elem_words(tid, ref nodes, ref slots);
   let etag = list_elem_tag(ref slots, tid, ref nodes);
   let st = etag >= 2 && etag < TAG_BUF;
+  if etag == TAG_LIST {
+    // C2.2: reading an inner List element materializes a deep copy in a temp
+    // descriptor. The enclosing statement drain releases it.
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
+    eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);     // cmp rax,[rcx]
+    panic_over(ref em, ref labels, ref patches, 0x72,
+               g_msg_index_off, g_msg_index_len);
+    lower_ld8(ref em, REG_RDX, REG_IDX, -8);  // mov rdx,[rcx-8]
+    if 8 * words <= 127 {
+      eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0);   // imul rax,rax,imm8
+      eb(ref em, 8 * words);
+    } else {
+      eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);   // imul rax,rax,imm32
+      e32(ref em, 8 * words);
+    }
+    eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);     // add rax,rdx
+    eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 8 * words); // add rax,bytes
+    let tmp = next_slot * TAG_SCALE + TAG_LIST;
+    slot_bump(ref next_slot, 2);
+    if next_slot > MAX_SLOTS {
+      die("seedc: nested List read does not fit in the frame");
+    }
+    lower_mov(ref em, REG_ARG1, REG_ACC);      // rsi = source descriptor
+    lea_rdi_disp(ref em, slot_addr(tmp));      // rdi = destination descriptor
+    let lt0 = list_expr_type(tid, ref nodes, ref slots);
+    let inner0 = lt0[5..len(lt0) - 1];
+    let ie0 = inner0[5..len(inner0) - 1];
+    lower_movi(ref em, REG_RDX, 8 * type_words(ie0, 0), 0);
+    emit_list_copy(ref em, ref labels, ref patches, type_tag(ie0));
+    mem_list_type(tmp, list_owned_sidx(inner0));
+    mem_hold_site(ref em, ref labels, ref patches, tmp, RK_LIST);
+    push(ref g_temp_nodes, 0 - 1);
+    push(ref g_temp_slots, tmp);
+    push(ref g_temp_kinds, RK_LIST_FRAME);
+    lea_rax_disp(ref em, slot_addr(tmp));
+    return;
+  }
   emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
             ref patches, ref flabels, rt, ref next_slot);
   lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
@@ -1348,12 +1583,59 @@ pub fn emit_list_get(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_mov(ref em, REG_ARG0, REG_ACC);
     lower_call(ref em, ref patches, g_rt_str_retain);
   }
+  if etag == TAG_F64 {
+    eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+    eb(ref em, 0x6e); eb(ref em, 0xc0); // movq xmm0, rax
+  }
+}
+
+pub fn emit_list_elem_addr(ref em: Buf, node: Node, ref nodes: List[Node],
+                           ref slots: Map[string, int], ref labels: List[int],
+                           ref patches: List[int], ref flabels: Map[string, int],
+                           rt: int, ref next_slot: int) {
+  // Address of a scalar element for a `ref` argument: same bounds check and
+  // element arithmetic as emit_list_get, but the value is not loaded.
+  let kids = node.kids;
+  let tid = get(ref kids, 0);
+  let words = list_elem_words(tid, ref nodes, ref slots);
+  emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);     // cmp rax,[rcx]
+  panic_over(ref em, ref labels, ref patches, 0x72,
+             g_msg_index_off, g_msg_index_len);
+  lower_ld8(ref em, REG_RDX, REG_IDX, -8);  // mov rdx,[rcx-8]
+  if 8 * words <= 127 {
+    eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0);   // imul rax,rax,imm8
+    eb(ref em, 8 * words);
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);   // imul rax,rax,imm32
+    e32(ref em, 8 * words);
+  }
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);     // add rax,rdx
+  lower_lea(ref em, REG_ACC, REG_ACC, 8 * words);
+}
+
+pub fn emit_list_file_borrow(ref em: Buf, node: Node, ref nodes: List[Node],
+                             ref slots: Map[string, int], ref labels: List[int],
+                             ref patches: List[int], ref flabels: Map[string, int],
+                             rt: int, ref next_slot: int) {
+  let kids = node.kids;
+  emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);
+  panic_over(ref em, ref labels, ref patches, 0x72, g_msg_index_off, g_msg_index_len);
+  lower_ld8(ref em, REG_RDX, REG_IDX, -8);
+  eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); eb(ref em, 8);
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);
+  lower_lea(ref em, REG_ACC, REG_ACC, 8);
 }
 
 pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
                  ref slots: Map[string, int], ref labels: List[int],
                  ref patches: List[int], ref flabels: Map[string, int],
-                 rt: int, ref next_slot: int) {
+                 rt: int, ref next_slot: int, ordered: bool) {
   let kids = node.kids;
   let enc = list_target(ref nodes, node, ref slots);
   let tid = get(ref kids, 0);
@@ -1363,31 +1645,114 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
   let vid = get(ref kids, 2);
   let vnode = get(ref nodes, vid);
   let vtag = expr_tag(vid, ref nodes, ref slots);
-  if (etag == TAG_STR && vtag != TAG_STR) || (etag != TAG_STR && vtag == TAG_STR) ||
-     (etag == 0 && vtag == 1) ||
-     (st && vtag != etag) {
+  if (ordered && etag != vtag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes))) ||
+     (!ordered && ((etag == TAG_STR && vtag != TAG_STR) ||
+      (etag != TAG_STR && vtag == TAG_STR) || (etag == 0 && vtag == 1) ||
+      (st && vtag != etag))) {
     die("seedc: set of value incompatible with the List element");
   }
-  if st && vnode.kind != N_VAR && vnode.kind != N_STRUCTLIT {
+  if st && !ordered && vnode.kind != N_VAR && vnode.kind != N_STRUCTLIT {
     die("seedc: set of struct in List requires variable or literal");
+  }
+  let temp = 0;
+  let temp_mark = len(g_temp_slots);
+  if ordered && st {
+    temp = next_slot * TAG_SCALE + etag;
+    slot_bump(ref next_slot, struct_size(etag - 1));
+    if next_slot > MAX_SLOTS { die("seedc: assignment temporary does not fit in the frame"); }
+    if vnode.kind == N_STRUCTLIT {
+      lower_movi(ref em, REG_ACC, 0, 0);
+      let word = 0;
+      while word < struct_size(etag - 1) {
+        store_disp(ref em, slot_addr(temp) - 8 * word);
+        word = word + 1;
+      }
+      push(ref g_temp_nodes, vid);
+      push(ref g_temp_slots, temp);
+      push(ref g_temp_kinds, RK_USER_BASE + etag - 1);
+      emit_struct_store(ref em, vid, ref nodes, ref slots, ref labels,
+                        ref patches, ref flabels, rt, temp, etag - 1, ref next_slot, true);
+    } else if vnode.kind == N_VAR {
+      emit_struct_store(ref em, vid, ref nodes, ref slots, ref labels,
+                        ref patches, ref flabels, rt, temp, etag - 1, ref next_slot, false);
+      lea_rdi_disp(ref em, slot_addr(temp));
+      mem_struct_lifetime(ref em, ref labels, ref patches, etag - 1, true);
+    } else {
+      emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      lower_mov(ref em, REG_TASK, REG_ACC);
+      emit_struct_copy(ref em, ref labels, ref patches, etag - 1,
+                       slot_addr(temp), false, 0, true);
+      lea_rdi_disp(ref em, slot_addr(temp));
+      mem_struct_lifetime(ref em, ref labels, ref patches, etag - 1, true);
+    }
+    // An early return while evaluating the index must release the snapshot.
+    if vnode.kind != N_STRUCTLIT {
+      push(ref g_temp_nodes, vid);
+      push(ref g_temp_slots, temp);
+      push(ref g_temp_kinds, RK_USER_BASE + etag - 1);
+    }
+  }
+  if ordered && !st {
+    if etag == TAG_F64 {
+      emit_f64_value(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                     ref flabels, rt, ref next_slot);
+    } else {
+      emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+    }
+    let list_type = list_expr_type(tid, ref nodes, ref slots);
+    if is_list_type(list_type) {
+      let element_type = list_type[5..len(list_type) - 1];
+      if width_of(element_type) > 0 { emit_norm(ref em, width_of(element_type)); }
+    }
+    if etag == TAG_F64 {
+      eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x7e); eb(ref em, 0xc0); // movq rax, xmm0
+    }
+    if etag == TAG_STR {
+      lower_mov(ref em, REG_ARG0, REG_ACC);
+      lower_call(ref em, ref patches, g_rt_str_retain);
+    }
+    if etag == TAG_STR {
+      let strtemp = next_slot * TAG_SCALE + TAG_STR;
+      slot_bump(ref next_slot, 1);
+      if next_slot > MAX_SLOTS { die("seedc: assignment temporary does not fit in the frame"); }
+      store_disp(ref em, slot_addr(strtemp));
+      push(ref g_temp_nodes, vid);
+      push(ref g_temp_slots, strtemp);
+      push(ref g_temp_kinds, RK_STR);
+    }
+    lower_push(ref em, REG_ACC);
   }
   emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
             ref patches, ref flabels, rt, ref next_slot);
-  lower_push(ref em, REG_ACC);                                         // push index
-  if !st {
-    emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
-              ref flabels, rt, ref next_slot);
+  if !ordered { lower_push(ref em, REG_ACC); }
+  if !ordered && !st {
+    if etag == TAG_F64 {
+      emit_f64_value(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                     ref flabels, rt, ref next_slot);
+    } else {
+      emit_expr(ref em, vid, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+    }
+    if etag == TAG_F64 {
+      eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x7e); eb(ref em, 0xc0); // movq rax, xmm0
+    }
+    let list_type = list_expr_type(tid, ref nodes, ref slots);
+    if is_list_type(list_type) {
+      let element_type = list_type[5..len(list_type) - 1];
+      if width_of(element_type) > 0 { emit_norm(ref em, width_of(element_type)); }
+    }
     if etag == TAG_STR {
-      // The stored element aliases the descriptor: hold it (P3 string RC).
-      // The displaced element is not released here: string elements have no
-      // release walk yet (deferred; the list itself leaks nothing but is not
-      // charged).
       lower_mov(ref em, REG_ARG0, REG_ACC);
       lower_call(ref em, ref patches, g_rt_str_retain);
     }
     lower_mov(ref em, REG_DIV, REG_ACC);   // mov rbx,rax
   }
-  lower_pop(ref em, REG_ACC);                                         // pop rax (index)
+  if ordered && !st { lower_pop(ref em, REG_DIV); }
+  if !ordered { lower_pop(ref em, REG_ACC); }
   lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
   eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);     // cmp rax,[rcx]
   panic_over(ref em, ref labels, ref patches, 0x72,        // jb over panic
@@ -1395,6 +1760,7 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
   lower_ld8(ref em, REG_RDX, REG_IDX, -8);  // mov rdx,[rcx-8]
   if !st && words == 1 {
     lower_stix(ref em, REG_DIV, REG_RDX, REG_ACC, 8);  // mov [rdx+rax*8+8],rbx
+    if ordered && etag == TAG_STR { mem_temp_forget(vid); }
     return;
   }
   if 8 * words <= 127 {
@@ -1418,6 +1784,14 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
   // scope deficit; the corrected protocol is +8 and a balanced ledger).
   lower_mov(ref em, REG_ARG0, REG_TASK);
   mem_struct_lifetime(ref em, ref labels, ref patches, etag - 1, false);
+  if ordered {
+    emit_struct_copy(ref em, ref labels, ref patches, etag - 1, 0, true,
+                     slot_addr(temp), false);
+    lower_mov(ref em, REG_ARG0, REG_TASK);
+    mem_struct_lifetime(ref em, ref labels, ref patches, etag - 1, true);
+    mem_temp_release(ref em, ref labels, ref patches, temp_mark, true);
+    return;
+  }
   if vnode.kind == N_VAR {
     let src = slot_of(ref slots, vnode.name);
     if is_refslot(src) {
@@ -1518,6 +1892,121 @@ pub fn emit_list_pop(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   lower_ld(ref em, REG_ACC, REG_ACC, 0);     // mov rax,[rax]
+  if etag == TAG_F64 {
+    eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+    eb(ref em, 0x6e); eb(ref em, 0xc0); // movq xmm0, rax
+  }
+}
+
+pub fn emit_list_pop_owned(ref em: Buf, id: int, node: Node, ref nodes: List[Node],
+                           ref slots: Map[string, int], ref labels: List[int],
+                           ref patches: List[int], ref flabels: Map[string, int],
+                           rt: int, ref next_slot: int) {
+  let kids = node.kids;
+  let etag = list_elem_tag(ref slots, get(ref kids, 0), ref nodes);
+  let sidx = 0;
+  let words = 1;
+  if etag != TAG_FILE {
+    sidx = etag - 1;
+    words = struct_size(sidx);
+  }
+  let temp = next_slot * TAG_SCALE + etag;
+  slot_bump(ref next_slot, words);
+  if next_slot > MAX_SLOTS { die("seedc: popped resource does not fit in the frame"); }
+  emit_list_pop(ref em, node, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt);
+  if etag == TAG_FILE {
+    store_disp(ref em, slot_addr(temp));
+  } else {
+    lower_mov(ref em, REG_TASK, REG_ACC);
+    let i = 0;
+    while i < words {
+      lower_ld32(ref em, REG_ACC, REG_TASK, 0 - 8 * i);
+      store_disp(ref em, slot_addr(temp) - 8 * i);
+      i = i + 1;
+    }
+  }
+  mem_delta(ref em, ref patches, 0 - 8);
+  push(ref g_temp_nodes, id);
+  push(ref g_temp_slots, temp);
+  if etag == TAG_FILE {
+    push(ref g_temp_kinds, RK_FILE);
+    load_disp(ref em, slot_addr(temp));
+  } else {
+    push(ref g_temp_kinds, RK_USER_BASE + sidx);
+    lea_rax_disp(ref em, slot_addr(temp));
+  }
+}
+
+pub fn emit_list_remove(ref em: Buf, id: int, node: Node, ref nodes: List[Node],
+                        ref slots: Map[string, int], ref labels: List[int],
+                        ref patches: List[int], ref flabels: Map[string, int],
+                        rt: int, ref next_slot: int) {
+  let kids = node.kids;
+  let tid = get(ref kids, 0);
+  let etag = list_elem_tag(ref slots, tid, ref nodes);
+  let sidx = 0;
+  let words = 1;
+  if etag != TAG_FILE {
+    sidx = etag - 1;
+    words = struct_size(sidx);
+  }
+  let width = 8 * words;
+  let temp = next_slot * TAG_SCALE + etag;
+  slot_bump(ref next_slot, words);
+  if next_slot > MAX_SLOTS { die("seedc: removed resource does not fit in the frame"); }
+
+  emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+            ref patches, ref flabels, rt, ref next_slot);
+  lea_list_target_rcx(ref em, node, ref nodes, ref slots, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01); // cmp rax,[rcx]
+  panic_over(ref em, ref labels, ref patches, 0x72, g_msg_index_off, g_msg_index_len);
+  lower_ld(ref em, REG_R10, REG_IDX, 0);
+  lower_lea(ref em, REG_R10, REG_R10, 0 - 1);
+  lower_st(ref em, REG_R10, REG_IDX, 0); // new length
+  eb(ref em, 0x49); eb(ref em, 0x29); eb(ref em, 0xc2); // r10 = new length - index
+  lower_ld8(ref em, REG_RDX, REG_IDX, -8);
+  if width <= 127 {
+    eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); eb(ref em, width);
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0); e32(ref em, width);
+  }
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);
+  lower_lea(ref em, REG_TASK, REG_ACC, width);
+  let w = 0;
+  while w < words {
+    lower_ld32(ref em, REG_ACC, REG_TASK, 0 - 8 * w);
+    store_disp(ref em, slot_addr(temp) - 8 * w);
+    w = w + 1;
+  }
+  lower_lea(ref em, REG_POOL_B, REG_TASK, width);
+  let done = nlabel(ref labels);
+  let loop = nlabel(ref labels);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2); // test r10,r10
+  lower_jcond(ref em, ref patches, CC_E, done);
+  bindl(ref em, ref labels, loop);
+  w = 0;
+  while w < words {
+    lower_ld32(ref em, REG_ACC, REG_POOL_B, 0 - 8 * w);
+    lower_st32(ref em, REG_ACC, REG_TASK, 0 - 8 * w);
+    w = w + 1;
+  }
+  lower_lea(ref em, REG_TASK, REG_TASK, width);
+  lower_lea(ref em, REG_POOL_B, REG_POOL_B, width);
+  lower_lea(ref em, REG_R10, REG_R10, 0 - 1);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);
+  lower_jcond(ref em, ref patches, CC_NE, loop);
+  bindl(ref em, ref labels, done);
+  mem_delta(ref em, ref patches, 0 - 8);
+  push(ref g_temp_nodes, id);
+  push(ref g_temp_slots, temp);
+  if etag == TAG_FILE {
+    push(ref g_temp_kinds, RK_FILE);
+    load_disp(ref em, slot_addr(temp));
+  } else {
+    push(ref g_temp_kinds, RK_USER_BASE + sidx);
+    lea_rax_disp(ref em, slot_addr(temp));
+  }
 }
 
 pub fn emit_append_u8(ref em: Buf, node: Node, ref nodes: List[Node],

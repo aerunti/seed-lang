@@ -1,0 +1,4 @@
+fn main() {
+  let files = List[file]();
+  let item = files[0];
+}

@@ -1,0 +1,8 @@
+fn main() {
+  let xs = List[int]();
+  push(ref xs, 1);
+  for x in xs {
+    push(ref xs, 2);
+    print(x);
+  }
+}

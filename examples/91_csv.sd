@@ -1,0 +1,42 @@
+// CSV-shaped data with the nested-container surface: rows of cells, indexed
+// reads, a Map of rows, and a total parsed from the second column.
+fn main() {
+  let before = mem_live();
+  {
+    let text = "ana,3\nbo,5\ncy,7\n";
+    let rows = List[List[string]]();
+    let row = List[string]();
+    let cell = "";
+    let i = 0;
+    while i < len(text) {
+      let c = text[i..i + 1];
+      if c == "," {
+        push(ref row, cell);
+        cell = "";
+      } else if c == "\n" {
+        push(ref row, cell);
+        push(ref rows, row);
+        row = List[string]();
+        cell = "";
+      } else {
+        cell = cell + c;
+      }
+      i = i + 1;
+    }
+
+    let by_name = Map[string,List[string]]();
+    let total = 0;
+    let k = 0;
+    while k < len(rows) {
+      let r = rows[k];
+      print(r[0]);
+      total = total + int(r[1]);
+      set(ref by_name, r[0], r);
+      k = k + 1;
+    }
+    let bo = by_name["bo"];
+    print(bo[1]);
+    print(total);
+  }
+  print(mem_live() == before);
+}

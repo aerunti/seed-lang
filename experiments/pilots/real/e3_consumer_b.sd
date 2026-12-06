@@ -1,0 +1,12 @@
+import "e3_concrete_lib.sd";
+
+pub fn write_fs_stack() -> int {
+  let s = stack_fs_new();
+  stack_fs_push(ref s, fs_out_open("e3_a.tmp"));
+  stack_fs_push(ref s, fs_out_open("e3_b.tmp"));
+  let b = stack_fs_pop(ref s);
+  fs_out_write(ref b, "b\n");
+  let a = stack_fs_pop(ref s);
+  fs_out_write(ref a, "a\n");
+  return 2;
+}

@@ -1,0 +1,15 @@
+struct P { a: int; b: int; }
+
+fn main() {
+  let ps = List[P]();
+  push(ref ps, P { a: 1, b: 2 });
+  push(ref ps, P { a: 3, b: 4 });
+  let total = 0;
+  for p in ps {
+    total = total + p.a + p.b;
+    p.a = 99;
+  }
+  print(total);
+  print(ps[0].a);
+  print(ps[1].b);
+}

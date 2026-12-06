@@ -1,0 +1,5 @@
+fn main() {
+  let handle = open("unused.tmp", "w");
+  let values = List[file]();
+  set(ref values, 0, handle);
+}

@@ -1,0 +1,22 @@
+struct Pair { a: int; b: int; }
+
+fn first() -> int { print(1); return 3; }
+fn second() -> int { print(2); return 4; }
+
+fn make_pair() -> Pair {
+  return Pair { b: first(), a: second() };
+}
+
+fn main() {
+  let local = Pair { b: first(), a: second() };
+  print(local.a);
+  print(local.b);
+  let returned = make_pair();
+  print(returned.a);
+  print(returned.b);
+  let values = List[Pair]();
+  push(ref values, Pair { b: first(), a: second() });
+  let item = get(ref values, 0);
+  print(item.a);
+  print(item.b);
+}

@@ -1,0 +1,12 @@
+fn inc(ref x: int) { x = x + 1; }
+fn add(ref x: int, y: int) { x = x + y; }
+
+fn main() {
+  let xs = List[int]();
+  push(ref xs, 1);
+  push(ref xs, 2);
+  inc(ref xs[0]);
+  add(ref xs[1], 10);
+  print(xs[0]);
+  print(xs[1]);
+}

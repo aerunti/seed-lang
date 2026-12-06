@@ -1,0 +1,20 @@
+struct P { a: int; b: int; }
+
+fn main() {
+  let ps = List[P]();
+  push(ref ps, P { a: 1, b: 2 });
+  push(ref ps, P { a: 3, b: 4 });
+  print(ps[1].b);
+  ps[0].a = 10;
+  ps[1].b = 40;
+  print(ps[0].a);
+  print(ps[1].b);
+  let i = 0;
+  ps[i].a = ps[i].a + 5;
+  print(ps[0].a);
+  let m: [2][2]int = [[0, 0], [0, 0]];
+  let r = 1;
+  let c = 0;
+  m[r][c] = 9;
+  print(m[1][0]);
+}

@@ -1,0 +1,1 @@
+fn main() { let values = List[int](); values[0] = 7; }

@@ -3,6 +3,62 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [0.1.6-alpha] - 2026-12-05
+
+### Added
+
+- Nested containers: `List[List[T]]` (rows move into the outer list, reads
+  deep-copy, `grid[i][j] = x` writes in place) and `Map[string,List[T]]`
+  through a per-map value store (`set` moves, `get`/`m[k]` copies, drop is
+  recursive).
+- `bytes` fields in structs and resources: two words, deep copy on
+  construction and `let c = s.b`, release on scope exit; field assignment and
+  whole-struct copies are still refused.
+- Import resolution by target: `import "a/b.sd"` tries `a/b/<target>.sd`
+  (`linux`, `windows`, `macos`, `bare`) before `a/b.sd`, with target/tried-path
+  diagnostics and an ambiguity refusal.
+- `import "a/b.sd" as alias` and `alias.pub_fn(args)`; `pub` is enforced for
+  qualified calls, and the default alias is the file stem.
+- `for k, v in Map[string,int]` yields the value in insertion order.
+- `file_exists(path)` (safe builtins 26 -> 27), used by the import resolver and
+  emitted only when called.
+
+### Changed
+
+- `for-in` refuses mutation of the container it walks (`push`, `pop`,
+  `remove_at`, `set`, `l[i] = x`, assignment); reads with `get`/`m[k]` stay
+  valid.
+- A loop that moves a value and rebinds it (`push(ref rows, row); row =
+  List[T]();`) is accepted; the join now checks live moves instead of the raw
+  move ledger, so CSV/JSON row builders work. Moving without rebinding still
+  fails.
+- `Map[string,List[string]]` reads use the correct two-word element tag and
+  stride; `examples/91_csv.sd` adds the executed CSV adoption case (rows,
+  indexed reads, map of rows, `mem_live` baseline).
+- `examples/92_json.sd` adds the executed JSON-shaped case: a matrix parsed
+  into `List[List[int]]` through a `ref` parameter, deep-copy row reads, and an
+  object parsed into `Map[string,List[int]]`. `ref List[List[T]]` parameters now
+  carry the correct element tag/stride (they previously failed in codegen with
+  `unknown struct 'List[int]'`).
+- `List[List[T]]` can now be returned by value (`let g = make_grid()`), with the
+  outer descriptor transferred and released normally. `value_at` over a
+  `Map[string,List[T]]` now materializes a deep copy of the row; returning such
+  a Map by value is refused with a diagnostic that says to use `ref`.
+- `for k, v in Map[string,List[T]]` yields the key and a deep copy of the row,
+  in insertion order. The row binding is one owned list reused across
+  iterations and released at loop exit, so `break`/`continue` do not leak;
+  copying the Map by value is still refused.
+- HTTP adoption gate: `tests/http_adoption/server.sd` imports the HTTP library
+  with an alias, builds the body from `List[List[int]]` and
+  `Map[string,List[int]]`, and serves one loopback response (`{"sum":13}`).
+  `tests/http_adoption.sh` runs it in `gates-broad`/`gates-broad-macos`, and
+  `tests/http_adoption.ps1` in the Windows gates. The macOS broad gate also
+  gained a small `timeout(1)` shim and skips the x86-only function-value/
+  closure intersection cases on arm64.
+- The E3/E4/E5 pilots were measured and the subsets frozen: no pilot reaches
+  the 20% reduction gate, so E4.2/E5.2/E3.5 do not start without a concrete
+  consumer.
+
 ## [0.1.5-alpha] - 2026-12-02
 
 ### Added

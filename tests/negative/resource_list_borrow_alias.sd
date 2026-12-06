@@ -1,0 +1,6 @@
+resource Item { f: file; }
+fn use(ref item: Item, count: int) -> int { return count; }
+fn main() {
+  let items = List[Item]();
+  print(use(ref items[0], len(items)));
+}

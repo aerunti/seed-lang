@@ -1,0 +1,15 @@
+fn main() {
+  let before = mem_live();
+  {
+    let m = Map[string,List[string]]();
+    let row = List[string]();
+    push(ref row, "bo");
+    push(ref row, "5");
+    set(ref m, "bo", row);
+    let got = m["bo"];
+    print(got[0]);
+    print(got[1]);
+    print(len(got));
+  }
+  print(mem_live() == before);
+}

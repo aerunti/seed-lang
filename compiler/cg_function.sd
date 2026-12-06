@@ -294,11 +294,13 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
       tag = TAG_LIST;
       byref = true;
       let inner = pt[5..len(pt) - 1];
-      set(ref g_lel, get(ref params, i), 1);
-      if inner != "int" && inner != "string" && inner != "f64" {
-        set(ref g_lel, get(ref params, i), struct_size(struct_sidx(inner)));
+      set(ref g_lel, get(ref params, i), type_words(inner, 0));
+      let it = 0;
+      if is_list_type(inner) {
+        it = TAG_LIST;
+      } else {
+        it = type_tag(inner);
       }
-      let it = type_tag(inner);
       set(ref g_ltag, get(ref params, i), it);
     } else if is_map_type(pt) {
       tag = TAG_MAP;
@@ -308,6 +310,9 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
     } else if is_ptr_type(pt) {
       tag = TAG_PTR;
       set(ref g_pelem, get(ref params, i), ptr_elem_id(pt));
+    } else if is_fn_type(pt) {
+      tag = TAG_PTR;
+      set(ref g_fn_local_sig, func.name + ":" + get(ref params, i), intern_sig(pt));
     } else if pt == "f64" {
       tag = TAG_F64;   // one slot holding the IEEE bits, like a local
     } else if width_of(pt) == 0 && pt != "int" && pt != "bool" &&
@@ -363,7 +368,7 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
     let plt = get(ref ptypes, pli);
     let penc = slot_of(ref slots, get(ref params, pli));
     if enc_tag(penc) == TAG_LIST && !is_refslot(penc) {
-      mem_list_type(penc, list_owned_sidx(plt[5..len(plt) - 1]));
+      mem_list_type(penc, list_owned_sidx(plt));
     }
     pli = pli + 1;
   }
@@ -412,7 +417,14 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
     lower_ld32(ref em, REG_ARG1, REG_FP, 0 - 8 * (srcslot + 1));  // mov rsi,[rbp+d]
     lower_movi(ref em, REG_RDX, get(ref containers_width, ci), 0);
     let ct = get(ref ptypes, srcslot);
-    if is_list_type(ct) {
+    if ck_linear_list_type(ct) {
+      lower_ld(ref em, REG_ACC, REG_ARG1, 0);
+      lower_st(ref em, REG_ACC, REG_ARG0, 0);
+      lower_ld(ref em, REG_ACC, REG_ARG1, 0 - 8);
+      lower_st(ref em, REG_ACC, REG_ARG0, 0 - 8);
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x06); e32(ref em, 0 - 1);
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x46); eb(ref em, 0xf8); e32(ref em, 0);
+    } else if is_list_type(ct) {
       emit_list_copy(ref em, ref labels, ref patches, type_tag(ct[5..len(ct) - 1]));
     } else {
       lower_call(ref em, ref patches, g_rt_list_copy); // Buf: byte width
@@ -450,7 +462,7 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
     let kk = get(ref sp_k, spi);
     let pt = get(ref ptypes, rslot);
     lower_ld32(ref em, REG_IDX, REG_FP, 0 - 8 * (rslot + 1));
-    if pt != "bytes" && !is_user_resource(pt) {
+    if pt != "bytes" && !ck_linear_struct(pt) {
       lower_mov(ref em, REG_TASK, REG_IDX);
       emit_struct_copy(ref em, ref labels, ref patches, struct_sidx(pt),
                        slot_addr(dslot * TAG_SCALE), false, 0, true);
@@ -486,7 +498,7 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
   let rpi = 0;
   while rpi < func.nparams {
     let rpt = get(ref ptypes, rpi);
-    if is_user_resource(rpt) && (refmask / (1 << rpi)) % 2 == 0 {
+    if ck_linear_struct(rpt) && (refmask / (1 << rpi)) % 2 == 0 {
       let renc = get(ref slots, get(ref params, rpi));
       push(ref g_res_slots, renc);
       push(ref g_res_kinds, RK_USER_BASE + struct_sidx(rpt));
@@ -508,7 +520,9 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
       ckind = RK_BUF;
     }
     let cenc = cdst * TAG_SCALE + ctag;
-    mem_hold_site(ref em, ref labels, ref patches, cenc, ckind);
+    if !ck_linear_list_type(cpt) {
+      mem_hold_site(ref em, ref labels, ref patches, cenc, ckind);
+    }
     push(ref g_res_slots, cenc);
     push(ref g_res_kinds, ckind);
     cpi = cpi + 1;
@@ -527,7 +541,7 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
   spi = 0;
   while spi < len(sp_dst) {
     let pt = get(ref ptypes, get(ref sp_src, spi));
-    if pt != "bytes" && !is_user_resource(pt) {
+    if pt != "bytes" && !ck_linear_struct(pt) {
       let sidx = struct_sidx(pt);
       if struct_has_list(sidx) {
         let enc = get(ref sp_dst, spi) * TAG_SCALE + sidx + 1;
@@ -586,9 +600,11 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
   // and ~200 terms in a chain, because its own parser is a Seed program
   // (docs/DEVELOPMENT.md 15). Cold stack pages per recursive call were also the
   // dominant fib cost (docs/DEVELOPMENT.md), so both paths now agree.
-  let fw = ((next_slot * 8 + 511) / 16) * 16;
+  // Keep the previous guard headroom while reserving 128 fewer bytes in each
+  // physical frame. Slot high-water still determines the space for locals.
+  let fw = ((next_slot * 8 + 383) / 16) * 16;
   add_patch(ref patches, fimm, 4, fw);
-  add_patch(ref patches, fguard, 4, fw);
+  add_patch(ref patches, fguard, 4, fw + 128);
   eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);      // xor rax, rax
   bindl(ref em, ref labels, epi);
   if g_task_on == 1 {

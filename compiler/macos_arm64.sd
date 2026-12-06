@@ -3278,7 +3278,8 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   }
   let bind_off = total;
   let bind_len = len(bind);
-  let export_off = total + bind_len;
+  // LINKEDIT export data must begin on an eight-byte boundary on arm64.
+  let export_off = ma_align(total + bind_len, 8);
   let symoff = ma_align(export_off + export_len, 8);
   let stroff = symoff + 16 * nsyms;
   let str_len = len(strtab);

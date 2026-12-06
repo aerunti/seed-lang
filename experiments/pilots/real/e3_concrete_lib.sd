@@ -1,0 +1,34 @@
+// Real E3 baseline: concrete stacks over the two consumers' element types.
+import "../../../../seed-libs/fs/src/fs.sd";
+
+struct StackInt {
+  items: List[int];
+}
+
+struct StackFs {
+  items: List[FsOut];
+}
+
+pub fn stack_int_new() -> StackInt {
+  return StackInt { items: List[int]() };
+}
+
+pub fn stack_int_push(ref s: StackInt, v: int) {
+  push(ref s.items, v);
+}
+
+pub fn stack_int_pop(ref s: StackInt) -> int {
+  return pop(ref s.items);
+}
+
+pub fn stack_fs_new() -> StackFs {
+  return StackFs { items: List[FsOut]() };
+}
+
+pub fn stack_fs_push(ref s: StackFs, v: FsOut) {
+  push(ref s.items, v);
+}
+
+pub fn stack_fs_pop(ref s: StackFs) -> FsOut {
+  return pop(ref s.items);
+}

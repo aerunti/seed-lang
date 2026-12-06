@@ -1,0 +1,17 @@
+enum Maybe[T] {
+  Some(T);
+  None;
+}
+
+fn main() {
+  let x = Maybe[int].Some(5);
+  match x {
+    Maybe[int].Some(v) => { print(v); }
+    Maybe[int].None => { print(0); }
+  }
+  let y = Maybe[string].None;
+  match y {
+    Maybe[string].Some(v) => { print(v); }
+    Maybe[string].None => { print("none"); }
+  }
+}

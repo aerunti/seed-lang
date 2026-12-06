@@ -7,7 +7,7 @@ fn main() {
   let payload = Buf();
   append_u8(ref payload, 112); append_u8(ref payload, 105);
   append_u8(ref payload, 110); append_u8(ref payload, 103);
-  match net_udp_exchange_timeout(bytes(addr), 39274, bytes(payload), 16, 1500) {
+  match net_udp_exchange(bytes(addr), 39274, bytes(payload), 16) {
     Result.Ok(reply) => {
       if len(reply) == 4 && byte_at(reply, 0) == 112 && byte_at(reply, 1) == 111 &&
          byte_at(reply, 2) == 110 && byte_at(reply, 3) == 103 { print(42); }

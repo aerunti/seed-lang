@@ -1,0 +1,13 @@
+import "../../../../seed-libs/fs/src/fs.sd";
+import "e3_generic_struct_lib.sd";
+
+pub fn write_fs_stack_g() -> int {
+  let s = Stack[FsOut] { items: List[FsOut]() };
+  push(ref s.items, fs_out_open("e3g_a.tmp"));
+  push(ref s.items, fs_out_open("e3g_b.tmp"));
+  let b = pop(ref s.items);
+  fs_out_write(ref b, "b\n");
+  let a = pop(ref s.items);
+  fs_out_write(ref a, "a\n");
+  return 2;
+}

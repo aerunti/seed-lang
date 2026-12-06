@@ -1,0 +1,34 @@
+// E4 pilot baseline: one explicit loop per reduction.
+fn main() {
+  let before = mem_live();
+  {
+    let xs = List[int]();
+    push(ref xs, 2);
+    push(ref xs, 3);
+    push(ref xs, 4);
+    let sum = 0;
+    let i = 0;
+    while i < len(xs) {
+      sum = sum + xs[i];
+      i = i + 1;
+    }
+    print(sum);
+    let prod = 1;
+    i = 0;
+    while i < len(xs) {
+      prod = prod * xs[i];
+      i = i + 1;
+    }
+    print(prod);
+    let best = 0;
+    i = 0;
+    while i < len(xs) {
+      if xs[i] > best {
+        best = xs[i];
+      }
+      i = i + 1;
+    }
+    print(best);
+  }
+  print(mem_live() == before);
+}

@@ -1,0 +1,4 @@
+// Real E3 target, bounded form: an exported generic struct.
+pub struct Stack[T] {
+  items: List[T];
+}

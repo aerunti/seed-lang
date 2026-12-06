@@ -1,0 +1,22 @@
+resource Item { f: file; id: int; }
+
+fn show(ref value: Item) -> int { return value.id; }
+
+fn main() {
+  let before = mem_live();
+  {
+    let values = List[Item]();
+    push(ref values, Item { f: open("remove-at-a.tmp", "w"), id: 1 });
+    push(ref values, Item { f: open("remove-at-b.tmp", "w"), id: 2 });
+    push(ref values, Item { f: open("remove-at-c.tmp", "w"), id: 3 });
+    let middle = remove_at(ref values, 1);
+    print(show(ref middle));
+    print(len(values));
+    print(show(ref values[0]));
+    print(show(ref values[1]));
+    let first = remove_at(ref values, 0);
+    print(show(ref first));
+    print(len(values));
+  }
+  print(mem_live() == before);
+}

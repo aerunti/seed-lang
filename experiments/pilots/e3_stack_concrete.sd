@@ -1,0 +1,58 @@
+// E3 pilot baseline: a stack per element type, written without generics.
+struct StackInt {
+  items: List[int];
+}
+
+struct StackStr {
+  items: List[string];
+}
+
+fn si_new() -> StackInt {
+  return StackInt { items: List[int]() };
+}
+
+fn si_push(ref s: StackInt, v: int) {
+  push(ref s.items, v);
+}
+
+fn si_pop(ref s: StackInt) -> int {
+  return pop(ref s.items);
+}
+
+fn si_len(ref s: StackInt) -> int {
+  return len(s.items);
+}
+
+fn ss_new() -> StackStr {
+  return StackStr { items: List[string]() };
+}
+
+fn ss_push(ref s: StackStr, v: string) {
+  push(ref s.items, v);
+}
+
+fn ss_pop(ref s: StackStr) -> string {
+  return pop(ref s.items);
+}
+
+fn ss_len(ref s: StackStr) -> int {
+  return len(s.items);
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let a = si_new();
+    si_push(ref a, 10);
+    si_push(ref a, 20);
+    print(si_len(ref a));
+    print(si_pop(ref a));
+    print(si_len(ref a));
+    let b = ss_new();
+    ss_push(ref b, "x");
+    ss_push(ref b, "y");
+    print(ss_len(ref b));
+    print(ss_pop(ref b));
+  }
+  print(mem_live() == before);
+}

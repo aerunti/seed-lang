@@ -1,0 +1,5 @@
+fn main() {
+  let m = Map[string,List[int]]();
+  let m2 = m;
+  print(len(m2));
+}

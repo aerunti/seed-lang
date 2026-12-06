@@ -1,0 +1,5 @@
+fn illegal(ref handle: file) {
+  let values = List[file]();
+  push(ref values, handle);
+}
+fn main() {}

@@ -60,6 +60,8 @@ const N_SPAWN = 47;
 const N_UNSAFE = 48;
 const N_ADDR = 49;
 const N_DEREF = 50;
+const N_FNVAL = 51;
+const N_CLOSURE = 52;
 const TAG_BYTES = 516;
 const TAG_RUNE = 517;
 const TAG_F64 = 518;
@@ -186,6 +188,7 @@ const RK_SLICE = 7;  // bytes view descriptor temp: dead-marks only the
                      // descriptor's own header; the backing is an interior
                      // view pointer with no header, and the descriptor's
                      // allocation is unaccounted
+const RK_LIST_FRAME = 8; // a List temporary already stored in a frame slot
 const RK_USER_BASE = 100; // user resource: kind = RK_USER_BASE + struct index
 const RK_ENUM_BASE = 100000; // N2/A2: an enum local dropped at scope exit (tag walk)
 // .bss for descriptors, lists, and concatenation. Compiling seedc.sd itself
@@ -218,6 +221,16 @@ struct StructDef {
   foffs: List[int];
   felem: List[int];
   size: int;
+  tparams: List[string];
+  isres: int;
+}
+
+struct GenericEnum {
+  name: string;
+  tparams: List[string];
+  variants: List[string];
+  starts: List[int];
+  ptypes: List[string];
 }
 
 let g_msg_buf = "seedc: Buf overflow\n";
@@ -298,6 +311,10 @@ let g_rt_str_retain_chars = 0;
 let g_rt_mem_release = 0;
 let g_rt_file_open_raw = 0;
 let g_rt_file_open = 0;
+let g_rt_file_exists = 0;
+// C7.1: emit the probe helper only when the program calls it, so programs that
+// never probe keep their byte-for-byte output.
+let g_use_file_exists = 0;
 let g_rt_file_write = 0;
 let g_rt_file_release_raw = 0;
 let g_rt_file_release = 0;
@@ -534,6 +551,14 @@ let g_needs_mmio = 0;      // program references peek/poke: map the window
 let g_fnmod = Map[string, int]();   // function name -> owner module id
 let g_fnpub = Map[string, int]();   // function name -> exported by its module
 let g_modseen = Map[string, int](); // resolved import path -> marker
+// C7.1: logical module (<base>.sd) -> file chosen by target resolution.
+let g_modres_names = List[string]();
+let g_modres_vals = List[string]();
+// C7.2: import aliases and the module id of each resolved file.
+let g_alias_names = List[string]();
+let g_alias_mods = List[int]();
+let g_mod_id_names = List[string]();
+let g_mod_id_vals = List[int]();
 // The full types are separated from the tags used by the code emitter.
 let g_param_start = Map[string, int]();
 // Pillar B pass 5 (inlining): per-callee legality and shape tables, filled by
@@ -597,7 +622,43 @@ struct Fn {
   ptypes: List[string];
   ret: string;
   body: int;
+  tparams: List[string];
+  refmask: int;
 }
+
+// E3.1: explicit generic functions. Templates never enter `fns`; a call with
+// explicit type arguments instantiates a concrete Fn named name__g_<types>.
+let g_generic_fns = List[Fn]();
+let g_generic_index = Map[string, int]();
+let g_generic_instances = Map[string, int]();
+let g_generic_instance_names = List[string]();
+
+// E3.2: generic type templates and their concrete specializations.
+let g_generic_structs = List[StructDef]();
+let g_generic_struct_index = Map[string, int]();
+let g_generic_struct_instances = Map[string, int]();
+let g_generic_struct_names = List[string]();
+let g_generic_enums = List[GenericEnum]();
+let g_generic_enum_index = Map[string, int]();
+let g_generic_enum_instances = Map[string, int]();
+let g_generic_enum_names = List[string]();
+
+// E4.1: function types and named function values.
+let g_sig_names = List[string]();
+let g_sig_map = Map[string, int]();
+let g_fnsig_idx = Map[string, int]();
+let g_fn_order = List[string]();
+let g_fn_local_sig = Map[string, int]();
+let g_parse_locals = Map[string, int]();
+let g_parse_local_names = List[string]();
+let g_parse_fn = "";
+let g_in_closure = 0;
+// E5.1: local closures. key = "<fn>:<var>" -> N_CLOSURE node id.
+let g_closure_defs = Map[string, int]();
+let g_clo_ret_depth = 0;
+// C2.4: per-variable Map value type ("int" or "List[...]"), key "<fn>:<var>".
+let g_map_vtype_names = List[string]();
+let g_map_vtype_vals = List[string]();
 
 // ------------------------------------------------- per-target descriptor (L4)
 import "target.sd";

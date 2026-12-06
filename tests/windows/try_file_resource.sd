@@ -1,0 +1,227 @@
+resource Output { f: file; }
+resource Pair { first: file; second: file; }
+struct Wrapped { pair: Pair; }
+
+fn create(path: string) -> Result[Output, string] {
+  return Result.Ok(Output { f: try_open(path, "w")? });
+}
+
+fn create_local(path: string) -> Result[Output, string] {
+  let out = Output { f: try_open(path, "w")? };
+  return Result.Ok(out);
+}
+
+fn create_pair(path: string) -> Result[Pair, string] {
+  return Result.Ok(Pair {
+    first: try_open("try-file-first.tmp", "w")?,
+    second: try_open(path, "w")?
+  });
+}
+
+fn create_local_pair(path: string) -> Result[Pair, string] {
+  let pair = Pair {
+    first: try_open("try-file-first.tmp", "w")?,
+    second: try_open(path, "w")?
+  };
+  return Result.Ok(pair);
+}
+
+fn fail_after_open(path: string) -> Result[Pair, string] {
+  return Result.Ok(Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: try_open(path, "w")?
+  });
+}
+
+fn fail_after_move(path: string) -> Result[Pair, string] {
+  let first = open("try-file-first.tmp", "w");
+  return Result.Ok(Pair { first: first, second: try_open(path, "w")? });
+}
+
+fn fail_before_move(path: string) -> Result[Pair, string] {
+  let first = open("try-file-first.tmp", "w");
+  return Result.Ok(Pair { second: try_open(path, "w")?, first: first });
+}
+
+fn consume_pair(pair: Pair, n: int) -> int {
+  print(write(pair.first, "a"));
+  print(write(pair.second, "b"));
+  return n;
+}
+
+fn consume_wrapped(w: Wrapped, n: int) -> int {
+  print(write(w.pair.first, "c"));
+  return n;
+}
+
+fn consume_late(a: int, b: int, c: int, d: int, e: int, f: int, w: Wrapped) -> int {
+  return write(w.pair.first, "d");
+}
+
+fn make_wrapped() -> Wrapped {
+  let w = Wrapped { pair: Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  } };
+  return w;
+}
+
+fn make_wrapped_literal() -> Wrapped {
+  return Wrapped { pair: Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  } };
+}
+
+fn forward_wrapped() -> Wrapped { return make_wrapped_literal(); }
+
+fn failure() -> Result[int, string] { return Result.Err("argument failure"); }
+
+fn fail_after_argument() -> Result[int, string] {
+  return Result.Ok(consume_pair(Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  }, failure()?));
+}
+
+fn fail_after_wrapped() -> Result[int, string] {
+  return Result.Ok(consume_wrapped(Wrapped { pair: Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  } }, failure()?));
+}
+
+fn fail_after_wrapped_local() -> Result[int, string] {
+  let w = Wrapped { pair: Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  } };
+  return Result.Ok(consume_wrapped(w, failure()?));
+}
+
+fn main() {
+  let baseline = mem_live();
+  {
+    match create("try-file-resource.tmp") {
+      Result.Ok(out) => { print(write(out.f, "ok")); }
+      Result.Err(error) => { print("unexpected error"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    match create("missing-try-file-resource-dir/file") {
+      Result.Ok(out) => { print("unexpected success"); }
+      Result.Err(error) => { print("failed as expected"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    match create_local("missing-try-file-resource-dir/file") {
+      Result.Ok(out) => { print("unexpected success"); }
+      Result.Err(error) => { print("local failed as expected"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    match create_pair("try-file-second.tmp") {
+      Result.Ok(pair) => { print(write(pair.first, "first")); print(write(pair.second, "second")); }
+      Result.Err(error) => { print("unexpected pair error"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    match create_pair("missing-try-file-resource-dir/file") {
+      Result.Ok(pair) => { print("unexpected pair success"); }
+      Result.Err(error) => { print("pair failed as expected"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    match create_local_pair("missing-try-file-resource-dir/file") {
+      Result.Ok(pair) => { print("unexpected local pair success"); }
+      Result.Err(error) => { print("local pair failed as expected"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    match fail_after_open("missing-try-file-resource-dir/file") {
+      Result.Ok(pair) => { print("unexpected open success"); }
+      Result.Err(error) => { print("open failed as expected"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    match fail_after_move("missing-try-file-resource-dir/file") {
+      Result.Ok(pair) => { print("unexpected move success"); }
+      Result.Err(error) => { print("move failed as expected"); }
+    }
+  }
+  print(mem_live() == baseline);
+  print(consume_pair(Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  }, 73));
+  print(mem_live() == baseline);
+  {
+    match fail_after_argument() {
+      Result.Ok(value) => { print("unexpected argument success"); }
+      Result.Err(error) => { print(error); }
+    }
+  }
+  print(mem_live() == baseline);
+  print(consume_wrapped(Wrapped { pair: Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  } }, 71));
+  print(mem_live() == baseline);
+  print(consume_late(1, 2, 3, 4, 5, 6, Wrapped { pair: Pair {
+    first: open("try-file-first.tmp", "w"),
+    second: open("try-file-second.tmp", "w")
+  } }));
+  print(mem_live() == baseline);
+  {
+    match fail_after_wrapped() {
+      Result.Ok(value) => { print("unexpected wrapped success"); }
+      Result.Err(error) => { print(error); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    let original = Wrapped { pair: Pair {
+      first: open("try-file-first.tmp", "w"),
+      second: open("try-file-second.tmp", "w")
+    } };
+    let moved = original;
+    print(consume_wrapped(moved, 72));
+  }
+  print(mem_live() == baseline);
+  {
+    match fail_after_wrapped_local() {
+      Result.Ok(value) => { print("unexpected wrapped local success"); }
+      Result.Err(error) => { print(error); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    let returned = make_wrapped();
+    print(consume_wrapped(returned, 74));
+  }
+  print(mem_live() == baseline);
+  {
+    let returned_literal = make_wrapped_literal();
+    print(consume_wrapped(returned_literal, 75));
+  }
+  print(mem_live() == baseline);
+  {
+    match fail_before_move("missing-try-file-resource-dir/file") {
+      Result.Ok(pair) => { print("unexpected reverse success"); }
+      Result.Err(error) => { print("reverse failed as expected"); }
+    }
+  }
+  print(mem_live() == baseline);
+  {
+    let forwarded = forward_wrapped();
+    print(consume_wrapped(forwarded, 76));
+  }
+  print(mem_live() == baseline);
+}

@@ -1,0 +1,6 @@
+import "lib/generic_lib.sd";
+
+fn main() {
+  print(pick[int](11, 22, false));
+  print(pick[string]("x", "y", true));
+}

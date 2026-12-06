@@ -1,0 +1,72 @@
+resource Item { f: file; id: int; }
+
+fn show(ref value: Item) -> int { return value.id; }
+fn write_file_ref(ref value: file) -> int { return write(value, "x"); }
+fn consume(value: Item, n: int) -> int { return n; }
+fn fail() -> Result[int, string] { return Result.Err("failed"); }
+fn index() -> int { print(9); return 1; }
+
+fn fail_after_take() -> Result[int, string] {
+  let values = List[Item]();
+  push(ref values, Item { f: open("resource-list-early.tmp", "w"), id: 1 });
+  return Result.Ok(consume(remove_at(ref values, 0), fail()?));
+}
+
+fn make_list() -> Result[List[Item], string] {
+  let values = List[Item]();
+  push(ref values, Item { f: open("resource-list-result.tmp", "w"), id: 44 });
+  return Result.Ok(values);
+}
+
+fn count(values: List[Item]) -> int { return len(values); }
+
+fn forward_list() -> Result[int, string] {
+  let values = make_list()?;
+  return Result.Ok(count(values));
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let original = List[Item]();
+    let first = Item { f: open("resource-list-a.tmp", "w"), id: 11 };
+    push(ref original, first);
+    let values = original;
+    push(ref values, Item { f: open("resource-list-b.tmp", "w"), id: 22 });
+    push(ref values, Item { f: open("resource-list-c.tmp", "w"), id: 33 });
+    print(show(ref values[index()]));
+    let middle = remove_at(ref values, index());
+    print(show(ref middle));
+    print(len(values));
+    print(show(ref values[0]));
+    print(show(ref values[1]));
+    let head = remove_at(ref values, 0);
+    print(show(ref head));
+    let tail = pop(ref values);
+    print(show(ref tail));
+    print(len(values));
+  }
+  print(mem_live() == before);
+  match fail_after_take() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  print(mem_live() == before);
+  {
+    let files = List[file]();
+    let handle = open("resource-list-file-a.tmp", "w");
+    push(ref files, handle);
+    push(ref files, open("resource-list-file-b.tmp", "w"));
+    print(write_file_ref(ref files[0]));
+    let removed = remove_at(ref files, 0);
+    print(write_file_ref(ref removed));
+    let last = pop(ref files);
+    print(write_file_ref(ref last));
+  }
+  print(mem_live() == before);
+  match forward_list() {
+    Result.Ok(value) => { print(value); }
+    Result.Err(error) => { print(error); }
+  }
+  print(mem_live() == before);
+}

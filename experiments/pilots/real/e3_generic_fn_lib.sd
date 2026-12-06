@@ -1,0 +1,17 @@
+import "../../../../seed-libs/fs/src/fs.sd";
+
+struct Stack[T] {
+  items: List[T];
+}
+
+pub fn stack_new[T]() -> Stack[T] {
+  return Stack[T] { items: List[T]() };
+}
+
+pub fn stack_push[T](ref s: Stack[T], v: T) {
+  push(ref s.items, v);
+}
+
+pub fn stack_pop[T](ref s: Stack[T]) -> T {
+  return pop(ref s.items);
+}

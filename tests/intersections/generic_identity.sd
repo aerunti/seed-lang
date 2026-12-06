@@ -1,0 +1,28 @@
+fn identity[T](x: T) -> T {
+  return x;
+}
+
+fn identity_ann[T](x: T) -> T {
+  let y: T = x;
+  return y;
+}
+
+fn choose[T](a: T, b: T, first: bool) -> T {
+  if first { return a; }
+  return b;
+}
+
+fn main() {
+  print(identity[int](7));
+  print(identity[string]("ok"));
+  print(identity[bool](true));
+  print(identity_ann[int](9));
+  print(identity_ann[string]("ann"));
+  print(choose[int](3, 4, true));
+  print(choose[string]("a", "b", false));
+  let xs = List[int]();
+  push(ref xs, 4);
+  let ys = identity[List[int]](xs);
+  print(len(ys));
+  print(ys[0]);
+}

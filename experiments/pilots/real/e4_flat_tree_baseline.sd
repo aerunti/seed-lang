@@ -1,0 +1,22 @@
+// Real E4 baseline: the shipped preorder + subtree_size pair over flat_tree.
+import "../../../../seed-libs/flat_tree/src/flat_tree.sd";
+
+fn main() {
+  let before = mem_live();
+  {
+    let t = flat_tree_new();
+    let root = flat_tree_add(ref t, 1, 0, 0);
+    let a = flat_tree_add(ref t, 2, 0, 0);
+    let b = flat_tree_add(ref t, 3, 0, 0);
+    flat_tree_link(ref t, root, a);
+    flat_tree_link(ref t, root, b);
+    let order = flat_tree_preorder(ref t, root);
+    let i = 0;
+    while i < len(order) {
+      print(get(ref order, i));
+      i = i + 1;
+    }
+    print(flat_tree_subtree_size(ref t, root));
+  }
+  print(mem_live() == before);
+}

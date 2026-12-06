@@ -1,0 +1,7 @@
+fn main() {
+  let g = List[List[int]]();
+  let a = List[int]();
+  push(ref a, 1);
+  push(ref g, a);
+  g[0][0] = "x";
+}

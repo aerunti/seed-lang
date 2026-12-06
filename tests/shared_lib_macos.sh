@@ -59,7 +59,7 @@ otool -l "$TMP/libmath.dylib" | grep -q 'name libmath.dylib' \
   || fail "LC_ID_DYLIB does not name libmath.dylib"
 xcrun dyld_info -exports "$TMP/libmath.dylib" | grep -q '_seed_add' \
   || fail "libmath.dylib does not export _seed_add"
-codesign -s - -f "$TMP/libmath.dylib" >/dev/null 2>&1 \
+codesign -f -s - "$TMP/libmath.dylib" >/dev/null 2>&1 \
   || fail "ad-hoc signing the dylib failed"
 
 cat >"$TMP/app.sd" <<'EOF'
@@ -79,7 +79,7 @@ EOF
 chmod +x "$TMP/app"
 otool -L "$TMP/app" | grep -q 'libmath.dylib' \
   || fail "the executable does not link libmath.dylib"
-codesign -s - -f "$TMP/app" >/dev/null 2>&1 \
+codesign -f -s - "$TMP/app" >/dev/null 2>&1 \
   || fail "ad-hoc signing the executable failed"
 
 out="$(cd "$TMP" && DYLD_LIBRARY_PATH=. ./app)" \
@@ -114,7 +114,7 @@ case "$info" in
   *"version=1.2.3"*) ;;
   *) fail "lib-info did not report version=1.2.3: [$info]" ;;
 esac
-codesign -s - -f "$TMP/libmath.1.2.3.dylib" >/dev/null 2>&1 \
+codesign -f -s - "$TMP/libmath.1.2.3.dylib" >/dev/null 2>&1 \
   || fail "ad-hoc signing the versioned dylib failed"
 ln -sfn libmath.1.2.3.dylib "$TMP/libmath.1.dylib"
 
@@ -134,7 +134,7 @@ EOF
 chmod +x "$TMP/app-versioned"
 otool -L "$TMP/app-versioned" | grep -q 'libmath.1.dylib' \
   || fail "the versioned executable does not link libmath.1.dylib"
-codesign -s - -f "$TMP/app-versioned" >/dev/null 2>&1 \
+codesign -f -s - "$TMP/app-versioned" >/dev/null 2>&1 \
   || fail "ad-hoc signing the versioned executable failed"
 out="$(cd "$TMP" && DYLD_LIBRARY_PATH=. ./app-versioned)" \
   || fail "the versioned executable did not run"

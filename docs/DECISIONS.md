@@ -5,11 +5,167 @@ of superseded proposals and dated experiments live in Git history.
 
 ## Language shape
 
+- `?` can propagate `Result[A, E]` from a function returning `Result[B, E]`.
+  The error type is identical and no implicit error conversion occurs. The
+  returned error uses the destination layout and active scopes are cleaned up.
+  `fs_try_read_lines` consumes this rule when converting file text into lines.
+- List indexing reads or replaces a copyable element with existing List bounds
+  and copy semantics. Assignment evaluates its value before its index, matching
+  the language's assignment order. The parser's node update is a consumer.
+- Copyable struct literals can be passed by value to functions. A temporary
+  owns the constructed value through the call and is released afterward or on
+  early return. Resource literals and `ref` arguments retain their existing
+  ownership restrictions. The parser uses this in its indexed assignment node.
+- E3.1 adds generic functions with explicit type arguments and monomorphization.
+  The template is not emitted; each concrete tuple produces one specialized
+  function, and type parameters substitute into parameter/return types and
+  `let` annotations. Inference, recursive generic functions and type parameters
+  inside container constructors remain outside this slice. This supersedes the
+  blanket "no generics" exclusion for functions only.
+- E3.2 extends monomorphization to generic `struct` and `enum` declarations with
+  explicit type arguments. Layout, copy/move and drop are computed after field
+  or payload substitution. Generic resources, inference, recursive generic
+  types and nested generic type parameters in templates remain outside this
+  slice.
+- E3.3 adds inference for generic function calls from literal/direct argument
+  types and `List[T]()` arguments, and recursive generic specialization by
+  reusing the concrete tuple. Variable arguments require explicit type
+  arguments; generic `struct`/`enum` construction inference and generic
+  resources remain outside this slice.
+- E3.4 allows generic `resource` declarations and infers type arguments for
+  generic `struct`/resource literals and enum constructors from their field or
+  payload values. A no-payload variant or a variable argument still requires
+  explicit type arguments.
+- E4.1 adds named function values with the `fn(T,...) -> R` type for the scalar
+  `int`/`bool`/`string` subset on x86-64. Dispatch compares the stored function
+  id against same-signature named functions, so no indirect-call ABI is needed.
+  A local function value needs an explicit annotation. `macos-arm64` refuses
+  function values until its backend implements dispatch. Closures (E5), `ref`
+  parameters, multi-word returns and anonymous function literals stay out.
+- The `fn(T,...) -> R` type form raises the documented Type forms budget from 7
+  to 8. `docs/LANGUAGE.md` §10, `spec/grammar.ebnf` and the budget notes were
+  updated in the same slice; keywords and data type names do not change. E5.1
+  reuses this form, so closures add no second type form.
+- E5.1 adds local closures with capture-by-value for the int subset. A closure
+  literal is only a `let` initializer; its body is expanded at each direct call
+  site with captured and parameter slots bound, so it reuses the inline frame
+  and the private epilogue label instead of a new ABI. Closures cannot be
+  reassigned, passed, returned, stored, nested or recursive, and `macos-arm64`
+  rejects them fail-closed.
+- C3.1 completes the first indexing extensions: `m[k]`/`m[k] = v` canonicalize
+  to `get`/`set` after the checker knows the container type, and a scalar List
+  element can be borrowed for a call with `ref l[i]`. The borrow is only for the
+  call, is bounds-checked once, and any other argument that mentions the same
+  List root is refused. `l[i].field` and nested index assignment stay outside
+  this slice.
+- C3.2 adds writes to an int/bool field of a struct List element
+  (`l[i].field = x`). The right side is evaluated before the index, matching
+  `l[i] = x`; the element address is bounds-checked once. String, bytes, List,
+  Buf, Map, f64, struct and file fields of a list element stay refused, and
+  nested index assignment for `List[List[T]]` waits for C2. Nested index
+  assignment for fixed arrays already worked and is covered by `index_field`.
+- C4.1 allows `for x in List[S]` when `S` is a non-owning struct (no List,
+  string or resource field). The loop variable is a full copy; mutating it does
+  not mutate the list. Owning structs, enums and resources remain refused.
+- C4.2 adds `for k, v in m` over `Map[string,int]`: the key and value are
+  copied into fresh loop slots in insertion order, read from the same 16-byte
+  entry layout `key_at`/`value_at` use. A value binding over a non-Map is
+  refused.
+- C2.1 adds `List[List[T]]` for scalar, string and f64 inner elements with
+  move-only rows: `push(ref grid, row)` transfers row's descriptor (source set
+  to the moved sentinel) and the outer list's walker releases each inner list on
+  drop. Reading an element by value, copying/assigning the outer list, struct or
+  resource inner elements and `Map[K,List[T]]` stay refused. This is the
+  bounded slice before a deep-copy/Map design.
+- C2.2 adds deep-copy reads: `let r = grid[i]` and `len(grid[i])` materialize an
+  independent copy of the inner list in a frame descriptor (tracked as a
+  `RK_LIST_FRAME` temp and released by the statement drain). Mutating the copy
+  does not touch the outer list. Nested element assignment
+  (`grid[i][j] = ...`), outer copies/assignments, struct/resource inner
+  elements and `Map[K,List[T]]` remain refused. Returning a `List[List[T]]`
+  from a function is a transfer, so `let g = make_grid()` and `return grid`
+  are accepted; the outer copy rule still applies to existing bindings.
+- C2.3 adds `grid[i][j] = x` for `int`/`bool` inner elements. The value is
+  evaluated first, then the outer index, then the inner index; both bounds are
+  checked once and the store is direct (no copy). String/f64 writes, outer
+  copies and `Map[K,List[T]]` remain refused.
+- C2.4 adds `Map[string,List[T]]` through a per-map hidden `List[List[T]]`
+  value store: the Map keeps its 16-byte entry ABI and stores the row index.
+  `set` moves the row into the store, `get`/`m[k]` materializes a deep copy, and
+  the store's recursive drop releases every row at scope exit.
+  `value_at(ref m, i)` materializes a deep copy of the row at that insertion
+  index, and `for k, v` yields the key plus a deep copy of the row (the binding
+  is one owned list overwritten per iteration and released at loop exit, so
+  `break`/`continue` are safe). Copying the Map and returning it by value are
+  outside this bounded slice; the old row is released with the store.
+- C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
+  construction and on `let c = s.b`, release on scope exit, and use by `len`,
+  `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct
+  copies are refused until a field-copy emitter lands; `mem_live` returns to the
+  baseline.
+- C7.1 resolves an import by target without a new keyword: `import "a/b.sd"`
+  tries `a/b/<target>.sd` first, then `a/b.sd`, where the target is `linux`,
+  `windows`, `macos` or `bare`. The target file overrides the portable one.
+  Missing imports report the target and both tried paths; the same logical
+  module resolving to two different files is refused as ambiguous. Namespaces
+  (`import ... as`), qualified access and enforced `pub` remain C7.2.
+- C7.2 adds `import "path" as alias` (default alias: the file stem) and
+  `alias.name(args)` for exported functions. `as` is contextual and does not
+  enter the keyword budget. A qualified call is resolved in that module only:
+  an unexported or unknown name is refused before codegen, and a duplicate
+  alias for two files is refused. Unqualified names keep the existing flattened
+  compatibility window and duplicate declarations are still global errors, so
+  cross-module private-name isolation and qualified type access stay out.
+- E3/E4/E5 were re-measured against the real consumers in
+  `experiments/pilots/real` (FsOut, flat_tree, sortfield). **E3.2 is kept and
+  validated**: `pub struct Stack[T]` reused by two modules over `int` and
+  `FsOut` measures 53 → 32 production lines (−40%) with `mem_live` at the
+  baseline, so `pub` on struct/enum/const/let is accepted as the grammar
+  already said. Generic *functions* over the stack remain out
+  (`unknown generic type argument 'T'`) and no consumer needs them. **E4.1 and
+  E5.1 stay frozen**: the real flat_tree fold needs a closure in callback
+  position (refused) and the sortfield key closure is refused for string
+  parameters and for passing the value; the shipped sort already computes each
+  key once. Phase 4 (E4.2/E5.2/E3.5) still does not start.
+- C4.3 closes the iteration rule: a `for-in` body may not mutate the container
+  it walks. `push`/`pop`/`remove_at`/`set` on that container, an indexed
+  assignment (`l[i] = x`, `m[k] = v`) and assignment to the container are
+  refused. Reductions that read with `get`/`m[k]` stay valid. Mutation through
+  a user function that takes the container by `ref` is not detected; that
+  needs an effect summary and is left out.
+- Phase 5 adoption (CSV): building `List[List[T]]` rows inside a loop is now
+  accepted when the moved row is rebound before the next use
+  (`push(ref rows, row); row = List[T]();`). The loop join checks live moves,
+  and assigning a fresh value clears the move in the current scope; moving
+  without rebinding still fails. `examples/91_csv.sd` parses a small CSV into
+  rows, indexes them and builds a `Map[string,List[string]]`, all with
+  `mem_live` at baseline. C2.4 also fixes the element tag/width of
+  `Map[string,List[string]]` reads (`get`/`value_at`), which previously used a
+  one-word stride for two-word string elements.
+- Nested values cross a function boundary through `ref`
+  (`fn fill(ref rows: List[List[T]])`): the parameter now carries the `TAG_LIST`
+  element tag and the two-word stride instead of calling `type_tag` on a list
+  type. A function may also **return** `List[List[T]]` by value (transfer); a
+  `Map[string,List[T]]` still only crosses by `ref`, because its hidden value
+  store has no return channel. `examples/92_json.sd` demonstrates both
+  directions: the matrix is filled by `ref` and the `parse_matrix` helper is
+  reusable; `nested_list_return` covers the by-value return.
+- Phase 5 HTTP is covered by a dedicated loopback gate instead of the corpus:
+  `tests/http_adoption/server.sd` imports `seed-libs/http` as `h`, builds the
+  response body from `List[List[int]]` and `Map[string,List[int]]`, and serves
+  one request; `tests/http_adoption.sh` checks `200` and `{"sum":13}` on
+  Linux/macOS and `tests/http_adoption.ps1` on Windows. It is registered in
+  `gates-broad` (Linux), `gates-broad-macos` and `gates.ps1`. The gate is
+  intentionally one-request/loopback: a full HTTP server lifecycle belongs to
+  `seed-libs`' own tests, and the corpus stays deterministic.
+
+
 - Keep the core small. Add a feature only when a consumer needs it and its
   teaching, implementation and runtime costs are understood.
 - Do not add garbage collection, manual deallocation in safe code, a general
-  borrow checker, lifetimes, traits, generics, closures or inheritance to the
-  current core.
+  borrow checker, lifetimes, traits, closures beyond the E5.1 int subset, or
+  inheritance to the current core. Generic structs/enums and inference are
+  limited to E3.1–E3.4, and function values to the scalar E4.1 subset.
 - A reference is a borrow valid for the duration of one call. It cannot be
   stored or returned.
 - `unsafe` is the explicit boundary for raw pointers, MMIO and FFI.

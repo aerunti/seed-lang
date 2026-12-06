@@ -1,0 +1,11 @@
+import "e3_generic_struct_a.sd";
+import "e3_generic_struct_b.sd";
+
+fn main() {
+  let before = mem_live();
+  {
+    print(sum_int_stack_g());
+    print(write_fs_stack_g());
+  }
+  print(mem_live() == before);
+}

@@ -1,0 +1,12 @@
+import "../../../../seed-libs/fs/src/fs.sd";
+import "e3_generic_fn_lib.sd";
+
+fn main() {
+  let si = stack_new[int]();
+  stack_push[int](ref si, 1);
+  print(stack_pop[int](ref si));
+  let sf = stack_new[FsOut]();
+  stack_push[FsOut](ref sf, fs_out_open("e3fn.tmp"));
+  let f = stack_pop[FsOut](ref sf);
+  fs_out_write(ref f, "x\n");
+}

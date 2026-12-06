@@ -1,0 +1,13 @@
+fn main() {
+  let m = Map[string,int]();
+  set(ref m, "a", 1);
+  m["b"] = 2;
+  print(m["a"]);
+  print(m["b"]);
+  m["a"] = m["a"] + 10;
+  print(m["a"]);
+  let total = 0;
+  for k in m { total = total + m[k]; }
+  print(total);
+  print(len(m));
+}

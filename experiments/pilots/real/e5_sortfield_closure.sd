@@ -1,0 +1,34 @@
+// Real E5 target: a reusable sort takes the captured key function. E5.1 only
+// allows a closure as a direct call target, so the callback position is out.
+import "../../../../seed-libs/text/src/text.sd";
+
+fn sort_by_key(lines: List[string], key: fn(string) -> int) -> List[string] {
+  let out = List[string]();
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    let k = key(line);
+    let j = len(out);
+    while j > 0 {
+      if key(get(ref out, j - 1)) > k {
+        j = j - 1;
+      } else {
+        break;
+      }
+    }
+    push(ref out, line);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  let lines = List[string]();
+  push(ref lines, "bb");
+  push(ref lines, "a");
+  let field = 0;
+  let key = fn(line: string) -> int {
+    return len(line) + field;
+  };
+  print(len(sort_by_key(lines, key)));
+}

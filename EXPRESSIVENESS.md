@@ -1,10 +1,14 @@
 # Concisão, expressividade e composição em Seed
 
-**Data:** 2026-12-03. **Árvore:** `C:\dev\seed-lang` em `2e9992f` (com modificações locais) e `C:\dev\seed-libs` irmão. As referências de linha correspondem ao estado examinado hoje, incluindo alterações locais.
+**Entrada para implementação:** a Parte IV (§20–25) é o plano vigente desta rodada. Ela amplia o escopo mínimo anterior para genéricos e closures locais e substitui a proposta de ordenação intrínseca por uma implementação em biblioteca. As prioridades e exclusões anteriores ficam como histórico onde houver conflito.
+
+**Atualização:** 2026-12-03. **Árvore analisada:** worktrees `C:\dev\seed-composition\seed-lang` e `C:\dev\seed-composition\seed-libs`, branch `feat/expressiveness`, com alterações locais ainda não incorporadas à base. A tabela do §8 e o catálogo recuperado preservam o diagnóstico anterior; o balanço comparativo dos §§3–5 descreve a implementação atual desta worktree.
 
 **Este documento é a única cópia viva** do conteúdo recuperado do export `concis-o-e-expressividade-de-seed.json` já removido (sessão de 2026-12-03, worktree `C:\dev\seed-composition\lang`), que descrevia `COMPOSITION_SPEC.md`, `COMPOSITION_ROADMAP.md`, `COMPOSITION_MIGRATION.md` e `COMPOSITION_BASELINE.md`. Esses arquivos **não existem** no checkout atual (`docs/` não os contém); a base declarada por eles era `seed-lang` `e2eaca9f` / `seed-libs` `c86933d`.
 
 Três partes: **I — diagnóstico** (o que é verboso por biblioteca, o que é verboso por linguagem), **II — propostas** de composição C1–C11 com o estado real verificado hoje, **III — execução e medição**.
+
+**Status operacional (2026-12-05):** a fonte de status vigente é `C:\dev\seed-lang\EXPRESSIVENESS.md` §12.1. A §12 abaixo é histórica. E1/E2 e E3.1–E3.4 foram concluídas; E4.1 (funções nomeadas como valores) e E5.1 (closures locais com captura por valor) estão implementadas no subconjunto escalar em x86-64. A fase C3.1 também está concluída: `m[k]`/`m[k] = v` canonicalizam para `get`/`set` e `f(ref l[i])` empresta elemento escalar durante a chamada. C3.2 adiciona `l[i].field = x` para campos `int`/`bool`, e C4.1 aceita `for x in List[S]` para struct `S` sem ownership (cópia por elemento). C2.1 adiciona `List[List[T]]` move-only; C2.2 leitura/cópia profunda; C2.3 escrita aninhada int/bool; C2.4 adiciona `Map[string,List[T]]` via value store lateral (set move, get copia, drop recursivo). C1.1 adiciona `bytes` como campo. C4.2 adiciona `for k, v in Map`. C7.1 resolve imports por alvo (`<base>/<target>.sd` com fallback), com diagnóstico de caminhos e ambiguidade. C7.2 adiciona `import ... as alias` e chamadas `alias.fn(...)` para funções `pub`. Os gates Linux x86-64, macOS arm64/x86-64, `make libs` e `docs/budget/surface-audit` passaram. Os pilotos E3/E4/E5 foram re-medidos com os consumidores reais em `experiments/pilots/real`: `pub struct Stack[T]` com int+FsOut em dois módulos mede 53 → 32 linhas (−40%) e valida E3.2; o fold no flat_tree e a chave do sortfield exigem closure em callback e ficam recusados, então E4.1/E5.1 seguem **congelados** e a Fase 4 não começa. C4.3 recusa mutação do contêiner dentro do seu próprio `for` (push/pop/remove_at/set, `l[i]=x`/`m[k]=v` e atribuição), mantendo leituras `get`/`m[k]`. Isolamento de nomes privados entre módulos e acesso qualificado a tipos ficam fora deste slice. Caminho crítico concluído; a Fase 5 segue incremental. Fase 5 iniciada: o exemplo executado 90_adoption cobre List[List[T]], Map[string,List[T]], campo bytes e import por alvo com alias; START_HERE, CHANGELOG e BENCHMARKS foram atualizados. CSV executado em `examples/91_csv.sd`: linhas List[List[string]] em laço com rebind são aceitas (o join verifica moves vivos), Map[string,List[string]] corrigido e `mem_live` na base; JSON/HTTP seguem incrementais. JSON-shaped em `examples/92_json.sd` (matriz + objeto via parâmetro ref; retorno aninhado por valor ainda recusado). HTTP tem gate loopback (`tests/http_adoption`) nos gates Linux/macOS/Windows. C2.2 agora retorna List[List[T]] por valor e C2.4 aceita value_at(ref m,i) e for k,v sobre Map com List, ambos com cópia profunda; cópia do Map e retorno do Map por valor seguem fora.
 
 A regra do projeto vale em tudo: **um conceito novo tem de remover mais do que acrescenta**, com consumidor real, testes semânticos e registro em `docs/DECISIONS.md`. A análise prioriza a implementação quando a documentação diverge. As contagens são de código-fonte; não foi executado um benchmark comparativo nem compilado o conjunto de microexemplos das cinco linguagens.
 
@@ -81,20 +85,11 @@ Comparação importante:
 
 ### B. Propagação de erros que muda o tipo do sucesso
 
-Seed já tem `?`, mas exige a **mesma instanciação completa** de `Result`/`Option`, não apenas um erro compatível. A verificação está em [compiler/checker.sd:1903](compiler/checker.sd#L1903) (`if g_current_ret_tag != tsidx + 1 { … "use match to convert the payloads" }`).
-
-Passar de `Result[int, E]` para `Result[bool, E]` exige `match`:
+O `?` agora aceita `Result[A, E]` em uma função que retorna `Result[B, E]`, inclusive quando `A` e `B` têm layouts diferentes. O tipo de erro deve ser idêntico: não há conversão automática. Por exemplo:
 
 ```seed
 fn positive() -> Result[bool, int] {
-  match lookup() {
-    Result.Ok(n) => {
-      return Result.Ok(n > 0);
-    }
-    Result.Err(e) => {
-      return Result.Err(e);
-    }
-  }
+  return Result.Ok(lookup()? > 0);
 }
 ```
 
@@ -106,9 +101,7 @@ fn positive() -> Result<bool, i64> {
 }
 ```
 
-Uma biblioteca pode esconder cada adaptação concreta, mas não elimina a necessidade de escrevê-las. Isso aparece de fato em `fs_try_read_lines`: ler texto e devolver uma lista exige reconstruir os braços do resultado.
-
-**Alto impacto: melhorar a composição do `?` reduziria repetição sem introduzir nova sintaxe.** Nenhuma proposta C1–C10 cobre isto — é a principal lacuna fora do plano recuperado (C10b no §9 e decisão no §18).
+O ganho aparece em `fs_try_read_lines`: o corpo passou de sete para três linhas, eliminando os dois braços de `match`. Rust pode ainda converter erros via `From`; Zig propaga uniões de erro e permite coerção de subconjuntos de erros. Go geralmente retorna `error` como segundo resultado e testa-o explicitamente; em C, o protocolo depende da API. Isso aproxima Seed de Rust e Zig nesse caso específico, sem igualar seus sistemas de erro. Referências: [Rust Reference: `?`](https://doc.rust-lang.org/reference/expressions/operator-expr.html), [Zig: error unions e `try`](https://ziglang.org/documentation/0.15.2/), [Go: erros](https://go.dev/wiki/Errors).
 
 ### C. Recursos existentes que não se combinam uniformemente
 
@@ -116,8 +109,8 @@ Restrições do compilador atual, que não devem ser confundidas com a filosofia
 
 | Restrição atual | Onde está | Consequência para o código |
 |---|---|---|
-| Literal de struct não é aceito como argumento de função de usuário | [checker.sd:1816](compiler/checker.sd#L1816) | Variável intermediária obrigatória |
-| `container index syntax is not supported` | [checker.sd:1092](compiler/checker.sd#L1092) | `get(ref …)` + `set(ref …)` em todo acesso |
+| Indexação de `List` não oferece `ref` de elemento, escrita direta em campo nem acesso a elementos que contêm recursos | [docs/LANGUAGE.md](docs/LANGUAGE.md) | Para alterar um campo copiável, ler a cópia, alterá-la e repô-la; recursos exigem outra representação |
+| Literais de struct como argumentos estão limitados a valores copiáveis e passagem por valor | [docs/LANGUAGE.md](docs/LANGUAGE.md) | Recursos e empréstimos continuam sujeitos às regras de ownership e `ref` |
 | `for-in` sobre `List` de elementos multi-palavra recusado | [checker.sd:2978](compiler/checker.sd#L2978) | Laço por índice |
 | Empréstimo de campo só vale para operações `List` | [checker.sd:1373](compiler/checker.sd#L1373) | Helpers específicos ou passagem do objeto inteiro |
 | `Map` de parâmetro limitado a `Map[string,int]` | [parser.sd:1042](compiler/parser.sd#L1042) | Estruturas especializadas |
@@ -128,7 +121,7 @@ Restrições do compilador atual, que não devem ser confundidas com a filosofia
 
 Há uma exceção documentada: operações intrínsecas de `List` aceitam empréstimo de campo, como mostra [examples/67_ref_field_borrow.sd:6](examples/67_ref_field_borrow.sd#L6). Não seria correto afirmar que "Seed não aceita empréstimo de campo".
 
-**Completar essas combinações tende a produzir mais benefício que adicionar novas funcionalidades de domínio.** É exatamente o eixo C1–C4.
+Leitura e substituição de elementos copiáveis de `List` e literais de struct copiável por valor foram implementados. Indexação de `Map`, empréstimo de elemento e atribuição direta a campo continuam fora desse incremento.
 
 ### D. Referências e composição de tarefas
 
@@ -136,24 +129,19 @@ O empréstimo limitado à chamada simplifica o modelo mental, mas impede represe
 
 O handle de tarefa **não é nomeável** ([docs/LANGUAGE.md:479](docs/LANGUAGE.md#L479), [checker.sd:1116](compiler/checker.sd#L1116), [checker.sd:2417](compiler/checker.sd#L2417)): não pode ser armazenado, retornado, reatribuído nem anotado. Isso limita abstrações de concorrência escritas pelo usuário — o pool de `task` continua sendo trabalho do consumidor.
 
-## 4. Contagens pequenas e comparáveis
+## 4. Comparação por tarefa
 
-Microexemplos **ilustrativos, não executados**. Contaram-se auxiliares e tipos previamente declarados, uma instrução por linha, blocos abertos e expressões curtas em uma linha.
+As formas abaixo são comparações qualitativas, não uma medição de LOC entre compiladores. Pressupõem tipos, funções auxiliares e políticas de erro equivalentes. A expressão Seed do §3.B foi verificada com `seedc --check`; não se compilou uma suíte equivalente completa nas cinco linguagens.
 
-| Operação | Seed | C | Go | Rust | Zig |
-|---|---:|---:|---:|---:|---:|
-| Escolher um valor entre `a` e `b` por condição | 6 | 1 | 6 | 1 | 1 |
-| Passar um literal de struct a uma função | 2 | 1 | 1 | 1 | 1 |
-| Propagar erro de `lookup` e transformar inteiro em booleano | 10 | 9 | 7 | 3 | 3 |
+| Tarefa | Seed atual | Comparação |
+|---|---|---|
+| Propagar erro e transformar sucesso | `return Result.Ok(lookup()? > 0);` | Próxima de Rust com `Ok(lookup()? > 0)` e Zig com `return (try lookup()) > 0;`; Go exige teste explícito de `err`, e C depende do protocolo da API. Seed exige erro idêntico; Rust e Zig têm regras adicionais de conversão ou coerção. |
+| Ler ou substituir elemento copiável | `let x = xs[i];` e `xs[i] = x;` | A forma se aproxima da indexação comum nas quatro linguagens. Em Seed, a leitura é cópia, a atribuição avalia primeiro o valor e depois o índice, e `ref xs[i]` continua recusado. |
+| Passar struct copiável | `consume(Point { x: 1, y: 2 });` | As cinco permitem uma forma direta, mas a semântica de cópia e de recursos difere. Seed mantém restrições para recursos e empréstimos. |
+| Escolher um valor por condição | `if` com atribuição ou retornos em braços | Rust e Zig também têm `if` como expressão; C tem `?:`. Go, como Seed, usa `if` como comando. |
+| Criar `filter` ou `sort_by` reutilizável | Especializar a função para tipos e comportamento concretos | C oferece ponteiros de função; Go, funções, closures e generics; Rust, traits/generics/closures; Zig, funções e parametrização em tempo de compilação. |
 
-Na última linha, C usa status e parâmetro de saída; Go usa retorno múltiplo; Rust e Zig propagam o erro dentro da expressão.
-
-Esses números **não estabelecem um ranking geral**:
-
-- A primeira linha mede ausência de expressão condicional (Go compartilha essa característica).
-- A segunda mede uma restrição do subset atual (§3.C), não uma decisão de linguagem.
-- A terceira mede a diferença de composição de erros (§3.B).
-- Compactar braços e comandos altera linhas físicas, mas não elimina as diferenças estruturais.
+As três primeiras linhas mostram ganho de concisão concreto; não implicam equivalência de segurança, desempenho ou capacidade de abstração.
 
 Contagem de fontes existentes:
 
@@ -168,18 +156,21 @@ A contagem preserva a formatação dos arquivos, inclui diretivas de importaçã
 
 | Referência | Onde Seed favorece código curto | Onde Seed perde capacidade de reduzir repetição |
 |---|---|---|
-| **C** | Strings, coleções prontas, inferência local, limpeza automática dos recursos modelados, tarefas | Callbacks, acesso uniforme a agregados, ponteiros, expressão condicional |
-| **Go** | `?` nos casos compatíveis, `spawn` com resultado e espera por escopo | Generics, closures, interfaces, múltiplos retornos, composição uniforme das coleções |
-| **Rust** | Menos anotações e conceitos de ownership em programas simples | Abstrações genéricas, iteradores, closures, expressões de controle, composição de `Result` |
-| **Zig** | Menos código explícito de alocador e liberação nos tipos gerenciados | Parametrização em compilação, composição de tipos, propagação de erros, controle como expressão |
+| **C** | Strings e listas prontas, inferência local, recursos modelados com cleanup, `?` e tarefas podem reduzir código de aplicação. | C permite callbacks e ponteiros com muito mais liberdade, além de `?:`; essa liberdade também transfere responsabilidades ao programador. |
+| **Go** | `?` para `Result` com erro idêntico e o modelo de recursos/tarefas podem encurtar fluxos específicos. | Go oferece generics, closures, interfaces, múltiplos retornos e ecossistema muito mais amplo; usa GC e exige verificações explícitas de erro. |
+| **Rust** | Em casos pequenos, a disciplina de `ref` restrita à chamada e tipos gerenciados podem exigir menos explicação e anotações. | Rust oferece generics, traits, iteradores, closures, controle como expressão e conversões de erros; seu modelo de ownership e borrowing é mais geral e também mais exigente. |
+| **Zig** | Tipos gerenciados e cleanup de recursos modelados podem reduzir código explícito de alocação e liberação. | Zig oferece `comptime`, composição de tipos, `try`, coerções de conjuntos de erro e controle como expressão; normalmente exige estratégia explícita de alocação. |
 
 Seed não é sempre menor que C nem sempre maior que Rust. **O resultado depende de quanto o programa consome APIs prontas e de quanto precisa criar abstrações novas.**
 
+Fontes de referência para as capacidades de comparação: [especificação de Go](https://go.dev/ref/spec), [Rust: iteradores](https://doc.rust-lang.org/stable/core/iter/traits/iterator/trait.Iterator.html) e [closures](https://doc.rust-lang.org/book/ch13-01-closures.html), [referência de Zig](https://ziglang.org/documentation/0.15.2/) e [rascunho do comitê C sobre ponteiros de função e literais compostos](https://open-std.org/jtc1/sc22/wg14/www/docs/n822.htm). O resultado para Seed é uma leitura da worktree local e de seus testes, não uma comparação quantitativa entre ecossistemas.
+
 ## 6. Prioridades da revisão
 
-1. Estender `?` entre resultados com o mesmo tipo de erro. O piloto é `fs_try_read_lines` (§9, C10b).
-2. Permitir leitura e substituição por índice em listas de elementos copiáveis. O piloto é o acesso aos nós do parser (§12).
-3. Avaliar literais de struct copiável como argumentos por valor quando um consumidor mostrar uma variável criada apenas para materializar o argumento.
+1. **Implementado:** `?` entre resultados com o mesmo erro; piloto `fs_try_read_lines`.
+2. **Implementado:** leitura e substituição por índice em listas de elementos copiáveis; piloto no parser.
+3. **Implementado:** literal de struct copiável como argumento por valor; piloto no parser.
+4. **Próximos estudos, não compromissos:** iteração por cópia em `List[struct]`, campos `bytes` e atualização de um campo de elemento, cada um condicionado a um consumidor e medição.
 
 A Parte II conserva o catálogo recuperado. O §12 define o escopo de execução vigente.
 
@@ -187,7 +178,7 @@ A Parte II conserva o catálogo recuperado. O §12 define o escopo de execução
 
 # Parte II — Propostas de composição (C1–C11)
 
-Estas propostas eram o conteúdo de `COMPOSITION_SPEC.md`. Foram escritas como rascunho de implementação numa worktree separada e **nenhuma entrou no compilador**: a sessão do export só produziu documentação (`--check`, build e testes não foram executados nela; `outcome: succeeded` refere-se à escrita dos arquivos). Cada proposta traz abaixo o resultado da verificação feita **hoje, nesta árvore**, com `build/seedc.exe --check`.
+Estas propostas eram o conteúdo de `COMPOSITION_SPEC.md`. A sessão recuperada produziu apenas documentação; sua conclusão não comprovava implementação nem testes. A tabela do §8 registra a sondagem anterior à implementação e permanece histórica: em particular, partes de C3 e a composição de `?` foram implementadas depois, como descrito nos §§3–6 e 12. Os trechos exemplificativos das propostas incluem capacidades ainda não implementadas.
 
 ## 7. Invariantes que toda proposta deve respeitar
 
@@ -201,7 +192,7 @@ Estas propostas eram o conteúdo de `COMPOSITION_SPEC.md`. Foram escritas como r
 
 Se uma proposta não couber nessas regras, está fora de escopo mesmo que encurtaria uma biblioteca.
 
-## 8. Tabela-resumo com estado verificado
+## 8. Tabela-resumo histórica: antes da implementação
 
 | ID | Proposta | Superfície prometida | Estado verificado em 2026-12-03 |
 |---|---|---|---|
@@ -252,7 +243,7 @@ let y = l[i].field;
 let v = m[k];  m[k] = v;
 ```
 
-Regras: `l[i]` reutiliza o sufixo de índice que já existe — nenhuma palavra nova; `List[resource]` recusa leitura e escrita por índice (usar `push`/`pop`), com mensagem "List[T] holds a resource; use pop/push"; `ref m[k]` **não** entra em v1 (o valor pode se mover no rehash e o elemento não é endereçável no layout atual); a regra "dois `ref` na mesma raiz" aplica-se conservadoramente — `f(ref l[i], ref l[j])` é recusado; o `ref` de um temporário ou de algo que não é lvalue cai no diagnóstico de `ref` já existente; fora de limites é o erro de runtime já definido; chave ausente em `Map` é o erro de `get` já definido; em `l[indice()] = valor()`, avalia-se primeiro `valor()` e depois `indice()`, uma única vez, antes da escrita. Essa ordem segue a [regra de atribuição](docs/LANGUAGE.md#L377).
+Regras: `l[i]` reutiliza o sufixo de índice que já existe — nenhuma palavra nova; `List[resource]` recusa leitura e escrita por índice; o backend nativo também recusa `push` e `set` de elementos que possuem recursos; `ref m[k]` **não** entra em v1 (o valor pode se mover no rehash e o elemento não é endereçável no layout atual); a regra "dois `ref` na mesma raiz" aplica-se conservadoramente — `f(ref l[i], ref l[j])` é recusado; o `ref` de um temporário ou de algo que não é lvalue cai no diagnóstico de `ref` já existente; fora de limites é o erro de runtime já definido; chave ausente em `Map` é o erro de `get` já definido; em `l[indice()] = valor()`, avalia-se primeiro `valor()` e depois `indice()`, uma única vez, antes da escrita. Essa ordem segue a [regra de atribuição](docs/LANGUAGE.md#L377).
 
 Por que tem a melhor relação benefício/custo: elimina o triplo `let n = get(…); n.field = …; set(…)` — hoje são **1.799** ocorrências de `get(ref` só em `compiler/*.sd` — torna `List[Node]` e os contêineres aninhados utilizáveis e dá às bibliotecas uma escrita natural `l[i]` sem adicionar métodos. É açúcar sobre intrínsecos existentes, não um novo modelo de ownership.
 
@@ -379,213 +370,7 @@ Consequência prática: a conta "+0 keywords, +1 type form, +0 ou +1 builtin" do
 
 Cada etapa começa com a versão atual do piloto e termina com uma comparação sob as mesmas entradas. Registrar código removido, comportamento observável e custos de compilação e execução. Os marcos M0–M7 pertencem ao planejamento recuperado.
 
-### 12.1 Estado da implementação (2026-12-05)
-
-**Worktree ativa:** `C:\dev\seed-composition\seed-lang`; biblioteca irmã: `C:\dev\seed-composition\seed-libs`. O checkout `C:\dev\seed-lang` contém este documento e não é a worktree de implementação. Há alterações locais extensas nas duas worktrees; não as descartar nem substituir por uma cópia limpa. E1/E2 foram concluídas no escopo desta revisão; os gates completos de Linux e macOS passaram. **Caminho crítico concluído (2026-12-05):** Fase 0, C3.1–C3.2, C2.1–C2.4, C1.1, C4.1–C4.3 e C7.1–C7.2 estão implementados, gated e commitados; os pilotos E3/E4/E5 foram medidos e os subconjuntos ficaram congelados (Fase 4 não iniciada). A Fase 5 (adoção) segue incremental: exemplos e diagnósticos vivem nos testes de interseção e nas seções de `docs/LANGUAGE.md` atualizadas em cada fatia.
-
-O bloqueio original se manifestava como erro de compilação no próprio compilador: a chamada de `emit_list_store` em `emit_struct_store` passava `dest` e `ref next_slot` fora de ordem. A chamada foi corrigida em `compiler/cg_aggregates.sd`. A validação dos gates encontrou mais duas correções necessárias: a transferência de `List` retornada por chamada para campo de struct (em vez de cópia sem posse) e a supressão de zero-fill/hold em structs sem recursos, que preservou a paridade LIR.
-
-| Fatia | Estado observado | Evidência |
-|---|---|---|
-| E1 — composição de `?` entre tipos de sucesso | **Concluída no escopo atual** | `try_composition`, `try_file_resource`, `fs_test`; gates Linux/macOS completos. |
-| E2 — propriedade de `List[resource]` | **Concluída no escopo atual** | `resource_list`, `resource_list_oob`, `remove_at_move`, negativos e `make libs` nos dois alvos. |
-| E2 — campos de struct inicializados com `List` e limpeza em falha | **Concluída no escopo atual** | Regressão de capacidade/`List[int](1)` e falha com `?`; gate de arena e R8. |
-| Piloto `List`/índice (C3) | **Concluída no escopo atual** | `list_index` e OOB; corpus Linux/macOS. |
-| C3.1 — `m[k]` e `ref l[i]` escalar | **Implementada no escopo atual** | `map_index`, `list_ref_index` e negativos; `m[k]` canonicaliza para `get`/`set`; empréstimo de elemento só na chamada. |
-| C3.2 — escrita em campo de elemento de List | **Implementada no escopo atual** | `index_field` e negativos; `l[i].field = x` para `int`/`bool`, RHS antes do índice; arrays aninhados cobertos. |
-| C4.1 — `for` sobre `List[struct]` não-owning | **Implementada no escopo atual** | `for_list_struct` e negativo; variável é cópia, mutação não afeta a lista; structs com drop/recurso seguem recusados. |
-| C4.2 — `for k, v in Map` | **Implementada no escopo atual** | `for_map_pair` e negativo; chave/valor copiados na ordem de inserção a partir do layout de 16 bytes; valores List em Map ficam para C2.4. |
-| C4.3 - mutação do contêiner durante `for` | **Implementada no escopo atual** | `for_mutate_*`; push/pop/remove_at/set, `l[i]=x`/`m[k]=v` e atribuição ao contêiner são recusados; leitura via `get`/`m[k]` continua válida. |
-| C2.1 - `List[List[T]]` move-only | **Implementada no escopo atual** | `nested_list_move` e negativos; linhas movidas com `push`, drop recursivo, `mem_live` volta à base; leitura por valor e `Map[K,List[T]]` recusados. |
-| C2.2 - leitura/cópia profunda e retorno de `List[List[T]]` | **Implementada no escopo atual** | `nested_list_get`/`nested_list_return`; leitura copia, retorno por valor transfere o descriptor; `mem_live` na base. |
-| C2.3 — escrita aninhada em `List[List[int/bool]]` | **Implementada no escopo atual** | `nested_list_set` e negativo de tipo; valor antes dos índices, bounds uma vez, escrita direta; `Map[K,List[T]]` e escrita string/f64 recusados. |
-| C2.4 - `Map[string,List[T]]` | **Implementada no escopo atual** | `map_list_value`/`map_list_value_at`/`for_map_list_pair`; `get`/`m[k]`/`value_at`/`for k,v` copiam a linha, drop recursivo; cópia do Map e retorno por valor recusados. |
-| C7.1 - imports por alvo | **Implementada no escopo atual** | `targ_import` e negativo; `<base>/<target>.sd` com fallback, diagnóstico de alvo/caminhos e ambiguidade; namespaces/`pub` aplicado ficam para C7.2. |
-| C7.2 - namespaces `as` e chamada qualificada | **Implementada no escopo atual** | `ns_qualified` e negativos; `alias.fn(...)` só para `pub`, alias duplicado recusado; nomes achatados seguem como janela de compatibilidade. |
-| C1.1 — `bytes` em campo de struct/resource | **Implementada no escopo atual** | `bytes_field` e negativos; 2 palavras, cópia profunda na construção/`let`, drop e `mem_live`; atribuição/cópia da struct recusadas. |
-| Literal de struct por valor | **Concluída no escopo atual** | `struct_literal_arg`; corpus Linux/macOS. |
-| E3.1 — funções genéricas com argumentos explícitos | **Implementada no escopo atual** | `generic_identity`, `generic_import`, negativos; monomorfização, substituição em `let`, self-host e gates Linux/macOS. |
-| E3.2 — `struct`/`enum` genéricos com argumentos explícitos | **Implementada no escopo atual** | `generic_struct`, `generic_enum`, `generic_struct_list`, `generic_struct_fn`; layout/cópia/drop após substituição; gates Linux/macOS. |
-| E3.3 — inferência de argumentos e recursão genérica | **Implementada no escopo atual** | `generic_infer`, `generic_rec`, negativos de inferência; recursão reusa a especialização concreta. |
-| E3.4 — resources genéricos e inferência de construção | **Implementada no escopo atual** | `generic_infer_construct`, `generic_resource_file`; recursos genéricos e literais/constructors inferidos. |
-| E4.1 — funções nomeadas como valores | **Implementada no escopo atual** | `function_value` e negativos `function_value_*`; tipo `fn(T)->R` escalar, dispatch por id, x86-64; `macos-arm64` recusa. |
-| E5.1 — closures locais com captura | **Implementada no escopo atual** | `closure_capture` e negativos `closure_*`; captura por valor, parâmetros/retorno `int`, expansão no call site, x86-64; `macos-arm64` recusa. |
-| Pilotos E3/E4/E5 (consumidores reais) | **E3.2 validado; E4/E5 congelados** | Stack[T] com int+FsOut em dois módulos: 53 → 32 linhas (−40%), `mem_live` na base; fold no flat_tree e chave do sortfield recusados por callback closure. |
-| Adoção (Fase 5) | **Implementada no escopo atual** | `90_adoption`, `91_csv`, `92_json` e gate HTTP loopback (`tests/http_adoption`, registrado em gates-broad/gates.ps1); goldens de corpus, tutorial, CHANGELOG e BENCHMARKS. |
-| Demais propostas | Não iniciadas | Sem próxima fatia definida nesta rodada. |
-
-**Evidência dos gates completos (2026-12-04):**
-
-- Linux x86-64, `make gates`: **ok**. Inclui `gates-fast` (339 testes nativos), 49 interseções, 364 mutantes, arena-reclaim, task-allocator, tasks-threads, parallel-for, surface-coverage, controle negativo, fuzz (4.000 entradas), R8, cold chain `cc → seed0 → S1 → S2 → S3` com ponto fixo byte-idêntico e `seedbuild`.
-- Linux x86-64, `make libs`: **pass=68 fail=0**.
-- Linux x86-64, `make docs budget surface-audit`: **ok**; `surface-audit --strict` com `0 unused, 11 test-only, 37 target names`.
-- macOS arm64, `make gates-fast-macos`: **ok** (339 nativos, 72 nomes de superfície).
-- macOS arm64, `make macos-arm64-gates`: **ok** (smoke, 42 exemplos, fs, net, FFI, TLS, 40 bibliotecas, shared lib).
-- macOS x86-64, `make macos-x86-64-gates`: **ok** (corpus de 339, 293 casos compartilhados, self-host com ponto fixo).
-- Windows, `tests/gates.ps1 -SkipCorpus -SkipInstaller`: **ok**; corpus Windows 122/129, com os 6 breaks de ambiente/linha de base já documentados (GCC/OpenSSL/diretórios).
-- `bootstrap/tests/run_diff.ps1`: **fails=0**; goldens alterados por codegen foram atualizados somente após confirmar que os `.out` não mudaram.
-- Self-host: ponto fixo byte-idêntico em Linux e macOS; `seedc` compila a si mesmo.
-
-**E3.1 implementada nesta fatia:**
-
-1. Funções genéricas com parâmetros de tipo explícitos e monomorfização por tupla concreta.
-2. Substituição em tipos de parâmetro, retorno e anotações `let`; templates não são emitidos.
-3. Testes `tests/intersections/generic_identity.sd`, `generic_import.sd` e `generic_two_params.sd`, mais cinco negativos de aridade, tipo desconhecido, parâmetro duplicado, `main` genérico e chamada sem argumentos.
-4. O escopo ainda exclui `struct`/`enum` genéricos, inferência, recursão genérica e `List[T]()` dentro do corpo; esses casos são diagnósticos ou a próxima fatia.
-5. Manter E1/E2 congeladas: qualquer alteração futura exige reexecutar `make gates`, `make libs` e os gates macOS.
-6. Tratar os 6 breaks de ambiente do corpus Windows como pendência de plataforma, não como regressão de linguagem.
-
-**E3.2 implementada nesta fatia:**
-
-1. `struct Pair[T]` e `enum Maybe[T]` com argumentos explícitos.
-2. Substituição de campos/payloads e cálculo de layout/cópia/drop após a substituição.
-3. Usos em anotações, parâmetros, retornos, literais de struct, construtores de enum e padrões de `match`.
-4. Testes `generic_struct`, `generic_enum`, `generic_struct_list` e `generic_struct_fn`, mais quatro negativos de aridade, tipo desconhecido, parâmetro duplicado e resource genérico.
-5. Fora desta fatia: inferência, recursão genérica, resources genéricos e tipo genérico aninhado dentro de template.
-
-**E3.3 implementada nesta fatia:**
-
-1. Inferência de argumentos de tipo em chamadas genéricas a partir de literais escalares, struct/enum literais e `List[T]()`.
-2. Recursão genérica com reutilização da especialização concreta; chamadas recursivas sem argumentos explícitos herdam a tupla da instância.
-3. Limite de instanciação genérica para recursão que muda o tipo.
-4. Testes `generic_infer` e `generic_rec`, mais negativos de variável não inferível, conflito de inferência e chamada sem informação.
-5. Fora desta fatia: inferência na construção de `struct`/`enum` e resources genéricos.
-
-**E3.4 implementada nesta fatia:**
-
-1. `resource Box[T]` e instanciação por tupla concreta, com layout/drop próprios.
-2. Inferência em literais `Box { value: 9 }`, `Pair { ... }` e construtores `Maybe.Some(5)`.
-3. Negativos para aridade de resource genérico e para construção sem informação suficiente (`Maybe.None`).
-4. Testes `generic_infer_construct` e `generic_resource_file`.
-5. Fora desta fatia: E4 (funções como valores) e E5 (closures).
-
-**E4.1 implementada nesta fatia:**
-
-1. Tipo `fn(T,...) -> R` no parser, checker e layout, restrito a `int`, `bool`, `string` e retorno `void`/escalar.
-2. Função nomeada usada como valor (`N_FNVAL`), com locais/parâmetros/padrões de `match` excluídos para não confundir nomes.
-3. Chamada por valor de função via dispatch por id entre funções de mesma assinatura, sem ABI de chamada indireta.
-4. `let f: fn(int) -> int = inc;`, reatribuição e passagem direta para parâmetro `fn(...)` verificadas.
-5. Testes `function_value` e negativos `function_value_wrong_sig`, `function_value_no_annotation`, `function_value_as_int`; `macos-arm64` recusa com diagnóstico (fail-closed).
-6. Fora desta fatia: E5 (closures), parâmetros `ref`, retorno multi-palavra e literais de função anônimos.
-
-**E5.1 implementada nesta fatia:**
-
-1. Literal de closure `fn(params) -> int { ... }` como inicializador de `let`.
-2. Captura por valor de locais `int`: snapshot em slots privados no `let`.
-3. Chamada direta `f(args)` expandida no call site com slots de captura e parâmetros, reusando o frame inline e o epílogo privado.
-4. Testes `closure_capture` e negativos `closure_capture_type`, `closure_reassign`, `closure_escape`, `closure_param_type`, `closure_ret_type`, `closure_nested`.
-5. Fora desta fatia: closures `string`/`bool`, passagem/retorno/armazenamento de closures, recursão e aninhamento; `macos-arm64` recusa com diagnóstico.
-
-**C3.1 implementada nesta fatia:**
-
-1. `m[k]` e `m[k] = v` canonicalizam para `get(ref m, k)` e `set(ref m, k, v)` no checker, depois que o tipo do contêiner é conhecido.
-2. `f(ref l[i])` para elemento escalar: o endereço do elemento é calculado uma vez, com checagem de limites antes da chamada; nenhum load intermediário.
-3. Qualquer outro argumento da mesma chamada que mencione a raiz da lista é recusado, mesmo em índice diferente.
-4. Testes `map_index` e `list_ref_index`, mais negativos de chave de mapa, tipo do elemento e conflito de empréstimo.
-5. Fora desta fatia: `l[i].field`, atribuição aninhada de índice e empréstimo de elemento de `Map`.
-
-**C3.2 implementada nesta fatia:**
-
-1. `l[i].field = x` para campo `int`/`bool` de struct em `List`, com o lado direito avaliado antes do índice, como em `l[i] = x`.
-2. `l[i].field` de leitura já funcionava e continua coberto pelo mesmo teste.
-3. O endereço do elemento é calculado uma vez, com checagem de limites antes da escrita.
-4. Campos `string`, `bytes`, `List`, `Buf`, `Map`, `f64`, struct e `file` de elemento de lista são recusados; não há cópia/ownership silenciosa.
-5. `index_field` cobre leitura, escrita, read-modify-write e atribuição aninhada de array fixo (`m[i][j] = x`). `List[List[T]]` aguarda C2.
-
-**C4.1 implementada nesta fatia:**
-
-1. `for x in List[S]` para struct `S` sem campos que exigem ownership (sem `List`, `string` ou recurso).
-2. A variável de laço é uma cópia completa do elemento; mutar seus campos não muta a lista.
-3. O elemento é copiado palavra a palavra do endereço calculado uma vez por iteração.
-4. Structs com drop/recurso e enums continuam recusados com diagnóstico.
-5. Testes `for_list_struct` e negativo `for_list_owning_struct`; o antigo `for_list_multiword` foi removido porque o caso agora é aceito.
-
-**C4.2 implementada nesta fatia:**
-
-1. `for k, v in m` sobre `Map[string,int]`: chave e valor são copiados para slots frescos na ordem de inserção.
-2. O valor é lido do mesmo layout de entrada de 16 bytes usado por `key_at`/`value_at`; nenhuma cópia do Map é feita.
-3. Um value binding sobre valor que não é Map é recusado com diagnóstico.
-4. Testes `for_map_pair` e negativo `for_map_pair_list`.
-5. Fora desta fatia: valores `List` em Map (C2.4), que exigem mudar a representação de valores do Map.
-
-**C4.3 implementada nesta fatia:**
-
-1. O corpo de `for-in` não pode mutar o contêiner que ele percorre.
-2. `push`/`pop`/`remove_at`/`set` sobre ele, `l[i] = x`, `m[k] = v` e atribuição ao contêiner são recusados.
-3. Leitura com `get`/`m[k]` continua válida (reduções como `for k in m { total = total + m[k]; }`).
-4. Mutação via função de usuário que recebe o contêiner por `ref` não é detectada; exige sumário de efeitos e fica para depois.
-5. Testes negativos `for_mutate_list`, `for_mutate_map`, `for_mutate_index`.
-
-**C2.1 implementada nesta fatia:**
-
-1. `List[List[T]]` para `T` escalar, `string` ou `f64`, com parsing recursivo de tipos e construtor.
-2. Linhas são **movidas** para a lista externa com `push`; a origem recebe o sentinela de movida e o checker recusa uso posterior.
-3. Drop recursivo pelo walker de listas (sidx interno `-2`): cada lista interna é liberada na saída de escopo da externa; `mem_live` volta à linha de base.
-4. Cópia/atribuição da lista externa, elementos struct/recurso e `Map[K,List[T]]` são recusados neste slice.
-5. Testes `nested_list_move` (int e string, `mem_live`); leitura de elemento ficou para C2.2.
-
-**C2.2 implementada nesta fatia:**
-
-1. `let r = grid[i]` materializa uma **cópia profunda** da lista interna num descriptor temporário de frame.
-2. `len(grid[i])` também lê a cópia; o temporário é rastreado como `RK_LIST_FRAME` e liberado no fim do statement.
-3. Mutar `r` não altera `grid`; a `mem_live` volta à base.
-4. Cópia da lista externa, elementos struct/recurso e `Map[K,List[T]]` continuam recusados.
-5. Testes `nested_list_get`; o antigo negativo `nested_list_read` foi removido porque a leitura agora é válida.
-
-**C2.3 implementada nesta fatia:**
-
-1. `grid[i][j] = x` para elementos internos `int`/`bool`, com valor avaliado antes dos índices (externo, depois interno).
-2. Cada índice é checado uma vez; a escrita é direta no buffer da lista interna (sem cópia).
-3. `Map[K,List[T]]`, escrita de `string`/`f64`, cópia da lista externa e elementos owning continuam recusados.
-4. Teste `nested_list_set` e negativo `nested_list_set_type`; OOB é falha de runtime definida antes da escrita.
-
-**C2.4 implementada nesta fatia:**
-
-1. `Map[string,List[T]]` usa um value store lateral (`m$vals`: `List[List[T]]`); a entrada do Map guarda o índice.
-2. `set` move a linha para o store (origem invalidada); `get`/`m[k]` materializa cópia profunda; substituir uma chave mantém a linha antiga até o fim do escopo.
-3. Drop do Map libera o store com o walker recursivo de listas; `mem_live` volta à linha de base.
-4. Cópia do Map, `for k, v` sobre ele e `value_at` são recusados neste slice.
-5. Testes `map_list_value` e negativos `map_list_value_type`, `map_list_value_copy`, `map_list_value_pair`.
-
-**C7.1 implementada nesta fatia:**
-
-1. `import "a/b.sd"` tenta `a/b/<target>.sd` e cai para `a/b.sd`; o alvo é `linux`, `windows`, `macos` ou `bare`.
-2. O arquivo de alvo substitui a declaração portátil sem nova palavra-chave.
-3. Import não resolvido reporta o alvo e os dois caminhos tentados.
-4. O mesmo módulo lógico resolvido para arquivos diferentes é recusado como ambíguo.
-5. Teste `targ_import` (override + fallback portátil, saída igual em todos os alvos) e negativo `import_target_missing`.
-
-**C7.2 implementada nesta fatia:**
-
-1. `import "path" as alias` (contextual, sem palavra-chave nova); sem `as`, o alias é o nome do arquivo.
-2. `alias.fn(args)` resolve a chamada apenas no módulo do alias; função não-`pub` e nome inexistente são recusados com o alias no diagnóstico.
-3. Alias duplicado para dois arquivos é recusado.
-4. Nomes não qualificados continuam na janela de compatibilidade achatada; isolamento de nomes privados entre módulos e acesso qualificado a tipos ficam fora.
-5. Teste `ns_qualified` e negativos `ns_private`, `ns_unknown`, `ns_noncall`, `ns_dup_alias`.
-
-**Pilotos E3/E4/E5 (decisão, revisada com consumidores reais):**
-
-1. E3: no consumidor real (`int` + `FsOut`, dois módulos), `pub struct Stack[T]` mede 32 linhas contra 53 dos stacks concretos (−40%), com `mem_live` na base; E3.2 fica **validado** e `pub struct`/`enum`/`const`/`let` passam a ser aceitos como a gramática já dizia.
-2. E3: a API com funções genéricas (`stack_push[T]`) continua recusada (`unknown generic type argument 'T'`); nenhum consumidor precisa dela com acesso direto ao campo.
-3. E4: o fold real no `flat_tree` precisa de closure em posição de callback e é recusado; o par `preorder`+`subtree_size` (22 linhas) permanece — **congelado**.
-4. E5: a chave do `sortfield` como closure é recusada (parâmetro `string` e depois passagem de valor); o `sf_sort` já calcula cada chave uma vez — **congelado**.
-5. **Decisão:** manter E3.2 (validado, −40%) e congelar E4.1/E5.1; a Fase 4 (E4.2/E5.2/E3.5) não começa. Evidência: `experiments/pilots/real/README.md` e `run_real_pilots.sh`.
-
-**Adoção (Fase 5) — exemplo `90_adoption`:**
-
-1. Um programa executado cobre `List[List[int]]` (push move a linha, leitura copia, escrita aninhada), `Map[string,List[int]]` (set move, `m[k]` copia), campo `bytes` em struct e `import` por alvo com `as`.
-2. O corpus Linux grava o sha do ELF via seed0; Windows e macOS comparam o stdout `1 5 1 9 2 8 4 seed seed true`.
-3. O tutorial está em `docs/START_HERE.md` §5; a nota de release em `CHANGELOG.md` 0.1.6-alpha; a medição de fumaça em `docs/BENCHMARKS.md` (42 linhas, 3 ms de compilação, 18.456 bytes, execução <2 ms, `mem_live` na base).
-4. Fixtures: `examples/lib/adoption_lib.sd` + `adoption_lib/{linux,macos,windows}.sd` e `adoption_extra.sd`.
-5. A Fase 5 cobre CSV com `examples/91_csv.sd`: linhas `List[List[string]]` construídas em laço (mover + rebind), leitura por índice, `Map[string,List[string]]` e `mem_live` na base. O join de loop agora verifica movimentos ainda vivos; mover sem rebind continua erro. Corrigido também o stride/tag de `Map[string,List[string]]` na leitura e de parâmetros `ref List[List[T]]`. JSON-shaped está em `examples/92_json.sd` (matriz + objeto de arrays via `ref`, `mem_live` na base); retorno de contêiner aninhado por valor segue recusado. HTTP tem gate loopback dedicado: `tests/http_adoption/server.sd` importa `seed-libs/http` como `h`, monta o corpo com `List[List[int]]` e `Map[string,List[int]]` e serve uma requisição; `tests/http_adoption.sh` roda em gates-broad/gates-broad-macos e `tests/http_adoption.ps1` nos gates Windows (`200`, `{"sum":13}`).
-
-**C1.1 implementada nesta fatia:**
-
-1. Campo `bytes` em `struct` e `resource`: duas palavras, buffer no heap e liberação no escopo.
-2. Construção copia os dados para o campo; `let c = s.b` faz cópia profunda.
-3. `len`, `print`, `str`, `write` e `bytes()` aceitam o campo; `mem_live` volta à linha de base.
-4. Atribuição ao campo (`s.b = ...`) e cópia da struct inteira ficam recusadas (reconstrua a struct) até o emitter de cópia de campo.
-5. Testes `bytes_field` (struct + resource, int e string, `mem_live`) e negativos `bytes_field_copy`, `bytes_field_assign`.
+**Estado da worktree `feat/expressiveness`.** As três etapas abaixo estão implementadas para revisão. A tabela do §8 conserva a verificação anterior à implementação. Os testes específicos cobrem os pilotos; a repetição final de `make gates` e `make libs` no Linux e os gates macOS passaram. As falhas Windows reproduzidas na base estão registradas abaixo. A documentação de `main -> int` foi alinhada.
 
 | Ordem | Entrega | Evidência para aceitar |
 |---|---|---|
@@ -594,6 +379,60 @@ O bloqueio original se manifestava como erro de compilação no próprio compila
 | 3, condicional | Literal de struct copiável como argumento por valor | Identificar uma variável que só materializa um argumento e comparar as duas formas, inclusive ordem de avaliação, duração do temporário e limpeza após a chamada. |
 
 **Ajuste documental independente.** Alinhar a descrição de `main -> int` ao comportamento registrado no §8. Uma entrada `main -> Result` requer decisão própria sobre código de saída e apresentação do erro.
+
+**Medição inicial no Windows.** Em `fs_try_read_lines`, o corpo passou de sete para três linhas e eliminou os dois braços do `match`. O teste existente de `fs` passou nos caminhos de sucesso e erro. Em três execuções locais, a compilação do teste levou 48/31/30 ms antes e 34/31/31 ms depois; sua execução levou 81/20/21 ms antes e 70/23/23 ms depois. Essas amostras curtas incluem inicialização e I/O e não estabelecem uma conclusão de desempenho. Em `parse_primary`, uma leitura `get` e uma escrita `set` foram substituídas por índices. Os resultados posteriores dos gates estão registrados abaixo.
+
+Uma repetição com nove execuções do teste de `fs`, em diretórios separados, mediu 44/19/16/19/19/19/18/19/44 ms na base e 58/18/19/19/18/20/19/20/18 ms na versão final. A mediana foi 19 ms em ambas. A medição inclui inicialização do processo e operações de arquivo.
+
+Os executáveis Windows do teste de `fs` mediram 232.448 bytes na base e 231.936 bytes com a alteração. Os compiladores produzidos na comparação de fontes mediram 10.282.496 e 10.340.352 bytes, respectivamente. Esses tamanhos incluem o empacotamento PE e seus alinhamentos.
+
+**Verificação da cópia por índice.** A leitura de um elemento struct precisa produzir uma cópia antes da avaliação do argumento seguinte, pois esse argumento pode alterar a lista. O teste de regressão confirma que a chamada recebe o valor anterior à alteração. A compilação self-host de `seedc` levou 4.450/4.440/4.395 ms antes da cópia temporária e 4.348/4.433/4.413 ms depois, em três execuções locais. O teste de retorno antecipado no índice também verifica o descarte da cópia temporária com `mem_live`.
+
+Ao comparar indexação com as operações existentes, foram corrigidas a normalização de valores de largura fixa em `set` e a passagem de `f64` entre registradores nas operações de lista. O exemplo `76_f64_abi` agora registra `4` para `1.5 + 2.5`; o resultado anterior `5` refletia valores incorretos no registrador de ponto flutuante.
+
+Uma segunda comparação alternou compilador e fonte originais com compilador e fonte modificados, em três execuções de cada. Os tempos foram 4.244/4.225/4.312 ms para a base e 4.288/4.357/4.324 ms para a versão modificada, com medianas de 4.244 e 4.324 ms. O aumento observado foi de aproximadamente 1,9%, sujeito à carga da máquina durante o fuzz.
+
+Após os ajustes de tipos e de temporários, outra comparação alternada registrou 4.916/4.700/4.555 ms para a base e 4.778/4.627/4.776 ms para a versão modificada. As medianas de 4.700 e 4.776 ms diferem em aproximadamente 1,6%, com as suítes de teste em execução na mesma máquina.
+
+**Piloto de literal como argumento.** Na construção de `N_INDEXSET` no parser, o literal de `Node` passou diretamente a `add_node`, eliminando a variável intermediária. O teste de chamada cobre argumentos avaliados em ordem, uma struct com lista e limpeza em retorno antecipado durante o argumento seguinte. A validação completa nas plataformas permanece pendente.
+
+Nos dois trechos do parser, a quantidade de linhas físicas permaneceu igual. Sem contar indentação ou quebras de linha, as duas operações de acesso passaram de 49 para 32 caracteres, e a construção do argumento passou de 154 para 143 caracteres, além de eliminar a variável intermediária. Essas medidas são locais e não representam uma redução de LOC do compilador.
+
+**Resultados de verificação no Windows.** O diferencial do `seed0`, os controles negativos, o orçamento e a auditoria de superfície passaram. O ponto fixo self-host Windows produziu binários idênticos com o mesmo nome. A matriz portátil de `seed-libs` passou em 33 casos e registrou 21 integrações exclusivas de Linux como ignoradas. O corpus Windows passou em 122 casos, recusou um exemplo previsto e falhou nos dois casos `beneath` e `task_directory_services`; ambos reproduzem a falha com o compilador da base. O runner nativo adaptado para emitir PE passou em 309 casos e falhou em `stack_overflow`, que também apresenta a mesma falha com o compilador da base. Os três pilotos foram emitidos para os dois alvos macOS; a execução em arm64 está registrada abaixo.
+
+Uma construção fria pelo `seed0` produziu o compilador Windows a partir da fonte atual. Esse compilador gerou os três pilotos com saídas iguais às esperadas e compilou duas gerações de `seedc` byte a byte idênticas, usando o mesmo nome para ambos os executáveis.
+
+O `fuzz-native` passou com o compilador Windows pré-compilado e o `seed0`: cada um recusou sem travar as 4.000 entradas aleatórias do corpus. Uma comparação adicional executou 60 listas de inteiros e verificou que a leitura e a escrita por índice concordavam com `get` e `set`.
+
+**Verificação em Linux x86-64.** Em uma cópia isolada das duas worktrees, `docs`, `budget`, `surface-audit`, `test-native` (310 casos, nenhuma falha ou exclusão), `control-native`, `fuzz-native` (4.000 entradas para cada compilador, sem travamentos), `r8`, `gates-fast` e `libs` (68 casos) passaram. O caso `map_over` do `r8` foi atualizado: a base já definia capacidade de 8.192 entradas, mas o teste ainda esperava falha após 2.048. A primeira execução de `make gates` parou em `limits`: o caso de 1.000 parênteses aninhados falhou também com o compilador da base no mesmo host, com `seedc: stack overflow`. Na comparação de profundidades de 800 a 1.000 em passos de 20, ambos aceitaram até 860 e recusaram a partir de 880; essa amostra não determina o limite exato. Uma tentativa isolada de reduzir os frames das funções que registram localização não foi suficiente. A alteração de frames descrita a seguir foi incorporada; `limits`, a repetição de `make gates` e `make libs` passaram.
+
+O compilador experimental com essa margem menor também passou os 310 testes nativos, `runtime-limits`, 35 casos de `intersections`, `task-allocator`, `tasks-threads` e `parallel-for`. Uma variante que mantém exatamente o valor anterior da verificação de estouro, reservando fisicamente 128 bytes a menos por frame, passou os mesmos testes, `limits`, controles negativos, fuzzing e testes de geração de código no Linux; ela também passou `macos-x86-64-gates` sob Rosetta, com self-host em ponto fixo. No corpus adaptado para Windows, ela passou 309 casos e falhou no mesmo `stack_overflow` que falha com a base. A inspeção das instruções de 951 funções do próprio compilador encontrou pelo menos 368 bytes entre o limite físico do frame e o acesso direto mais profundo relativo a `rbp`; ela não verifica endereços calculados dinamicamente. A variante foi incorporada. Na comparação dos 91 executáveis do corpus com o emissor anterior, todas as diferenças de bytes estavam nos imediatos de alocação de frame de 203 prólogos; os hashes foram atualizados e o diferencial do bootstrap passou.
+
+Uma comparação alternada no Windows mediu a compilação de `seedc` em 4.391/4.272/4.302 ms na base e 4.800/4.659/5.012 ms no compilador experimental, medianas de 4.302 e 4.800 ms (+11,6%). Para isolar a alteração de frame, duas gerações foram compiladas da mesma fonte atual com os emissores anterior e novo: os tempos foram 4.827/4.536/4.459 ms e 4.710/4.540/4.524 ms, medianas de 4.536 e 4.540 ms (+0,1%). Em outra amostra, os binários usados como emissores dessas gerações mediram medianas de 4.139 e 4.542 ms (+9,7%). São amostras curtas de binários e etapas de bootstrap diferentes; não demonstram que a diferença em relação à base tenha sido resolvida nem identificam sua causa.
+
+Outra comparação, em ordem invertida, mediu a base em 4.131/4.094/4.011/4.099/4.008 ms e a versão atual em 4.649/4.449/4.516/4.454/4.454 ms: medianas de 4.094 e 4.454 ms (+8,8%). Para testar especificamente o piloto de indexação do parser, dois compiladores gerados da mesma árvore diferiram apenas pelo uso de `get`/`set` ou índices em `parse_primary`: 4.907/4.465/4.517/4.498/4.478 ms versus 4.519/4.487/4.419/4.491/4.436 ms, com medianas de 4.498 e 4.487 ms. Essa amostra não atribui a diferença de desempenho em relação à base ao piloto de indexação; sua causa permanece em investigação.
+
+No Linux x86-64, sete compilações alternadas do mesmo caso registraram 3.820/3.820/3.854/3.858/3.813/3.838/3.826 ms na base e 3.915/3.901/3.905/3.884/3.909/3.911/3.917 ms na versão atual, medianas de 3.826 e 3.909 ms (+2,2%). A comparação Linux usa as fontes correspondentes a cada versão e inclui a emissão do executável.
+
+No Windows, cinco execuções alternadas de `--check` sobre as fontes correspondentes levaram 2.421/2.349/2.337/2.328/2.347 ms na base e 2.562/2.564/2.591/2.596/2.554 ms na versão atual, medianas de 2.347 e 2.564 ms (+9,2%); a diferença também aparece sem gravar um executável. Uma tentativa exploratória de instrumentar as fases alterou o comportamento medido: nela, as medianas da etapa `check_all` foram 2.016 ms na base e 1.844 ms na versão atual. Como a instrumentação altera os binários e inverte a comparação, não serve para localizar a causa da diferença dos binários originais.
+
+Na mesma entrada, seis verificações alternadas tiveram medianas de 2.343 ms na base e 2.516 ms na versão atual (+7,4%). Inserir quatro funções não chamadas em uma cópia experimental alterou a mediana da versão atual de 2.531 para 2.316 ms, indicando sensibilidade ao layout da imagem. Na compilação completa, as medianas foram 3.915 ms na base, 4.356 ms na versão atual e 4.031 ms com essas funções experimentais. Sem inserir funções artificiais, uma variante que alinha as entradas de funções PE em 16 bytes mediu 4.024 ms contra 3.936 ms da base (+2,2%), em quatro execuções alternadas; o alinhamento de 32 bytes piorou a medição de `--check`. O alinhamento de 16 bytes foi incorporado ao emissor Windows. As funções usadas para alterar o layout não fazem parte da implementação.
+
+Uma nova cadeia fria Windows gerou duas gerações de self-host byte a byte idênticas com o alinhamento aplicado. Na comparação alternada dessa geração final, a base levou 3.938/3.941/3.923/3.889/3.939 ms e a versão atual 3.971/3.983/3.959/3.971/4.099 ms: medianas de 3.938 e 3.971 ms (+0,8%).
+
+No `--check` da mesma fonte da base, cinco execuções alternadas da geração final mediram 2.479/2.369/2.414/2.413/2.395 ms na base e 2.404/2.386/2.401/2.402/2.398 ms na versão alinhada: medianas de 2.413 e 2.401 ms (-0,5%).
+
+Após o alinhamento, o corpus Windows manteve 122 casos aprovados, uma recusa esperada e as duas falhas de diretório reproduzidas na base; o runner nativo adaptado manteve 309 aprovações e a falha de `stack_overflow` também reproduzida na base. Os gates macOS arm64 e x86-64 passaram novamente; no Linux, `make gates` e `make libs` passaram na repetição final.
+
+O teste de biblioteca compartilhada Windows passou com a geração final; a inspeção da tabela de exportações confirmou `seed_add` e `seed_mul` em RVAs alinhados a 16 bytes.
+
+O teste de `fs` foi compilado com e sem alinhamento PE a partir da mesma fonte e executado em diretórios separados. Em nove execuções alternadas, os tempos foram 121/25/26/27/26/25/26/24/25 ms sem alinhamento e 100/25/24/25/24/25/26/26/27 ms com alinhamento, medianas de 26 e 25 ms. As medições incluem criação do processo e I/O.
+
+Na comparação alternada do executável de `fs` da base com o executável alinhado do piloto, em diretórios separados, os tempos foram 64/54/21/21/22/23/22/22/29 ms e 29/22/23/23/23/22/23/22/23 ms, medianas de 22 e 23 ms (+4,5%). A duração curta e a resolução de milissegundos limitam a precisão dessa estimativa.
+
+Os testes restantes foram iniciados separadamente: passaram, entre outros, recuperação de memória, concorrência, cobertura da superfície, diagnósticos, geração de código, I/O, rede, FFI e `seed-deps`. A cadeia fria `cc → seed0 → S1 → S2 → S3` produziu três executáveis com SHA-256 idêntico e verificou 75 programas positivos e 95 negativos. Os controles de mutação de `task-arena` foram atualizados para o helper de emissão presente na base; ambos passaram na repetição.
+
+**Verificação em macOS.** Os testes específicos dos três recursos produziram as saídas esperadas em arm64 e em x86-64 sob Rosetta. Em arm64, o runner nativo passou com 310 casos. A primeira execução de `macos-arm64-gates` encontrou um desalinhamento do bloco de exportações em bibliotecas compartilhadas, reproduzido com as fontes da base. O emissor foi corrigido para alinhar esse bloco; a repetição de `macos-arm64-gates` passou, incluindo 40 bibliotecas e o teste de biblioteca compartilhada, assim como o self-host arm64 com ponto fixo. As primeiras execuções de `gates-fast-macos` reportaram sucesso indevidamente: o verificador de documentação interrompeu no Bash 3 do sistema sem sinalizar falha ao `make`. O script foi adaptado para Bash 3 e para a saída de `wc` no macOS; seus controles e a repetição de `gates-fast-macos` passaram. No x86-64, `macos-x86-64-gates` passou, incluindo 310 casos, rede e self-host com ponto fixo. Duas execuções anteriores falharam intermitentemente no cliente `accept_wait`.
 
 **Próximos candidatos.** Separar iteração por cópia sobre `List[struct]` de iteração por pares em mapas. Medir a primeira num laço real. Avaliar campos `bytes` com o blob de `db` antes de considerar contêineres aninhados. Dentro de C3, medir atualizações de um único campo antes de propor empréstimos de elementos. Manter formatação e asserções em bibliotecas. Tratar módulos como projeto próprio. Callbacks, ordenação intrínseca e operadores compostos ficam adiados.
 
@@ -746,3 +585,71 @@ Esta trilha não tenta: transformar Seed em linguagem de aplicação de propósi
 - **O que aquela sessão entregou:** apenas arquivos de documentação. Não há no export execução de `make`, build, `--check` ou testes — logo `outcome: succeeded` **não** significa que qualquer recurso foi implementado.
 - **Verificação feita agora:** cada proposta foi sondada com `build/seedc.exe --check` contra um programa mínimo nesta árvore (resultados no §8); C5 foi além e foi executado — `fn main() -> int { return 7; }`, emitido em modo `windows`, terminou com código 7. As linhas citadas de `checker.sd`, `parser.sd`, `types.sd` e `LANGUAGE.md` foram relidas hoje. Os contadores de §14 foram refeitos com `grep`/`wc` na árvore atual.
 - **Política de branch do rascunho:** `feat/composition-foundations` em `seed-lang` e `seed-libs`, baseada em `github/main`, com worktrees `C:\dev\seed-composition\lang` e `C:\dev\seed-composition\libs`, e os checkouts de `C:\dev\seed\lang` / `C:\dev\seed\libs` intocados. Um recurso por commit, sem "refactor + feature" juntos, sem artefatos de build no índice, merge só após o gate do marco, tag opcional por milestone (`composition-m1`, `composition-m2`, …). Esta trilha **não** faz parte do contrato de release até cada gate passar; o checkout atual é a referência enquanto isso.
+
+# Parte IV — Contrato de implementação na worktree de composição
+
+## 20. Ordem e linha de base
+
+Entregar E1 → E2 → E3 → E4 → E5, em fatias compiláveis. Trabalhar em seed-lang e na irmã ../seed-libs. Antes de cada fatia, registrar os dois HEADs e as diferenças locais relevantes; preservar o trabalho em andamento. Compilar e executar o menor piloto na árvore atual. Se ele já funcionar, fixar o teste e medir a migração, sem reimplementar a feature. Exemplos desta parte são especificações de fonte alvo. O §13 rege a validação, documentação e orçamento. Registrar as novas decisões de superfície explicitamente antes de alterar os limites históricos.
+
+## 21. E1 — Composição com saída antecipada
+
+**Progresso parcial:** o piloto `fs_try_out_open` foi migrado. Recursos com
+múltiplos campos `file` aceitam `?` durante construção, inclusive como payload
+de enum ou local, e literais de recurso podem ser passados por valor. O teste
+`tests/windows/try_file_resource.sd` verifica sucesso, falhas em campos e em
+argumento posterior e contagem de recursos, inclusive em struct comum que
+contenha recursos, em parâmetros de registrador e pilha. Locais e retornos
+dessas structs usam movimento. Os literais em locais, retornos e `push` avaliam
+campos na ordem escrita; `struct_field_order.sd` cobre essas três posições.
+Locais e elementos preparados para `push` mantêm os campos já construídos sob
+limpeza até a transferência; o corpus cobre erros antes e depois de um campo
+`List`. Os campos ainda não inicializados usam um estado interno distinto de
+uma lista vazia, para que a limpeza preserve `mem_live`.
+O compilador Windows reproduziu o mesmo binário
+em duas gerações com o mesmo nome de saída. O corpus Windows apontou falhas
+nos testes de diretório; o caso `beneath` também falha com o compilador anterior
+na mesma máquina. Ainda falta completar a verificação nos demais alvos e
+examinar as demais formas de movimento e composição.
+
+Aceitar como corpo de fs_try_out_open, mantendo assinatura e comportamento:
+
+~~~seed
+return Result.Ok(FsOut { f: try_open(path, "w")? });
+~~~
+
+Avaliar argumentos e inicializadores uma vez, na ordem escrita, inclusive campos fora da ordem de declaração. Até a transferência ao agregado ou callee, cada temporário inicializado tem um dono identificável. Ao sair por ?, interromper a avaliação, propagar o erro com o tipo exigido pela função e executar a limpeza normal dos valores vivos; campos ainda não inicializados nunca recebem drop. Aplicar a mesma regra a argumentos literais de recurso hoje recusados somente por exigirem um local. Continuar rejeitando uso após movimento, erro incompatível e empréstimo que escape.
+
+Exercitar tests/windows/{try_composition,struct_literal_arg}.sd, criar equivalentes no corpus nativo compartilhado e revisar individualmente os negativos afetados. Injetar falha antes e depois de construir um recurso, verificar ordem com efeitos observáveis, erro original, fechamento único e mem_live na linha de base. Migrar fs/src/fs.sd e rodar fs/tests/fs_test.sd. Em escrita e append, preservar try_close e seu erro explícito. Medir separadamente a extração de helper.
+
+## 22. E2 — Elemento de lista por empréstimo ou movimento
+
+Para List[R] com elemento recurso, aceitar usar(ref xs[i]) quando o parâmetro é ref R. O empréstimo vale até o retorno da chamada. Avaliar raiz e índice uma vez e checar limites antes do acesso. Bloquear movimento do elemento via parâmetro ref e acesso conflitante à mesma raiz durante o empréstimo, inclusive em outro argumento. Rejeitar guardar ou retornar a referência. Preservar leitura por valor de elementos copiáveis e rejeitar leitura por valor de recurso por xs[i].
+
+Para transferência, definir remove_at(ref xs, i) -> R para List[R]: retirar o elemento, compactar preservando a ordem, reduzir o comprimento e entregar a posse ao chamador. Índice inválido segue a falha de limites de indexação antes de qualquer mutação. A compactação transfere os sobreviventes sem drop nem cópia profunda; o slot fora do novo comprimento perde a posse. Verificar remoção no início, meio e fim e lista vazia. Reutilizar pop para remoção do último onde suficiente.
+
+Piloto de integração novo em fs/tests: abrir dois FsOut, escrever em um por empréstimo, retirar outro e verificar conteúdos e fechamento único. Repetir com falha na segunda abertura. Cobrir índice com efeito colateral, conflito de empréstimos e uso após movimento. Esse piloto mede capacidade nova e não entra como linhas eliminadas de uma biblioteca existente.
+
+## 23. E3 — Genéricos definidos pelo usuário
+
+Aceitar parâmetros nominais de tipo em fn, struct e enum com a grafia já familiar de List[T]. Exemplos de declarações: struct Pair[T] { first: T; second: T; } e fn identity[T](x: T) -> T { return x; }. Aceitar tipos concretos aninhados e chamadas identity[int](7). Em chamadas sem argumentos de tipo explícitos, inferir por unificação estrutural dos parâmetros formais com os argumentos; exigir argumentos explícitos se faltar informação. Resolver nome de função genérica e aridade antes de interpretar os colchetes como especialização; preservar indexação de valores. Validar nomes, aridade, tipos incompatíveis e parâmetros duplicados com diagnósticos no fonte.
+
+Especializar por declaração de origem e tupla ordenada de tipos concretos, inclusive através de imports. Registrar a instância antes de baixar seu corpo para suportar recursão na mesma instância; diagnosticar expansão recursiva ilimitada. Verificar operações do corpo para cada instância usada e mostrar função e tipos no diagnóstico. Calcular layout, passagem, cópia/movimento e drop após substituição usando as regras do tipo concreto. Agregados contendo recursos seguem as obrigações de posse de agregados equivalentes escritos à mão. Sem traits, despacho dinâmico ou mudança de ABI externa nesta etapa.
+
+Aceite: um módulo exporta Stack[T] baseada em List[T] com push/pop; outro instancia int e FsOut. Cobrir destruição da pilha parcialmente drenada, enum genérico com payload recurso, composição aninhada, especialização reutilizada por dois módulos e recusa de dupla movimentação. Comparar resultados e drops às versões concretas. A pilha é fixture de linguagem; medir economia real no fold e na ordenação das etapas seguintes.
+
+## 24. E4 — Funções nomeadas como valores
+
+Tipo de callback: fn(int, int) -> int. Aceitar função nomeada como argumento com assinatura concreta idêntica, inclusive modos ref; especializar função genérica antes de obter seu valor. Invocar parâmetro pelo nome como uma chamada normal. Conferir aridade, modos, tipos e retorno antes de emitir chamada indireta. Usar a convenção interna do alvo para parâmetros e resultados multi-palavra e movimentos. Testar funções com mesmo nome em módulos diferentes, duas implementações com a mesma assinatura, parâmetro ref e resultado agregado. Rejeitar assinatura divergente. Excluir conversão para ponteiro C.
+
+Piloto em flat_tree/src/flat_tree.sd: compartilhar o percurso de flat_tree_preorder e flat_tree_subtree_size por um fold genérico com acumulador por referência e passo nomeado. A coleta acrescenta IDs a List[int]; a contagem incrementa int. Manter APIs públicas, ordem dos irmãos e resultado vazio/zero para raiz inválida. A contagem deve deixar de criar a lista de saída; contabilizar à parte a pilha e listas de filhos. Verificar árvores vazias, ramificadas e profundas com flat_tree/tests/flat_tree_test.sd.
+
+## 25. E5 — Closures locais e prova de reutilização
+
+Forma proposta em posição de callback: fn(n: int) -> bool { return n == alvo; }. O tipo esperado fixa a assinatura. Permitir captura lexical de locais por empréstimo até o fim da chamada síncrona; atribuição no corpo requer empréstimo exclusivo. Aplicar as regras de alias também a outras capturas e argumentos. Proibir mover para fora da captura um recurso emprestado. No primeiro incremento, valores com captura só podem ser passados diretamente a parâmetros de callback comprovadamente sem escape. Verificar essa propriedade transitivamente no corpo do receptor: pode invocar ou encaminhar a outro receptor verificado; rejeitar retorno, armazenamento persistente, spawn e encaminhamento externo. O contexto deve continuar vivo durante todas as invocações, sem alocação obrigatória no heap. Uma representação interna possível é código + ambiente, com adaptador para função nomeada; manter essa escolha privada do backend.
+
+Testes: captura de field por leitura, contador por escrita, chamadas repetidas, zero invocações, chamadas aninhadas com ambientes distintos; negativos para retorno, armazenamento, spawn e conflito de alias. Em flat_tree, testar contagem seletiva usando critério capturado e comparar com o filtro sobre o percurso original.
+
+Em ../seed-libs/sortfield.sd manter sf_sort e implementar a ordenação reutilizável em Seed. A extração de chave captura field; calcular sf_key exatamente uma vez por linha, inclusive quando há empate. Preservar ordem por chave e desempate pela linha completa, fallback para campo ausente, duplicatas e entrada vazia. Testar uso do mesmo algoritmo com strings e registros, resultados diferenciais contra a versão anterior e contador de extrações. Preservar o comportamento de sf_run. Ordenação e cache são código de biblioteca; não adicionar intrinsic sort_by.
+
+Para fechar cada piloto, registrar original / melhor fonte que já funciona / fonte com a feature. Contar linhas não vazias de produção sem comentários, incluindo helpers e chamadores, com a mesma formatação; registrar testes à parte. Informar corpos duplicados removidos, temporários obrigatórios, alocações ou cópias relevantes, comando, alvo e resultado. Comparar sortfield com os mesmos dados e medir contagem em flat_tree sem misturar outras otimizações. Conservar db e json como controles de representação; qualquer futura troca das tabelas planas exige medições próprias. Reportar gates indisponíveis por plataforma como pendentes. Uma redução aparente no chamador não encerra o piloto sem contabilizar a biblioteca e preservar o comportamento.

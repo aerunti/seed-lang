@@ -1,1 +1,1 @@
-seedc: check: '?' in 'open_it' propagates Result[string,string] but the function returns Result[file,string]; use match to convert the payloads
+seedc: check: '?' in 'open_it' propagates Result[string,string] but the function returns Result[file,int]; use match to convert the payloads

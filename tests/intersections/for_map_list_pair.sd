@@ -1,0 +1,30 @@
+fn main() {
+  let before = mem_live();
+  {
+    let m = Map[string,List[int]]();
+    let a = List[int]();
+    push(ref a, 5);
+    push(ref a, 6);
+    set(ref m, "a", a);
+    let b = List[int]();
+    push(ref b, 7);
+    set(ref m, "b", b);
+    let c = List[int]();
+    push(ref c, 8);
+    set(ref m, "c", c);
+    for k, v in m {
+      print(k);
+      print(len(v));
+    }
+    for k, v in m {
+      if k == "a" {
+        continue;
+      }
+      print(v[0]);
+      if k == "b" {
+        break;
+      }
+    }
+  }
+  print(mem_live() == before);
+}

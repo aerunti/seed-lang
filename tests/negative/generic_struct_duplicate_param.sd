@@ -1,0 +1,7 @@
+struct Pair[T, T] {
+  first: T;
+}
+
+fn main() {
+  print(1);
+}

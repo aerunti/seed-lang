@@ -1,10 +1,11 @@
 {
   "keywords": 23,
   "types": 12,
-  "safe_builtins": 25,
+  "safe_builtins": 27,
   "unsafe_builtins": 7,
   "diagnostic_builtins": 2,
   "notes": [
+    "2026-12-03: safe builtins 25 -> 26 for remove_at(ref list, index), which moves a resource element out and preserves the order of the remaining elements. The fs resource-list pilot exercises ownership, failure cleanup and indexed borrowing.",
     "Counts are names, not overload families. Standard-library types are excluded from the core type count.",
     "The non-nameable task handle is a type form, not a source-level type name.",
     "Any surface or budget change requires a concrete consumer, semantic tests and an updated decision record.",
@@ -23,7 +24,9 @@
     "safe_builtins 60 -> 60 (2026-11-24): no name added. `ghash_table_rows_xor16` was recontracted as `ghash_table_rows_xor_window(acc, scratch, table, table_off, window, window_off, blocks)` after measurement: one dispatch per block cost 35 ns per GHASH block and one dispatch over a 32-block window costs 18 ns. The count did not move because the change is a contract, not a name, so the review lives in DECISIONS.md and this note rather than in a raised cap.",
     "2026-12-02: 25 language builtins + 37 target ABI names. `std.os sleep_ms` is the portable host sleep used by the DBMesh daemon; the language budget did not move.",
     "2026-12-02: 25 language builtins + 36 target ABI names. `std.os clock_epoch_ms` joins the target list for the portable wall clock; the language budget did not move.",
-    "2026-11-29: 60 safe builtins -> 25 language builtins + 35 target ABI names. The split is the first step of the simplification plan: a target name (net_*, disk_*, AES/CLMUL/mem intrinsics) is not part of the language budget and is tracked in spec/target-abi.txt. The compiler still accepts these names globally until the std/ module resolver lands; the gate now counts both files and refuses an overlap."
+    "2026-11-29: 60 safe builtins -> 25 language builtins + 35 target ABI names. The split is the first step of the simplification plan: a target name (net_*, disk_*, AES/CLMUL/mem intrinsics) is not part of the language budget and is tracked in spec/target-abi.txt. The compiler still accepts these names globally until the std/ module resolver lands; the gate now counts both files and refuses an overlap.",
+    "2026-12-04: safe builtins 26 -> 27 for file_exists(path), the host probe the C7.1 import resolver needs to prefer <base>/<target>.sd and fall back to <base>.sd without dying on a miss. It opens and closes the path with the existing file services; the bootstrap subset implements it with fopen so seed0 can still compile the compiler.",
+    "2026-12-04: type forms 7 -> 8 for fn(T,...) -> R (E4.1). The form is a callback type, not a new type name; keywords and data type names are unchanged. E5.1 reuses it, so the closure literal adds no second form. The grammar type rule and docs/LANGUAGE.md section 10 carry the bump."
   ],
   "target_abi": 37
 }

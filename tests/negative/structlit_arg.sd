@@ -1,6 +1,6 @@
-// structlit_arg.sd — a struct literal as a call argument is refused too.
+// A struct literal cannot be passed as a ref argument.
 struct P { x: int; y: int; }
-fn take(p: P) -> int { return p.y; }
+fn take(ref p: P) -> int { return p.y; }
 fn main() {
-  print(take(P { x: 1, y: 2 }));
+  print(take(ref P { x: 1, y: 2 }));
 }

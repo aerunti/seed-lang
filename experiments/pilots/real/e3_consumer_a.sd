@@ -1,0 +1,8 @@
+import "e3_concrete_lib.sd";
+
+pub fn sum_int_stack() -> int {
+  let s = stack_int_new();
+  stack_int_push(ref s, 10);
+  stack_int_push(ref s, 20);
+  return stack_int_pop(ref s) + stack_int_pop(ref s);
+}

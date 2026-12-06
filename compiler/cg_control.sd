@@ -517,6 +517,35 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
     }
     let av = get(ref nodes, value);
     let afields = node.fields;
+    if av.kind == N_CLOSURE {
+      // E5.1: snapshot each captured local into a private slot so later
+      // assignments in the enclosing scope do not change the closure.
+      let cf = av.fields;
+      let cnp = tonum(get(ref cf, 1));
+      let cb = 2 + 2 * cnp;
+      let cnc = tonum(get(ref cf, cb));
+      let ci = 0;
+      while ci < cnc {
+        let cn = get(ref cf, cb + 1 + ci);
+        let cslot = next_slot;
+        slot_bump(ref next_slot, 1);
+        if next_slot > MAX_SLOTS {
+          die("seedc: closure capture does not fit in the frame");
+        }
+        let cenc = cslot * TAG_SCALE;
+        load_slot(ref em, slot_of(ref slots, cn));
+        store_slot(ref em, cenc);
+        set(ref slots, "$clo$" + node.name + "$" + str(ci), cenc);
+        ci = ci + 1;
+      }
+      let dslot = next_slot;
+      slot_bump(ref next_slot, 1);
+      if next_slot > MAX_SLOTS {
+        die("seedc: closure local does not fit in the frame");
+      }
+      set(ref slots, node.name, dslot * TAG_SCALE);
+      return;
+    }
     if av.kind == N_SPAWN {
       if len(afields) > 0 {
         die("seedc: a task handle cannot be annotated");
@@ -569,6 +598,12 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       }
       if width_of(ann) > 0 && vtag != 0 {
         die("seedc: let '" + ann + "' requires an integer");
+      }
+      if is_fn_type(ann) {
+        if vtag != TAG_PTR {
+          die("seedc: let function local requires a function value");
+        }
+        set(ref g_fn_local_sig, g_current_fn + ":" + node.name, intern_sig(ann));
       }
     }
     if len(afields) > 0 && get(ref afields, 0) == "f64" {
@@ -758,7 +793,8 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       mem_list_type(enc, list_owned_sidx(lt));
       emit_list_store(ref em, value, ref nodes, ref slots, ref patches,
                       ref labels, ref flabels, rt, ref next_slot, enc);
-      if vn0.kind != N_TRY && vn0.kind != N_CALL {
+      if vn0.kind != N_TRY && vn0.kind != N_CALL &&
+         !(vn0.kind == N_VAR && ck_linear_list_type(lt)) {
         mem_hold_site(ref em, ref labels, ref patches, enc, RK_LIST);
       }
       push(ref g_res_slots, enc);
@@ -773,6 +809,28 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       }
       let enc = slot * TAG_SCALE + TAG_MAP;
       set(ref slots, node.name, enc);
+      let vmv = get(ref nodes, value);
+      if vmv.kind == N_MAPNEW && vmv.name != "" && vmv.name != "int" {
+        let store_name = node.name + "$vals";
+        let sslot = next_slot;
+        slot_bump(ref next_slot, 2);
+        if next_slot > MAX_SLOTS {
+          die("seedc: Map value store does not fit in the frame");
+        }
+        let senc = sslot * TAG_SCALE + TAG_LIST;
+        push(ref g_list_names, store_name);
+        push(ref g_list_types, "List[" + vmv.name + "]");
+        set(ref g_ltag, store_name, TAG_LIST);
+        set(ref g_lel, store_name, 2);
+        set(ref slots, store_name, senc);
+        mem_list_type(senc, 0 - 2);
+        lower_movi(ref em, REG_ACC, 0, 0);
+        store_disp(ref em, slot_addr(senc));
+        store_disp(ref em, slot_addr(senc) - 8);
+        mem_hold_site(ref em, ref labels, ref patches, senc, RK_LIST);
+        push(ref g_res_slots, senc);
+        push(ref g_res_kinds, RK_LIST);
+      }
       emit_map_store(ref em, value, ref nodes, ref slots, ref patches,
                      ref labels, enc);
       mem_hold_site(ref em, ref labels, ref patches, enc, RK_MAP);
@@ -799,24 +857,41 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         }
       }
       if vn.kind == N_CALL || vn.kind == N_VARIANT || vn.kind == N_TRY ||
-         vn.kind == N_FIELD {
+         vn.kind == N_FIELD || vn.kind == N_INDEX {
         // A call/variant/? yields an address; a struct field does too (the
         // field path returns lea rax,[rcx+off]). Binding one to a local copies
         // struct_size words from that address -- it used to reach
         // emit_struct_store and die with "struct only from literal or another
         // struct variable".
-        emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
-                  ref flabels, rt, ref next_slot);
+        if vn.kind == N_INDEX && is_list_index_expr(value, ref nodes, ref slots) {
+          // The binding copies immediately, before another expression can
+          // mutate the source list, so no intermediate snapshot is needed.
+          emit_list_get(ref em, vn, ref nodes, ref slots, ref labels,
+                        ref patches, ref flabels, rt, ref next_slot);
+        } else {
+          emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
+                    ref flabels, rt, ref next_slot);
+        }
         lower_mov(ref em, REG_TASK, REG_ACC);  // mov r15,rax
-        emit_struct_copy(ref em, ref labels, ref patches, sidx, slot_addr(enc), false,
-                         0, true);
+        if ck_linear_struct(struct_def(sidx).name) {
+          let lw = 0;
+          while lw < struct_size(sidx) {
+            mov_r15_off(ref em, 0 - 8 * lw);
+            store_disp(ref em, slot_addr(enc) - 8 * lw);
+            lw = lw + 1;
+          }
+          if ck_owned_list_take(vn) { mem_temp_forget(value); }
+        } else {
+          emit_struct_copy(ref em, ref labels, ref patches, sidx, slot_addr(enc), false,
+                           0, true);
+        }
         if enum_variants(sidx) > 0 && enum_holds_resource(sidx) &&
            enum_drop_files_only(sidx) {
           // N2 (A2): a Result/Option returned by a call and kept in a local owns its
           // file payload; the scope drop closes it.
           push(ref g_res_slots, enc);
           push(ref g_res_kinds, RK_ENUM_BASE + sidx);
-        } else if is_user_resource(struct_def(sidx).name) {
+        } else if ck_linear_struct(struct_def(sidx).name) {
           push(ref g_res_slots, enc);
           push(ref g_res_kinds, RK_USER_BASE + sidx);
         } else if struct_has_drop(sidx) && !is_refslot(enc) && !is_gslot(enc) {
@@ -829,21 +904,51 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         return;
       }
       let svn = get(ref nodes, value);
-      emit_struct_store(ref em, value, ref nodes, ref slots, ref labels,
-                        ref patches, ref flabels, rt, enc, sidx, ref next_slot);
+      // Only track a literal while building it when it has something that
+      // needs cleanup (List data, an owning enum payload, or a user
+      // resource). A plain int/string struct needs no zero-fill or temp hold;
+      // emitting those words only adds instructions and moves the LIR oracle.
+      let literal_tracked = svn.kind == N_STRUCTLIT &&
+        (struct_has_drop(sidx) || ck_linear_struct(struct_def(sidx).name));
+      if literal_tracked {
+        lower_movi(ref em, REG_ACC, 0, 0);
+        let iw = 0;
+        while iw < struct_size(sidx) {
+          store_disp(ref em, slot_addr(enc) - 8 * iw);
+          iw = iw + 1;
+        }
+        emit_res_invalidate(ref em, enc, sidx);
+        push(ref g_temp_nodes, value);
+        push(ref g_temp_slots, enc);
+        push(ref g_temp_kinds, RK_USER_BASE + sidx);
+      }
+      if svn.kind == N_VAR && ck_linear_struct(struct_def(sidx).name) {
+        let moved = slot_of(ref slots, svn.name);
+        let mw = 0;
+        while mw < struct_size(sidx) {
+          load_disp(ref em, slot_addr(moved) - 8 * mw);
+          store_disp(ref em, slot_addr(enc) - 8 * mw);
+          mw = mw + 1;
+        }
+        emit_res_clear(ref em, moved, sidx);
+      } else {
+        emit_struct_store(ref em, value, ref nodes, ref slots, ref labels,
+                          ref patches, ref flabels, rt, enc, sidx, ref next_slot,
+                          literal_tracked);
+      }
+      if literal_tracked { mem_temp_forget(value); }
       if enum_variants(sidx) > 0 && enum_holds_resource(sidx) &&
          enum_drop_files_only(sidx) {
         // N2 (A2): the local owns the file payload now; the scope drop releases it.
         push(ref g_res_slots, enc);
         push(ref g_res_kinds, RK_ENUM_BASE + sidx);
-      } else if is_user_resource(struct_def(sidx).name) {
-        if svn.kind == N_VAR {
-          emit_res_invalidate(ref em, slot_of(ref slots, svn.name), sidx);
-        }
+      } else if ck_linear_struct(struct_def(sidx).name) {
         push(ref g_res_slots, enc);
         push(ref g_res_kinds, RK_USER_BASE + sidx);
       } else if struct_has_drop(sidx) && !is_refslot(enc) && !is_gslot(enc) {
-        mem_hold_list_fields(ref em, ref labels, ref patches, enc, sidx);
+        if !literal_tracked {
+          mem_hold_list_fields(ref em, ref labels, ref patches, enc, sidx);
+        }
         push(ref g_res_slots, enc);
         push(ref g_res_kinds, RK_USER_BASE + sidx);
       }
@@ -870,8 +975,6 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
     }
     if enc_tag(enc) == TAG_F64 {
       set(ref slots, node.name, enc);
-      emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
-                ref flabels, rt, ref next_slot);
       eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11);  // movsd [rbp+d],xmm0
       eb(ref em, 0x85);
       e32(ref em, slot_addr(enc));
@@ -882,7 +985,8 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       // An alias source (variable, field or element read) shares the
       // descriptor: retain it. A producer's descriptor arrives with rc = 1.
       let sn = get(ref nodes, value);
-      if sn.kind == N_VAR || sn.kind == N_FIELD || sn.kind == N_INDEX {
+      let retain_alias = sn.kind == N_VAR || sn.kind == N_FIELD || sn.kind == N_INDEX;
+      if retain_alias {
         lower_mov(ref em, REG_ARG0, REG_ACC);
         lower_call(ref em, ref patches, g_rt_str_retain);
       }
@@ -894,6 +998,7 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       push(ref g_res_kinds, RK_STR);
     }
     if enc_tag(enc) == TAG_FILE {
+      if ck_owned_list_take(av) { mem_temp_forget(value); }
       if av.kind == N_VAR {
         // file move: the source handle becomes invalid
         let mvsrc = slot_of(ref slots, av.name);
@@ -916,6 +1021,70 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       die("seedc: pointer indexing is not supported; use explicit dereference");
     }
     let enc = slot_of(ref slots, node.name);
+    if enc_tag(enc) == TAG_LIST {
+      if node.ival == 2 {
+        let nk2 = node.kids;
+        let nlt = list_type_by_name(node.name);
+        let ninner = nlt[5..len(nlt) - 1];
+        let nie = ninner[5..len(ninner) - 1];
+        // value first, then outer index, then inner index
+        emit_expr(ref em, get(ref nk2, 2), ref nodes, ref slots, ref labels,
+                  ref patches, ref flabels, rt, ref next_slot);
+        if nie == "bool" { emit_norm(ref em, 1); }
+        lower_push(ref em, REG_ACC);
+        emit_expr(ref em, get(ref nk2, 0), ref nodes, ref slots, ref labels,
+                  ref patches, ref flabels, rt, ref next_slot);
+        lea_var_rcx(ref em, ref patches, enc);
+        eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);   // cmp rax,[rcx]
+        panic_over(ref em, ref labels, ref patches, 0x72,
+                   g_msg_index_off, g_msg_index_len);
+        lower_ld8(ref em, REG_RDX, REG_IDX, -8);
+        eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); eb(ref em, 16);
+        eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);
+        eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 16);
+        lower_push(ref em, REG_ACC);                              // outer descriptor
+        emit_expr(ref em, get(ref nk2, 1), ref nodes, ref slots, ref labels,
+                  ref patches, ref flabels, rt, ref next_slot);
+        lower_pop(ref em, REG_IDX);                               // rcx = inner desc
+        eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x01);     // cmp rax,[rcx]
+        panic_over(ref em, ref labels, ref patches, 0x72,
+                   g_msg_index_off, g_msg_index_len);
+        lower_ld8(ref em, REG_RDX, REG_IDX, -8);
+        eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); eb(ref em, 8);
+        eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);
+        eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 8);
+        lower_mov(ref em, REG_IDX, REG_ACC);                      // address
+        lower_pop(ref em, REG_ACC);                               // value
+        lower_st(ref em, REG_ACC, REG_IDX, 0);
+        return;
+      }
+      let ops = list_indexset_operands(ref nodes, node);
+      let ops_kids = ops.kids;
+      let element_tag = list_elem_tag(ref slots, get(ref ops_kids, 0), ref nodes);
+      let index_kids = node.kids;
+      let index_node = get(ref nodes, get(ref index_kids, 0));
+      let value_node = get(ref nodes, get(ref index_kids, 1));
+      let local_index = index_node.kind == N_INT;
+      if index_node.kind == N_VAR {
+        let index_enc = slot_of(ref slots, index_node.name);
+        local_index = !is_refslot(index_enc) && !is_gslot(index_enc);
+      }
+      let local_value = false;
+      if value_node.kind == N_VAR {
+        let value_enc = slot_of(ref slots, value_node.name);
+        local_value = !is_refslot(value_enc) && !is_gslot(value_enc);
+      }
+      if element_tag >= 2 && element_tag < TAG_BUF && local_value && local_index {
+        // Both reads are side-effect-free and the struct copy can go directly
+        // into the destination, as in set(ref list, index, value).
+        emit_list_set(ref em, ops, ref nodes, ref slots, ref labels,
+                      ref patches, ref flabels, rt, ref next_slot, false);
+        return;
+      }
+      emit_list_set(ref em, ops, ref nodes, ref slots, ref labels,
+                    ref patches, ref flabels, rt, ref next_slot, true);
+      return;
+    }
     if enc_tag(enc) == TAG_ARRAY {
       let kids2 = node.kids;
       let nv = len(kids2) - 1;
@@ -1252,6 +1421,20 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           die("seedc: assignment of List to variable that is not List");
         }
         let vnode = get(ref nodes, value);
+        let list_type = list_expr_type(value, ref nodes, ref slots);
+        if ck_linear_list_type(list_type) {
+          if vnode.kind == N_VAR && vnode.name == target.name { return; }
+          let temp = next_slot * TAG_SCALE + TAG_LIST;
+          slot_bump(ref next_slot, 2);
+          if next_slot > MAX_SLOTS { die("seedc: List assignment temporary does not fit in the frame"); }
+          mem_list_type(temp, list_owned_sidx(list_type));
+          emit_list_store(ref em, value, ref nodes, ref slots, ref patches,
+                          ref labels, ref flabels, rt, ref next_slot, temp);
+          if vnode.kind == N_LISTNEW { mem_hold_site(ref em, ref labels, ref patches, temp, RK_LIST); }
+          mem_release_site(ref em, ref labels, ref patches, enc, RK_LIST);
+          emit_commit_words(ref em, ref patches, enc, 0, temp, 2);
+          return;
+        }
         if vnode.kind == N_VAR && has(ref g_ltag, vnode.name) {
           set(ref g_ltag, target.name, get(ref g_ltag, vnode.name));
         }
@@ -1303,7 +1486,7 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           emit_struct_copy(ref em, ref labels, ref patches, sidx, slot_addr(temp), false, 0, true);
         } else {
           emit_struct_store(ref em, value, ref nodes, ref slots, ref labels,
-                            ref patches, ref flabels, rt, temp, sidx, ref next_slot);
+                            ref patches, ref flabels, rt, temp, sidx, ref next_slot, false);
         }
         if struct_has_list(sidx) {
           mem_struct_lists_at(ref em, ref labels, ref patches, enc, sidx, 0, false);
@@ -1338,6 +1521,36 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
     if target.kind == N_FIELD {
       let tkids = target.kids;
       let base = get(ref nodes, get(ref tkids, 0));
+      if base.kind == N_INDEX {
+        let btag = expr_tag(get(ref tkids, 0), ref nodes, ref slots);
+        if btag < 2 || btag >= TAG_BUF {
+          die("seedc: assignment to a field of a List element that is not a struct");
+        }
+        let sidx2 = btag - 1;
+        let sd2 = struct_def(sidx2);
+        let fts2 = sd2.ftypes;
+        let fos2 = sd2.foffs;
+        let fi2 = field_index(sidx2, target.name);
+        let ft2 = get(ref fts2, fi2);
+        let foff2 = get(ref fos2, fi2);
+        if ft2 == "string" || ft2 == "bytes" || ft2 == "Buf" ||
+           ft2 == "Map" || ft2 == "f64" || ft2 == "file" ||
+           is_list_type(ft2) || has(ref g_sindex, ft2) {
+          die("seedc: assignment to this field of a List element is not supported");
+        }
+        check_bool_field(ft2, value, ref nodes, ref slots);
+        // Right side first, then the index: the same order as `l[i] = x`.
+        emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+        emit_norm(ref em, width_of(ft2));
+        lower_push(ref em, REG_ACC);
+        emit_list_get(ref em, base, ref nodes, ref slots, ref labels,
+                      ref patches, ref flabels, rt, ref next_slot);
+        lower_mov(ref em, REG_IDX, REG_ACC);   // rcx = element address
+        lower_pop(ref em, REG_ACC);            // rax = value (RHS first)
+        store_rcx_off(ref em, 0 - 8 * foff2);
+        return;
+      }
       if base.kind != N_VAR {
         die("seedc: assignment to field of expression not supported");
       }
@@ -1396,6 +1609,12 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
     }
     if target.kind == N_INDEX {
       let tks = target.kids;
+      if expr_tag(get(ref tks, 0), ref nodes, ref slots) == TAG_LIST {
+        let store = list_store_operands(get(ref tks, 0), get(ref tks, 1), value);
+        emit_list_set(ref em, store, ref nodes, ref slots, ref labels,
+                      ref patches, ref flabels, rt, ref next_slot, true);
+        return;
+      }
       let bt = arr_type_at(get(ref tks, 0), ref nodes, ref slots);
       if bt == "" {
         die("seedc: unsupported assignment target");
@@ -1470,7 +1689,9 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       } else {
         emit_expr(ref em, arg, ref nodes, ref slots, ref labels, ref patches,
                   ref flabels, rt, ref next_slot);
-        lower_ld8(ref em, REG_ARG1, REG_ACC, 8);  // mov rsi,[rax+8]
+        let bhd = 8;
+        if bnode.kind == N_FIELD { bhd = 0 - 8; }
+        lower_ld8(ref em, REG_ARG1, REG_ACC, bhd);  // mov rsi,[rax+disp]
         lower_ld(ref em, REG_RDX, REG_ACC, 0); // mov rdx,[rax]
       }
       lower_movi(ref em, REG_ACC, SYS_WRITE, 0);
@@ -1650,14 +1871,34 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         return;
       }
       if rvn.kind == N_STRUCTLIT {
-        emit_struct_lit_heap(ref em, rv, ref nodes, ref slots, ref labels,
-                             ref patches, ref flabels, rt, ref next_slot);
+        let lsidx = struct_sidx(rvn.name);
+        if ck_linear_struct(rvn.name) {
+          emit_expr(ref em, rv, ref nodes, ref slots, ref labels, ref patches,
+                    ref flabels, rt, ref next_slot);
+          lower_push(ref em, REG_ACC);
+          lower_movi(ref em, REG_ARG0, 8 * struct_size(lsidx), 0);
+          lower_call(ref em, ref patches, g_rt_alloc);
+          lower_pop(ref em, REG_POOL_B);
+          lower_lea(ref em, REG_TASK, REG_ACC, 8 * struct_size(lsidx) - 8);
+          let lw = 0;
+          while lw < struct_size(lsidx) {
+            lower_ld32(ref em, REG_ACC, REG_POOL_B, 0 - 8 * lw);
+            mov_off_r15(ref em, 0 - 8 * lw);
+            lw = lw + 1;
+          }
+          mem_temp_forget(rv);
+          lower_mov(ref em, REG_ACC, REG_TASK);
+        } else {
+          emit_struct_lit_heap(ref em, rv, ref nodes, ref slots, ref labels,
+                               ref patches, ref flabels, rt, ref next_slot);
+        }
       } else {
         let rsidx = expr_struct(rv, ref nodes, ref slots);
         emit_expr(ref em, rv, ref nodes, ref slots, ref labels, ref patches,
                   ref flabels, rt, ref next_slot);
         emit_norm(ref em, g_current_ret_width);
-        if rsidx > 0 && rvn.kind != N_VARIANT && rvn.kind != N_CALL {
+        if rsidx > 0 && rvn.kind != N_VARIANT &&
+           (rvn.kind != N_CALL || ck_owned_list_take(rvn)) {
           // The source may be in this function's frame, which ends at the return.
           lower_push(ref em, REG_ACC);                                   // push rax (source)
           eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
@@ -1667,13 +1908,29 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           lower_mov(ref em, REG_TASK, REG_ACC); // mov r15,rax
           eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xc7);
           e32(ref em, 8 * struct_size(rsidx) - 8);           // last word
-          emit_struct_copy(ref em, ref labels, ref patches, rsidx, 0, true, 0, true);
+          if ck_linear_struct(struct_def(rsidx).name) {
+            let rw = 0;
+            while rw < struct_size(rsidx) {
+              lower_ld32(ref em, REG_ACC, REG_POOL_B, 0 - 8 * rw);
+              mov_off_r15(ref em, 0 - 8 * rw);
+              rw = rw + 1;
+            }
+          } else {
+            emit_struct_copy(ref em, ref labels, ref patches, rsidx, 0, true, 0, true);
+          }
           lower_mov(ref em, REG_ACC, REG_TASK); // mov rax,r15
+          if ck_owned_list_take(rvn) { mem_temp_forget(rv); }
         }
-        if rsidx > 0 && is_user_resource(struct_def(rsidx).name) &&
+        if rsidx > 0 && ck_linear_struct(struct_def(rsidx).name) &&
            rvn.kind == N_VAR {
-          emit_res_invalidate(ref em, slot_of(ref slots, rvn.name), rsidx);
+          lower_push(ref em, REG_ACC);
+          emit_res_clear(ref em, slot_of(ref slots, rvn.name), rsidx);
+          lower_pop(ref em, REG_ACC);
         }
+      }
+      if g_current_ret_tag == TAG_STR && is_list_index_expr(rv, ref nodes, ref slots) {
+        lower_mov(ref em, REG_ARG0, REG_ACC);
+        lower_call(ref em, ref patches, g_rt_str_retain);
       }
       if g_current_ret_tag == TAG_STR && rvn.kind == N_VAR {
         // A returned string moves out of its slot: zero it so the epilogue's
@@ -1693,6 +1950,9 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         lea_rcx_disp(ref em, slot_addr(fsrc));
         eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
         e32(ref em, 0 - 1);                                 // mov [rcx],-1
+      }
+      if g_current_ret_tag == TAG_FILE && ck_owned_list_take(rvn) {
+        mem_temp_forget(rv);
       }
     } else {
       eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);  // xor rax, rax
@@ -1806,11 +2066,11 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           let it = t[5..len(t) - 1];
           set(ref g_ltag, bname, type_tag(it));
           let ew = 1;
-          if it != "int" && it != "string" {
+          if it != "int" && it != "string" && it != "file" {
             ew = struct_size(struct_sidx(it));
           }
           set(ref g_lel, bname, ew);
-          mem_list_type(benc, list_owned_sidx(it));
+          mem_list_type(benc, list_owned_sidx(t));
           lower_lea(ref em, REG_ACC, REG_TASK, 0 - 8 * (1 + woff));
           emit_adopt_return(ref em, ref patches, benc, RK_LIST, 0);
           push(ref g_res_slots, benc);
@@ -2198,12 +2458,20 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           lenc = slot_of(ref slots, lv.name);
         }
         let ewords = list_elem_words(iter, ref nodes, ref slots);
-        if ewords != 1 {
+        let etag = list_elem_tag(ref slots, iter, ref nodes);
+        let est = etag >= 2 && etag < TAG_BUF;
+        if ewords != 1 && !est {
           die("seedc: for-in over a List of multi-word elements is not supported yet");
         }
-        let etag = list_elem_tag(ref slots, iter, ref nodes);
+        if est {
+          let esidx = etag - 1;
+          if struct_has_drop(esidx) ||
+             ck_linear_struct(struct_def(esidx).name) {
+            die("seedc: for-in over a List of owning struct elements is not supported yet");
+          }
+        }
         let var_slot = next_slot * TAG_SCALE + etag;
-        slot_bump(ref next_slot, 1);
+        slot_bump(ref next_slot, ewords);
         let idx_slot = next_slot * TAG_SCALE;
         slot_bump(ref next_slot, 1);
         let base_slot = next_slot * TAG_SCALE;
@@ -2239,14 +2507,33 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         lower_ld(ref em, REG_IDX, REG_IDX, 0);   // mov rcx,[rcx] len
         eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xcb);  // cmp rbx,rcx
         lower_jcond(ref em, ref patches, CC_GE, lstop);        // jge lstop
-        // element address = base + 8 + idx*8
+        // element address = base + 8*words + idx*8*words
         load_slot(ref em, base_slot);
         lower_mov(ref em, REG_IDX, REG_ACC);   // mov rcx,base
         load_slot(ref em, idx_slot);
-        eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44);  // lea rax,[rcx+rax*8+8]
-        eb(ref em, 0xc1); eb(ref em, 0x08);
-        lower_ld(ref em, REG_ACC, REG_ACC, 0);   // mov rax,[rax]
-        store_slot(ref em, var_slot);
+        if est {
+          if 8 * ewords <= 127 {
+            eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); // imul rax,rax,imm8
+            eb(ref em, 8 * ewords);
+          } else {
+            eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0); // imul rax,rax,imm32
+            e32(ref em, 8 * ewords);
+          }
+          eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc8);   // add rax,rcx
+          eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 8 * ewords); // add rax,bytes
+          lower_mov(ref em, REG_IDX, REG_ACC);   // rcx = element end address
+          let ew = 0;
+          while ew < ewords {
+            lower_ld(ref em, REG_ACC, REG_IDX, 0 - 8 * ew);
+            store_disp(ref em, slot_addr(var_slot) - 8 * ew);
+            ew = ew + 1;
+          }
+        } else {
+          eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44);  // lea rax,[rcx+rax*8+8]
+          eb(ref em, 0xc1); eb(ref em, 0x08);
+          lower_ld(ref em, REG_ACC, REG_ACC, 0);   // mov rax,[rax]
+          store_slot(ref em, var_slot);
+        }
         emit_block(ref em, fbody, ref nodes, ref slots, ref next_slot, epi,
                    ref labels, ref patches, ref flabels, rt);
         bindl(ref em, ref labels, linc);
@@ -2270,14 +2557,40 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           die("seedc: for-in over a Map needs a Map variable");
         }
         let menc = slot_of(ref slots, mv.name);
+        let mmv = map_value_type(g_current_fn, mv.name);
+        let lv = is_list_type(mmv);
         let var_slot = next_slot * TAG_SCALE + TAG_STR;
         slot_bump(ref next_slot, 1);
         let idx_slot = next_slot * TAG_SCALE;
         slot_bump(ref next_slot, 1);
+        let has_v = len(node.fields) > 0;
+        let v_slot = 0;
+        let vidx_slot = 0;
+        if has_v {
+          if lv {
+            v_slot = next_slot * TAG_SCALE + TAG_LIST;
+            slot_bump(ref next_slot, 2);
+            vidx_slot = next_slot * TAG_SCALE;
+            slot_bump(ref next_slot, 1);
+          } else {
+            v_slot = next_slot * TAG_SCALE;
+            slot_bump(ref next_slot, 1);
+          }
+          let vf = node.fields;
+          set(ref slots, get(ref vf, 0), v_slot);
+        }
         if next_slot > MAX_SLOTS {
           die("seedc: more than 512 local slots");
         }
         set(ref slots, node.name, var_slot);
+        if has_v && lv {
+          lower_movi(ref em, REG_ACC, 0, 0);
+          store_disp(ref em, slot_addr(v_slot));
+          store_disp(ref em, slot_addr(v_slot) - 8);
+          mem_list_type(v_slot, list_owned_sidx(mmv));
+          push(ref g_res_slots, v_slot);
+          push(ref g_res_kinds, RK_LIST);
+        }
         lower_movi(ref em, REG_ACC, 0, 1);                     // mov rax,0
         store_slot(ref em, idx_slot);
         let mtop = nlabel(ref labels);
@@ -2302,6 +2615,29 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xc2);  // sub rdx,rax
         lower_ld8(ref em, REG_ACC, REG_RDX, -8);  // mov rax,[rdx-8]
         store_slot(ref em, var_slot);
+        if has_v {
+          lower_ld(ref em, REG_ACC, REG_RDX, -16);  // value word
+          if lv {
+            store_slot(ref em, vidx_slot);
+            lea_rdi_disp(ref em, slot_addr(v_slot));
+            mem_list_lifetime(ref em, ref labels, ref patches,
+                              list_owned_sidx(mmv), false);
+            let senc = slot_of(ref slots, mv.name + "$vals");
+            lower_ld(ref em, REG_ARG1, REG_FP, slot_addr(senc) - 8);
+            load_slot(ref em, vidx_slot);
+            eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); eb(ref em, 0x10);
+            eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xf0);
+            eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 16);
+            lower_mov(ref em, REG_ARG1, REG_ACC);
+            lea_rdi_disp(ref em, slot_addr(v_slot));
+            let zin = mmv[5..len(mmv) - 1];
+            lower_movi(ref em, REG_RDX, 8 * type_words(zin, 0), 0);
+            emit_list_copy(ref em, ref labels, ref patches, type_tag(zin));
+            mem_hold_site(ref em, ref labels, ref patches, v_slot, RK_LIST);
+          } else {
+            store_slot(ref em, v_slot);
+          }
+        }
         emit_block(ref em, fbody, ref nodes, ref slots, ref next_slot, epi,
                    ref labels, ref patches, ref flabels, rt);
         bindl(ref em, ref labels, minc);
@@ -2315,6 +2651,14 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         pop(ref g_scan_loops);
         pjmp(ref em, ref patches, mtop);
         bindl(ref em, ref labels, mstop);
+        if has_v && lv {
+          lea_rdi_disp(ref em, slot_addr(v_slot));
+          mem_list_lifetime(ref em, ref labels, ref patches,
+                            list_owned_sidx(mmv), false);
+          lower_movi(ref em, REG_ACC, 0, 0);
+          store_disp(ref em, slot_addr(v_slot));
+          store_disp(ref em, slot_addr(v_slot) - 8);
+        }
         return;
       }
       if iftag != TAG_STR {

@@ -1,0 +1,5 @@
+resource Item { f: file; }
+fn main() {
+  let values = List[Item]();
+  let item = remove_at(ref values, 0);
+}

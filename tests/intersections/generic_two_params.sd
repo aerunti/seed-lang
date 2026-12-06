@@ -1,0 +1,12 @@
+fn first[T, U](a: T, b: U) -> T {
+  return a;
+}
+
+fn second[T, U](a: T, b: U) -> U {
+  return b;
+}
+
+fn main() {
+  print(first[int, string](1, "x"));
+  print(second[int, string](2, "y"));
+}
