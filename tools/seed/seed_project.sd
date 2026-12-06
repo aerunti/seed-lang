@@ -100,6 +100,21 @@ fn units_helper() -> List[string] {
   return out;
 }
 
+fn maybe_sign(path: string) {
+  let u = List[string]();
+  push(ref u, "uname");
+  push(ref u, "-s");
+  if trim(cap_shell(u)) == "Darwin" {
+    let a = List[string]();
+    push(ref a, "codesign");
+    push(ref a, "--force");
+    push(ref a, "--sign");
+    push(ref a, "-");
+    push(ref a, path);
+    proc_run_shell(a);
+  }
+}
+
 fn quiet_status(args: List[string]) -> int {
   let ignored = proc_capture_shell(args);
   if len(ignored) >= 0 { return proc_status(); }
@@ -246,6 +261,7 @@ fn build_bin() {
     if build_compile(seedc, entry, target, mode) != 0 { die("build failed: " + entry); }
     store_cached(key, target);
   }
+  maybe_sign(target);
   if kind == "lib" {
     let major = "";
     let i = 0;

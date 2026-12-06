@@ -25,6 +25,13 @@ $(SEED0_BIN): bootstrap/Makefile $(wildcard bootstrap/*.c) $(wildcard bootstrap/
 	cp bootstrap/seed0 $(SEED0_BIN)
 
 UNAME_M := $(shell uname -m)
+# Seed apps emitted on arm64 macOS need the Mach-O mode word and a signature.
+SEED_APP_TARGET := $(if $(and $(filter Darwin,$(UNAME_S)),$(filter arm64,$(UNAME_M))),macos-arm64)
+ifeq ($(SEED_APP_TARGET),macos-arm64)
+SIGN_SEED_APP = codesign --force --sign - $(1) 2>/dev/null || true
+else
+SIGN_SEED_APP = :
+endif
 
 # macOS arm64 can build the stage-0 interpreter and a cross x86-64 seedc, but it
 # cannot execute the generated x86-64 seedc for the self-host step. On arm64 the
@@ -74,14 +81,16 @@ toolchain: $(TOOLCHAIN_DEPS)
 
 $(SEEDDEPS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seeddeps.sd
 	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seeddeps.sd $(SEEDDEPS_BIN)
+	$(SEEDC_BIN) tools/seed/seeddeps.sd $(SEEDDEPS_BIN) $(SEED_APP_TARGET)
 	chmod +x $(SEEDDEPS_BIN)
+	@$(call SIGN_SEED_APP,$(SEEDDEPS_BIN))
 
 $(SEED_PROJECT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_project.sd \
 		$(wildcard tools/seed/templates/project/*) $(wildcard tools/seed/templates/project/*/*)
 	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_project.sd $(SEED_PROJECT_BIN)
+	$(SEEDC_BIN) tools/seed/seed_project.sd $(SEED_PROJECT_BIN) $(SEED_APP_TARGET)
 	chmod +x $(SEED_PROJECT_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_PROJECT_BIN))
 
 seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN)
 	@echo "seed-tools: ready"

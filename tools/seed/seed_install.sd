@@ -245,6 +245,22 @@ fn install_posix(dest: string, version: string, seedc: string) {
   push(ref ch, "755");
   push(ref ch, lib + "/seeddeps");
   check("chmod seeddeps", ch);
+  if os == "Darwin" {
+    let cs1 = List[string]();
+    push(ref cs1, "codesign");
+    push(ref cs1, "--force");
+    push(ref cs1, "--sign");
+    push(ref cs1, "-");
+    push(ref cs1, lib + "/seeddeps");
+    run(cs1);
+    let cs2 = List[string]();
+    push(ref cs2, "codesign");
+    push(ref cs2, "--force");
+    push(ref cs2, "--sign");
+    push(ref cs2, "-");
+    push(ref cs2, lib + "/seed_project");
+    run(cs2);
+  }
   write_file(dest + "/bin/seed", posix_wrapper(version));
   let ch = List[string]();
   push(ref ch, "chmod");
