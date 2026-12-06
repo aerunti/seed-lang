@@ -1,0 +1,480 @@
+// concept_budget.sd — the concept-budget gate, in Seed.
+//
+// Counts the reviewed baselines:
+//   spec/surface.txt     language keywords, types and builtins
+//   spec/target-abi.txt  target/ISA names the compiler knows but the language
+//                        does not own
+// and compares both with spec/budget.json. A name may not be in both files,
+// target lines must be well formed and unique, and the mutation controls below
+// must fail: if a control passes, the counting is broken.
+//
+// Overrides: SEED_SURFACE, SEED_TARGET_ABI, SEED_BUDGET.
+
+fn cb_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) {
+    push(ref out, s[start .. len(s)]);
+  }
+  return out;
+}
+
+fn cb_starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn cb_index_of(s: string, p: string, from: int) -> int {
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    let same = 1;
+    while j < len(p) {
+      if byte_at(s, i + j) != byte_at(p, j) { same = 0; }
+      j = j + 1;
+    }
+    if same == 1 { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn cb_head(s: string) -> string {
+  let i = 0;
+  while i < len(s) && byte_at(s, i) != 32 { i = i + 1; }
+  return s[0 .. i];
+}
+
+fn cb_tail(s: string) -> string {
+  let i = 0;
+  while i < len(s) && byte_at(s, i) != 32 { i = i + 1; }
+  if i >= len(s) { return ""; }
+  return s[i + 1 .. len(s)];
+}
+
+fn cb_cmp(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    let x = byte_at(a, i);
+    let y = byte_at(b, i);
+    if x < y { return 0 - 1; }
+    if x > y { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn cb_contains(ref xs: List[string], x: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if get(ref xs, i) == x { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn cb_sorted_unique(ref xs: List[string]) -> List[string] {
+  let a = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    push(ref a, get(ref xs, i));
+    i = i + 1;
+  }
+  // Insertion sort; the baselines are a few hundred names.
+  i = 1;
+  while i < len(a) {
+    let v = get(ref a, i);
+    let j = i - 1;
+    while j >= 0 && cb_cmp(get(ref a, j), v) > 0 {
+      set(ref a, j + 1, get(ref a, j));
+      j = j - 1;
+    }
+    set(ref a, j + 1, v);
+    i = i + 1;
+  }
+  let out = List[string]();
+  i = 0;
+  while i < len(a) {
+    if len(out) == 0 || get(ref out, len(out) - 1) != get(ref a, i) {
+      push(ref out, get(ref a, i));
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn cb_lines_with_prefix(text: string, prefix: string) -> List[string] {
+  let out = List[string]();
+  let lines = cb_lines(text);
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    if cb_starts(line, prefix) {
+      push(ref out, line[len(prefix) .. len(line)]);
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn cb_category_names(surface: string, cat: string) -> List[string] {
+  let names = cb_lines_with_prefix(surface, cat + " ");
+  return cb_sorted_unique(ref names);
+}
+
+fn cb_target_names(target: string) -> List[string] {
+  let out = List[string]();
+  let lines = cb_lines(target);
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    if cb_starts(line, "std.") {
+      let sp = cb_index_of(line, " ", 0);
+      if sp >= 0 {
+        push(ref out, line[sp + 1 .. len(line)]);
+      }
+    }
+    i = i + 1;
+  }
+  return cb_sorted_unique(ref out);
+}
+
+fn cb_language_names(surface: string) -> List[string] {
+  let out = List[string]();
+  let lines = cb_lines(surface);
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    let h = cb_head(line);
+    if len(h) > 0 && cb_index_of(line, " ", 0) >= 0 && cb_name_chars(h) == 1 &&
+       cb_has_space(line) == 1 {
+      push(ref out, line[len(h) + 1 .. len(line)]);
+    }
+    i = i + 1;
+  }
+  return cb_sorted_unique(ref out);
+}
+
+fn cb_has_space(s: string) -> int {
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 32 { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn cb_is_name_char(b: u8) -> bool {
+  return (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57);
+}
+
+fn cb_name_chars(s: string) -> int {
+  if len(s) == 0 { return 0; }
+  let i = 0;
+  while i < len(s) {
+    if !cb_is_name_char(byte_at(s, i)) { return 0; }
+    i = i + 1;
+  }
+  return 1;
+}
+
+fn cb_is_category_head(s: string) -> bool {
+  if len(s) == 0 { return false; }
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if !((b >= 97 && b <= 122) || b == 95) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn cb_json_int(text: string, key: string) -> int {
+  let needle = "\"" + key + "\"";
+  let i = cb_index_of(text, needle, 0);
+  if i < 0 { return 0 - 1; }
+  i = i + len(needle);
+  while i < len(text) && byte_at(text, i) != 58 { i = i + 1; }
+  i = i + 1;
+  while i < len(text) && (byte_at(text, i) == 32 || byte_at(text, i) == 9 ||
+                          byte_at(text, i) == 10 || byte_at(text, i) == 13) {
+    i = i + 1;
+  }
+  let v = 0;
+  while i < len(text) {
+    let b = byte_at(text, i);
+    if b < 48 || b > 57 { break; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn cb_padl(s: string, w: int) -> string {
+  let out = s;
+  while len(out) < w { out = " " + out; }
+  return out;
+}
+
+fn cb_padr(s: string, w: int) -> string {
+  let out = s;
+  while len(out) < w { out = out + " "; }
+  return out;
+}
+
+fn cb_row(cat: string, actual: int, limit: int, mark: string) -> string {
+  return cb_padr(cat, 22) + " " + cb_padl(str(actual), 6) + " " +
+         cb_padl(str(limit), 10) + "  " + mark;
+}
+
+fn cb_overlap(ref a: List[string], ref b: List[string]) -> List[string] {
+  let out = List[string]();
+  let i = 0;
+  while i < len(a) {
+    if cb_contains(ref b, get(ref a, i)) { push(ref out, get(ref a, i)); }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn cb_join(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + " "; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out + " ";
+}
+
+fn cb_target_line_ok(line: string) -> bool {
+  if !cb_starts(line, "std.") { return false; }
+  let sp = cb_index_of(line, " ", 0);
+  if sp < 0 { return false; }
+  let mod = line[4 .. sp];
+  if mod != "isa" && mod != "mem" && mod != "os" && mod != "bare" { return false; }
+  let name = line[sp + 1 .. len(line)];
+  if cb_name_chars(name) == 0 { return false; }
+  return true;
+}
+
+fn cb_bad_target_lines(target: string) -> List[string] {
+  let out = List[string]();
+  let lines = cb_lines(target);
+  let i = 0;
+  while i < len(lines) {
+    let line = get(ref lines, i);
+    if !cb_starts(line, "#") && len(line) > 0 && !cb_target_line_ok(line) {
+      push(ref out, line);
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn cb_duplicates(ref names: List[string]) -> List[string] {
+  let out = List[string]();
+  let i = 1;
+  while i < len(names) {
+    if get(ref names, i) == get(ref names, i - 1) &&
+       !cb_contains(ref out, get(ref names, i)) {
+      push(ref out, get(ref names, i));
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+// 0 = ok, 1 = a check failed. quiet suppresses the report for the controls.
+fn cb_run_checks(surface_path: string, target_path: string, budget_path: string,
+                 quiet: int) -> int {
+  if !file_exists(surface_path) || !file_exists(target_path) ||
+     !file_exists(budget_path) {
+    if quiet == 0 {
+      eprintln("budget: missing input file");
+    }
+    return 1;
+  }
+  let surface = read_file(surface_path);
+  let target = read_file(target_path);
+  let budget = read_file(budget_path);
+  let failed = 0;
+
+  let cats = List[string]();
+  push(ref cats, "keywords");
+  push(ref cats, "types");
+  push(ref cats, "safe_builtins");
+  push(ref cats, "unsafe_builtins");
+  push(ref cats, "diagnostic_builtins");
+  if quiet == 0 {
+    print(cb_padr("dimension", 22) + " " + cb_padl("current", 6) + " " +
+          cb_padl("budget", 10));
+  }
+  let i = 0;
+  while i < len(cats) {
+    let c = get(ref cats, i);
+    let names = cb_category_names(surface, c);
+    let actual = len(names);
+    let limit = cb_json_int(budget, c);
+    let mark = "ok";
+    if actual > limit {
+      mark = "OVER";
+      failed = 1;
+    }
+    if quiet == 0 {
+      print(cb_row(c, actual, limit, mark));
+    }
+    i = i + 1;
+  }
+
+  let tn = cb_target_names(target);
+  let tactual = len(tn);
+  let tlimit = cb_json_int(budget, "target_abi");
+  let tmark = "ok";
+  if tactual > tlimit {
+    tmark = "OVER";
+    failed = 1;
+  }
+  if quiet == 0 {
+    print(cb_row("target_abi", tactual, tlimit, tmark));
+  }
+
+  let pairs = List[string]();
+  push(ref pairs, "safe_builtins unsafe_builtins");
+  push(ref pairs, "safe_builtins diagnostic_builtins");
+  push(ref pairs, "unsafe_builtins diagnostic_builtins");
+  push(ref pairs, "keywords types");
+  i = 0;
+  while i < len(pairs) {
+    let pair = get(ref pairs, i);
+    let a = cb_head(pair);
+    let b = cb_tail(pair);
+    let left = cb_category_names(surface, a);
+    let right = cb_category_names(surface, b);
+    let ov = cb_overlap(ref left, ref right);
+    if len(ov) > 0 {
+      failed = 1;
+      if quiet == 0 {
+        eprintln("overlap " + a + "/" + b + ": " + cb_join(ref ov));
+      }
+    }
+    i = i + 1;
+  }
+
+  let lang = cb_language_names(surface);
+  let cross = cb_overlap(ref lang, ref tn);
+  if len(cross) > 0 {
+    failed = 1;
+    if quiet == 0 {
+      eprintln("overlap language/target_abi: " + cb_join(ref cross));
+    }
+  }
+
+  let bad = cb_bad_target_lines(target);
+  if len(bad) > 0 {
+    failed = 1;
+    if quiet == 0 {
+      eprintln("target-abi: malformed line(s): " + cb_join(ref bad));
+    }
+  }
+  let dup = cb_duplicates(ref tn);
+  if len(dup) > 0 {
+    failed = 1;
+    if quiet == 0 {
+      eprintln("target-abi: duplicate name(s): " + cb_join(ref dup));
+    }
+  }
+  return failed;
+}
+
+fn cb_input(env_name: string, fallback: string) -> string {
+  let v = env(env_name);
+  if len(v) == 0 { return fallback; }
+  return v;
+}
+
+fn cb_tmp_dir() -> string {
+  let v = env("TMPDIR");
+  if len(v) == 0 { v = env("TEMP"); }
+  if len(v) == 0 { v = env("TMP"); }
+  if len(v) == 0 { v = "/tmp"; }
+  return v;
+}
+
+fn main() {
+  let surface = cb_input("SEED_SURFACE", "spec/surface.txt");
+  let target = cb_input("SEED_TARGET_ABI", "spec/target-abi.txt");
+  let budget = cb_input("SEED_BUDGET", "spec/budget.json");
+  let fails = 0;
+
+  if cb_run_checks(surface, target, budget, 0) == 0 {
+    print("budget: ok");
+  } else {
+    eprintln("budget: FAIL");
+    fails = fails + 1;
+  }
+
+  // Mutation controls: each must be refused.
+  let tmp = cb_tmp_dir();
+  let stamp = str(clock_epoch_ms());
+  let limit = cb_json_int(read_file(budget), "safe_builtins");
+
+  let over = "";
+  let i = 0;
+  while i < limit + 1 {
+    over = over + "safe_builtins b" + str(i + 1) + "\n";
+    i = i + 1;
+  }
+  let over_path = tmp + "/seed-budget-" + stamp + "-over.txt";
+  write_file(over_path, over);
+  if cb_run_checks(over_path, target, budget, 1) == 0 {
+    fails = fails + 1;
+    eprintln("budget self-test: over-budget control passed");
+  }
+
+  let dup_path = tmp + "/seed-budget-" + stamp + "-dup.txt";
+  write_file(dup_path, "safe_builtins x\nunsafe_builtins x\n");
+  if cb_run_checks(dup_path, target, budget, 1) == 0 {
+    fails = fails + 1;
+    eprintln("budget self-test: overlap control passed");
+  }
+
+  let tlimit = cb_json_int(read_file(budget), "target_abi");
+  let target_over = read_file(target);
+  i = 0;
+  while i < tlimit + 1 {
+    target_over = target_over + "std.isa extra" + str(i + 1) + "\n";
+    i = i + 1;
+  }
+  let tover_path = tmp + "/seed-budget-" + stamp + "-target-over.txt";
+  write_file(tover_path, target_over);
+  if cb_run_checks(surface, tover_path, budget, 1) == 0 {
+    fails = fails + 1;
+    eprintln("budget self-test: target over-budget control passed");
+  }
+
+  let cross_path = tmp + "/seed-budget-" + stamp + "-target-cross.txt";
+  write_file(cross_path, "safe_builtins print\n");
+  if cb_run_checks(surface, cross_path, budget, 1) == 0 {
+    fails = fails + 1;
+    eprintln("budget self-test: language/target overlap control passed");
+  }
+
+  if fails != 0 { exit(1); }
+}

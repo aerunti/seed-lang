@@ -1337,8 +1337,8 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Module forms | 1 | `import` + `pub` |
 | Fatal error forms | 2 | `die`, `exit` |
 
-The script [`../tools/concept_budget.sh`](../tools/concept_budget.sh) counts the
-reviewed baseline `spec/surface.txt` and the target ABI baseline
+The Seed program [`../tools/seed/concept_budget.sd`](../tools/seed/concept_budget.sd)
+counts the reviewed baseline `spec/surface.txt` and the target ABI baseline
 `spec/target-abi.txt`, and fails if either budget overflows or if a name appears
 in both. Target ABI names do not enter the language budget. Std types
 (`List`, `Map`, `Buf`) have their own row and do not count as core types.

@@ -7,6 +7,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Added
 
+- `tools/seed/concept_budget.sd`: the concept-budget gate in Seed, replacing
+  `tools/concept_budget.sh`. `make budget` builds the toolchain and runs it
+  through `seed run`; the output and exit codes match the shell twin for both
+  the success and the over-budget path, on Linux, macOS arm64 and Windows.
 - Script mode: `seed run FILE.sd [args...]` and `seed FILE.sd` compile a
   standalone `.sd` into the seed binary cache and exec it; a `#!` line is
   skipped by the lexer without shifting diagnostics. Linux (`seed_run.sh`) and

@@ -234,8 +234,8 @@ seed0-diff:
 control-native:
 	bash tests/negative_control_native.sh
 
-budget:
-	bash tools/concept_budget.sh
+budget: toolchain
+	SEEDC_BIN=$(SEEDC_BIN) bash tools/seed_project.sh run tools/seed/concept_budget.sd
 
 docs:
 	bash tools/doc_consistency.sh

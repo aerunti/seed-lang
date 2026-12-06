@@ -81,6 +81,15 @@ Distribuição no `seed-lang`: 64 em `tests/`, 25 em `tools/`, 6 em
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
 `r8/run.sh` (27 KB), `seeddeps.sh` (24 KB).
 
+### 2.1 Migrados (diferencial)
+
+| Antes | Agora | Evidência |
+|---|---|---|
+| `tools/concept_budget.sh` | `tools/seed/concept_budget.sd` | stdout/stderr/exit idênticos ao shell no Linux (sucesso e over-budget); mesmo stdout no macOS arm64 e Windows; `make budget` chama o Seed |
+
+O total cai de 145 para 144 scripts `.sh`/`.ps1`; os dois `.py` continuam
+pendentes.
+
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 `sed` (225), `grep` (210), `rm` (186), `cmp` (142), `head` (120), `mktemp`
 (109), `cc` (105), `openssl` (89), `cp` (82), `codesign` (60), `awk` (57),
@@ -168,7 +177,7 @@ Aceite: `./script.sd` e `seed run script.sd` em Linux, macOS e Windows (via
   doc/pkg/script`.
 - `seed_project`, `seed_install`, `seeddeps`, `seed_units` em Seed.
 - `seedbuild` frio direto por `seed0`; cache quente em Seed.
-- Ferramentas estáticas: `concept_budget`, `surface_audit`,
+- Ferramentas estáticas: `concept_budget` (feito), `surface_audit`,
   `doc_consistency`, `surface_coverage`.
 - `seed` e as ferramentas rodam do cache de binários
   (`<cache>/seed/bin/scripts`, TTL 24 h); recompilam só quando o conteúdo
@@ -276,8 +285,10 @@ Aceitação global:
 
 ## 9. Ordem imediata
 
-1. Executar a Fase 0 de `SCRIPTING.md` (script mode Linux).
-2. Portar `tools/concept_budget.sh` como primeiro diferencial (baixo risco).
+1. ~~Executar a Fase 0 de `SCRIPTING.md` (script mode Linux).~~ Feito; script
+   mode validado nos três alvos.
+2. ~~Portar `tools/concept_budget.sh` como primeiro diferencial.~~ Feito:
+   `tools/seed/concept_budget.sd` substitui o shell com saída idêntica.
 3. Portar `surface_audit`/`doc_consistency`/`surface_coverage`.
 4. Portar `seed_project.sh` → `seed_project.sd` e o CLI `seed`.
 5. Portar `seedbuild` (quente) e remover a dependência de `seedbuild.sh` no
