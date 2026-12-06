@@ -1,0 +1,320 @@
+// seed_intersections.sd — pairwise feature intersections.
+//
+// Each case under tests/intersections is a program plus its exact `.out`
+// golden; every one must compile, run and match. Two function-value cases are
+// skipped on macOS arm64 because that target refuses them by design.
+//
+// Env: SEEDC (prebuilt), COLD_CHAIN_ONLY, SEED_TEST_TARGET, timeouts, SEED_ROOT.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_TARGET = "";
+let G_MACOS = 0;
+let G_COMPILE_TIMEOUT = 120;
+let G_CASE_TIMEOUT = 30;
+let G_PASS = 0;
+let G_FAIL = 0;
+let G_SKIP = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn sign(path: string) {
+  if G_MACOS == 0 { return; }
+  let a = List[string]();
+  push(ref a, "codesign");
+  push(ref a, "--force");
+  push(ref a, "--sign");
+  push(ref a, "-");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn setup_compiler() -> bool {
+  let seedc = G_TMP + "/seedc";
+  let pre = env("SEEDC");
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    let cp = List[string]();
+    push(ref cp, "cp");
+    push(ref cp, pre);
+    push(ref cp, seedc);
+    proc_run_shell(cp);
+    chmod_x(seedc);
+    print("intersections: using prebuilt compiler");
+    return true;
+  }
+  print("intersections: building the compiler from the cold chain");
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  if !file_exists(seed0) {
+    if run_secs("make -C " + q(G_ROOT + "/bootstrap") + " seed0", 600) != 0 {
+      print("intersections: FAIL -- stage-0 build failed");
+      return false;
+    }
+  }
+  let cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " compiler/seedc.sd -- " +
+            "compiler/seedc.sd " + q(seedc);
+  if len(G_TARGET) > 0 { cmd = cmd + " " + q(G_TARGET); }
+  cmd = cmd + " 2>" + q(G_TMP + "/self.err");
+  if run_secs(cmd, 600) != 0 {
+    print("intersections: FAIL -- seedc did not compile under seed0");
+    print("  " + read_or_empty(G_TMP + "/self.err"));
+    return false;
+  }
+  chmod_x(seedc);
+  sign(seedc);
+  return true;
+}
+
+fn entries() -> List[string] {
+  let out = List[string]();
+  match read_dir(G_ROOT + "/tests/intersections") {
+    Result.Ok(text) => {
+      let ls = lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = ls[i];
+        let tab = 0;
+        while tab < len(l) && byte_at(l, tab) != 9 { tab = tab + 1; }
+        let name = l;
+        if tab < len(l) { name = l[0 .. tab]; }
+        if ends_sd(name) { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      print("intersections: cannot read cases: " + e);
+      exit(1);
+    }
+  }
+  return out;
+}
+
+fn ends_sd(name: string) -> bool {
+  if len(name) < 3 { return false; }
+  return name[len(name) - 3 .. len(name)] == ".sd";
+}
+
+fn stem(name: string) -> string {
+  return name[0 .. len(name) - 3];
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_TARGET = env("SEED_TEST_TARGET");
+  if G_TARGET == "macos-arm64" || G_TARGET == "macos-x86-64" { G_MACOS = 1; }
+  G_COMPILE_TIMEOUT = to_int(env("SEED_TEST_COMPILE_TIMEOUT"), 120);
+  G_CASE_TIMEOUT = to_int(env("SEED_TEST_CASE_TIMEOUT"), 30);
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("intersections: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+  if !setup_compiler() { remove_tree(G_TMP); exit(1); }
+
+  let seedc = G_TMP + "/seedc";
+  let names = entries();
+  let i = 0;
+  while i < len(names) {
+    let file = names[i];
+    let name = stem(file);
+    if G_TARGET == "macos-arm64" && (name == "function_value" || name == "closure_capture") {
+      print("SKIP " + name + " (function values/closures are x86-64-only and refused by design)");
+      G_SKIP = G_SKIP + 1;
+      i = i + 1;
+      continue;
+    }
+    let src = G_ROOT + "/tests/intersections/" + file;
+    let golden = G_ROOT + "/tests/intersections/" + name + ".out";
+    let wd = G_TMP + "/" + name;
+    run_secs("mkdir -p " + q(wd), 60);
+    let cmd = q(seedc) + " " + q(src) + " " + q(wd + "/prog.elf");
+    if len(G_TARGET) > 0 { cmd = cmd + " " + q(G_TARGET); }
+    cmd = cmd + " 2>" + q(wd + "/compile.err");
+    if run_secs(cmd, G_COMPILE_TIMEOUT) != 0 {
+      print("FAIL " + name + " (compile): " + trim(read_or_empty(wd + "/compile.err")));
+      G_FAIL = G_FAIL + 1;
+      i = i + 1;
+      continue;
+    }
+    chmod_x(wd + "/prog.elf");
+    sign(wd + "/prog.elf");
+    let runcmd = "cd " + q(wd) + " && ./prog.elf >" + q(wd + "/stdout.txt") +
+                 " 2>" + q(wd + "/stderr.txt");
+    let rc = run_secs(runcmd, G_CASE_TIMEOUT);
+    if rc != 0 {
+      print("FAIL " + name + " (run, exit " + str(rc) + "): " +
+            trim(read_or_empty(wd + "/stderr.txt")));
+      G_FAIL = G_FAIL + 1;
+      i = i + 1;
+      continue;
+    }
+    if read_or_empty(golden) != read_or_empty(wd + "/stdout.txt") {
+      print("FAIL " + name + " (output)");
+      let el = lines(read_or_empty(golden));
+      let gl = lines(read_or_empty(wd + "/stdout.txt"));
+      print("  expected: " + join_lines(ref el, " "));
+      print("  got:      " + join_lines(ref gl, " "));
+      G_FAIL = G_FAIL + 1;
+      i = i + 1;
+      continue;
+    }
+    G_PASS = G_PASS + 1;
+    i = i + 1;
+  }
+
+  print("intersections: pass=" + str(G_PASS) + " fail=" + str(G_FAIL) + " skip=" + str(G_SKIP));
+  remove_tree(G_TMP);
+  if G_FAIL != 0 { print("intersections: FAIL"); exit(1); }
+  print("intersections: ok (" + str(G_PASS) + " pairwise cases, " + str(G_SKIP) +
+        " platform skips)");
+}
+
+fn join_lines(ref xs: List[string], sep: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + sep; }
+    out = out + xs[i];
+    i = i + 1;
+  }
+  return out;
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

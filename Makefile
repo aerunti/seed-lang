@@ -18,6 +18,8 @@ SEED_CONTROL_BIN := $(abspath $(BUILD_DIR)/seed_control)
 SEED_NATIVE_BIN := $(abspath $(BUILD_DIR)/seed_native)
 SEED_MUTATION_BIN := $(abspath $(BUILD_DIR)/seed_mutation)
 SEED_FUZZ_BIN := $(abspath $(BUILD_DIR)/seed_fuzz)
+SEED_LIMITS_BIN := $(abspath $(BUILD_DIR)/seed_limits)
+SEED_INTERSECTIONS_BIN := $(abspath $(BUILD_DIR)/seed_intersections)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -133,7 +135,19 @@ $(SEED_FUZZ_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/see
 	chmod +x $(SEED_FUZZ_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_FUZZ_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN)
+$(SEED_LIMITS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_limits.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_limits.sd $(SEED_LIMITS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_LIMITS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_LIMITS_BIN))
+
+$(SEED_INTERSECTIONS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_intersections.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_intersections.sd $(SEED_INTERSECTIONS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_INTERSECTIONS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_INTERSECTIONS_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
@@ -242,8 +256,8 @@ install:
 install-check:
 	bash tests/install.sh
 
-intersections:
-	bash tests/intersections.sh
+intersections: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_INTERSECTIONS_BIN)
 
 runtime-limits:
 	bash tests/runtime_limits.sh
@@ -254,8 +268,8 @@ truncation:
 mutation: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_MUTATION_BIN)
 
-limits:
-	bash tests/limits.sh
+limits: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_LIMITS_BIN)
 
 boot:
 	bash tests/boot.sh
