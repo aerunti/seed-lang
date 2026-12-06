@@ -1,7 +1,11 @@
 # Plano: toolchain auto-hospedado (C só para o `seed0`, depois Seed)
 
-Status: plano de engenharia (2026-12-06). Depende de
-[SCRIPTING.md](SCRIPTING.md): executar Seed como script é o pré-requisito.
+Status: **pré-requisito entregue** (2026-12-06). `seed run FILE.sd`,
+`seed FILE.sd` e o cache de binários funcionam em Linux, macOS arm64 e Windows;
+`tests/scripting` está verde nos três. A migração dos scripts começa na Fase 1
+abaixo — o dispatcher `seed_project.sh` ainda é shell e é o primeiro alvo.
+Depende de [SCRIPTING.md](SCRIPTING.md): executar Seed como script era o
+pré-requisito.
 Objetivo final: **nenhum `.sh`, `.ps1` ou `.py` no toolchain**. C apenas para
 gerar o `seed0`; a partir dele, compilador, ferramentas, build, testes e release
 são Seed.
