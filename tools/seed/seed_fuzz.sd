@@ -89,11 +89,11 @@ fn starts_with(s: string, p: string) -> bool {
   return true;
 }
 
-fn run_shell(cmd: string) -> int {
+fn run_shell_secs(cmd: string, secs: int) -> int {
   let a = List[string]();
   if len(G_TIMEOUT_BIN) > 0 {
     push(ref a, G_TIMEOUT_BIN);
-    push(ref a, str(G_CASE_TIMEOUT));
+    push(ref a, str(secs));
     push(ref a, "/bin/sh");
     push(ref a, "-c");
     push(ref a, cmd);
@@ -103,6 +103,10 @@ fn run_shell(cmd: string) -> int {
   push(ref a, "-c");
   push(ref a, cmd);
   return proc_run(a);
+}
+
+fn run_shell(cmd: string) -> int {
+  return run_shell_secs(cmd, G_CASE_TIMEOUT);
 }
 
 fn read_or_empty(path: string) -> string {
@@ -168,7 +172,7 @@ fn note(msg: string) {
 fn prepare_compilers() -> bool {
   let s0 = G_ROOT + "/bootstrap/seed0";
   if !file_exists(s0) {
-    if run_shell("make -C " + q(G_ROOT + "/bootstrap") + " seed0") != 0 {
+    if run_shell_secs("make -C " + q(G_ROOT + "/bootstrap") + " seed0", 600) != 0 {
       note("fuzz-native: FAIL -- stage-0 build failed");
       return false;
     }
@@ -190,7 +194,7 @@ fn prepare_compilers() -> bool {
   }
   let cmd = "cd " + q(G_ROOT) + " && " + q(G_TMP + "/seed0") + " compiler/seedc.sd -- " +
             "compiler/seedc.sd " + q(G_TMP + "/S1") + " 2>" + q(G_TMP + "/self.err");
-  if run_shell(cmd) != 0 {
+  if run_shell_secs(cmd, 600) != 0 {
     note("fuzz-native: FAIL -- seedc did not compile under seed0:");
     note("  " + read_or_empty(G_TMP + "/self.err"));
     return false;

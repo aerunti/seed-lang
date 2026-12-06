@@ -101,11 +101,11 @@ fn find_timeout() {
   }
 }
 
-fn run_shell(cmd: string) -> int {
+fn run_shell_secs(cmd: string, secs: int) -> int {
   let a = List[string]();
   if len(G_TIMEOUT_BIN) > 0 {
     push(ref a, G_TIMEOUT_BIN);
-    push(ref a, str(G_CASE_TIMEOUT));
+    push(ref a, str(secs));
     push(ref a, "/bin/sh");
     push(ref a, "-c");
     push(ref a, cmd);
@@ -115,6 +115,10 @@ fn run_shell(cmd: string) -> int {
   push(ref a, "-c");
   push(ref a, cmd);
   return proc_run(a);
+}
+
+fn run_shell(cmd: string) -> int {
+  return run_shell_secs(cmd, G_CASE_TIMEOUT);
 }
 
 fn chmod_x(path: string) {
@@ -252,7 +256,7 @@ fn prepare_pair() -> bool {
   }
   print("mutation: building both compilers (cc -> seed0 -> native seedc)");
   let mk = "make -C " + q(G_ROOT + "/bootstrap") + " seed0";
-  if run_shell(mk) != 0 {
+  if run_shell_secs(mk, 600) != 0 {
     fail_line("mutation: FAIL -- stage-0 build failed");
     return false;
   }
@@ -260,7 +264,7 @@ fn prepare_pair() -> bool {
   let build1 = "cd " + q(G_ROOT) + " && " + q(s0) + " compiler/seedc.sd -- " +
                "compiler/seedc.sd " + q(G_TMP + "/native") +
                " 2>" + q(G_TMP + "/self.err");
-  if run_shell(build1) != 0 {
+  if run_shell_secs(build1, 600) != 0 {
     fail_line("mutation: FAIL -- seedc did not compile under seed0");
     fail_line("  " + read_or_empty(G_TMP + "/self.err"));
     return false;
@@ -269,7 +273,7 @@ fn prepare_pair() -> bool {
   let build2 = "cd " + q(G_ROOT) + " && " + q(G_TMP + "/native") +
                " compiler/seedc.sd " + q(G_TMP + "/stage0c") +
                " 2>" + q(G_TMP + "/stage0c.err");
-  if run_shell(build2) != 0 {
+  if run_shell_secs(build2, 600) != 0 {
     fail_line("mutation: FAIL -- the native seedc did not compile seedc.sd");
     fail_line("  " + read_or_empty(G_TMP + "/stage0c.err"));
     return false;
