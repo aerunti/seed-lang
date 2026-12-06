@@ -149,9 +149,16 @@ for name in "${corpus_names[@]}"; do
   fi
 done
 
-# Negatives: diagnostic and no binary on disk.
-mapfile -t negative_cases < "$ROOT/tests/compiler/negative_cases.txt"
-[ "${#negative_cases[@]}" -gt 0 ] || { echo "compiler: FAIL empty negative corpus" >&2; exit 1; }
+# Negatives: diagnostic and no binary on disk. Read the list with a portable
+# loop: macOS ships bash 3.2, which has no mapfile/readarray.
+if [ ! -s "$ROOT/tests/compiler/negative_cases.txt" ]; then
+  echo "compiler: FAIL empty negative corpus" >&2
+  exit 1
+fi
+negative_cases=()
+while IFS= read -r line; do
+  [ -n "$line" ] && negative_cases+=("$line")
+done < "$ROOT/tests/compiler/negative_cases.txt"
 for name in "${negative_cases[@]}"; do
   rm -f "$TMP/$name.elf"
   if compile "$ROOT/tests/compiler/$name.sd" "$TMP/$name.elf" \
