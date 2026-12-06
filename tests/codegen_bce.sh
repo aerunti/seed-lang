@@ -30,18 +30,19 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 
-. "$ROOT/tools/native_compiler.sh"   # native_compiler only; no benchmark runs
-
 status=0
 fail() { echo "codegen_bce FAIL: $1" >&2; status=1; }
 ok()   { echo "codegen_bce ok: $1"; }
 
-native_compiler
+NC_ERR="$TMPD/native.err"
+NC_PATH="$(SEED_ROOT="$ROOT" "${SEED0:-$ROOT/bootstrap/seed0}" \
+  "$ROOT/tools/seed/native_compiler.sd" 2>"$NC_ERR")" || true
+NC_NOTE="$(cat "$NC_ERR")"
 if [ -z "$NC_PATH" ] || [ ! -x "$NC_PATH" ]; then
-  echo "codegen_bce FAIL: no native compiler to test ($NC_NOTE)" >&2
+  echo "codegen_bce FAIL: no native compiler to test (${NC_NOTE:-unknown})" >&2
   exit 1
 fi
-echo "codegen_bce: compiler: $NC_NOTE"
+echo "codegen_bce: compiler: ${NC_NOTE:-built}"
 
 # count_bytes <file> <hexpattern>: occurrences of a byte string in the ELF.
 # '483b0172' is `cmp rax,[rcx]; jb` -- the bounds test. Every case writes or reads a

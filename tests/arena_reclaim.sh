@@ -5,9 +5,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIX="$ROOT/tests/arena_reclaim"
 TMP=$(mktemp -d)
 trap 'rc=$?; if [ "$rc" -eq 0 ]; then rm -rf "$TMP"; else printf "arena-reclaim: failure artifacts: %s\n" "$TMP" >&2; fi' EXIT
-. "$ROOT/tools/native_compiler.sh"
-native_compiler
-[ -n "$NC_PATH" ] && [ -x "$NC_PATH" ] || { printf '%s\n' "arena-reclaim: $NC_NOTE" >&2; exit 1; }
+NC_ERR="$TMP/native.err"
+NC_PATH="$(SEED_ROOT="$ROOT" "${SEED0:-$ROOT/bootstrap/seed0}" \
+  "$ROOT/tools/seed/native_compiler.sd" 2>"$NC_ERR")" || true
+NC_NOTE="$(cat "$NC_ERR")"
+[ -n "$NC_PATH" ] && [ -x "$NC_PATH" ] \
+  || { printf '%s\n' "arena-reclaim: ${NC_NOTE:-native compiler unavailable}" >&2; exit 1; }
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror "$FIX/trace.c" -o "$TMP/trace"
 mkdir -p "$TMP/compiler" "$TMP/plain-run" "$TMP/traced-run" "$TMP/mutant-run"
 cp "$ROOT"/compiler/*.sd "$TMP/compiler/"

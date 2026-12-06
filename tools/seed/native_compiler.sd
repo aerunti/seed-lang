@@ -1,0 +1,105 @@
+// native_compiler.sd — build (or reuse) the native seedc used by the byte gates.
+//
+//   native_compiler.sd
+//
+// Prints the compiler path on stdout and a one-line note on stderr. The
+// artifact and cache default to .build/seedc-native and .build/seedc-cache;
+// SEED_NATIVE_ARTIFACT/SEED_NATIVE_CACHE override them. SEEDC_NATIVE names a
+// prebuilt compiler and skips the build.
+let G_ROOT = ".";
+let G_ART = "";
+let G_CACHE = "";
+
+fn q(s: string) -> string {
+  let out = "'";
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 39 {
+      out = out + "'\\''";
+    } else {
+      out = out + s[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out + "'";
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn sh_run(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return process_run(a);
+}
+
+fn sh_cap(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return process_capture(a);
+}
+
+fn note(msg: string) {
+  sh_run("printf '%s\\n' " + q(msg) + " >&2");
+}
+
+fn main() {
+  G_ROOT = env("SEED_ROOT");
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  let named = env("SEEDC_NATIVE");
+  if len(named) > 0 && sh_run("test -x " + q(named)) == 0 {
+    note("native-compiler: named by SEEDC_NATIVE: not built from the tracked seedc source");
+    print(named);
+    return;
+  }
+  G_ART = env("SEED_NATIVE_ARTIFACT");
+  if len(G_ART) == 0 { G_ART = G_ROOT + "/.build/seedc-native"; }
+  G_CACHE = env("SEED_NATIVE_CACHE");
+  if len(G_CACHE) == 0 { G_CACHE = G_ROOT + "/.build/seedc-cache"; }
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  if sh_run("test -x " + q(seed0)) != 0 {
+    note("native-compiler: building bootstrap/seed0");
+    if sh_run("make -C " + q(G_ROOT + "/bootstrap") + " seed0 >/dev/null 2>&1") != 0 {
+      die("native-compiler: the stage-0 (seed0) build failed");
+    }
+  }
+  if sh_run("test -x " + q(seed0)) != 0 {
+    die("native-compiler: bootstrap/seed0 is not built");
+  }
+  if sh_run("mkdir -p " + q(G_ROOT + "/.build")) != 0 {
+    die("native-compiler: cannot create .build");
+  }
+  note("native-compiler: resolving compiler/seedc.sd (a cache miss costs several minutes)");
+  let cmd = q(seed0) + " " + q(G_ROOT + "/tools/seed/seedbuild.sd") +
+            " -- build " + q(G_ROOT + "/compiler/seedc.sd") +
+            " --out " + q(G_ART) + " --cache " + q(G_CACHE);
+  let os = trim(sh_cap("uname -s"));
+  let arch = trim(sh_cap("uname -m"));
+  if os == "Darwin" && arch == "arm64" { cmd = cmd + " --target macos-arm64"; }
+  let out = sh_cap(cmd + " 2>&1");
+  if process_status() != 0 {
+    let text = trim(out);
+    if len(text) > 0 { sh_run("printf '%s\\n' " + q(text) + " >&2"); }
+    die("native-compiler: the native compiler build failed");
+  }
+  if sh_run("test -x " + q(G_ART)) != 0 {
+    die("native-compiler: the build produced no executable");
+  }
+  note("native-compiler: built from compiler/seedc.sd");
+  print(G_ART);
+}

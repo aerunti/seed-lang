@@ -6,10 +6,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/task-allocator.XXXXXXXX")"
 trap 'rc=$?; if [ "$rc" -eq 0 ]; then rm -rf -- "$TMP"; else printf "task-allocator: failure artifacts: %s\n" "$TMP" >&2; fi' EXIT
 fail() { printf 'task-allocator: FAIL %s\n' "$*" >&2; exit 1; }
-. "$ROOT/tools/native_compiler.sh"
-SEEDC_NATIVE="${SEEDC_NATIVE:-$MARTIFACT}"
-native_compiler
-[ -n "$NC_PATH" ] && [ -x "$NC_PATH" ] || fail "cached native compiler unavailable: $NC_NOTE"
+SEEDC_NATIVE="${SEEDC_NATIVE:-$ROOT/.build/seedc-native}"
+NC_ERR="$TMP/native.err"
+NC_PATH="$(SEED_ROOT="$ROOT" "${SEED0:-$ROOT/bootstrap/seed0}" \
+  "$ROOT/tools/seed/native_compiler.sd" 2>"$NC_ERR")" || true
+NC_NOTE="$(cat "$NC_ERR")"
+[ -n "$NC_PATH" ] && [ -x "$NC_PATH" ] \
+  || fail "cached native compiler unavailable: ${NC_NOTE:-unknown}"
 cp -- "$NC_PATH" "$TMP/native"
 mkdir -p "$TMP/base"
 cp "$ROOT"/compiler/*.sd "$TMP/base/"
