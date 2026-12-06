@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 120 | 20.873 |
+| `seed-lang` | 119 | 20.873 |
 | `seed-libs` | 25 | 2.796 |
-| **Total** | **145** | **23.669** |
+| **Total** | **144** | **23.669** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -75,11 +75,11 @@ dois `.py` versionados são portados para Seed. Peers de interop podem usar
 necessário como oráculo independente, ele vira dependência **externa opcional**
 documentada, não script versionado.
 
-Distribuição no `seed-lang`: 64 em `tests/`, 25 em `tools/`, 6 em
-`experiments/r8`, 6 no harness do devtime, 4 em `bootstrap/tests`, 4 em
-`site/scripts`, 2 em `tests/lib`. Os maiores: `windows_corpus.ps1` (94 KB),
-`seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
-`r8/run.sh` (27 KB), `seeddeps.sh` (24 KB).
+Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 67 em `tests/`, 24 em
+`tools/`, 21 em `experiments/` (inclui `r8/`), 4 em `bootstrap/`, 4 em
+`site/`. Os maiores: `windows_corpus.ps1` (94 KB), `seed_project.ps1` (46 KB),
+`seedc_net.sh` (30 KB), `seed_project.sh` (29 KB), `r8/run.sh` (27 KB),
+`seeddeps.sh` (24 KB).
 
 ### 2.1 Migrados (diferencial)
 
@@ -91,8 +91,8 @@ Distribuição no `seed-lang`: 64 em `tests/`, 25 em `tools/`, 6 em
 | `tools/doc_consistency.sh` | `tools/seed/doc_consistency.sd` | saída idêntica no sucesso e numa falha de superfície; os sete controles de mutação continuam load-bearing; `make docs` chama o Seed |
 | `tests/test_r8_gate.sh` | `tests/test_r8_gate.sd` | `make r8-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
 
-O total cai de 145 para 140 scripts `.sh`/`.ps1`; os dois `.py` continuam
-pendentes.
+O gate final hoje lista **119** scripts `.sh`/`.ps1` no `seed-lang` (144 com
+`seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 `sed` (225), `grep` (210), `rm` (186), `cmp` (142), `head` (120), `mktemp`
