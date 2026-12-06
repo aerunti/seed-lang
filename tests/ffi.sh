@@ -10,8 +10,12 @@ if [ -n "${SEEDC:-}" ] && [ -x "$SEEDC" ]; then
   cp "$SEEDC" "$TMP/seedc"
   chmod +x "$TMP/seedc"
 else
-  bash "$ROOT/tools/seed_compile.sh" "$ROOT/compiler/seedc.sd" \
-    -o "$TMP/seedc" --cache "${SEED_BUILD_CACHE:-$TMP/cache}" >/dev/null
+  [ -x "$ROOT/bootstrap/seed0" ] \
+    || make -C "$ROOT/bootstrap" seed0 >/dev/null 2>&1 \
+    || { echo "ffi: the stage-0 (seed0) build failed" >&2; exit 1; }
+  "$ROOT/bootstrap/seed0" "$ROOT/tools/seed/seed_compile.sd" -- \
+    "$ROOT/compiler/seedc.sd" -o "$TMP/seedc" \
+    --cache "${SEED_BUILD_CACHE:-$TMP/cache}" >/dev/null
 fi
 
 cat >"$TMP/native.c" <<'EOF'

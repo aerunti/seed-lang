@@ -253,5 +253,20 @@ if ln -s "$TMP/real" "$TMP/link" 2>/dev/null; then
   fi
 fi
 
+# 13. seed_compile CLI: the build itself is covered by `make ffi`; here the
+# argument and error contract is checked without paying a cold compiler build.
+SC="$TMP/seed_compile"
+if "$SEEDC_BIN" "$ROOT/tools/seed/seed_compile.sd" "$SC" >"$TMP/seed_compile.build" 2>&1; then
+  chmod +x "$SC"
+  "$SC" >/dev/null 2>&1; eq "seed_compile no args" "$?" "2"
+  "$SC" -x >/dev/null 2>&1; eq "seed_compile dash source" "$?" "2"
+  "$SC" "$TMP/no-such.sd" >/dev/null 2>&1; eq "seed_compile missing source" "$?" "1"
+  "$SC" "$HERE/hello.sd" --timeout nope >/dev/null 2>&1; eq "seed_compile bad timeout" "$?" "1"
+  cp "$HERE/hello.sd" "$TMP/same.sd"
+  "$SC" "$TMP/same.sd" -o "$TMP/same.sd" >/dev/null 2>&1; eq "seed_compile source==out" "$?" "1"
+else
+  bad "seed_compile did not build: $(tail -1 "$TMP/seed_compile.build")"
+fi
+
 printf 'scripting: %d checks, %d failures\n' "$CHECKS" "$FAILS"
 [ "$FAILS" -eq 0 ]

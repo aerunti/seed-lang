@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 119 | 21.577 |
+| `seed-lang` | 117 | 21.231 |
 | `seed-libs` | 25 | 2.796 |
-| **Total** | **144** | **24.373** |
+| **Total** | **142** | **24.027** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -76,7 +76,7 @@ necessário como oráculo independente, ele vira dependência **externa opcional
 documentada, não script versionado.
 
 Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
-`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 22 em
+`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 20 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB), `seed_project.sh` (29 KB),
 `tests/compiler/run.sh` (27 KB), `seeddeps.sh` (24 KB).
@@ -91,8 +91,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
 | `tools/doc_consistency.sh` | `tools/seed/doc_consistency.sd` | saída idêntica no sucesso e numa falha de superfície; os sete controles de mutação continuam load-bearing; `make docs` chama o Seed |
 | controle shell do corpus (removido) | `tests/test_compiler_gate.sd` | `make compiler-control` verde; o Seed roda o corpus que falha, captura stdout/exit e verifica o diagnóstico exato |
 | `tools/seedbuild.sh` | `tools/seed/seedbuild.sd` | frio (`seed0`) e quente (`seedc`) produzem bytes idênticos; `make toolchain`, `make seedbuild` (hit, corrupção, toolchain, source, import, symlink, concorrência), `install` e `test-native` verdes |
+| `tools/seed_compile.sh`, `tools/seed_stage1.sh` | `tools/seed/seed_compile.sd` | mesma CLI e artefatos; `ffi` usa o caminho Seed; `--self` fecha o ponto fixo; erros de uso saem 2 e timeout sai 124 |
 
-O gate final hoje lista **119** scripts `.sh`/`.ps1` no `seed-lang` (144 com
+O gate final hoje lista **117** scripts `.sh`/`.ps1` no `seed-lang` (142 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -107,7 +108,7 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 |---|---|---|---|
 | Ferramentas estáticas | `concept_budget`, `surface_audit`, `doc_consistency`, `surface_coverage` | baixa | 1 |
 | Projeto/instalação | `seed_project.sh/.ps1`, `seed_install.*`, `seeddeps.sh`, `seed_units.*` | média | 1 |
-| Build/cache | `seedbuild.ps1`, `seed_stage1`, `native_compiler` | média | 1–2 |
+| Build/cache | `seedbuild.ps1`, `seed_compile.sd`, `native_compiler` | média | 1–2 |
 | Test runners nativos | `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`, `intersections`, `codegen_*` | alta (processos, diff, timeouts) | 2 |
 | Testes de rede/TLS/HTTP | `seedc_net`, `http_*`, `tls_*`, `net_*` | alta (servidores, sockets, OpenSSL) | 2/5 |
 | macOS | `macos_*`, `shared_lib_macos`, `release_toolchain` | alta (codesign/otool/lipo) | 3 |

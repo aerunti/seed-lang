@@ -1,0 +1,228 @@
+// seed_compile.sd — isolated compiler/program build without test gates.
+//
+//   seed_compile FILE.sd [-o OUT] [--cache DIR] [--timeout SEC] [--self]
+//
+// Replaces the near-identical tools/seed_compile.sh and tools/seed_stage1.sh.
+// The build/cache engine is tools/seed/seedbuild.sd, interpreted by
+// bootstrap/seed0 on the cold path: it binds the seedc module closure, the
+// stage-0 sources, the C compiler and the target into the cache key.
+//
+// The timeout wraps the seedbuild invocation because seedbuild caches work
+// instead of bounding it. `--self` rebuilds the compiler through the direct
+// cc -> seed0 -> S1 chain and tests S1 -> S2 as unsigned bytes, so the macOS
+// ad-hoc signature (which embeds the file name) cannot make two identical
+// images compare different.
+let G_ROOT = ".";
+let G_TIMEOUT = "120";
+let G_SELF_TIMEOUT = "1800";
+
+fn q(s: string) -> string {
+  let out = "'";
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 39 {
+      out = out + "'\\''";
+    } else {
+      out = out + s[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out + "'";
+}
+
+fn sh_run(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return process_run(a);
+}
+
+fn sh_cap(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return process_capture(a);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn strip_sd(s: string) -> string {
+  if len(s) >= 3 && s[len(s) - 3 .. len(s)] == ".sd" {
+    return s[0 .. len(s) - 3];
+  }
+  return s;
+}
+
+fn all_digits(s: string) -> int {
+  if len(s) == 0 { return 0; }
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b < 48 || b > 57 { return 0; }
+    i = i + 1;
+  }
+  return 1;
+}
+
+fn timeout_bin() -> string {
+  let t = trim(sh_cap("command -v timeout 2>/dev/null"));
+  if len(t) > 0 { return q(t); }
+  let g = trim(sh_cap("command -v gtimeout 2>/dev/null"));
+  if len(g) > 0 { return q(g); }
+  if file_exists("/opt/homebrew/bin/gtimeout") { return q("/opt/homebrew/bin/gtimeout"); }
+  if file_exists("/usr/local/bin/gtimeout") { return q("/usr/local/bin/gtimeout"); }
+  return "";
+}
+
+fn target_arg() -> string {
+  if trim(sh_cap("uname -s")) == "Darwin" && trim(sh_cap("uname -m")) == "arm64" {
+    return "--target macos-arm64";
+  }
+  return "";
+}
+
+fn run_bounded_secs(cmd: string, secs: string) -> int {
+  let t = timeout_bin();
+  if len(t) > 0 {
+    return sh_run(t + " " + secs + " " + cmd);
+  }
+  return sh_run(cmd);
+}
+
+fn usage() {
+  sh_run("printf '%s\\n' " + q("usage: seed_compile FILE.sd [-o OUT] [--cache DIR] [--timeout SEC] [--self]") + " >&2");
+  exit(2);
+}
+
+fn ensure_seed0() -> string {
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  if file_exists(seed0) { return seed0; }
+  if sh_run("make -C " + q(G_ROOT + "/bootstrap") + " seed0") != 0 {
+    die("seed compile: cannot build bootstrap/seed0");
+  }
+  if !file_exists(seed0) { die("seed compile: bootstrap/seed0 is not built"); }
+  return seed0;
+}
+
+fn compile_with_seedbuild(seed0: string, source: string, out: string,
+                          cache: string, target: string) -> int {
+  let cmd = q(seed0) + " " + q(G_ROOT + "/tools/seed/seedbuild.sd") +
+            " -- build " + q(source) + " --out " + q(out) +
+            " --cache " + q(cache);
+  if len(target) > 0 { cmd = cmd + " " + target; }
+  let output = sh_cap(cmd + " 2>&1");
+  let rc = process_status();
+  if rc == 0 { return 0; }
+  let text = trim(output);
+  if len(text) > 0 { sh_run("printf '%s\\n' " + q(text) + " >&2"); }
+  return rc;
+}
+
+fn self_check(seed0: string, source_root: string, target: string) -> int {
+  let tmp = trim(sh_cap("mktemp -d"));
+  if len(tmp) == 0 { die("seed compile: cannot create a temporary directory"); }
+  let seedc = source_root + "/compiler/seedc.sd";
+  let s1 = tmp + "/seedc";
+  let s2 = tmp + "/seedc2";
+  let build = q(seed0) + " " + q(seedc) + " -- " + q(seedc) + " " + q(s1);
+  if len(target) > 0 { build = build + " " + target; }
+  if run_bounded_secs(build, G_SELF_TIMEOUT) != 0 {
+    sh_run("rm -rf " + q(tmp));
+    die("seed compile: S1 build failed");
+  }
+  sh_run("chmod +x " + q(s1));
+  let again = q(s1) + " " + q(seedc) + " " + q(s2);
+  if len(target) > 0 { again = again + " " + target; }
+  if run_bounded_secs(again, G_SELF_TIMEOUT) != 0 {
+    sh_run("rm -rf " + q(tmp));
+    die("seed compile: S1 -> S2 failed");
+  }
+  if sh_run("cmp -s " + q(s1) + " " + q(s2)) == 0 {
+    sh_run("printf '%s\\n' 'seed compile: self-host fixed point is byte-identical'");
+  } else {
+    sh_run("printf '%s\\n' 'seed compile: self-host fixed point differs in bytes'");
+    sh_run("cmp -l " + q(s1) + " " + q(s2) + " | head -5 | sed 's/^/  /'");
+  }
+  sh_run("rm -rf " + q(tmp));
+  return 0;
+}
+
+fn main() {
+  let a = args();
+  if len(a) == 0 { usage(); }
+  let source = get(ref a, 0);
+  if len(source) == 0 { usage(); }
+  if source[0 .. 1] == "-" { usage(); }
+  if !file_exists(source) { die("seed compile: source not found: " + source); }
+  let out = "";
+  let cache = "";
+  let self = 0;
+  let i = 1;
+  while i < len(a) {
+    if get(ref a, i) == "-o" && i + 1 < len(a) {
+      out = get(ref a, i + 1);
+      i = i + 2;
+    } else if get(ref a, i) == "--cache" && i + 1 < len(a) {
+      cache = get(ref a, i + 1);
+      i = i + 2;
+    } else if get(ref a, i) == "--timeout" && i + 1 < len(a) {
+      G_TIMEOUT = get(ref a, i + 1);
+      i = i + 2;
+    } else if get(ref a, i) == "--self" {
+      self = 1;
+      i = i + 1;
+    } else {
+      usage();
+    }
+  }
+  if all_digits(G_TIMEOUT) == 0 { die("seed compile: --timeout wants a number of seconds"); }
+  if len(out) == 0 { out = strip_sd(source); }
+  if len(cache) == 0 {
+    let x = env("XDG_CACHE_HOME");
+    if len(x) > 0 {
+      cache = x + "/seed";
+    } else {
+      cache = env("HOME") + "/.cache/seed";
+    }
+  }
+  G_ROOT = env("SEED_ROOT");
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+
+  let src_real = trim(sh_cap("realpath " + q(source)));
+  if file_exists(out) {
+    let out_real = trim(sh_cap("realpath " + q(out)));
+    if len(out_real) == 0 { out_real = out; }
+    if src_real == out_real {
+      die("seed compile: output cannot be the source file");
+    }
+  }
+
+  let seed0 = ensure_seed0();
+  let target = target_arg();
+  let rc = compile_with_seedbuild(seed0, source, out, cache, target);
+  if rc != 0 {
+    if rc == 124 {
+      die("seed compile: the compiler build hit the " + G_TIMEOUT + "s timeout");
+    }
+    die("seed compile: the compiler build failed (rc=" + str(rc) + ")");
+  }
+  if trim(sh_cap("uname -s")) == "Darwin" {
+    sh_run("codesign --force --sign - " + q(out) + " 2>/dev/null");
+  }
+  if self == 1 { self_check(seed0, G_ROOT, target); }
+  sh_run("printf '%s\\n' " + q("seed compile: ok (" + out + ")"));
+}

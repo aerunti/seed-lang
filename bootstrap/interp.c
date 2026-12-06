@@ -20,6 +20,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <sys/wait.h>
+#endif
 
 #include "seed0.h"
 
@@ -33,6 +36,19 @@ static int64_t g_depth;
 static int64_t g_max_depth = 256;   /* SEED_STACK */
 static int g_nargs;
 static char **g_args;
+static int64_t g_last_process_status;
+
+/* pclose/system return a wait status on POSIX and an exit code on Windows. */
+static int64_t fold_wait_status(int rc) {
+#if defined(_WIN32)
+    return (int64_t)rc;
+#else
+    if (rc == -1) return 127;
+    if (WIFEXITED(rc)) return (int64_t)WEXITSTATUS(rc);
+    if (WIFSIGNALED(rc)) return (int64_t)(128 + WTERMSIG(rc));
+    return (int64_t)rc;
+#endif
+}
 
 /* ------------------------------------------------------------ struct meta */
 
@@ -597,7 +613,7 @@ static Value *process_capture_value(Node *n, Frame *fr) {
         len += (int64_t)got;
         if (got == 0) break;
     }
-    pclose(pp);
+    g_last_process_status = fold_wait_status(pclose(pp));
     free(cmd);
     if (len > g_max_alloc) {
         free(buf);
@@ -906,10 +922,17 @@ static Value *call_builtin(Node *n, Frame *fr) {
         if (pfr) destroy_value(lv);
         int rc = system(cmd);
         free(cmd);
-        return v_int(rc == 0 ? 0 : 1);
+        g_last_process_status = fold_wait_status(rc);
+        return v_int(g_last_process_status);
     }
     case B_PROCESS_CAPTURE:
         return process_capture_value(n, fr);
+    case B_PROCESS_STATUS:
+        return v_int(g_last_process_status);
+    case B_EXIT: {
+        int64_t code = iarg_b(n, fr, n->kids[0]);
+        exit((int)code);
+    }
     case B_ENV: {
         bool pfr;
         Value *pv = eval_node(n->kids[0], fr, false, &pfr);
