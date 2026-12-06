@@ -102,7 +102,7 @@ exits 1, which is exactly what both runners need.
 The same runner is available directly:
 
 ```sh
-bash tools/seed_test.sh --project . --seedc .build/seedc
+.build/seed_test --project . --seedc .build/seedc
 ```
 
 - `--filter REGEX` selects tests by name.
@@ -167,7 +167,7 @@ fn main() {
 ## Platform note
 
 The case-test format, `--filter`, `--format`, `--list` and the TAP output are
-implemented in the POSIX toolchain (`tools/seed_test.sh`). The PowerShell
+implemented in the POSIX toolchain (`tools/seed/seed_test.sd`). The PowerShell
 `seed test` still runs `tests/*.sd` with exit-status checking only; porting the
 case runner is a separate task.
 

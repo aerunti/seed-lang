@@ -10,6 +10,7 @@ SEEDC=${SEEDC:-$ROOT/.build/seedc}
 SEEDDEPS=${SEEDDEPS:-$ROOT/.build/seeddeps}
 SEED_UNITS_SD=${SEED_UNITS_SD:-$ROOT/tools/seed/seed_units.sd}
 SEED_APP=${SEED_APP:-$ROOT/.build/seed_project}
+SEED_TEST_BIN=${SEED_TEST_BIN:-$ROOT/.build/seed_test}
 [ -x "$SEEDC" ] || { echo "seed_new_project: compiler not found: $SEEDC" >&2; exit 1; }
 if [ ! -x "$SEEDDEPS" ]; then
   "$SEEDC" "$ROOT/tools/seed/seeddeps.sd" "$SEEDDEPS" \
@@ -21,8 +22,13 @@ if [ ! -x "$SEED_APP" ]; then
     || { echo "seed_new_project: cannot compile seed_project" >&2; exit 1; }
   chmod +x "$SEED_APP"
 fi
+if [ ! -x "$SEED_TEST_BIN" ]; then
+  "$SEEDC" "$ROOT/tools/seed/seed_test.sd" "$SEED_TEST_BIN" \
+    || { echo "seed_new_project: cannot compile seed_test" >&2; exit 1; }
+  chmod +x "$SEED_TEST_BIN"
+fi
 export SEED_ROOT="$ROOT" SEEDC="$SEEDC" SEEDDEPS="$SEEDDEPS"
-export SEED_TEST_RUNNER="$ROOT/tools/seed_test.sh" SEED_RUNNER="$ROOT/tools/seed_run.sh"
+export SEED_TEST_RUNNER="$SEED_TEST_BIN" SEED_RUNNER="$ROOT/.build/seed_run"
 export SEED_DOC_TOOL="$ROOT/tools/seed_doc.sd"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/seed-new-project.XXXXXXXX")

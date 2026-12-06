@@ -1,0 +1,806 @@
+// seed_run.sd — Seed script mode: compile a script into the binary cache and run it.
+//
+//   seed_run FILE.sd [--] [ARG...]
+//   seed_run --clear-cache FILE.sd [ARG...]
+//   seed_run cache stat
+//   seed_run cache clean [--all]
+//
+// Layout (SEED_BIN overrides the cache root):
+//   <cache>/seed/bin/scripts/<name>-<hash12>        compiled script
+//   <cache>/seed/bin/scripts/index/<pathhash>.meta  source metadata
+//   <cache>/seed/bin/scripts/<pathhash>.lock        compile lock
+//
+// The binary is content-addressed over the source, its import closure, the
+// compiler identity, the target word and the flags. A matching size/mtime reuses
+// the binary without hashing; a touch that changes only mtime updates the
+// metadata and does not recompile. The idle TTL (default 24h) collects entries
+// whose last_used is older, and a size cap evicts the least recently used.
+import "vendor/process.sd";
+
+let G_SEEDC = "";
+let G_SCRIPTS = "";
+let G_INDEX = "";
+let G_TTL = 86400;
+let G_MAX = 536870912;
+let G_NO_CACHE = 0;
+let G_KEEP = "";
+let G_TARGET = "";
+
+fn die(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, "seed: " + msg);
+  proc_run_redirect(a, 2);
+  exit(1);
+}
+
+fn usage(status: int) {
+  let text = "usage:\n" +
+    "  seed run FILE.sd [--] [ARG...]\n" +
+    "  seed run --clear-cache FILE.sd [ARG...]\n" +
+    "  seed cache stat\n" +
+    "  seed cache clean [--all]\n";
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s");
+  push(ref a, text);
+  proc_run_redirect(a, 2);
+  exit(status);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, ch: int, from: int) -> int {
+  let i = from;
+  while i < len(s) {
+    if byte_at(s, i) == ch { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn base(path: string) -> string {
+  let i = len(path) - 1;
+  while i >= 0 && byte_at(path, i) != 47 { i = i - 1; }
+  return path[i + 1 .. len(path)];
+}
+
+fn dirname(path: string) -> string {
+  let i = len(path) - 1;
+  while i >= 0 && byte_at(path, i) != 47 { i = i - 1; }
+  if i < 0 { return "."; }
+  if i == 0 { return "/"; }
+  return path[0 .. i];
+}
+
+fn stem(path: string) -> string {
+  if len(path) > 3 && ends(path, ".sd") { return path[0 .. len(path) - 3]; }
+  return path;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn has(ref xs: List[string], x: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if xs[i] == x { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn leading_int(s: string) -> int {
+  let i = 0;
+  if len(s) > 0 && byte_at(s, 0) == 45 { i = 1; }
+  let j = i;
+  while j < len(s) {
+    let b = byte_at(s, j);
+    if b < 48 || b > 57 { break; }
+    j = j + 1;
+  }
+  if j == i { return 0; }
+  return int(trim(s[0 .. j]));
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  if byte_at(t, 0) == 45 { i = 1; }
+  if i >= len(t) { return dflt; }
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn now() -> int {
+  return clock_epoch_ms() / 1000;
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn meta_get(path: string, key: string) -> string {
+  let ls = lines(read_or_empty(path));
+  let prefix = key + "=";
+  let i = 0;
+  while i < len(ls) {
+    let l = ls[i];
+    if starts(l, prefix) { return l[len(prefix) .. len(l)]; }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn meta_set(path: string, key: string, value: string) {
+  let old = lines(read_or_empty(path));
+  let out = List[string]();
+  let prefix = key + "=";
+  let i = 0;
+  while i < len(old) {
+    if len(old[i]) > 0 && !starts(old[i], prefix) { push(ref out, old[i]); }
+    i = i + 1;
+  }
+  push(ref out, prefix + value);
+  let text = "";
+  i = 0;
+  while i < len(out) {
+    text = text + out[i] + "\n";
+    i = i + 1;
+  }
+  let tmp = path + ".tmp." + str(clock_epoch_ms());
+  write_file(tmp, text);
+  rename(tmp, path);
+}
+
+fn run_argv(args: List[string]) -> int {
+  return proc_run_shell(args);
+}
+
+fn cap_argv(args: List[string]) -> string {
+  return proc_capture_shell(args);
+}
+
+fn status_argv(args: List[string]) -> int {
+  let a = List[string]();
+  let i = 0;
+  while i < len(args) {
+    push(ref a, args[i]);
+    i = i + 1;
+  }
+  let out = proc_capture_shell(a);
+  if len(out) >= 0 { return proc_status(); }
+  return proc_status();
+}
+
+fn stat_num(path: string, linux_fmt: string, bsd_fmt: string) -> int {
+  let a = List[string]();
+  push(ref a, "stat");
+  push(ref a, linux_fmt);
+  push(ref a, path);
+  let v = to_int(cap_argv(a), -1);
+  if v >= 0 { return v; }
+  let b = List[string]();
+  push(ref b, "stat");
+  push(ref b, bsd_fmt);
+  push(ref b, path);
+  return to_int(cap_argv(b), -1);
+}
+
+fn file_size(path: string) -> int {
+  return stat_num(path, "-c %s", "-f %z");
+}
+
+fn file_mtime(path: string) -> int {
+  return stat_num(path, "-c %Y", "-f %m");
+}
+
+fn sha_text(text: string) -> string {
+  let tmp = G_SCRIPTS + "/.sha." + str(clock_epoch_ms());
+  if !file_exists(G_SCRIPTS) { run_argv(mkdir_args(G_SCRIPTS)); }
+  write_file(tmp, text);
+  let a = List[string]();
+  push(ref a, "sha256sum");
+  push(ref a, tmp);
+  let out = trim(cap_argv(a));
+  if len(out) == 0 {
+    let b = List[string]();
+    push(ref b, "shasum");
+    push(ref b, "-a");
+    push(ref b, "256");
+    push(ref b, tmp);
+    out = trim(cap_argv(b));
+  }
+  remove(tmp);
+  let sp = index_of(out, 32, 0);
+  if sp > 0 { return out[0 .. sp]; }
+  return out;
+}
+
+fn mkdir_one_args(path: string) -> List[string] {
+  let a = List[string]();
+  push(ref a, "mkdir");
+  push(ref a, path);
+  return a;
+}
+
+fn mkdir_args(path: string) -> List[string] {
+  let a = List[string]();
+  push(ref a, "mkdir");
+  push(ref a, "-p");
+  push(ref a, path);
+  return a;
+}
+
+fn chmod_path(mode: string, path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, mode);
+  push(ref a, path);
+  run_argv(a);
+}
+
+fn is_symlink(path: string) -> bool {
+  let a = List[string]();
+  push(ref a, "test");
+  push(ref a, "-L");
+  push(ref a, path);
+  return status_argv(a) == 0;
+}
+
+fn check_plain(path: string) {
+  if is_symlink(path) { die("cache path is a symlink: " + path); }
+}
+
+fn absolute(path: string) -> string {
+  let a = List[string]();
+  push(ref a, "realpath");
+  push(ref a, path);
+  let r = trim(cap_argv(a));
+  if len(r) > 0 { return r; }
+  return path;
+}
+
+fn host_target() -> string {
+  let a = List[string]();
+  push(ref a, "uname");
+  push(ref a, "-s");
+  let os = trim(cap_argv(a));
+  if os == "Darwin" {
+    let b = List[string]();
+    push(ref b, "uname");
+    push(ref b, "-m");
+    let arch = trim(cap_argv(b));
+    if arch == "arm64" { return "macos-arm64"; }
+    return "macos-x86-64";
+  }
+  return "";
+}
+
+fn compiler_id() -> string {
+  if !file_exists(G_SEEDC) { return "missing"; }
+  return str(file_size(G_SEEDC)) + ":" + str(file_mtime(G_SEEDC));
+}
+
+fn imports_of(path: string) -> List[string] {
+  let out = List[string]();
+  let ls = lines(read_file(path));
+  let i = 0;
+  while i < len(ls) {
+    let t = trim(ls[i]);
+    if starts(t, "import \"") {
+      let e = index_of(t, 34, 8);
+      if e > 8 { push(ref out, t[8 .. e]); }
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+// Breadth-first closure; each file appears once.
+fn closure(src: string) -> List[string] {
+  let stack = List[string]();
+  push(ref stack, src);
+  let seen = List[string]();
+  let out = List[string]();
+  let head = 0;
+  while head < len(stack) {
+    let f = stack[head];
+    head = head + 1;
+    let real = absolute(f);
+    if has(ref seen, real) { }
+    else {
+      push(ref seen, real);
+      push(ref out, real);
+      let dir = dirname(real);
+      let imps = imports_of(real);
+      let i = 0;
+      while i < len(imps) {
+        let imp = imps[i];
+        let dep = imp;
+        if !starts(imp, "/") { dep = dir + "/" + imp; }
+        if !file_exists(dep) { die("import not found: " + imp + " (from " + real + ")"); }
+        push(ref stack, dep);
+        i = i + 1;
+      }
+    }
+  }
+  return out;
+}
+
+fn closure_hash(ref files: List[string], target: string, flags: string) -> string {
+  let m = "compiler=" + compiler_id() + "\n" +
+          "target=" + target + "\n" +
+          "flags=" + flags + "\n";
+  let i = 0;
+  while i < len(files) {
+    m = m + "file=" + files[i] + "\n" + read_file(files[i]) + "\n";
+    i = i + 1;
+  }
+  return sha_text(m);
+}
+
+fn path_hash(path: string) -> string {
+  let h = sha_text(path);
+  return h[0 .. 16];
+}
+
+fn stats_get(key: string) -> int {
+  return to_int(meta_get(G_SCRIPTS + "/.stats", key), 0);
+}
+
+fn stats_bump(key: string) {
+  meta_set(G_SCRIPTS + "/.stats", key, str(stats_get(key) + 1));
+}
+
+fn try_run_binary(bin: string, ref args: List[string]) {
+  let a = List[string]();
+  push(ref a, bin);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, args[i]);
+    i = i + 1;
+  }
+  let rc = proc_run(a);
+  exit(rc);
+}
+
+fn gc() {
+  let stamp = G_SCRIPTS + "/.gc";
+  let t = now();
+  let due = 1;
+  if file_exists(stamp) {
+    let last = to_int(trim(read_or_empty(stamp)), 0);
+    if t - last < 3600 { due = 0; }
+  }
+  if due == 1 {
+    write_file(stamp, str(t) + "\n");
+    if G_TTL != 0 {
+      let metas = meta_names();
+      let i = 0;
+      while i < len(metas) {
+        let meta = G_INDEX + "/" + metas[i];
+        let used = to_int(meta_get(meta, "last_used"), 0);
+        if t - used > G_TTL {
+          let bin = meta_get(meta, "binary");
+          if len(bin) > 0 { remove(G_SCRIPTS + "/" + bin); }
+          remove(meta);
+        }
+        i = i + 1;
+      }
+    }
+  }
+  let total = 0;
+  let metas = meta_names();
+  let i = 0;
+  while i < len(metas) {
+    let bin = meta_get(G_INDEX + "/" + metas[i], "binary");
+    if len(bin) > 0 && file_exists(G_SCRIPTS + "/" + bin) {
+      total = total + file_size(G_SCRIPTS + "/" + bin);
+    }
+    i = i + 1;
+  }
+  if total > G_MAX {
+    let entries = List[string]();
+    i = 0;
+    while i < len(metas) {
+      let meta = G_INDEX + "/" + metas[i];
+      let used = to_int(meta_get(meta, "last_used"), 0);
+      let bin = meta_get(meta, "binary");
+      if len(bin) > 0 {
+        push(ref entries, str(used) + "\t" + meta + "\t" + bin);
+      }
+      i = i + 1;
+    }
+    entries = sort_numeric(ref entries);
+    i = 0;
+    while i < len(entries) && total > G_MAX {
+      let e = entries[i];
+      let t1 = index_of(e, 9, 0);
+      let t2 = index_of(e, 9, t1 + 1);
+      let meta = e[t1 + 1 .. t2];
+      let bin = e[t2 + 1 .. len(e)];
+      if bin != G_KEEP && file_exists(G_SCRIPTS + "/" + bin) {
+        total = total - file_size(G_SCRIPTS + "/" + bin);
+        remove(G_SCRIPTS + "/" + bin);
+        remove(meta);
+      }
+      i = i + 1;
+    }
+  }
+}
+
+fn sort_numeric(ref xs: List[string]) -> List[string] {
+  let out = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    let v = xs[i];
+    let vn = leading_int(v);
+    let j = 0;
+    while j < len(out) && leading_int(out[j]) <= vn { j = j + 1; }
+    let next = List[string]();
+    let k = 0;
+    while k < j { push(ref next, out[k]); k = k + 1; }
+    push(ref next, v);
+    while k < len(out) { push(ref next, out[k]); k = k + 1; }
+    out = next;
+    i = i + 1;
+  }
+  return out;
+}
+
+fn meta_names() -> List[string] {
+  let out = List[string]();
+  if !file_exists(G_INDEX) { return out; }
+  match read_dir(G_INDEX) {
+    Result.Ok(text) => {
+      let ls = lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = ls[i];
+        let tab = index_of(l, 9, 0);
+        let name = l;
+        if tab > 0 { name = l[0 .. tab]; }
+        if ends(name, ".meta") { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return out; }
+    }
+  }
+  return out;
+}
+
+fn cache_stat() {
+  let n = 0;
+  let bytes = 0;
+  let metas = meta_names();
+  let i = 0;
+  while i < len(metas) {
+    n = n + 1;
+    let bin = meta_get(G_INDEX + "/" + metas[i], "binary");
+    if len(bin) > 0 && file_exists(G_SCRIPTS + "/" + bin) {
+      bytes = bytes + file_size(G_SCRIPTS + "/" + bin);
+    }
+    i = i + 1;
+  }
+  print("scripts=" + str(n) + " bytes=" + str(bytes) + " max_bytes=" + str(G_MAX) +
+        " dir=" + G_SCRIPTS + " ttl=" + str(G_TTL) + " hits=" + str(stats_get("hits")) +
+        " misses=" + str(stats_get("misses")) + " compiles=" + str(stats_get("compiles")));
+}
+
+fn cache_clean(all: int) {
+  let t = now();
+  let metas = meta_names();
+  let i = 0;
+  while i < len(metas) {
+    let meta = G_INDEX + "/" + metas[i];
+    let used = to_int(meta_get(meta, "last_used"), 0);
+    if all == 1 || G_TTL == 0 || t - used > G_TTL {
+      let bin = meta_get(meta, "binary");
+      if len(bin) > 0 { remove(G_SCRIPTS + "/" + bin); }
+      remove(meta);
+    }
+    i = i + 1;
+  }
+  remove(G_SCRIPTS + "/.gc");
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  if all == 1 { push(ref a, "seed: cache cleaned (all entries)"); }
+  else { push(ref a, "seed: cache cleaned (expired entries)"); }
+  proc_run_redirect(a, 2);
+}
+
+fn install_meta(meta: string, src: string, size: int, mtime: int, hash: string,
+                bin_name: string, target: string, flags: string) {
+  let text = "source=" + src + "\n" +
+    "size=" + str(size) + "\n" +
+    "mtime=" + str(mtime) + "\n" +
+    "hash=" + hash + "\n" +
+    "binary=" + bin_name + "\n" +
+    "compiler=" + compiler_id() + "\n" +
+    "target=" + target + "\n" +
+    "flags=" + flags + "\n" +
+    "created=" + str(now()) + "\n" +
+    "last_used=" + str(now()) + "\n";
+  let tmp = meta + ".tmp." + str(clock_epoch_ms());
+  write_file(tmp, text);
+  rename(tmp, meta);
+}
+
+fn main() {
+  let all = args();
+  G_SEEDC = env("SEEDC_BIN");
+  if len(G_SEEDC) == 0 { G_SEEDC = env("SEEDC"); }
+  if len(G_SEEDC) == 0 { G_SEEDC = "compiler/seedc-native"; }
+  let root = env("SEED_BIN");
+  if len(root) == 0 {
+    let x = env("XDG_CACHE_HOME");
+    if len(x) > 0 { root = x + "/seed/bin"; }
+    else { root = env("HOME") + "/.cache/seed/bin"; }
+  }
+  G_SCRIPTS = root + "/scripts";
+  G_INDEX = G_SCRIPTS + "/index";
+  let ttl = env("SEED_SCRIPT_TTL");
+  if len(ttl) > 0 { G_TTL = to_int(ttl, G_TTL); }
+  let maxb = env("SEED_SCRIPT_MAX_BYTES");
+  if len(maxb) > 0 { G_MAX = to_int(maxb, G_MAX); }
+  if env("SEED_SCRIPT_CACHE") == "0" { G_NO_CACHE = 1; }
+
+  // Argument handling.
+  let i = 0;
+  let src = "";
+  let clear = 0;
+  let rest = List[string]();
+  let action = "run";
+  while i < len(all) {
+    let a = all[i];
+    if a == "cache" && len(src) == 0 {
+      action = "cache";
+      i = i + 1;
+      break;
+    } else if a == "--no-cache" {
+      G_NO_CACHE = 1;
+      i = i + 1;
+    } else if a == "--clear-cache" {
+      clear = 1;
+      i = i + 1;
+    } else if a == "-h" || a == "--help" {
+      usage(0);
+    } else if a == "--" {
+      i = i + 1;
+      break;
+    } else if starts(a, "-") && len(src) == 0 {
+      die("unknown option: " + a);
+    } else {
+      if len(src) == 0 {
+        src = a;
+        i = i + 1;
+        break;
+      }
+      break;
+    }
+  }
+  while i < len(all) {
+    push(ref rest, all[i]);
+    i = i + 1;
+  }
+  if action == "cache" {
+    let sub = "stat";
+    if len(rest) > 0 { sub = rest[0]; }
+    if sub == "stat" {
+      cache_stat();
+      return;
+    }
+    if sub == "clean" {
+      let allflag = 0;
+      if len(rest) > 1 && rest[1] == "--all" { allflag = 1; }
+      cache_clean(allflag);
+      return;
+    }
+    usage(2);
+  }
+
+  if len(src) == 0 { usage(2); }
+  if !ends(src, ".sd") { die("not a Seed source file: " + src); }
+  if !file_exists(src) { die("no such file: " + src); }
+  if !file_exists(G_SEEDC) { die("compiler not found: " + G_SEEDC); }
+  if len(rest) > 0 && rest[0] == "--" {
+    let trimmed = List[string]();
+    let k = 1;
+    while k < len(rest) { push(ref trimmed, rest[k]); k = k + 1; }
+    rest = trimmed;
+  }
+
+  let src_abs = absolute(src);
+  G_TARGET = host_target();
+  let flags = env("SEED_SCRIPT_FLAGS");
+  let cid = compiler_id();
+  let name = stem(base(src));
+  let size = file_size(src_abs);
+  let mtime = file_mtime(src_abs);
+
+  if !file_exists(G_INDEX) { run_argv(mkdir_args(G_INDEX)); }
+  check_plain(root);
+  check_plain(G_SCRIPTS);
+  check_plain(G_INDEX);
+  chmod_path("700", root);
+  chmod_path("700", G_SCRIPTS);
+  if clear == 1 { cache_clean(1); }
+
+  let pathkey = path_hash(src_abs);
+  let meta = G_INDEX + "/" + pathkey + ".meta";
+
+  // Fast path: unchanged stat + compiler + target + flags.
+  if G_NO_CACHE == 0 && file_exists(meta) {
+    let bin_name = meta_get(meta, "binary");
+    let bin = G_SCRIPTS + "/" + bin_name;
+    if len(bin_name) > 0 &&
+       meta_get(meta, "size") == str(size) &&
+       meta_get(meta, "mtime") == str(mtime) &&
+       meta_get(meta, "compiler") == cid &&
+       meta_get(meta, "target") == G_TARGET &&
+       meta_get(meta, "flags") == flags &&
+       file_exists(bin) && !is_symlink(bin) {
+      meta_set(meta, "last_used", str(now()));
+      stats_bump("hits");
+      G_KEEP = bin_name;
+      gc();
+      try_run_binary(bin, ref rest);
+    }
+  }
+
+  let files = closure(src_abs);
+  let hash = closure_hash(ref files, G_TARGET, flags);
+  let bin_name = name + "-" + hash;
+  let bin = G_SCRIPTS + "/" + bin_name;
+
+  // Content hash matches: refresh the stat cache.
+  if G_NO_CACHE == 0 && file_exists(meta) &&
+     meta_get(meta, "hash") == hash &&
+     meta_get(meta, "compiler") == cid &&
+     meta_get(meta, "target") == G_TARGET &&
+     meta_get(meta, "flags") == flags &&
+     file_exists(bin) && !is_symlink(bin) {
+    meta_set(meta, "size", str(size));
+    meta_set(meta, "mtime", str(mtime));
+    meta_set(meta, "last_used", str(now()));
+    stats_bump("hits");
+    G_KEEP = bin_name;
+    gc();
+    try_run_binary(bin, ref rest);
+  }
+
+  // Serialize compilation through an atomic mkdir lock.
+  let lock = G_INDEX + "/" + pathkey + ".lock";
+  let tries = 0;
+  while proc_run_quiet(mkdir_one_args(lock)) != 0 {
+    tries = tries + 1;
+    if tries > 600 { die("timed out waiting for compile lock: " + lock); }
+    sleep_ms(100);
+  }
+
+  // Another process may have installed the binary while we waited.
+  if G_NO_CACHE == 0 && file_exists(meta) &&
+     meta_get(meta, "hash") == hash &&
+     meta_get(meta, "compiler") == cid &&
+     meta_get(meta, "target") == G_TARGET &&
+     meta_get(meta, "flags") == flags &&
+     file_exists(bin) && !is_symlink(bin) {
+    meta_set(meta, "size", str(size));
+    meta_set(meta, "mtime", str(mtime));
+    meta_set(meta, "last_used", str(now()));
+    remove(lock);
+    stats_bump("hits");
+    G_KEEP = bin_name;
+    gc();
+    try_run_binary(bin, ref rest);
+  }
+
+  stats_bump("misses");
+  stats_bump("compiles");
+  check_plain(bin);
+  let tmp = G_SCRIPTS + "/.tmp." + str(clock_epoch_ms());
+  remove(tmp);
+  let cc = List[string]();
+  push(ref cc, G_SEEDC);
+  push(ref cc, src_abs);
+  push(ref cc, tmp);
+  if len(G_TARGET) > 0 { push(ref cc, G_TARGET); }
+  if len(flags) > 0 {
+    let fs = lines(flags);
+    let fj = 0;
+    while fj < len(fs) {
+      if len(trim(fs[fj])) > 0 { push(ref cc, trim(fs[fj])); }
+      fj = fj + 1;
+    }
+  }
+  if proc_run(cc) != 0 {
+    remove(tmp);
+    remove(lock);
+    die("compile failed: " + src);
+  }
+  chmod_path("755", tmp);
+  if host_os() == "Darwin" {
+    let cs = List[string]();
+    push(ref cs, "codesign");
+    push(ref cs, "--force");
+    push(ref cs, "--sign");
+    push(ref cs, "-");
+    push(ref cs, tmp);
+    run_argv(cs);
+  }
+  rename(tmp, bin);
+  if !file_exists(bin) {
+    remove(tmp);
+    remove(lock);
+    die("cannot install " + bin);
+  }
+  install_meta(meta, src_abs, size, mtime, hash, bin_name, G_TARGET, flags);
+  remove(lock);
+  G_KEEP = bin_name;
+  gc();
+  try_run_binary(bin, ref rest);
+}
+
+fn host_os() -> string {
+  let a = List[string]();
+  push(ref a, "uname");
+  push(ref a, "-s");
+  return trim(cap_argv(a));
+}

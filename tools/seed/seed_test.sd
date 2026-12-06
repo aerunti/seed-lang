@@ -1,0 +1,638 @@
+// seed_test.sd — test runner for Seed projects.
+//
+//   tests/name.sd       simple test: compiles, runs, exit 0 = pass
+//   tests/name/test.sd  case test: stdout/stderr/exit compared with the files
+//                       next to it (args, mode, expected.*)
+//
+//   seed_test [PROJECT] [--seedc PATH] [--filter REGEX] [--list]
+//             [--format tap|plain] [--timeout SECONDS] [--keep]
+//
+// Exit status: 0 all pass, 1 at least one failed, 2 usage/configuration error.
+import "vendor/process.sd";
+
+let G_PROJECT = ".";
+let G_SEEDC = "";
+let G_FILTER = "";
+let G_LIST = 0;
+let G_FORMAT = "tap";
+let G_TIMEOUT = 120;
+let G_KEEP = 0;
+let G_TMP = "";
+
+fn die(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, "seed_test: " + msg);
+  proc_run_redirect(a, 2);
+  exit(2);
+}
+
+fn usage(status: int) {
+  let text = "usage: seed_test [PROJECT] [options]\n" +
+    "  --seedc PATH        compiler (default: ../.build/seedc or $SEEDC)\n" +
+    "  --filter REGEX      run only tests whose name matches\n" +
+    "  --list              list selected tests and exit\n" +
+    "  --format tap|plain  output format (default: tap)\n" +
+    "  --timeout SECONDS   per-test timeout (default: 120)\n" +
+    "  --keep              keep the temporary directory\n" +
+    "  -h, --help          this help\n";
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s");
+  push(ref a, text);
+  proc_run_redirect(a, 2);
+  exit(status);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn out(msg: string) {
+  print(msg);
+}
+
+fn err(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn is_symlink(path: string) -> bool {
+  let a = List[string]();
+  push(ref a, "test");
+  push(ref a, "-L");
+  push(ref a, path);
+  let ignored = proc_capture_shell(a);
+  if len(ignored) >= 0 { return proc_status() == 0; }
+  return proc_status() == 0;
+}
+
+fn list_entries(dir: string) -> List[string] {
+  let out = List[string]();
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = ls[i];
+        let tab = 0;
+        while tab < len(l) && byte_at(l, tab) != 9 { tab = tab + 1; }
+        let name = l;
+        if tab < len(l) { name = l[0 .. tab]; }
+        if len(name) > 0 { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return out; }
+    }
+  }
+  return out;
+}
+
+fn base(path: string) -> string {
+  let i = len(path) - 1;
+  while i >= 0 && byte_at(path, i) != 47 { i = i - 1; }
+  return path[i + 1 .. len(path)];
+}
+
+fn stem(path: string) -> string {
+  if len(path) > 3 && ends(path, ".sd") { return path[0 .. len(path) - 3]; }
+  return path;
+}
+
+fn filter_match(name: string) -> bool {
+  if len(G_FILTER) == 0 { return true; }
+  let f = G_TMP + "/filter.txt";
+  write_file(f, name + "\n");
+  let a = List[string]();
+  push(ref a, "grep");
+  push(ref a, "-Eq");
+  push(ref a, G_FILTER);
+  push(ref a, f);
+  let ignored = proc_capture_shell(a);
+  if len(ignored) >= 0 { return proc_status() == 0; }
+  return proc_status() == 0;
+}
+
+fn filter_valid() -> bool {
+  let a = List[string]();
+  push(ref a, "grep");
+  push(ref a, "-Eq");
+  push(ref a, G_FILTER);
+  push(ref a, "/dev/null");
+  let ignored = proc_capture_shell(a);
+  let rc = proc_status();
+  return rc == 0 || rc == 1;
+}
+
+fn tap_diag(msg: string) {
+  out("# " + msg);
+}
+
+fn show_file(label: string, file: string, limit: int) {
+  if !file_exists(file) { return; }
+  let text = read_file(file);
+  if len(text) == 0 { return; }
+  let ls = lines(text);
+  if G_FORMAT == "tap" {
+    out("# " + label + ":");
+    let i = 0;
+    while i < len(ls) && i < limit {
+      out("#   " + ls[i]);
+      i = i + 1;
+    }
+  } else {
+    err("  " + label + ":");
+    let i = 0;
+    while i < len(ls) && i < limit {
+      err("    " + ls[i]);
+      i = i + 1;
+    }
+  }
+}
+
+fn fail_test(num: int, name: string, reason: string, work: string) {
+  if G_FORMAT == "tap" {
+    out("not ok " + str(num) + " - " + name);
+    tap_diag(reason);
+    show_file("stdout", work + "/out", 10);
+    show_file("stderr", work + "/err", 10);
+    show_file("expected stdout", work + "/expected.stdout", 10);
+  } else {
+    err("seed: test failed (" + name + "): " + reason);
+    show_file("stdout", work + "/out", 10);
+    show_file("stderr", work + "/err", 10);
+  }
+}
+
+fn pass_test(num: int, name: string) {
+  if G_FORMAT == "tap" {
+    out("ok " + str(num) + " - " + name);
+  } else {
+    out("seed: test ok (" + name + ")");
+  }
+}
+
+fn compile_test(src: string, bin: string, work: string) -> bool {
+  let cmd = q(G_SEEDC) + " " + q(src) + " " + q(bin) +
+            " >" + q(work + "/compile.out") + " 2>" + q(work + "/compile.err");
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  let rc = proc_run(a);
+  if rc != 0 { return false; }
+  if !file_exists(bin) { return false; }
+  if file_size_of(bin) == 0 { return false; }
+  chmod_path("755", bin);
+  return true;
+}
+
+fn file_size_of(path: string) -> int {
+  let a = List[string]();
+  push(ref a, "stat");
+  push(ref a, "-c");
+  push(ref a, "%s");
+  push(ref a, path);
+  let v = trim(proc_capture_shell(a));
+  if len(v) == 0 {
+    let b = List[string]();
+    push(ref b, "stat");
+    push(ref b, "-f");
+    push(ref b, "%z");
+    push(ref b, path);
+    v = trim(proc_capture_shell(b));
+  }
+  return int(v);
+}
+
+fn to_int_or(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn chmod_path(mode: string, path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, mode);
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn run_bounded(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return process_run_timeout(a, G_TIMEOUT * 1000);
+}
+
+fn run_capture(dir: string, bin: string, ref extra: List[string], outfile: string,
+               errfile: string) -> int {
+  let cmd = "cd " + q(dir) + " && " + q(bin);
+  let i = 0;
+  while i < len(extra) {
+    cmd = cmd + " " + q(extra[i]);
+    i = i + 1;
+  }
+  cmd = cmd + " >" + q(outfile) + " 2>" + q(errfile);
+  return run_bounded(cmd);
+}
+
+fn compare_case(case_dir: string, work: string, rc: int) -> string {
+  let mode = "stdout";
+  let mf = case_dir + "/mode";
+  if file_exists(mf) { mode = trim(read_file(mf)); }
+  let want = 0;
+  if mode == "usage" { want = 2; }
+  else if mode == "ioerr" { want = 1; }
+  else if mode == "help" { want = 0; }
+  else if mode == "stdout" || mode == "ok" { want = 0; }
+  else { return "unknown mode " + mode; }
+  let cf = case_dir + "/expected.code";
+  if file_exists(cf) { want = to_int_or(read_file(cf), want); }
+  if rc != want { return "exit " + str(rc) + ", want " + str(want); }
+  if mode == "stdout" || mode == "ok" {
+    let ef = case_dir + "/expected.stdout";
+    if !file_exists(ef) { return "missing expected.stdout"; }
+    let expected = read_file(ef);
+    let got = read_or_empty(work + "/out");
+    if expected != got { return "stdout differs"; }
+    if len(read_or_empty(work + "/err")) > 0 { return "stderr must be empty"; }
+  } else if mode == "usage" || mode == "ioerr" {
+    if len(read_or_empty(work + "/out")) > 0 { return "stdout must be empty"; }
+    let ef = case_dir + "/expected.stderr";
+    if file_exists(ef) {
+      if read_file(ef) != read_or_empty(work + "/err") { return "stderr differs"; }
+    } else {
+      if len(read_or_empty(work + "/err")) == 0 { return "stderr must be non-empty"; }
+    }
+  } else if mode == "help" {
+    if len(read_or_empty(work + "/err")) > 0 { return "stderr must be empty"; }
+    let first = lines(read_or_empty(work + "/out"));
+    if len(first) == 0 || !starts(first[0], "usage:") {
+      return "stdout must start with usage:";
+    }
+  }
+  return "";
+}
+
+fn copy_case(src: string, dst: string) -> bool {
+  let a = List[string]();
+  push(ref a, "mkdir");
+  push(ref a, "-p");
+  push(ref a, dst);
+  let ignored = proc_capture_shell(a);
+  if len(ignored) >= 0 { }
+  let cmd = "cp -a " + q(src) + "/. " + q(dst) + "/";
+  let b = List[string]();
+  push(ref b, "/bin/sh");
+  push(ref b, "-c");
+  push(ref b, cmd);
+  let rc = proc_run(b);
+  return rc == 0;
+}
+
+fn remove_control(dir: string) {
+  let names = List[string]();
+  push(ref names, "args");
+  push(ref names, "mode");
+  push(ref names, "expected.stdout");
+  push(ref names, "expected.stderr");
+  push(ref names, "expected.code");
+  let i = 0;
+  while i < len(names) {
+    remove(dir + "/" + names[i]);
+    i = i + 1;
+  }
+}
+
+fn load_args(src: string) -> List[string] {
+  let out = List[string]();
+  let f = src + "/args";
+  if !file_exists(f) { return out; }
+  let ls = lines(read_file(f));
+  let i = 0;
+  while i < len(ls) {
+    push(ref out, ls[i]);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  let all = args();
+  let i = 0;
+  while i < len(all) {
+    let a = all[i];
+    if a == "--project" && i + 1 < len(all) {
+      G_PROJECT = all[i + 1];
+      i = i + 2;
+    } else if a == "--seedc" && i + 1 < len(all) {
+      G_SEEDC = all[i + 1];
+      i = i + 2;
+    } else if a == "--filter" && i + 1 < len(all) {
+      G_FILTER = all[i + 1];
+      i = i + 2;
+    } else if a == "--list" {
+      G_LIST = 1;
+      i = i + 1;
+    } else if a == "--format" && i + 1 < len(all) {
+      G_FORMAT = all[i + 1];
+      i = i + 2;
+    } else if a == "--timeout" && i + 1 < len(all) {
+      G_TIMEOUT = to_int_or(all[i + 1], 0);
+      i = i + 2;
+    } else if a == "--keep" {
+      G_KEEP = 1;
+      i = i + 1;
+    } else if a == "-h" || a == "--help" {
+      usage(0);
+    } else if starts(a, "-") {
+      err("seed_test: unknown option " + a);
+      usage(2);
+    } else {
+      if G_PROJECT != "." {
+        err("seed_test: unexpected argument " + a);
+        usage(2);
+      }
+      G_PROJECT = a;
+      i = i + 1;
+    }
+  }
+  if G_FORMAT != "tap" && G_FORMAT != "plain" { die("invalid --format: " + G_FORMAT); }
+  if G_TIMEOUT <= 0 { die("invalid --timeout: " + str(G_TIMEOUT)); }
+
+  let pr = List[string]();
+  push(ref pr, "realpath");
+  push(ref pr, G_PROJECT);
+  let p = trim(proc_capture_shell(pr));
+  if len(p) == 0 { die("project not found: " + G_PROJECT); }
+  G_PROJECT = p;
+  if stat(G_PROJECT) != 1 { die("project not found: " + G_PROJECT); }
+  if stat(G_PROJECT + "/tests") != 1 { die("no tests/ directory in " + G_PROJECT); }
+
+  if len(G_SEEDC) == 0 { G_SEEDC = env("SEEDC"); }
+  if len(G_SEEDC) == 0 { G_SEEDC = env("SEEDC_BIN"); }
+  if len(G_SEEDC) == 0 {
+    G_SEEDC = G_PROJECT + "/../.build/seedc";
+    if !file_exists(G_SEEDC) { G_SEEDC = G_PROJECT + "/../compiler/seedc-native"; }
+  }
+  if !file_exists(G_SEEDC) { die("compiler not found; pass --seedc or set SEEDC"); }
+  let abs = List[string]();
+  push(ref abs, "realpath");
+  push(ref abs, G_SEEDC);
+  let sa = trim(proc_capture_shell(abs));
+  if len(sa) > 0 { G_SEEDC = sa; }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  let shadow = env("TMPDIR");
+  if len(shadow) == 0 { shadow = "/tmp"; }
+  push(ref mt, shadow + "/seed-test.XXXXXXXX");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { die("cannot create temporary directory"); }
+
+  if len(G_FILTER) > 0 && !filter_valid() {
+    die("invalid --filter regex: " + G_FILTER);
+  }
+
+  let kinds = List[string]();
+  let names = List[string]();
+  let srcs = List[string]();
+
+  // tests/*.sd
+  let entries = list_entries(G_PROJECT + "/tests");
+  let ei = 0;
+  while ei < len(entries) {
+    let name = entries[ei];
+    let file = G_PROJECT + "/tests/" + name;
+    if ends(name, ".sd") {
+      if is_symlink(file) { die("test symlinks are not allowed: " + file); }
+      let b = stem(name);
+      if filter_match(b) {
+        push(ref kinds, "simple");
+        push(ref names, b);
+        push(ref srcs, file);
+      }
+    }
+    ei = ei + 1;
+  }
+  // tests/*/test.sd
+  ei = 0;
+  while ei < len(entries) {
+    let name = entries[ei];
+    let dir = G_PROJECT + "/tests/" + name;
+    if !ends(name, ".sd") && stat(dir) == 1 {
+      if is_symlink(dir) { die("test symlinks are not allowed: " + dir); }
+      if file_exists(dir + "/test.sd") {
+        if is_symlink(dir + "/test.sd") { die("test symlinks are not allowed: " + dir + "/test.sd"); }
+        if filter_match(name) {
+          push(ref kinds, "case");
+          push(ref names, name);
+          push(ref srcs, dir);
+        }
+      }
+    }
+    ei = ei + 1;
+  }
+
+  let total = len(names);
+  if G_LIST == 1 {
+    let i2 = 0;
+    while i2 < total {
+      out(names[i2]);
+      i2 = i2 + 1;
+    }
+    remove_dir(G_TMP);
+    return;
+  }
+
+  if G_FORMAT == "tap" {
+    out("TAP version 13");
+    out("1.." + str(total));
+  }
+
+  let pass = 0;
+  let fail = 0;
+  let index = 0;
+  while index < total {
+    let kind = kinds[index];
+    let name = names[index];
+    let src = srcs[index];
+    let num = index + 1;
+    let work = G_TMP + "/" + str(num);
+    let mk = List[string]();
+    push(ref mk, "mkdir");
+    push(ref mk, "-p");
+    push(ref mk, work);
+    let ignored = proc_capture_shell(mk);
+
+    if kind == "simple" {
+      let display = "tests/" + name + ".sd";
+      let bin = work + "/test";
+      if !compile_test(src, bin, work) {
+        fail = fail + 1;
+        fail_test(num, display, "compile failed", work);
+      } else {
+        let rdir = work + "/run";
+        let mk2 = List[string]();
+        push(ref mk2, "mkdir");
+        push(ref mk2, "-p");
+        push(ref mk2, rdir);
+        let ig = proc_capture_shell(mk2);
+        let extra = List[string]();
+        let rc = run_capture(rdir, bin, ref extra, work + "/out", work + "/err");
+        if rc == 124 {
+          fail = fail + 1;
+          fail_test(num, display, "timeout after " + str(G_TIMEOUT) + "s", work);
+        } else if rc != 0 {
+          fail = fail + 1;
+          fail_test(num, display, "exit " + str(rc), work);
+        } else {
+          pass = pass + 1;
+          pass_test(num, display);
+        }
+      }
+    } else {
+      let display = "tests/" + name + "/";
+      let bin = work + "/test";
+      let tsrc = src + "/test.sd";
+      if !compile_test(tsrc, bin, work) {
+        fail = fail + 1;
+        fail_test(num, display, "compile failed", work);
+      } else {
+        let case_dir = work + "/case";
+        if !copy_case(src, case_dir) {
+          fail = fail + 1;
+          fail_test(num, display, "cannot copy the case directory", work);
+        } else {
+          remove_control(case_dir);
+          let args2 = load_args(src);
+          let rc = run_capture(case_dir, bin, ref args2, work + "/out", work + "/err");
+          if rc == 124 {
+            fail = fail + 1;
+            fail_test(num, display, "timeout after " + str(G_TIMEOUT) + "s", work);
+          } else {
+            let reason = compare_case(src, work, rc);
+            if len(reason) == 0 {
+              pass = pass + 1;
+              pass_test(num, display);
+            } else {
+              fail = fail + 1;
+              fail_test(num, display, reason, work);
+            }
+          }
+        }
+      }
+    }
+    index = index + 1;
+  }
+
+  if G_FORMAT == "tap" {
+    out("# tests " + str(total));
+    out("# pass " + str(pass));
+    out("# fail " + str(fail));
+  } else {
+    if fail == 0 { out("seed: tests passed (" + str(pass) + ")"); }
+    else { err("seed: tests failed (" + str(fail) + " of " + str(total) + ")"); }
+  }
+
+  if G_KEEP == 1 { err("seed_test: kept " + G_TMP); }
+  else { remove_dir(G_TMP); }
+  if fail == 0 { exit(0); }
+  exit(1);
+}
+
+fn remove_dir(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

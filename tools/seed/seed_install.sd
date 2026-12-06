@@ -101,7 +101,7 @@ fn posix_wrapper(version: string) -> string {
   w = w + "helper=\"$libdir/seed_project\"\n";
   w = w + "if [ ! -x \"$compiler\" ]; then echo \"seed: compiler not found at $compiler\" >&2; exit 1; fi\n";
   w = w + "if [ ! -x \"$helper\" ]; then echo \"seed: project tools not found at $helper\" >&2; exit 1; fi\n";
-  w = w + "export SEEDC_BIN=\"$compiler\" SEEDDEPS=\"$libdir/seeddeps\" SEED_UNITS_SD=\"$libdir/seed_units.sd\" SEED0_BIN=\"$libdir/seed0\" SEED_ROOT=\"$libdir\" SEED_TEST_RUNNER=\"$libdir/seed_test.sh\" SEED_RUNNER=\"$libdir/seed_run.sh\" SEED_DOC_TOOL=\"$libdir/seed_doc.sd\"\n";
+  w = w + "export SEEDC_BIN=\"$compiler\" SEEDDEPS=\"$libdir/seeddeps\" SEED_UNITS_SD=\"$libdir/seed_units.sd\" SEED0_BIN=\"$libdir/seed0\" SEED_ROOT=\"$libdir\" SEED_TEST_RUNNER=\"$libdir/seed_test\" SEED_RUNNER=\"$libdir/seed_run\" SEED_DOC_TOOL=\"$libdir/seed_doc.sd\"\n";
   w = w + "if [ $# -eq 0 ]; then echo \"usage: seed <command> ... | seed FILE.sd [-- args...] [-o OUT]\" >&2; exit 2; fi\n";
   w = w + "case \"$1\" in\n";
   w = w + "  --version|-V) echo \"seed " + version + "\"; exit 0 ;;\n";
@@ -121,7 +121,7 @@ fn posix_wrapper(version: string) -> string {
   w = w + "done\n";
   w = w + "[ -n \"$src\" ] || { echo \"usage: seed FILE.sd [-- args...] [-o OUT]\" >&2; exit 2; }\n";
   w = w + "if [ -z \"$out\" ]; then\n";
-  w = w + "  exec bash \"$libdir/seed_run.sh\" \"$src\" ${script_args[@]+\"${script_args[@]}\"}\n";
+  w = w + "  exec \"$libdir/seed_run\" \"$src\" ${script_args[@]+\"${script_args[@]}\"}\n";
   w = w + "fi\n";
   w = w + "\"$compiler\" \"$src\" \"$out\" || exit $?\n";
   w = w + "chmod +x \"$out\" 2>/dev/null || true\n";
@@ -197,8 +197,6 @@ fn build_windows(dest: string, cache: string) -> string {
 
 fn install_posix(dest: string, version: string, seedc: string) {
   let lib = dest + "/lib/seed";
-  install_file(G_ROOT + "/tools/seed_run.sh", lib + "/seed_run.sh", "755");
-  install_file(G_ROOT + "/tools/seed_test.sh", lib + "/seed_test.sh", "755");
   install_file(G_ROOT + "/tools/seed_doc.sd", lib + "/seed_doc.sd", "644");
   install_file(G_ROOT + "/tools/seed_doc_markdown.sd", lib + "/seed_doc_markdown.sd", "644");
   install_file(G_ROOT + "/tools/seed/seeddeps.sd", lib + "/seeddeps.sd", "644");
@@ -222,6 +220,18 @@ fn install_posix(dest: string, version: string, seedc: string) {
     push(ref deps, "macos-arm64");
   }
   check("seeddeps compile", deps);
+  let runb = List[string]();
+  push(ref runb, seedc);
+  push(ref runb, G_ROOT + "/tools/seed/seed_run.sd");
+  push(ref runb, lib + "/seed_run");
+  if os == "Darwin" && arch == "arm64" { push(ref runb, "macos-arm64"); }
+  check("seed_run compile", runb);
+  let testb = List[string]();
+  push(ref testb, seedc);
+  push(ref testb, G_ROOT + "/tools/seed/seed_test.sd");
+  push(ref testb, lib + "/seed_test");
+  if os == "Darwin" && arch == "arm64" { push(ref testb, "macos-arm64"); }
+  check("seed_test compile", testb);
   let pa = List[string]();
   push(ref pa, seedc);
   push(ref pa, G_ROOT + "/tools/seed/seed_project.sd");
@@ -233,6 +243,16 @@ fn install_posix(dest: string, version: string, seedc: string) {
   push(ref pch, "755");
   push(ref pch, lib + "/seed_project");
   check("chmod seed_project", pch);
+  let rch = List[string]();
+  push(ref rch, "chmod");
+  push(ref rch, "755");
+  push(ref rch, lib + "/seed_run");
+  check("chmod seed_run", rch);
+  let tch = List[string]();
+  push(ref tch, "chmod");
+  push(ref tch, "755");
+  push(ref tch, lib + "/seed_test");
+  check("chmod seed_test", tch);
   make_dir(lib + "/templates");
   let cp = List[string]();
   push(ref cp, "cp");
@@ -260,6 +280,20 @@ fn install_posix(dest: string, version: string, seedc: string) {
     push(ref cs2, "-");
     push(ref cs2, lib + "/seed_project");
     run(cs2);
+    let cs3 = List[string]();
+    push(ref cs3, "codesign");
+    push(ref cs3, "--force");
+    push(ref cs3, "--sign");
+    push(ref cs3, "-");
+    push(ref cs3, lib + "/seed_run");
+    run(cs3);
+    let cs4 = List[string]();
+    push(ref cs4, "codesign");
+    push(ref cs4, "--force");
+    push(ref cs4, "--sign");
+    push(ref cs4, "-");
+    push(ref cs4, lib + "/seed_test");
+    run(cs4);
   }
   write_file(dest + "/bin/seed", posix_wrapper(version));
   let ch = List[string]();

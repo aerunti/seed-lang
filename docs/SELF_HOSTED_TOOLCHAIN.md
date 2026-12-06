@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 110 | 19.712 |
-| `seed-libs` | 25 | 2.796 |
-| **Total** | **135** | **22.508** |
+| `seed-lang` | 108 | 19.059 |
+| `seed-libs` | 25 | 2.800 |
+| **Total** | **133** | **21.859** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -76,7 +76,7 @@ necessário como oráculo independente, ele vira dependência **externa opcional
 documentada, não script versionado.
 
 Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
-`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 13 em
+`tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 11 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB),
 `tests/compiler/run.sh` (27 KB), `tests/seeddeps.sh` (26 KB).
@@ -96,9 +96,11 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
 | `tools/seed_install.sh`, `tools/seed_install.ps1` | `tools/seed/seed_install.sd` | `make install` e `install-check` verdes; o instalador POSIX gera o wrapper e o Windows instala `seed0.exe`, `seed_units.sd` e o wrapper PowerShell; release Linux refeito pelo caminho Seed |
 | `tools/native_compiler.sh` | `tools/seed/native_compiler.sd` | os gates `codegen-*`, `arena-reclaim` e `task-allocator` usam o helper Seed; cache em `.build/seedc-native` e `SEEDC_NATIVE`/`SEED_NATIVE_*` preservados |
 | `tools/seeddeps.sh` | `tools/seed/seeddeps.sd` | `tests/seeddeps.sh` verde (9/9): resolve, install/verify, symlink/ancestral, lock divergente, store adulterado, limite de 64 arquivos e install-bin; a orquestração vive em `seed-libs/store` e o app só chama `store_main()`; `seed_project`, installer e shared-lib usam o binário compilado |
-| `tools/seed_project.sh` | `tools/seed/seed_project.sd` | app fino sobre `seed-libs/project`, `seed-libs/build` e `seed-libs/store`; `make install-check`, `seed_new_project`, `shared_lib`, `docs`, `budget` e `compiler-control` verdes pelo binário Seed; `new/init` copiam templates versionados, `build` tem cache por conteúdo e `run FILE.sd` cai no runner de scripts. No macOS passa `macos-arm64` e assina os artefatos; `test`/`doc` só ficam nativos quando os runners da Fase 2 aprenderem o alvo. O `.ps1` continua até a fase Windows |
+| `tools/seed_project.sh` | `tools/seed/seed_project.sd` | app fino sobre `seed-libs/project`, `seed-libs/build` e `seed-libs/store`; `make install-check`, `seed_new_project`, `shared_lib`, `docs`, `budget` e `compiler-control` verdes pelo binário Seed; `new/init` copiam templates versionados, `build` tem cache por conteúdo e `run FILE.sd` cai no runner de scripts. No macOS passa `macos-arm64` e assina os artefatos; `test`/`doc` usam os runners Seed instalados. O `.ps1` continua até a fase Windows |
+| `tools/seed_run.sh` | `tools/seed/seed_run.sd` | script mode content-addressed: cache `<name>-<hash12>`, fast path por size/mtime, lock atômico, TTL de 24 h e teto LRU; `tests/scripting` 39/39 no Linux/macOS arm64; `seed FILE.sd` e `seed run FILE.sd` executam o binário compilado |
+| `tools/seed_test.sh` | `tools/seed/seed_test.sd` | descoberta `tests/*.sd` e `tests/*/test.sd`, filtro, TAP/plain, `--timeout`, recusa de symlink e comparação de stdout/stderr/exit; `seed_test_runner` e `seed_new_project` verdes |
 
-O gate final hoje lista **110** scripts `.sh`/`.ps1` no `seed-lang` (135 com
+O gate final hoje lista **108** scripts `.sh`/`.ps1` no `seed-lang` (133 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -203,6 +205,8 @@ usa `seed0` direto; `make docs`/`surface` verdes.
 
 ### Fase 2 — Test runners Linux
 
+- `seed_run` e `seed_test` — **feitos** (`tools/seed/seed_run.sd`,
+  `tools/seed/seed_test.sd`; `tests/scripting` 39/39 e `seed_test_runner` verdes).
 - `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`,
   `intersections`, `codegen_*`, `boot`, `strict`, `compiler`.
 - Comparação binária/goldens, timeouts, paralelismo.

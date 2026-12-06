@@ -58,7 +58,7 @@ Estado original que bloqueava a trilha (2026-12-06):
 |---|---|
 | shebang no lexer | `compiler/lexer.sd` pula a linha 1; diagnósticos mantêm a linha real |
 | `args()` | 64 elementos; loop na entrada (POSIX) e decodificador Windows; testado 0/6/64 e espaços |
-| `seed run FILE.sd` | `tools/seed_run.sh` / `tools/seed_run.ps1`, também no dispatcher e no wrapper instalado |
+| `seed run FILE.sd` | `tools/seed/seed_run.sd` no POSIX, também no dispatcher e no wrapper instalado |
 | `seed FILE.sd` | executa pelo cache; `-o OUT` mantém a compilação |
 | cache | `<cache>/seed/bin/scripts`, nome por conteúdo, índice `.meta`, hit por `stat`, `touch` sem recompilar, TTL ocioso, lock |
 | `seed cache` | `stat` e `clean [--all]` |
@@ -172,8 +172,8 @@ grupo/terminal; não há handler para `kill <pid-do-pai>` encaminhar ao filho.
 
 - `tools/seed/seed_project.sd`/`tools/seed_project.ps1`: subcomando `run` aceita
   arquivo `.sd`; configura cache, compila com o alvo correto, executa.
-- `tools/seed_run.sh`/`.ps1` (ou funções no dispatcher): implementação do modo
-  script, reutilizável por `seed` e `sdrun`.
+- `tools/seed/seed_run.sd` (POSIX) e `tools/seed_run.ps1` (Windows):
+  implementação do modo script, reutilizável por `seed` e `sdrun`.
 - `tools/seed_wrapper.ps1`/wrapper POSIX: encaminhar `run` e o modo arquivo.
 - `tools/seed_install.*`: instalar `seed-sh`/`sdrun` e o runtime de script.
 - `seed new` continua criando projeto; **novo** `seed script FILE.sd` (ou

@@ -478,10 +478,10 @@ fn cmd_test(project: string, ref rest: List[string]) -> int {
   let a = List[string]();
   let runner = env("SEED_TEST_RUNNER");
   if len(runner) == 0 {
-    runner = G_ROOT + "/seed_test.sh";
+    runner = G_ROOT + "/seed_test";
+    if !file_exists(runner) { runner = G_ROOT + "/seed_test.sh"; }
     if !file_exists(runner) { runner = G_ROOT + "/tools/seed_test.sh"; }
   }
-  push(ref a, "bash");
   push(ref a, runner);
   push(ref a, "--project");
   push(ref a, project);
@@ -526,11 +526,11 @@ fn main() {
   if len(cmd) > 3 && cmd[len(cmd) - 3 .. len(cmd)] == ".sd" {
     let runner = env("SEED_RUNNER");
     if len(runner) == 0 {
-      runner = G_ROOT + "/seed_run.sh";
+      runner = G_ROOT + "/seed_run";
+      if !file_exists(runner) { runner = G_ROOT + "/seed_run.sh"; }
       if !file_exists(runner) { runner = G_ROOT + "/tools/seed_run.sh"; }
     }
     let s = List[string]();
-    push(ref s, "bash");
     push(ref s, runner);
     push(ref s, cmd);
     let k = 1;
@@ -561,10 +561,10 @@ fn main() {
     let s = List[string]();
     let runner = env("SEED_RUNNER");
     if len(runner) == 0 {
-      runner = G_ROOT + "/seed_run.sh";
+      runner = G_ROOT + "/seed_run";
+      if !file_exists(runner) { runner = G_ROOT + "/seed_run.sh"; }
       if !file_exists(runner) { runner = G_ROOT + "/tools/seed_run.sh"; }
     }
-    push(ref s, "bash");
     push(ref s, runner);
     push(ref s, script);
     while i < len(a) { push(ref s, a[i]); i = i + 1; }
@@ -592,10 +592,10 @@ fn main() {
     let c = List[string]();
     let runner = env("SEED_RUNNER");
     if len(runner) == 0 {
-      runner = G_ROOT + "/seed_run.sh";
+      runner = G_ROOT + "/seed_run";
+      if !file_exists(runner) { runner = G_ROOT + "/seed_run.sh"; }
       if !file_exists(runner) { runner = G_ROOT + "/tools/seed_run.sh"; }
     }
-    push(ref c, "bash");
     push(ref c, runner);
     push(ref c, "cache");
     while i < len(a) { push(ref c, a[i]); i = i + 1; }

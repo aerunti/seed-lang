@@ -12,9 +12,10 @@ SEEDC_CROSS := $(abspath $(BUILD_DIR)/seedc-cross)
 SEEDBUILD_SD := $(abspath tools/seed/seedbuild.sd)
 SEED_PROJECT_BIN := $(abspath $(BUILD_DIR)/seed_project)
 SEEDDEPS_BIN := $(abspath $(BUILD_DIR)/seeddeps)
-# The Seed tools read the still-shell runners through these paths.
+SEED_RUN_BIN := $(abspath $(BUILD_DIR)/seed_run)
+SEED_TEST_BIN := $(abspath $(BUILD_DIR)/seed_test)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDDEPS=$(SEEDDEPS_BIN) \
-	SEED_TEST_RUNNER=$(abspath tools/seed_test.sh) SEED_RUNNER=$(abspath tools/seed_run.sh) \
+	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
 SEED_BUILD_CACHE := $(abspath $(BUILD_DIR)/seedc-cache)
 GATE_ENV = SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDC_NATIVE=$(SEEDC_BIN) SEED_NATIVE_CACHE=$(SEED_BUILD_CACHE)
@@ -92,7 +93,19 @@ $(SEED_PROJECT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/
 	chmod +x $(SEED_PROJECT_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_PROJECT_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN)
+$(SEED_RUN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_run.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_run.sd $(SEED_RUN_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_RUN_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_RUN_BIN))
+
+$(SEED_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_test.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_test.sd $(SEED_TEST_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_TEST_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_TEST_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
