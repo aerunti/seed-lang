@@ -25,6 +25,7 @@ SEED_PARKED_BIN := $(abspath $(BUILD_DIR)/seed_parked)
 SEED_CODEGEN_BRANCH_BIN := $(abspath $(BUILD_DIR)/seed_codegen_branch)
 SEED_FRAMELESS_BIN := $(abspath $(BUILD_DIR)/seed_frameless)
 SEED_CODEGEN_BCE_BIN := $(abspath $(BUILD_DIR)/seed_codegen_bce)
+SEED_CODEGEN_DIVISION_BIN := $(abspath $(BUILD_DIR)/seed_codegen_division)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -182,7 +183,13 @@ $(SEED_CODEGEN_BCE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/s
 	chmod +x $(SEED_CODEGEN_BCE_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_BCE_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN)
+$(SEED_CODEGEN_DIVISION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_codegen_division.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_codegen_division.sd $(SEED_CODEGEN_DIVISION_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_CODEGEN_DIVISION_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_DIVISION_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
@@ -249,7 +256,7 @@ llm-refs:
 llm-baseline:
 	./tools/llm_baseline.sh
 
-.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
+.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
 
 test-native: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_NATIVE_BIN)
@@ -337,7 +344,7 @@ gates-fast: gates-smoke toolchain
 	@echo "gates-fast: ok"
 
 gates-broad: gates-fast
-	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc http-adoption ffi codegen-native compiler-control seed-deps
+	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) install-check intersections runtime-limits truncation mutation limits symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 llm-refs control-native seed0-diff fuzz-native seedc-io seedc-net seedc-alloc http-adoption ffi codegen-native compiler-control seed-deps
 	@echo "gates-broad: ok"
 
 cold-chain:
@@ -389,8 +396,11 @@ http-adoption:
 ffi:
 	bash tests/ffi.sh
 
-codegen-native:
-	bash tests/codegen_division.sh
+codegen-division: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_CODEGEN_DIVISION_BIN)
+
+codegen-native: codegen-division
+	@echo "codegen-native: ok"
 
 seedc-alloc:
 	bash tests/seedc_alloc.sh
