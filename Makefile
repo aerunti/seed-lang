@@ -27,6 +27,7 @@ SEED_FRAMELESS_BIN := $(abspath $(BUILD_DIR)/seed_frameless)
 SEED_CODEGEN_BCE_BIN := $(abspath $(BUILD_DIR)/seed_codegen_bce)
 SEED_CODEGEN_DIVISION_BIN := $(abspath $(BUILD_DIR)/seed_codegen_division)
 SEED_CODEGEN_STORI_BIN := $(abspath $(BUILD_DIR)/seed_codegen_stori)
+SEED_CODEGEN_SSE2_BIN := $(abspath $(BUILD_DIR)/seed_codegen_sse2)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -196,7 +197,13 @@ $(SEED_CODEGEN_STORI_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools
 	chmod +x $(SEED_CODEGEN_STORI_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_STORI_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN)
+$(SEED_CODEGEN_SSE2_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_codegen_sse2.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_codegen_sse2.sd $(SEED_CODEGEN_SSE2_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_CODEGEN_SSE2_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_SSE2_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
@@ -254,8 +261,8 @@ codegen-stori: toolchain seed-tools
 # is the whole claim, so
 # the gate checks the bytes back through a read loop and counts the vector, the tail and
 # the surviving byte loops of every shape the analysis has to refuse.
-codegen-sse2:
-	bash tests/codegen_sse2.sh
+codegen-sse2: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_CODEGEN_SSE2_BIN)
 
 llm-refs:
 	bash tests/llm_refs.sh
