@@ -94,9 +94,10 @@ of superseded proposals and dated experiments live in Git history.
   `set` moves the row into the store, `get`/`m[k]` materializes a deep copy, and
   the store's recursive drop releases every row at scope exit.
   `value_at(ref m, i)` materializes a deep copy of the row at that insertion
-  index. Map copies, `for k, v` over such a map, returning the Map by value and
-  immediate release on replacement are outside this bounded slice; the old row
-  is released with the store.
+  index, and `for k, v` yields the key plus a deep copy of the row (the binding
+  is one owned list overwritten per iteration and released at loop exit, so
+  `break`/`continue` are safe). Copying the Map and returning it by value are
+  outside this bounded slice; the old row is released with the store.
 - C1.1 adds `bytes` as a struct/resource field: two words, deep copy on
   construction and on `let c = s.b`, release on scope exit, and use by `len`,
   `print`, `str`, `write` and `bytes()`. Field assignment and whole-struct

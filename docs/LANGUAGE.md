@@ -503,8 +503,10 @@ for i in 0..10 {
   `ref` struct** (`for v in h.l`); a temporary (`for v in make()`) would outlive
   the loop's lifetime rule, so it is refused with the advice to bind it with
   `let` first. A `for k in m` over a `Map` yields the **keys** (`string`) in
-  **insertion order**; `for k, v in m` also yields the value (`int` for the
-  current `Map[string,int]`). Both bindings are fresh copies. The iterable is
+  **insertion order**; `for k, v in m` also yields the value: an `int` for the
+  current `Map[string,int]`, or a **deep copy of the row** for
+  `Map[string,List[T]]` (the binding is overwritten each iteration; mutating it
+  does not change the map). Both bindings are fresh copies. The iterable is
   evaluated once. The body may not mutate the iterable it walks: `push`, `pop`,
   `remove_at`, `set`, `l[i] = x` or assignment to the container are refused.
   Mutation through a user function that takes the container by `ref` is not
@@ -1263,9 +1265,10 @@ append_u8(ref b, 65);
   `List[List[T]]` value store; the Map entry holds its index. `set` moves the
   list into the store (the source is invalidated), `get`/`m[k]` returns a deep
   copy, and map drop releases every stored row. `value_at(ref m, i)` also
-  returns a deep copy of the row at that insertion index. Copying the Map,
-  `for k, v` over it and returning it by value are refused; replacing a key
-  leaves the old row until the scope ends (bounded semantics).
+  returns a deep copy of the row at that insertion index, and `for k, v` yields
+  the key plus a deep copy of the row (one owned binding reused across
+  iterations). Copying the Map and returning it by value are refused; replacing
+  a key leaves the old row until the scope ends (bounded semantics).
 
 - `push` of a resource moves; the source becomes invalid. `pop` and `remove_at`
   move out. `remove_at` compacts the list without changing the order of the

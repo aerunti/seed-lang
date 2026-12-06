@@ -3614,12 +3614,18 @@ fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         }
         set(ref slots, node.name, TAG_STR);
         if len(node.fields) > 0 {
-          if is_list_type(map_value_type(g_ck_fn, fmv.name)) {
-            die("seedc: check: for k, v over a Map with List values is not " +
-                "supported; use m[k] in '" + g_ck_fn + "'");
-          }
           let zf = node.fields;
-          set(ref slots, get(ref zf, 0), 0);
+          let zmv = map_value_type(g_ck_fn, fmv.name);
+          if is_list_type(zmv) {
+            let zinner = zmv[5..len(zmv) - 1];
+            push(ref g_list_names, get(ref zf, 0));
+            push(ref g_list_types, zmv);
+            set(ref g_ltag, get(ref zf, 0), type_tag(zinner));
+            set(ref g_lel, get(ref zf, 0), type_words(zinner, 0));
+            set(ref slots, get(ref zf, 0), TAG_LIST);
+          } else {
+            set(ref slots, get(ref zf, 0), 0);
+          }
         }
       } else if fitag == TAG_LIST {
         if !ck_copyable_tag(list_elem_tag(ref slots, get(ref kids, 0), ref nodes)) {

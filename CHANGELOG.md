@@ -44,6 +44,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
   outer descriptor transferred and released normally. `value_at` over a
   `Map[string,List[T]]` now materializes a deep copy of the row; returning such
   a Map by value is refused with a diagnostic that says to use `ref`.
+- `for k, v in Map[string,List[T]]` yields the key and a deep copy of the row,
+  in insertion order. The row binding is one owned list reused across
+  iterations and released at loop exit, so `break`/`continue` do not leak;
+  copying the Map by value is still refused.
 - HTTP adoption gate: `tests/http_adoption/server.sd` imports the HTTP library
   with an alias, builds the body from `List[List[int]]` and
   `Map[string,List[int]]`, and serves one loopback response (`{"sum":13}`).

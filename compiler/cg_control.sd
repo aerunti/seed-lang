@@ -2557,15 +2557,25 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           die("seedc: for-in over a Map needs a Map variable");
         }
         let menc = slot_of(ref slots, mv.name);
+        let mmv = map_value_type(g_current_fn, mv.name);
+        let lv = is_list_type(mmv);
         let var_slot = next_slot * TAG_SCALE + TAG_STR;
         slot_bump(ref next_slot, 1);
         let idx_slot = next_slot * TAG_SCALE;
         slot_bump(ref next_slot, 1);
         let has_v = len(node.fields) > 0;
         let v_slot = 0;
+        let vidx_slot = 0;
         if has_v {
-          v_slot = next_slot * TAG_SCALE;
-          slot_bump(ref next_slot, 1);
+          if lv {
+            v_slot = next_slot * TAG_SCALE + TAG_LIST;
+            slot_bump(ref next_slot, 2);
+            vidx_slot = next_slot * TAG_SCALE;
+            slot_bump(ref next_slot, 1);
+          } else {
+            v_slot = next_slot * TAG_SCALE;
+            slot_bump(ref next_slot, 1);
+          }
           let vf = node.fields;
           set(ref slots, get(ref vf, 0), v_slot);
         }
@@ -2573,6 +2583,14 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           die("seedc: more than 512 local slots");
         }
         set(ref slots, node.name, var_slot);
+        if has_v && lv {
+          lower_movi(ref em, REG_ACC, 0, 0);
+          store_disp(ref em, slot_addr(v_slot));
+          store_disp(ref em, slot_addr(v_slot) - 8);
+          mem_list_type(v_slot, list_owned_sidx(mmv));
+          push(ref g_res_slots, v_slot);
+          push(ref g_res_kinds, RK_LIST);
+        }
         lower_movi(ref em, REG_ACC, 0, 1);                     // mov rax,0
         store_slot(ref em, idx_slot);
         let mtop = nlabel(ref labels);
@@ -2599,7 +2617,26 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         store_slot(ref em, var_slot);
         if has_v {
           lower_ld(ref em, REG_ACC, REG_RDX, -16);  // value word
-          store_slot(ref em, v_slot);
+          if lv {
+            store_slot(ref em, vidx_slot);
+            lea_rdi_disp(ref em, slot_addr(v_slot));
+            mem_list_lifetime(ref em, ref labels, ref patches,
+                              list_owned_sidx(mmv), false);
+            let senc = slot_of(ref slots, mv.name + "$vals");
+            lower_ld(ref em, REG_ARG1, REG_FP, slot_addr(senc) - 8);
+            load_slot(ref em, vidx_slot);
+            eb(ref em, 0x48); eb(ref em, 0x6b); eb(ref em, 0xc0); eb(ref em, 0x10);
+            eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xf0);
+            eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, 16);
+            lower_mov(ref em, REG_ARG1, REG_ACC);
+            lea_rdi_disp(ref em, slot_addr(v_slot));
+            let zin = mmv[5..len(mmv) - 1];
+            lower_movi(ref em, REG_RDX, 8 * type_words(zin, 0), 0);
+            emit_list_copy(ref em, ref labels, ref patches, type_tag(zin));
+            mem_hold_site(ref em, ref labels, ref patches, v_slot, RK_LIST);
+          } else {
+            store_slot(ref em, v_slot);
+          }
         }
         emit_block(ref em, fbody, ref nodes, ref slots, ref next_slot, epi,
                    ref labels, ref patches, ref flabels, rt);
@@ -2614,6 +2651,14 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         pop(ref g_scan_loops);
         pjmp(ref em, ref patches, mtop);
         bindl(ref em, ref labels, mstop);
+        if has_v && lv {
+          lea_rdi_disp(ref em, slot_addr(v_slot));
+          mem_list_lifetime(ref em, ref labels, ref patches,
+                            list_owned_sidx(mmv), false);
+          lower_movi(ref em, REG_ACC, 0, 0);
+          store_disp(ref em, slot_addr(v_slot));
+          store_disp(ref em, slot_addr(v_slot) - 8);
+        }
         return;
       }
       if iftag != TAG_STR {
