@@ -1,0 +1,16 @@
+valid|
+valid|0 65 127
+valid|194 128
+valid|224 160 128
+valid|237 159 191
+valid|240 144 128 128
+valid|244 143 191 191
+invalid|128
+invalid|192 128
+invalid|226 130
+invalid|224 159 191
+invalid|237 160 128
+invalid|240 143 191 191
+invalid|244 144 128 128
+invalid|245 128 128 128
+invalid|194 65

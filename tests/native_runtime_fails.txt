@@ -1,0 +1,20 @@
+str_bytes_utf8	tests/known_gaps/str_bytes_utf8.sd	seedc: invalid UTF-8 in bytes
+division_zero	tests/negative/division_zero.sd	seedc: division by zero
+slice_oob	tests/negative/slice_oob.sd	seedc: index out of bounds in List
+list_get_bounds	tests/negative/list_get_bounds.sd	seedc: index out of bounds in List
+resource_list_oob	tests/windows/resource_list_oob.sd	seedc: index out of bounds in List
+map_missing_key	tests/negative/map_missing_key.sd	seedc: missing key in Map
+map_overflow	tests/negative/map_overflow.sd	seedc: Map overflow
+bounds	tests/negative/bounds.sd	seedc: array index out of bounds
+buffer_negative	tests/negative/buffer_negative.sd	seedc: out of memory or invalid size
+list_index	tests/compiler/list_index.sd	seedc: index out of bounds in List
+list_pop_empty	tests/compiler/list_pop_empty.sd	seedc: pop from empty List
+map_missing	tests/compiler/map_missing.sd	seedc: missing key in Map
+conv_bad	tests/compiler/conv_bad.sd	seedc: int() from invalid string
+int_empty	tests/negative/int_empty.sd	seedc: int() from invalid string
+gate_failure	tests/compiler/gate_failure.sd	intentional failure
+stack_overflow	tests/negative/stack_overflow.sd	seedc: stack overflow
+die_message	tests/negative/die_message.sd	boom
+shift_count_range	tests/negative/shift_count_range.sd	seedc: shift count out of range
+rune_range	tests/negative/rune_range.sd	seedc: rune out of range
+slice_rune_boundary	tests/negative/slice_rune_boundary.sd	seedc: string slice cuts a character

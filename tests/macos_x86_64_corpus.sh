@@ -28,7 +28,14 @@ command -v file >/dev/null 2>&1 || {
 }
 
 export SEED_TEST_TARGET=macos-x86-64
-bash "$ROOT/tests/run_tests_native.sh"
+APP="$ROOT/.build/seed_native"
+[ -x "$ROOT/.build/seedc" ] || { echo "macos-x86-64-corpus: .build/seedc is required" >&2; exit 1; }
+if [ ! -x "$APP" ]; then
+  "$ROOT/.build/seedc" "$ROOT/tools/seed/seed_native.sd" "$APP" macos-arm64 || exit 1
+  chmod +x "$APP"
+  codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+fi
+SEED_ROOT="$ROOT" SEEDC="$ROOT/.build/seedc" "$APP"
 rc=$?
 [ "$rc" -eq 0 ] || exit "$rc"
 

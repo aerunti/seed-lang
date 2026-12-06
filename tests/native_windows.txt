@@ -1,0 +1,6 @@
+resource_list	9|22|9|22|2|11|33|11|33|0|true|failed|true|1|1|1|true|1|true
+struct_field_order	1|2|4|3|1|2|4|3|1|2|4|3
+try_composition	true|number error|91|dynamic 123|indexed 23|resource error|9|true
+try_file_resource	2|true|failed as expected|true|local failed as expected|true|5|6|true|pair failed as expected|true|local pair failed as expected|true|open failed as expected|true|move failed as expected|true|1|1|73|true|argument failure|true|1|71|true|1|true|argument failure|true|1|72|true|argument failure|true|1|74|true|1|75|true|reverse failed as expected|true|1|76|true
+list_index	1|2|9|1|2|5|7|2|new|dynamic 17|dynamic 17|true|true|true|true|true|true|false|44|1|index failure|index failure|true
+struct_literal_arg	1|2|7|8|1|2|4|3|8|failure|failure|failure|failure|failure|2|true|failure|true

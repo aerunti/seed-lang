@@ -15,6 +15,7 @@ SEEDDEPS_BIN := $(abspath $(BUILD_DIR)/seeddeps)
 SEED_RUN_BIN := $(abspath $(BUILD_DIR)/seed_run)
 SEED_TEST_BIN := $(abspath $(BUILD_DIR)/seed_test)
 SEED_CONTROL_BIN := $(abspath $(BUILD_DIR)/seed_control)
+SEED_NATIVE_BIN := $(abspath $(BUILD_DIR)/seed_native)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -112,7 +113,13 @@ $(SEED_CONTROL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/
 	chmod +x $(SEED_CONTROL_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_CONTROL_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN)
+$(SEED_NATIVE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_native.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_native.sd $(SEED_NATIVE_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_NATIVE_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_NATIVE_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
@@ -178,8 +185,8 @@ llm-baseline:
 
 .PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
 
-test-native:
-	bash tests/run_tests_native.sh
+test-native: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_NATIVE_BIN)
 
 test-runner:
 	bash tests/seed_test_runner.sh
@@ -190,8 +197,8 @@ test-new-project:
 test-doc:
 	bash tests/seed_doc_tool.sh
 
-test-native-macos:
-	SEED_TEST_TARGET=macos-arm64 bash tests/run_tests_native.sh
+test-native-macos: toolchain seed-tools
+	$(SEED_TOOL_ENV) SEED_TEST_TARGET=macos-arm64 $(SEED_NATIVE_BIN)
 
 macos-x86-64-smoke:
 	bash tests/macos_x86_64_smoke.sh
