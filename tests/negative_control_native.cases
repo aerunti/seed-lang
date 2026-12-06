@@ -1,0 +1,42 @@
+undefined	fn ck_undef(name: string) {	fn ck_undef(name: string) {\n  return;	tests/negative/undefined.sd
+const-assign	      if has(ref g_const, target.name) {	      if false {	tests/negative/const_assign.sd
+ref-alias	            if other.kind == N_VAR && other.name == arg.name {	            if false {	tests/negative/ref_alias.sd
+ref-temp	        if arg.kind != N_VAR {	        if false {	tests/negative/ref_temp.sd
+string-immutable	    if enc_tag(ckenc) != TAG_BYTES {	    if false {	tests/negative/string_immutable.sd
+list-wrong-element	    die("seedc: check: push of value incompatible with the List element");	    if false { die("seedc: check: push of value incompatible with the List element"); }	tests/negative/list_wrong_element.sd
+array-elem-resource	fn ck_arr_elem_type(et: string) {	fn ck_arr_elem_type(et: string) {\n  return;	tests/negative/array_resource_local.sd
+array-elem-struct	fn ck_arr_elem_type(et: string) {	fn ck_arr_elem_type(et: string) {\n  return;	tests/negative/array_struct_local.sd
+result-param-unconsumed	fn ck_result_params(f: Fn, refmask: int, ref nodes: List[Node]) {	fn ck_result_params(f: Fn, refmask: int, ref nodes: List[Node]) {\n  return;	tests/negative/result_param_unconsumed.sd
+close-type	        if atag != TAG_FILE &&	        if false &&	tests/negative/close_plain_struct.sd
+file-field-move	        if ptf == "file" && arg.kind == N_FIELD {	        if false && arg.kind == N_FIELD {	tests/negative/file_field_move.sd
+close-field	        if harg.kind != N_VAR {	        if false && harg.kind != N_VAR {	tests/negative/close_field.sd
+file-field-assign	      if ft == "file" {	      if false && ft == "file" {	tests/negative/file_field_assign.sd
+struct-field-assign	      if has(ref g_sindex, ft) {	      if false && has(ref g_sindex, ft) {	tests/negative/struct_field_assign.sd
+file-field-let	      if vmv.kind == N_FIELD {	      if false && vmv.kind == N_FIELD {	tests/negative/file_field_let.sd
+file-field-return	    if (expected == TAG_FILE || actual == TAG_FILE) && rvr.kind == N_FIELD {	    if false && rvr.kind == N_FIELD {	tests/negative/file_field_return.sd
+ref-container-return	    if rvr.kind == N_VAR && ck_is_refparam(rvr.name) &&	    if false && ck_is_refparam(rvr.name) &&	tests/negative/ref_buf_return.sd
+ref-container-local	    if vn.kind == N_VAR && ck_is_refparam(vn.name) &&	    if false && ck_is_refparam(vn.name) &&	tests/negative/ref_buf_local.sd
+ref-container-assign	    if aval.kind == N_VAR && ck_is_refparam(aval.name) {	    if false && ck_is_refparam(aval.name) {	tests/negative/ref_buf_assign.sd
+ref-list-local	        vt == TAG_LIST) {	        vt == TAG_LIST && false) {	tests/negative/ref_list_local.sd
+ref-list-field	      if vn.kind == N_VAR && ck_is_refparam(vn.name) {	      if false && ck_is_refparam(vn.name) {	tests/negative/ref_list_field.sd
+result-ignored	    if exs > 0 && enum_variants(exs) > 0 {	    if false && enum_variants(exs) > 0 {	tests/negative/result_ignored.sd
+resource-assign	    if target.kind == N_VAR && has(ref slots, target.name) &&	    if false && has(ref slots, target.name) &&	tests/negative/resource_assign.sd
+use-after-close	    if ck_var_moved(node.name) {	    if false && ck_var_moved(node.name) {	tests/negative/use_after_close.sd
+double-close	    if ck_var_moved(node.name) {	    if false && ck_var_moved(node.name) {	tests/negative/double_close.sd
+missing-return	    if f.ret != "" && !ck_always_returns(f.body, ref nodes) {	    if false && !ck_always_returns(f.body, ref nodes) {	tests/negative/missing_return_branch.sd
+literal-range	  if (w == 1 && (lv < 0 || lv > 255)) ||	  if false && (w == 1 && (lv < 0 || lv > 255)) ||	tests/negative/literal_range.sd
+field-borrow-not-list	          if !is_list_type(get(ref bft, field_index(bidx, first.name))) {	          if false && !is_list_type(get(ref bft, field_index(bidx, first.name))) {	tests/negative/field_borrow_not_list.sd
+par-read-before-write	    if has(ref g_par_written, rn) && get(ref g_par_written, rn) == 1 &&	    if false && get(ref g_par_written, rn) == 1 &&	tests/negative/par_read_before_write.sd
+par-break	      die("seedc: check: 'break'/'continue' is not allowed inside a parallel loop");	      if false { die("seedc: check: 'break'/'continue' is not allowed inside a parallel loop"); }	tests/negative/par_break.sd
+str-f64	        if expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_F64 {	        if false && expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_F64 {	tests/negative/str_f64.sd
+bytes-concat	    if ltag == TAG_BYTES || rtag == TAG_BYTES {	    if false && rtag == TAG_BYTES {	tests/negative/bytes_concat.sd
+structlit-field-base	    if fbase0.kind == N_STRUCTLIT {	    if false && fbase0.kind == N_STRUCTLIT {	tests/negative/structlit_field_base.sd
+array-elem-int	  if !(et == "int" || et == "i32" || et == "u32" || et == "u64" ||	  if false && !(et == "int" || et == "i32" || et == "u32" || et == "u64" ||	tests/negative/array_string_element.sd
+use-after-move	    if ck_var_moved(node.name) {	    if false && ck_var_moved(node.name) {	tests/negative/use_after_move.sd
+resource-use-after-move	    if ck_var_moved(node.name) {	    if false && ck_var_moved(node.name) {	tests/negative/resource_use_after_move.sd
+rune-constant-range	          if rarg.ival > 1114111 || (rarg.ival >= 55296 && rarg.ival <= 57343) {	          if false && (rarg.ival >= 55296 && rarg.ival <= 57343) {	tests/negative/rune_constant_range.sd
+try-error-type	       !try_result_compatible(tsidx, g_current_ret_tag - 1) {	       false && !try_result_compatible(tsidx, g_current_ret_tag - 1) {	tests/negative/try_enum_mismatch.sd
+list-resource-index	      if !ck_copyable_tag(etag) {	      if false && !ck_copyable_tag(etag) {	tests/negative/list_resource_index.sd
+structlit-argument-type	      if expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {	      if false && expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {	tests/negative/structlit_arg_wrong_type.sd
+list-index-argument-type	      if expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {	      if false && expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {	tests/negative/list_index_arg_wrong_type.sd
+list-resource-set	    die("seedc: check: List resource elements are not supported by native set");	    if false { die("seedc: check: List resource elements are not supported by native set"); }	tests/negative/list_set_resource_native.sd

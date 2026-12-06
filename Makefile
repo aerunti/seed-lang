@@ -14,6 +14,7 @@ SEED_PROJECT_BIN := $(abspath $(BUILD_DIR)/seed_project)
 SEEDDEPS_BIN := $(abspath $(BUILD_DIR)/seeddeps)
 SEED_RUN_BIN := $(abspath $(BUILD_DIR)/seed_run)
 SEED_TEST_BIN := $(abspath $(BUILD_DIR)/seed_test)
+SEED_CONTROL_BIN := $(abspath $(BUILD_DIR)/seed_control)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -105,7 +106,13 @@ $(SEED_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/see
 	chmod +x $(SEED_TEST_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_TEST_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN)
+$(SEED_CONTROL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_control.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_control.sd $(SEED_CONTROL_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_CONTROL_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_CONTROL_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN)
 	@echo "seed-tools: ready"
 
 symbols:
@@ -280,8 +287,8 @@ seed0-diff:
 	+@$(MAKE) --no-print-directory -C bootstrap seed0
 	bash tests/bootstrap/run_diff.sh
 
-control-native:
-	bash tests/negative_control_native.sh
+control-native: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_CONTROL_BIN)
 
 budget: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tools/seed/concept_budget.sd

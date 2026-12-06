@@ -42,9 +42,9 @@ Regras:
 
 | Repositório | Arquivos `.sh`/`.ps1` | Linhas |
 |---|---:|---:|
-| `seed-lang` | 108 | 19.059 |
+| `seed-lang` | 107 | 18.719 |
 | `seed-libs` | 25 | 2.800 |
-| **Total** | **133** | **21.859** |
+| **Total** | **132** | **21.519** |
 
 Arquivos `.py` versionados: **2** (285 linhas), ambos auxiliares opcionais:
 
@@ -75,7 +75,7 @@ dois `.py` versionados são portados para Seed. Peers de interop podem usar
 necessário como oráculo independente, ele vira dependência **externa opcional**
 documentada, não script versionado.
 
-Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
+Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 92 em `tests/` (inclui
 `tests/compiler/`, `tests/bootstrap/`, `tests/devtime/` e `tests/pilots/`), 11 em
 `tools/`, 4 em `site/`. Os maiores: `windows_corpus.ps1` (94 KB),
 `seed_project.ps1` (46 KB), `seedc_net.sh` (30 KB),
@@ -99,8 +99,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 93 em `tests/` (inclui
 | `tools/seed_project.sh` | `tools/seed/seed_project.sd` | app fino sobre `seed-libs/project`, `seed-libs/build` e `seed-libs/store`; `make install-check`, `seed_new_project`, `shared_lib`, `docs`, `budget` e `compiler-control` verdes pelo binário Seed; `new/init` copiam templates versionados, `build` tem cache por conteúdo e `run FILE.sd` cai no runner de scripts. No macOS passa `macos-arm64` e assina os artefatos; `test`/`doc` usam os runners Seed instalados. O `.ps1` continua até a fase Windows |
 | `tools/seed_run.sh` | `tools/seed/seed_run.sd` | script mode content-addressed: cache `<name>-<hash12>`, fast path por size/mtime, lock atômico, TTL de 24 h e teto LRU; `tests/scripting` 39/39 no Linux/macOS arm64; `seed FILE.sd` e `seed run FILE.sd` executam o binário compilado |
 | `tools/seed_test.sh` | `tools/seed/seed_test.sd` | descoberta `tests/*.sd` e `tests/*/test.sd`, filtro, TAP/plain, `--timeout`, recusa de symlink e comparação de stdout/stderr/exit; `seed_test_runner` e `seed_new_project` verdes |
+| `tests/negative_control_native.sh` | `tools/seed/seed_control.sd` + `tests/negative_control_native.cases` | 42 controles (mutante + checker original) verdes rodando `seed0` sobre a closure mutada; casos em TSV versionado, sem heredoc no code |
 
-O gate final hoje lista **108** scripts `.sh`/`.ps1` no `seed-lang` (133 com
+O gate final hoje lista **107** scripts `.sh`/`.ps1` no `seed-lang` (132 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -207,6 +208,7 @@ usa `seed0` direto; `make docs`/`surface` verdes.
 
 - `seed_run` e `seed_test` — **feitos** (`tools/seed/seed_run.sd`,
   `tools/seed/seed_test.sd`; `tests/scripting` 39/39 e `seed_test_runner` verdes).
+- `negative_control` — **feito** (`tools/seed/seed_control.sd`, 42 casos).
 - `run_tests_native`, `negative_control`, `mutation`, `fuzz`, `limits`,
   `intersections`, `codegen_*`, `boot`, `strict`, `compiler`.
 - Comparação binária/goldens, timeouts, paralelismo.
