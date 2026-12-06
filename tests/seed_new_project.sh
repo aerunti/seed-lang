@@ -44,14 +44,10 @@ rc=$?
 [ "$rc" -eq 0 ] || { echo "seed_new_project: seed test failed ($rc)" >&2; cat "$TMP/test.err" >&2; exit 1; }
 grep -q 'tests passed (1)' "$TMP/test.out" || { echo "seed_new_project: unexpected test summary" >&2; cat "$TMP/test.out" >&2; exit 1; }
 
-if command -v python3 >/dev/null 2>&1; then
-  SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
-    bash "$ROOT/tools/seed_project.sh" doc "$PROJ" --check --strict > "$TMP/doc.out" 2> "$TMP/doc.err"
-  rc=$?
-  [ "$rc" -eq 0 ] || { echo "seed_new_project: seed doc --check failed ($rc)" >&2; cat "$TMP/doc.err" >&2; exit 1; }
-  grep -q 'seed doc:' "$TMP/doc.out" || { echo "seed_new_project: missing doc summary" >&2; cat "$TMP/doc.out" >&2; exit 1; }
-else
-  echo "seed_new_project: python3 not found, skipping seed doc"
-fi
+SEEDC_BIN="$SEEDC" SEEDDEPS="$SEEDDEPS" SEED_UNITS_SH="$SEED_UNITS_SH" \
+  bash "$ROOT/tools/seed_project.sh" doc "$PROJ" --check --strict > "$TMP/doc.out" 2> "$TMP/doc.err"
+rc=$?
+[ "$rc" -eq 0 ] || { echo "seed_new_project: seed doc --check failed ($rc)" >&2; cat "$TMP/doc.err" >&2; exit 1; }
+grep -q 'seed doc:' "$TMP/doc.out" || { echo "seed_new_project: missing doc summary" >&2; cat "$TMP/doc.out" >&2; exit 1; }
 
 echo "seed new project: ok"

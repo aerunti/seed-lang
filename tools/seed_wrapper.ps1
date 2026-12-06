@@ -50,6 +50,7 @@ switch ($argv[0]) {
     'build' { & $helper @argv; exit $LASTEXITCODE }
     'run' { & $helper @argv; exit $LASTEXITCODE }
     'test' { & $helper @argv; exit $LASTEXITCODE }
+    'doc' { & $helper @argv; exit $LASTEXITCODE }
     'pkg' { & $helper @argv; exit $LASTEXITCODE }
 }
 

@@ -271,8 +271,8 @@ seed doc --out docs/html  # publish the generated site
 seed doc --open           # generate and open index.html
 ```
 
-`seed doc` requires Python 3 (the generator is `tools/seed_doc.py`). The output
-is deterministic and works offline.
+`seed doc` compiles `tools/seed_doc.sd` on demand with the Seed toolchain; the
+output is deterministic and works offline.
 
 ## Output
 
@@ -787,11 +787,50 @@ project_command() {
       bash "$runner" --project "$PROJECT" --seedc "$SEEDC_BIN" --format plain "$@"
       ;;
     doc)
-      local doc_tool="$HERE/seed_doc.py" py
-      [ -f "$doc_tool" ] || die "doc tool not found: $doc_tool"
-      py="$(command -v python3 || command -v python || true)"
-      [ -n "$py" ] || die "python 3 is required for 'seed doc'"
-      "$py" "$doc_tool" --project "$PROJECT" "$@"
+      local doc_tool="$HERE/seed_doc.sd" md_tool="$HERE/seed_doc_markdown.sd"
+      [ -f "$doc_tool" ] && [ -f "$md_tool" ] ||
+        die "doc tool not found: $doc_tool"
+      local out_rel="build/doc" want_check=0 want_strict=0 want_private=0 want_open=0
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --out) [ $# -ge 2 ] || usage; out_rel="$2"; shift 2 ;;
+          --check) want_check=1; shift ;;
+          --strict) want_strict=1; shift ;;
+          --private) want_private=1; shift ;;
+          --open) want_open=1; shift ;;
+          *) usage ;;
+        esac
+      done
+      local out_abs tmp rc
+      case "$out_rel" in
+        /*) out_abs="$out_rel" ;;
+        *) out_abs="$PROJECT/$out_rel" ;;
+      esac
+      tmp=$(mktemp -d "${TMPDIR:-/tmp}/seed-doc.XXXXXXXX") || die "cannot create temp directory"
+      "$SEEDC_BIN" "$doc_tool" "$tmp/seed_doc" || { rm -rf "$tmp"; die "doc tool compile failed"; }
+      chmod +x "$tmp/seed_doc"
+      if [ "$want_check" -eq 0 ]; then
+        mkdir -p "$out_abs/api" "$out_abs/guide" "$out_abs/static" ||
+          { rm -rf "$tmp"; die "cannot create $out_abs"; }
+      fi
+      {
+        printf 'project=.\n'
+        printf 'out=%s\n' "$out_rel"
+        printf 'check=%s\n' "$want_check"
+        printf 'strict=%s\n' "$want_strict"
+        printf 'private=%s\n' "$want_private"
+      } > "$tmp/doc.conf"
+      rc=0
+      ( cd "$PROJECT" && "$tmp/seed_doc" "$tmp/doc.conf" ) || rc=$?
+      rm -rf "$tmp"
+      if [ "$want_open" -eq 1 ] && [ "$rc" -eq 0 ]; then
+        if command -v xdg-open >/dev/null 2>&1; then
+          xdg-open "$out_abs/index.html" >/dev/null 2>&1 || true
+        elif command -v open >/dev/null 2>&1; then
+          open "$out_abs/index.html" >/dev/null 2>&1 || true
+        fi
+      fi
+      exit "$rc"
       ;;
     *) usage ;;
   esac

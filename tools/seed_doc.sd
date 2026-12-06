@@ -1,0 +1,960 @@
+// seed_doc.sd — generate and check project documentation without Python.
+//
+// Source: /// item docs, //! module docs, and the Markdown guides (README.md
+// and docs/*.md). Output: index.html, api/<module>.html, guide/<name>.html,
+// search-index.json and static/doc.css|js.
+//
+// The launcher (`seed doc`) creates the output directories and compiles this
+// file with seedc; this program reads a small config file and does the work.
+
+import "seed_doc_markdown.sd";
+
+struct DocItem {
+  kind: string;
+  name: string;
+  sig: string;
+  doc: string;
+  public: bool;
+  line: int;
+}
+
+let g_errors = 0;
+let g_warnings = 0;
+let g_strict = 0;
+let g_private = 0;
+let g_check = 0;
+let g_project = ".";
+let g_out = "build/doc";
+let g_name = "project";
+let g_version = "";
+let g_item_names = List[string]();
+let g_item_urls = List[string]();
+let g_guide_stems = List[string]();
+let g_api_index = List[string]();
+let g_search = List[string]();
+let g_guide_links = List[string]();
+
+fn sd_usage() {
+  print("usage: seed_doc <config>");
+  exit(2);
+}
+
+fn sd_error(where: string, msg: string) {
+  print("error: " + where + ": " + msg);
+  g_errors = g_errors + 1;
+}
+
+fn sd_warn(where: string, msg: string) {
+  print("warning: " + where + ": " + msg);
+  g_warnings = g_warnings + 1;
+}
+
+fn sd_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) {
+    push(ref out, s[start .. len(s)]);
+  }
+  return out;
+}
+
+fn sd_trim(s: string) -> string {
+  let a = 0;
+  let b = len(s);
+  while a < b && (byte_at(s, a) == 32 || byte_at(s, a) == 9) { a = a + 1; }
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9) { b = b - 1; }
+  return s[a .. b];
+}
+
+fn sd_starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn sd_ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn sd_find(s: string, needle: string, from: int) -> int {
+  if len(needle) == 0 { return from; }
+  let i = from;
+  while i + len(needle) <= len(s) {
+    let j = 0;
+    while j < len(needle) && byte_at(s, i + j) == byte_at(needle, j) { j = j + 1; }
+    if j == len(needle) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn sd_find_byte(s: string, b: int, from: int) -> int {
+  let i = from;
+  while i < len(s) {
+    if byte_at(s, i) == b { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn sd_join_lines(ref l: List[string], sep: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(l) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref l, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn sd_split_tab(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 9 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn sd_read(path: string) -> string {
+  match try_read_file(path) {
+    Result.Ok(t) => { return t; }
+    Result.Err(e) => { return ""; }
+  }
+}
+
+fn sd_exists(path: string) -> bool {
+  match try_read_file(path) {
+    Result.Ok(t) => { return true; }
+    Result.Err(e) => { return false; }
+  }
+}
+
+fn sd_write(path: string, text: string) {
+  write_file(path, text);
+}
+
+fn sd_esc(s: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 60 { out = out + "&lt;"; }
+    else if c == 62 { out = out + "&gt;"; }
+    else if c == 38 { out = out + "&amp;"; }
+    else if c == 34 { out = out + "&quot;"; }
+    else { out = out + s[i .. i + 1]; }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn sd_json(s: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 { out = out + "\\\""; }
+    else if c == 92 { out = out + "\\\\"; }
+    else if c == 10 { out = out + "\\n"; }
+    else if c == 13 { out = out + "\\r"; }
+    else if c == 9 { out = out + "\\t"; }
+    else { out = out + s[i .. i + 1]; }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn sd_ident(c: int) -> bool {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95;
+}
+
+fn sd_sort(ref l: List[string]) {
+  let i = 1;
+  while i < len(l) {
+    let v = get(ref l, i);
+    let j = i;
+    while j > 0 && get(ref l, j - 1) > v {
+      set(ref l, j, get(ref l, j - 1));
+      j = j - 1;
+    }
+    set(ref l, j, v);
+    i = i + 1;
+  }
+}
+
+fn sd_index_of(ref l: List[string], v: string) -> int {
+  let i = 0;
+  while i < len(l) {
+    if get(ref l, i) == v { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn sd_basename(path: string) -> string {
+  let p = sd_find_byte(path, 47, 0);
+  let last = 0 - 1;
+  while p >= 0 {
+    last = p;
+    p = sd_find_byte(path, 47, p + 1);
+  }
+  if last < 0 { return path; }
+  return path[last + 1 .. len(path)];
+}
+
+fn sd_stem(name: string) -> string {
+  let dot = len(name);
+  let i = 0;
+  while i < len(name) {
+    if byte_at(name, i) == 46 { dot = i; }
+    i = i + 1;
+  }
+  if dot == len(name) { return name; }
+  return name[0 .. dot];
+}
+
+fn sd_flat(rel: string) -> string {
+  let s = rel;
+  if sd_ends(s, ".sd") { s = s[0 .. len(s) - 3]; }
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 47 { out = out + "_"; }
+    else { out = out + s[i .. i + 1]; }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn sd_path_join(a: string, b: string) -> string {
+  if len(a) == 0 { return b; }
+  if byte_at(a, len(a) - 1) == 47 { return a + b; }
+  return a + "/" + b;
+}
+
+fn sd_walk(dir: string, ref out: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let lines = sd_lines(text);
+      let i = 0;
+      while i < len(lines) {
+        let parts = sd_split_tab(get(ref lines, i));
+        if len(parts) >= 3 {
+          let name = get(ref parts, 0);
+          let kind = get(ref parts, 2);
+          let path = sd_path_join(dir, name);
+          if kind == "d" {
+            sd_walk(path, ref out);
+          } else if kind == "f" && sd_ends(name, ".sd") {
+            push(ref out, path);
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => { }
+  }
+}
+
+fn sd_conf(lines: List[string], key: string, fallback: string) -> string {
+  let prefix = key + "=";
+  let i = 0;
+  while i < len(lines) {
+    let s = get(ref lines, i);
+    if sd_starts(s, prefix) { return s[len(prefix) .. len(s)]; }
+    i = i + 1;
+  }
+  return fallback;
+}
+
+fn sd_decl(line: string, ref kind: string, ref name: string, ref pub: bool) -> bool {
+  if len(line) == 0 { return false; }
+  let c = byte_at(line, 0);
+  if c == 32 || c == 9 { return false; }
+  let p = 0;
+  pub = false;
+  if sd_starts(line, "pub ") { pub = true; p = 4; }
+  if sd_starts(line[p .. len(line)], "unsafe ") { p = p + 7; }
+  let rest = line[p .. len(line)];
+  if sd_starts(rest, "fn ") { kind = "fn"; p = p + 3; }
+  else if sd_starts(rest, "struct ") { kind = "struct"; p = p + 7; }
+  else if sd_starts(rest, "enum ") { kind = "enum"; p = p + 5; }
+  else if sd_starts(rest, "resource ") { kind = "resource"; p = p + 9; }
+  else if sd_starts(rest, "const ") { kind = "const"; p = p + 6; }
+  else if sd_starts(rest, "let ") { kind = "global"; p = p + 4; }
+  else { return false; }
+  let i = p;
+  while i < len(line) && sd_ident(byte_at(line, i)) { i = i + 1; }
+  if i == p { return false; }
+  name = line[p .. i];
+  return true;
+}
+
+fn sd_signature(lines: List[string], start: int, kind: string) -> string {
+  let out = "";
+  let i = start;
+  let n = len(lines);
+  let count = 0;
+  while i < n && count < 12 {
+    let line = get(ref lines, i);
+    let brace = sd_find_byte(line, 123, 0);
+    let semi = sd_find_byte(line, 59, 0);
+    let cut = 0 - 1;
+    if brace >= 0 && (semi < 0 || brace < semi) { cut = brace; }
+    else if semi >= 0 { cut = semi; }
+    if cut >= 0 {
+      let part = sd_trim(line[0 .. cut]);
+      if len(part) > 0 {
+        if len(out) > 0 { out = out + " "; }
+        out = out + part;
+      }
+      return out;
+    }
+    let part = sd_trim(line);
+    if len(part) > 0 {
+      if len(out) > 0 { out = out + " "; }
+      out = out + part;
+    }
+    i = i + 1;
+    count = count + 1;
+  }
+  return out;
+}
+
+fn sd_skip_body(lines: List[string], start: int) -> int {
+  let i = start;
+  let n = len(lines);
+  let depth = 0;
+  let seen = false;
+  while i < n {
+    let line = get(ref lines, i);
+    let j = 0;
+    while j < len(line) {
+      let c = byte_at(line, j);
+      if c == 123 { depth = depth + 1; seen = true; }
+      else if c == 125 {
+        depth = depth - 1;
+        if seen && depth <= 0 { return i + 1; }
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+fn sd_is_doc(s: string) -> bool {
+  return sd_starts(s, "///") && sd_starts(s, "////") == false;
+}
+
+fn sd_is_moddoc(s: string) -> bool {
+  return sd_starts(s, "//!") && sd_starts(s, "//!!") == false;
+}
+
+fn sd_parse(path: string, rel: string, ref items: List[DocItem], ref moddoc: string) {
+  let lines = sd_lines(sd_read(path));
+  let n = len(lines);
+  let mdocs = List[string]();
+  let i = 0;
+  while i < n {
+    let s = sd_trim(get(ref lines, i));
+    if sd_is_moddoc(s) {
+      let t = sd_trim(s[3 .. len(s)]);
+      push(ref mdocs, t);
+      i = i + 1;
+    } else if s == "" || (sd_starts(s, "//") && sd_is_doc(s) == false) {
+      i = i + 1;
+    } else {
+      break;
+    }
+  }
+  moddoc = sd_join_lines(ref mdocs, "\n");
+  while i < n {
+    let s = sd_trim(get(ref lines, i));
+    if sd_is_doc(s) {
+      let docs = List[string]();
+      while i < n && sd_is_doc(sd_trim(get(ref lines, i))) {
+        let t = sd_trim(get(ref lines, i));
+        push(ref docs, sd_trim(t[3 .. len(t)]));
+        i = i + 1;
+      }
+      while i < n {
+        let t = sd_trim(get(ref lines, i));
+        if t == "" || sd_starts(t, "//") { i = i + 1; } else { break; }
+      }
+      if i >= n { break; }
+      let kind = "";
+      let name = "";
+      let pub = false;
+      if sd_decl(get(ref lines, i), ref kind, ref name, ref pub) {
+        let item = DocItem {
+          kind: kind, name: name,
+          sig: sd_signature(lines, i, kind),
+          doc: sd_join_lines(ref docs, "\n"),
+          public: pub, line: i + 1
+        };
+        push(ref items, item);
+        if kind == "fn" || kind == "struct" || kind == "enum" || kind == "resource" {
+          i = sd_skip_body(lines, i);
+        } else {
+          i = i + 1;
+        }
+      } else {
+        i = i + 1;
+      }
+    } else {
+      if s == "" || sd_starts(s, "//") { i = i + 1; continue; }
+      let kind = "";
+      let name = "";
+      let pub = false;
+      if sd_decl(get(ref lines, i), ref kind, ref name, ref pub) {
+        let item = DocItem {
+          kind: kind, name: name,
+          sig: sd_signature(lines, i, kind),
+          doc: "", public: pub, line: i + 1
+        };
+        push(ref items, item);
+        if kind == "fn" || kind == "struct" || kind == "enum" || kind == "resource" {
+          i = sd_skip_body(lines, i);
+        } else {
+          i = i + 1;
+        }
+      } else {
+        i = i + 1;
+      }
+    }
+  }
+}
+
+fn sd_anchor(kind: string, name: string) -> string {
+  return kind + "-" + name;
+}
+
+fn sd_known_type(name: string) -> bool {
+  let types = List[string]();
+  push(ref types, "int"); push(ref types, "i32"); push(ref types, "u32");
+  push(ref types, "u64"); push(ref types, "u8"); push(ref types, "f32");
+  push(ref types, "f64"); push(ref types, "bool"); push(ref types, "rune");
+  push(ref types, "string"); push(ref types, "bytes"); push(ref types, "file");
+  push(ref types, "void"); push(ref types, "List"); push(ref types, "Map");
+  push(ref types, "Buf"); push(ref types, "Result"); push(ref types, "Option");
+  push(ref types, "task");
+  return sd_index_of(ref types, name) >= 0;
+}
+
+fn sd_item_put(name: string, url: string) {
+  push(ref g_item_names, name);
+  push(ref g_item_urls, url);
+}
+
+fn sd_item_find(name: string) -> string {
+  let i = 0;
+  while i < len(g_item_names) {
+    if get(ref g_item_names, i) == name { return get(ref g_item_urls, i); }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn sd_split_pair(s: string, ref a: string, ref b: string) -> bool {
+  let p = sd_find_byte(s, 124, 0);
+  if p < 0 { return false; }
+  a = s[0 .. p];
+  b = s[p + 1 .. len(s)];
+  return true;
+}
+
+fn sd_expand_intra(text: string, kind: string, current_flat: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(text) {
+    let open = sd_find_byte(text, 91, pos);
+    if open < 0 { out = out + text[pos .. len(text)]; break; }
+    if open + 1 >= len(text) || byte_at(text, open + 1) != 96 {
+      out = out + text[pos .. open + 1];
+      pos = open + 1;
+      continue;
+    }
+    let close_tick = sd_find_byte(text, 96, open + 2);
+    if close_tick < 0 || close_tick + 1 >= len(text) ||
+       byte_at(text, close_tick + 1) != 93 {
+      out = out + text[pos .. open + 1];
+      pos = open + 1;
+      continue;
+    }
+    let name = text[open + 2 .. close_tick];
+    out = out + text[pos .. open];
+    let val = sd_item_find(name);
+    if len(val) > 0 {
+      let flat = "";
+      let anchor = "";
+      let split_ok = sd_split_pair(val, ref flat, ref anchor);
+      let url = "";
+      if flat == current_flat { url = "#" + anchor; }
+      else if kind == "api" { url = flat + ".html#" + anchor; }
+      else if kind == "guide" { url = "../api/" + flat + ".html#" + anchor; }
+      else { url = "api/" + flat + ".html#" + anchor; }
+      out = out + "[" + name + "](" + url + ")";
+    } else {
+      out = out + text[open .. close_tick + 2];
+    }
+    pos = close_tick + 2;
+  }
+  return out;
+}
+
+fn sd_rewrite_links(text: string, kind: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(text) {
+    let open = sd_find(text, "](", pos);
+    if open < 0 { out = out + text[pos .. len(text)]; break; }
+    let close = sd_find_byte(text, 41, open + 2);
+    if close < 0 { out = out + text[pos .. len(text)]; break; }
+    let target = text[open + 2 .. close];
+    out = out + text[pos .. open + 2];
+    if sd_ends(target, ".md") {
+      let stem = sd_stem(sd_basename(target));
+      let prefix = "";
+      if kind == "api" { prefix = "../guide/"; }
+      else if kind == "index" { prefix = "guide/"; }
+      out = out + prefix + stem + ".html";
+    } else {
+      out = out + target;
+    }
+    out = out + ")";
+    pos = close + 1;
+  }
+  return out;
+}
+
+fn sd_strip_fences(text: string) -> string {
+  let lines = sd_lines(text);
+  let out = "";
+  let inside = false;
+  let i = 0;
+  while i < len(lines) {
+    let s = sd_trim(get(ref lines, i));
+    if sd_starts(s, "```") {
+      if inside == false { inside = true; } else { inside = false; }
+      i = i + 1;
+      continue;
+    }
+    if inside == false {
+      if len(out) > 0 { out = out + "\n"; }
+      out = out + get(ref lines, i);
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn sd_check_links(text: string, where: string, kind: string) {
+  let s = sd_strip_fences(text);
+  let pos = 0;
+  while pos < len(s) {
+    let open = sd_find(s, "](", pos);
+    if open < 0 { break; }
+    let close = sd_find_byte(s, 41, open + 2);
+    if close < 0 { break; }
+    let target = s[open + 2 .. close];
+    if sd_ends(target, ".md") {
+      let stem = sd_stem(sd_basename(target));
+      if sd_index_of(ref g_guide_stems, stem) < 0 {
+        sd_error(where, "broken documentation link: " + target);
+      }
+    }
+    pos = close + 1;
+  }
+  pos = 0;
+  while pos < len(s) {
+    let a = sd_find_byte(s, 91, pos);
+    if a < 0 { break; }
+    if a + 1 >= len(s) || byte_at(s, a + 1) != 96 { pos = a + 1; continue; }
+    let t = sd_find_byte(s, 96, a + 2);
+    if t < 0 || t + 1 >= len(s) || byte_at(s, t + 1) != 93 { pos = a + 1; continue; }
+    let name = s[a + 2 .. t];
+    if sd_item_find(name) == "" && sd_known_type(name) == false {
+      let short = name;
+      let dot = sd_find_byte(name, 46, 0);
+      if dot >= 0 { short = name[dot + 1 .. len(name)]; }
+      if sd_item_find(short) == "" && sd_known_type(short) == false {
+        sd_warn(where, "unknown intra-doc link: " + name);
+      }
+    }
+    pos = t + 2;
+  }
+}
+
+fn sd_required(item: DocItem) {
+  let sig = item.sig;
+  let doc = item.doc;
+  if item.kind == "fn" {
+    let open = sd_find_byte(sig, 40, 0);
+    let close = sd_find_byte(sig, 41, open + 1);
+    let params = "";
+    if open >= 0 && close > open { params = sd_trim(sig[open + 1 .. close]); }
+    if len(params) > 0 && sd_find(doc, "# Arguments", 0) < 0 {
+      sd_warn(item.name, "missing section # Arguments");
+    }
+    if sd_find(sig, "->", 0) >= 0 && sd_find(sig, "-> void", 0) < 0 &&
+       sd_find(doc, "# Returns", 0) < 0 {
+      sd_warn(item.name, "missing section # Returns");
+    }
+    if (sd_find(sig, "Result", 0) >= 0 || sd_find(sig, "Option", 0) >= 0) &&
+       sd_find(doc, "# Errors", 0) < 0 {
+      sd_warn(item.name, "missing section # Errors");
+    }
+    if sd_find(sig, "unsafe", 0) >= 0 && sd_find(doc, "# Safety", 0) < 0 {
+      sd_warn(item.name, "missing section # Safety");
+    }
+  }
+  if item.kind == "resource" && sd_find(doc, "# Ownership", 0) < 0 {
+    sd_warn(item.name, "missing section # Ownership");
+  }
+}
+
+fn sd_summary(doc: string) -> string {
+  let lines = sd_lines(doc);
+  let i = 0;
+  while i < len(lines) {
+    let s = sd_trim(get(ref lines, i));
+    if len(s) > 0 && sd_starts(s, "#") == false && sd_starts(s, "```") == false &&
+       sd_starts(s, "-") == false && sd_starts(s, "|") == false && sd_starts(s, ">") == false {
+      return s;
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn sd_page(title: string, body: string, base: string, version: string) -> string {
+  return "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+    "<title>" + sd_esc(title) + "</title>" +
+    "<link rel=\"stylesheet\" href=\"" + base + "/static/doc.css\"></head><body>" +
+    "<header><strong>" + sd_esc(title) + "</strong>" +
+    "<a href=\"" + base + "/index.html\">Home</a>" +
+    "<a href=\"" + base + "/index.html#api\">API</a>" +
+    "<a href=\"" + base + "/index.html#guides\">Guides</a>" +
+    "<span class=\"version\">" + sd_esc(version) + "</span></header>" +
+    "<main>\n" + body + "\n</main>" +
+    "<footer>Generated by <code>seed doc</code>.</footer>" +
+    "<script src=\"" + base + "/static/doc.js\" defer></script></body></html>\n";
+}
+
+fn sd_css() -> string {
+  return "body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;line-height:1.55}\n" +
+    "header{border-bottom:1px solid #8884;padding:.75rem 1.25rem;display:flex;gap:1rem;align-items:baseline;flex-wrap:wrap}\n" +
+    "header strong{font-size:1.05rem}header a{text-decoration:none}\n" +
+    "main{max-width:62rem;margin:0 auto;padding:1.25rem}\n" +
+    "h1,h2,h3{line-height:1.25}pre{background:#8881;padding:.75rem;overflow-x:auto;border-radius:6px}\n" +
+    "code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}\n" +
+    ".sig{font-size:.95rem}.version{font-size:.8rem;opacity:.7;font-weight:400;margin-left:.5rem}\n" +
+    ".item{border-top:1px solid #8883;padding-top:1rem;margin-top:1rem}\n" +
+    ".item h3{margin-bottom:.25rem}.kind{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;opacity:.65;margin-right:.5rem}\n" +
+    ".muted{opacity:.7}input[type=search]{width:100%;padding:.5rem;margin:.5rem 0 1rem}\n" +
+    "footer{border-top:1px solid #8883;margin-top:2rem;padding:1rem 1.25rem;font-size:.8rem;opacity:.7}\n" +
+    "#results li{margin:.25rem 0}table{border-collapse:collapse}th,td{border:1px solid #8884;padding:.35rem .6rem}\n" +
+    "@media (prefers-color-scheme: dark){a{color:#8ab4f8}}\n";
+}
+
+fn sd_js() -> string {
+  return "const input=document.querySelector('#search');const results=document.querySelector('#results');" +
+    "let index=[];if(input){fetch('search-index.json').then(r=>r.json()).then(d=>{index=d;});" +
+    "input.addEventListener('input',()=>{const q=input.value.toLowerCase();results.innerHTML='';" +
+    "if(!q)return;for(const it of index.filter(x=>(x.name+' '+x.summary).toLowerCase().includes(q)).slice(0,30)){" +
+    "const li=document.createElement('li');const a=document.createElement('a');a.href=it.url;a.textContent=it.name;" +
+    "li.append(a,document.createTextNode(' - '+it.kind+' in '+it.module));results.append(li);}});}\n";
+}
+
+fn sd_render_doc(doc: string, kind: string, flat: string) -> string {
+  let t = sd_expand_intra(doc, kind, flat);
+  t = sd_rewrite_links(t, kind);
+  return md_render(t);
+}
+
+fn sd_item_html(item: DocItem, module_rel: string, flat: string, current_flat: string) -> string {
+  let h = "";
+  let anchor = sd_anchor(item.kind, item.name);
+  h = h + "<section class=\"item\" id=\"" + sd_esc(anchor) + "\">";
+  h = h + "<h3><span class=\"kind\">" + sd_esc(item.kind) + "</span>" + sd_esc(item.name) + "</h3>";
+  if len(item.sig) > 0 {
+    h = h + "<pre class=\"sig\"><code>" + sd_esc(item.sig) + "</code></pre>";
+  }
+  if len(item.doc) > 0 {
+    h = h + sd_render_doc(item.doc, "api", flat);
+  }
+  h = h + "<p class=\"muted\">" + sd_esc(module_rel) + ":" + str(item.line) + "</p></section>";
+  return h;
+}
+
+fn sd_source_rel(path: string) -> string {
+  if sd_starts(path, "src/") { return path[4 .. len(path)]; }
+  if sd_starts(path, "./src/") { return path[6 .. len(path)]; }
+  return sd_basename(path);
+}
+
+fn sd_walk_guides(dir: string, ref out: List[string], ref stems: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let lines = sd_lines(text);
+      let i = 0;
+      while i < len(lines) {
+        let parts = sd_split_tab(get(ref lines, i));
+        if len(parts) >= 3 {
+          let name = get(ref parts, 0);
+          let kind = get(ref parts, 2);
+          if kind == "f" && sd_ends(name, ".md") {
+            let rel = sd_path_join(dir, name);
+            push(ref out, rel);
+            push(ref stems, sd_stem(name));
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => { }
+  }
+}
+
+fn sd_json_entry(name: string, kind: string, module: string, summary: string, url: string) -> string {
+  return "{\"name\":\"" + sd_json(name) + "\",\"kind\":\"" + sd_json(kind) +
+    "\",\"module\":\"" + sd_json(module) + "\",\"summary\":\"" + sd_json(summary) +
+    "\",\"url\":\"" + sd_json(url) + "\"}";
+}
+
+fn sd_count_items(ref items: List[DocItem]) -> int {
+  return len(items);
+}
+
+fn sd_toml_value(path: string, key: string) -> string {
+  let lines = sd_lines(sd_read(path));
+  let section = "";
+  let i = 0;
+  while i < len(lines) {
+    let s = sd_trim(get(ref lines, i));
+    if sd_starts(s, "[") && sd_ends(s, "]") {
+      section = sd_trim(s[1 .. len(s) - 1]);
+    } else if section == "package" && sd_starts(s, key) {
+      let eq = sd_find_byte(s, 61, 0);
+      if eq > 0 {
+        let k = sd_trim(s[0 .. eq]);
+        if k == key {
+          let v = sd_trim(s[eq + 1 .. len(s)]);
+          if len(v) >= 2 && byte_at(v, 0) == 34 && byte_at(v, len(v) - 1) == 34 {
+            return v[1 .. len(v) - 1];
+          }
+          return v;
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn main() -> int {
+  let av = args();
+  if len(av) < 1 { sd_usage(); }
+  let conf_path = av[0];
+  let conf = sd_lines(sd_read(conf_path));
+  g_project = sd_conf(conf, "project", ".");
+  g_out = sd_conf(conf, "out", "build/doc");
+  g_check = 0;
+  if int(sd_conf(conf, "check", "0")) != 0 { g_check = 1; }
+  g_strict = 0;
+  if int(sd_conf(conf, "strict", "0")) != 0 { g_strict = 1; }
+  g_private = 0;
+  if int(sd_conf(conf, "private", "0")) != 0 { g_private = 1; }
+
+  g_name = sd_toml_value("seed.toml", "name");
+  if len(g_name) == 0 { g_name = "project"; }
+  g_version = sd_toml_value("seed.toml", "version");
+  let src = sd_path_join(g_project, "src");
+  let files = List[string]();
+  sd_walk(src, ref files);
+  sd_sort(ref files);
+  if len(files) == 0 {
+    print("seed doc: no .sd sources under " + src);
+    return 2;
+  }
+
+  // Guides: README.md plus docs/*.md.
+  let guides = List[string]();
+  if sd_exists(sd_path_join(g_project, "README.md")) {
+    push(ref guides, "README.md");
+    push(ref g_guide_stems, "README");
+  }
+  if sd_exists(sd_path_join(g_project, "AGENTS.md")) {
+    push(ref guides, "AGENTS.md");
+    push(ref g_guide_stems, "AGENTS");
+  }
+  sd_walk_guides(sd_path_join(g_project, "docs"), ref guides, ref g_guide_stems);
+  sd_sort(ref guides);
+
+  // Pass 1: item index for intra-doc links.
+  let modules = 0;
+  let total_items = 0;
+  let i = 0;
+  while i < len(files) {
+    let rel = sd_source_rel(get(ref files, i));
+    let flat = sd_flat(rel);
+    let items = List[DocItem]();
+    let mdoc = "";
+    sd_parse(get(ref files, i), rel, ref items, ref mdoc);
+    modules = modules + 1;
+    total_items = total_items + len(items);
+    let k = 0;
+    while k < len(items) {
+      let item = get(ref items, k);
+      if sd_item_find(item.name) == "" {
+        sd_item_put(item.name, flat + "|" + sd_anchor(item.kind, item.name));
+      }
+      k = k + 1;
+    }
+    i = i + 1;
+  }
+
+  // Pass 2: check and render.
+  i = 0;
+  while i < len(files) {
+    let rel = sd_source_rel(get(ref files, i));
+    let flat = sd_flat(rel);
+    let items = List[DocItem]();
+    let mdoc = "";
+    sd_parse(get(ref files, i), rel, ref items, ref mdoc);
+    if len(mdoc) == 0 {
+      sd_warn(rel + ":1", "module has no //! documentation");
+    } else if g_check == 0 {
+      // rendered below
+    }
+    let api = "";
+    if g_check == 0 {
+      api = "<h1>" + sd_esc(rel) + "</h1>";
+      if len(mdoc) > 0 { api = api + sd_render_doc(mdoc, "api", flat); }
+      api = api + "<ul>";
+    }
+    let k = 0;
+    while k < len(items) {
+      let item = get(ref items, k);
+      if item.public || g_private != 0 {
+        if len(item.doc) == 0 {
+          sd_error(rel + ":" + str(item.line),
+                   "public " + item.kind + " '" + item.name + "' has no /// documentation");
+        } else {
+          sd_required(item);
+          sd_check_links(item.doc, rel + ":" + str(item.line), "api");
+        }
+        if g_check == 0 {
+          api = api + "<li><a href=\"#" + sd_esc(sd_anchor(item.kind, item.name)) +
+                "\"><span class=\"kind\">" + sd_esc(item.kind) + "</span>" +
+                sd_esc(item.name) + "</a></li>";
+        }
+      }
+      k = k + 1;
+    }
+    if g_check == 0 {
+      api = api + "</ul>";
+      k = 0;
+      while k < len(items) {
+        let item = get(ref items, k);
+        if item.public || g_private != 0 {
+          api = api + sd_item_html(item, rel, flat, flat);
+          let url = "api/" + flat + ".html#" + sd_anchor(item.kind, item.name);
+          push(ref g_search, sd_json_entry(item.name, item.kind, rel, sd_summary(item.doc), url));
+        }
+        k = k + 1;
+      }
+      sd_write(sd_path_join(g_out, "api/" + flat + ".html"),
+               sd_page(g_name + " - " + rel, api, "..", g_version));
+      push(ref g_api_index, "<li><a href=\"api/" + flat + ".html\">" + sd_esc(rel) +
+            "</a><ul>");
+      k = 0;
+      while k < len(items) {
+        let item = get(ref items, k);
+        if item.public || g_private != 0 {
+          push(ref g_api_index, "<li><a href=\"api/" + flat + ".html#" +
+                sd_anchor(item.kind, item.name) + "\"><span class=\"kind\">" +
+                sd_esc(item.kind) + "</span>" + sd_esc(item.name) + "</a></li>");
+        }
+        k = k + 1;
+      }
+      push(ref g_api_index, "</ul></li>");
+    }
+    i = i + 1;
+  }
+
+  // Guides.
+  i = 0;
+  while i < len(guides) {
+    let rel = get(ref guides, i);
+    let text = sd_read(sd_path_join(g_project, rel));
+    sd_check_links(text, rel, "guide");
+    let stem = sd_stem(sd_basename(rel));
+    if g_check == 0 {
+      let body = sd_rewrite_links(text, "guide");
+      sd_write(sd_path_join(g_out, "guide/" + stem + ".html"),
+               sd_page(g_name + " - " + rel, md_render(body), "..", g_version));
+      push(ref g_guide_links, "<li><a href=\"guide/" + stem + ".html\">" +
+            sd_esc(rel) + "</a></li>");
+    }
+    i = i + 1;
+  }
+
+  if g_check == 0 {
+    let readme = "";
+    if sd_exists(sd_path_join(g_project, "README.md")) {
+      readme = sd_read(sd_path_join(g_project, "README.md"));
+    }
+    let summary = sd_summary(readme);
+    let body = "<h1>" + sd_esc(g_name) + "<span class=\"version\">" + sd_esc(g_version) + "</span></h1>";
+    if len(summary) > 0 { body = body + "<p class=\"muted\">" + sd_esc(summary) + "</p>"; }
+    body = body + "<h2 id=\"guides\">Guides</h2><ul>" +
+      sd_join_lines(ref g_guide_links, "") + "</ul>";
+    body = body + "<h2 id=\"api\">API</h2><ul>" +
+      sd_join_lines(ref g_api_index, "") + "</ul>";
+    body = body + "<h2>Search</h2><input id=\"search\" type=\"search\" placeholder=\"Filter API...\"><ul id=\"results\"></ul>";
+    if len(readme) > 0 {
+      body = body + "<h2>README</h2>" + md_render(sd_rewrite_links(readme, "index"));
+    }
+    sd_write(sd_path_join(g_out, "index.html"), sd_page(g_name, body, ".", g_version));
+    sd_write(sd_path_join(g_out, "search-index.json"),
+             "[" + sd_join_lines(ref g_search, ",") + "]");
+    sd_write(sd_path_join(g_out, "static/doc.css"), sd_css());
+    sd_write(sd_path_join(g_out, "static/doc.js"), sd_js());
+  }
+
+  print("seed doc: " + str(modules) + " modules, " + str(total_items) + " items, " +
+        str(len(guides)) + " guides, " + str(g_errors) + " errors, " +
+        str(g_warnings) + " warnings");
+  if g_errors > 0 || (g_strict != 0 && g_warnings > 0) { return 1; }
+  return 0;
+}

@@ -226,7 +226,7 @@ the case format, TAP output, filtering and the `test` assertion package.
 Seed source uses `///` (item) and `//!` (module) comments. `seed doc` renders
 them together with the Markdown guides into `build/doc`, and
 `seed doc --check` validates public docs, required sections, links and guides.
-See [DOCS.md](DOCS.md) and `tools/seed_doc.py`.
+See [DOCS.md](DOCS.md) and `tools/seed_doc.sd`.
 
 ## Contribution rules
 

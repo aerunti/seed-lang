@@ -40,7 +40,8 @@ fi
 chmod 755 "$DEST/lib/seed/seedc"
 install -m 755 "$ROOT/tools/seed_project.sh" "$DEST/lib/seed/seed_project.sh"
 install -m 755 "$ROOT/tools/seed_test.sh" "$DEST/lib/seed/seed_test.sh"
-install -m 755 "$ROOT/tools/seed_doc.py" "$DEST/lib/seed/seed_doc.py"
+install -m 644 "$ROOT/tools/seed_doc.sd" "$DEST/lib/seed/seed_doc.sd"
+install -m 644 "$ROOT/tools/seed_doc_markdown.sd" "$DEST/lib/seed/seed_doc_markdown.sd"
 install -m 755 "$ROOT/tools/seeddeps.sh" "$DEST/lib/seed/seeddeps.sh"
 install -m 644 "$ROOT/tools/seed_units.sh" "$DEST/lib/seed/seed_units.sh"
 
@@ -58,7 +59,7 @@ if [ $# -eq 0 ]; then echo "usage: seed <command> ... | seed FILE.sd [-o OUT]" >
 case "$1" in
   --version|-V) echo "seed VERSION_PLACEHOLDER"; exit 0 ;;
   --help|-h|help) exec bash "$helper" --help ;;
-  new|init|check|build|run|test|pkg) exec bash "$helper" "$@" ;;
+  new|init|check|build|run|test|doc|pkg) exec bash "$helper" "$@" ;;
 esac
 # Backward-compatible single-file compilation: seed FILE.sd [-o OUT].
 src=""; out=""

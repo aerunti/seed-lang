@@ -581,8 +581,8 @@ seed doc --out docs/html  # publish the generated site
 seed doc --open           # generate and open index.html
 ```
 
-`seed doc` requires Python 3 (the generator is `tools/seed_doc.py`). The output
-is deterministic and works offline.
+`seed doc` compiles `tools/seed_doc.sd` on demand with the Seed toolchain; the
+output is deterministic and works offline.
 
 ## Output
 
@@ -1139,17 +1139,57 @@ function Invoke-ProjectCommand {
             exit $result.ExitCode
         }
         'doc' {
-            $docTool = Join-Path $ProjectScriptRoot 'seed_doc.py'
-            if (-not (Test-Path -LiteralPath $docTool -PathType Leaf)) { Fail "doc tool not found: $docTool" }
-            $python = $null
-            foreach ($name in @('python3', 'python', 'py')) {
-                $candidate = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($candidate) { $python = $candidate.Source; break }
+            $outRel = 'build/doc'
+            $checkFlag = $false
+            $strictFlag = $false
+            $privateFlag = $false
+            $openFlag = $false
+            for ($i = 0; $i -lt $docArguments.Count; $i++) {
+                switch ($docArguments[$i]) {
+                    '--out' {
+                        if ($i + 1 -ge $docArguments.Count) { Write-Usage }
+                        $i++
+                        $outRel = $docArguments[$i]
+                    }
+                    '--check' { $checkFlag = $true }
+                    '--strict' { $strictFlag = $true }
+                    '--private' { $privateFlag = $true }
+                    '--open' { $openFlag = $true }
+                    default { Write-Usage }
+                }
             }
-            if (-not $python) { Fail "python 3 is required for 'seed doc'" }
-            $docArgs = @($docTool, '--project', $project) + $docArguments
-            & $python @docArgs
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $docTool = Join-Path $ProjectScriptRoot 'seed_doc.sd'
+            $mdTool = Join-Path $ProjectScriptRoot 'seed_doc_markdown.sd'
+            if (-not (Test-Path -LiteralPath $docTool -PathType Leaf) -or
+                -not (Test-Path -LiteralPath $mdTool -PathType Leaf)) {
+                Fail "doc tool not found under $ProjectScriptRoot"
+            }
+            $temp = Join-Path ([IO.Path]::GetTempPath()) ('seed-doc-' + [guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory($temp)
+            try {
+                $exe = Join-Path $temp 'seed_doc.exe'
+                $compile = Compile-Entry -Source $docTool -Output $exe
+                if ($compile.ExitCode -ne 0) { Fail "doc tool compile failed`n$($compile.Stderr)" }
+                $outAbs = if ([IO.Path]::IsPathRooted($outRel)) { $outRel } else { Join-Path $project $outRel }
+                if (-not $checkFlag) {
+                    foreach ($sub in @('api', 'guide', 'static')) {
+                        [void][IO.Directory]::CreateDirectory((Join-Path $outAbs $sub))
+                    }
+                }
+                $conf = Join-Path $temp 'doc.conf'
+                $lines = @('project=.', "out=$outRel", "check=$([int]$checkFlag)",
+                           "strict=$([int]$strictFlag)", "private=$([int]$privateFlag)")
+                [IO.File]::WriteAllText($conf, ($lines -join "`n") + "`n")
+                $run = Invoke-Process -File $exe -Arguments @($conf) -WorkingDirectory $project
+                if ($run.Stdout) { Write-Host -NoNewline $run.Stdout }
+                if ($run.Stderr) { [Console]::Error.Write($run.Stderr) }
+                if ($openFlag -and $run.ExitCode -eq 0) {
+                    Start-Process (Join-Path $outAbs 'index.html')
+                }
+                exit $run.ExitCode
+            } finally {
+                Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
         'test' {
             $tests = @(Get-ChildItem -LiteralPath (Join-Path $project 'tests') -Filter '*.sd' -File -ErrorAction SilentlyContinue | Sort-Object Name)
@@ -1254,6 +1294,7 @@ switch ($command) {
         Invoke-ProjectCommand -Command 'test' -Arguments $rest
     }
     'doc' {
+        Assert-Compiler
         Invoke-ProjectCommand -Command 'doc' -Arguments $rest
     }
     'pkg' {

@@ -9,7 +9,7 @@ Project documentation has two sources:
   `docs/RELEASE.md`): product, architecture, history and process.
 
 `seed doc` combines both into a static HTML site and validates the contract.
-The generator is `tools/seed_doc.py` (Python 3, standard library only); the
+The generator is `tools/seed_doc.sd`, compiled on demand by `seed doc`; the
 generated site is deterministic and works offline.
 
 ## Comments in code
