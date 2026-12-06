@@ -118,7 +118,7 @@ modo projeto no Windows ainda usa `ProcessStartInfo.ArgumentList` (pwsh 7).
 | Atalho sem shebang | `seed run script.sd` | idem | `sdrun script.sd` / associação |
 | Alvo do compilador | `seedc` nativo | `seedc` arm64 (ou x86-64) | `seedc ... windows` |
 | Binário de script | ELF | Mach-O assinado | PE `.exe` |
-| Cache de binários | `<cache>/seed/bin` (XDG) | `~/Library/Caches/seed/bin` | `%LOCALAPPDATA%\Seed\bin` |
+| Cache de binários | `<cache>/seed/bin` (XDG) | `<cache>/seed/bin` (XDG) | `%LOCALAPPDATA%\Seed\bin` |
 | Stdin/stdout/stderr | fd 0/1/2 | idem | handles do console |
 | Sinais | `exec` propaga | `exec` propaga | console control events (fase 3) |
 | Caminhos com espaço/Unicode | testar | testar | testar + quoting |
@@ -255,18 +255,20 @@ mudança de conteúdo não recompila; editar recompila; o TTL coleta entradas
 ociosas; duas execuções simultâneas compilam no máximo uma vez — **verificado**
 (21/21).
 
-### Fase 2 — macOS arm64
+### Fase 2 — macOS arm64 — **feito**
 
 Entregáveis:
 
-1. checkout/build no `macmini` (`make toolchain`, `make macos-arm64-gates`);
-2. modo script + cache no macOS;
-3. assinatura ad-hoc do binário em cache (`codesign -s -`), ou usar o emissor
-   assinado do backend;
-4. shebang/`exec`; paths com espaço; `~/Library/Caches/seed/bin`;
-5. testes no `macmini` (scripts, cache, exit, stdin).
+1. `make toolchain CC=clang` no arm64 gera `seed0` (C) e um `seedc` **Mach-O
+   arm64 nativo** (backend `macos-arm64`), além de `seedc-self`;
+2. modo script + cache no macOS — **feito**;
+3. assinatura ad-hoc (`codesign -s -`) do `seedc` e de cada binário de script;
+4. shebang/`exec`; paths com espaço; `${XDG_CACHE_HOME:-$HOME/.cache}/seed/bin`;
+5. testes no `macmini`: 21/21.
 
-Aceite: `./hello.sd` e `seed run` no `macmini`; `macos-arm64-gates` verde.
+Aceite: `./hello.sd`, `seed run` e o self-host (`seedc-self`) no `macmini` —
+**verificado**. O `env()` do arm64 também foi corrigido: o bloco sintético de
+argv passou a copiar o `envp` do registrador de entrada.
 
 ### Fase 3 — Windows — **feito (script mode)**
 

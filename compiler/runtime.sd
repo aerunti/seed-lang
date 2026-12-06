@@ -302,6 +302,8 @@ pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
                    ref patches: List[int]) {
   let loop = nlabel(ref labels);
   let next = nlabel(ref labels);
+  let cloop = nlabel(ref labels);
+  let cdone = nlabel(ref labels);
   let sloop = nlabel(ref labels);
   let found = nlabel(ref labels);
   let missing = nlabel(ref labels);
@@ -321,12 +323,20 @@ pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x06);    // mov rax,[r14]
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
   pjcc(ref em, ref patches, 0x84, missing);                // jz missing
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);    // mov rdi,rax
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe6);    // mov rsi,r12
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov rcx,r13
-  eb(ref em, 0xfc);                                        // cld
-  eb(ref em, 0xf3); eb(ref em, 0xa6);                      // repe cmpsb
+  // Compare the name byte by byte. `repe cmpsb` is not in the arm64
+  // translator's instruction set, and this loop is small enough to stay in it.
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xd2);    // xor r10,r10
+  bindl(ref em, ref labels, cloop);
+  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xea);    // cmp r10,r13
+  pjcc(ref em, ref patches, 0x83, cdone);                  // jae cdone
+  eb(ref em, 0x42); eb(ref em, 0x8a); eb(ref em, 0x14);    // mov dl,[rax+r10]
+  eb(ref em, 0x10);
+  eb(ref em, 0x43); eb(ref em, 0x3a); eb(ref em, 0x14);    // cmp dl,[r12+r10]
+  eb(ref em, 0x14);
   pjcc(ref em, ref patches, 0x85, next);                   // jne next
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc2);    // inc r10
+  pjmp(ref em, ref patches, cloop);
+  bindl(ref em, ref labels, cdone);
   eb(ref em, 0x42); eb(ref em, 0x80); eb(ref em, 0x3c);    // cmp byte [rax+r13],'='
   eb(ref em, 0x28); eb(ref em, 0x3d);
   pjcc(ref em, ref patches, 0x85, next);                   // jne next

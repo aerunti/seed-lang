@@ -17,6 +17,35 @@ $(SEED0_BIN): bootstrap/Makefile $(wildcard bootstrap/*.c) $(wildcard bootstrap/
 	$(MAKE) -C bootstrap seed0
 	cp bootstrap/seed0 $(SEED0_BIN)
 
+UNAME_M := $(shell uname -m)
+
+# macOS arm64 can build the stage-0 interpreter and a cross x86-64 seedc, but it
+# cannot execute the generated x86-64 seedc for the self-host step. On arm64 the
+# native Mach-O backend emits a seedc that runs on this host, so the toolchain
+# (and the script runner) work locally. Intel macOS keeps the cross artifact.
+ifeq ($(UNAME_S),Darwin)
+ifeq ($(UNAME_M),arm64)
+$(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEED0_BIN) compiler/seedc.sd -- compiler/seedc.sd $(SEEDC_BIN) macos-arm64
+	chmod +x $(SEEDC_BIN)
+	codesign --force --sign - $(SEEDC_BIN) 2>/dev/null || true
+
+$(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	cd compiler && $(SEEDC_BIN) seedc.sd $(SEEDC_SELF) macos-arm64
+	chmod +x $(SEEDC_SELF)
+	codesign --force --sign - $(SEEDC_SELF) 2>/dev/null || true
+TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
+TOOLCHAIN_READY := $(SEEDC_BIN)
+else
+$(SEEDC_CROSS): $(SEED0_BIN) $(wildcard compiler/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEED0_BIN) compiler/seedc.sd -- compiler/seedc.sd $(SEEDC_CROSS)
+TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_CROSS)
+TOOLCHAIN_READY := $(SEEDC_CROSS)
+endif
+else
 $(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) tools/seedbuild.sh
 	@mkdir -p $(BUILD_DIR)
 	@mkdir -p -m 700 $(SEED_BUILD_CACHE)
@@ -27,17 +56,6 @@ $(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
 	@mkdir -p $(BUILD_DIR)
 	cd compiler && $(SEEDC_BIN) seedc.sd $(SEEDC_SELF)
 	chmod +x $(SEEDC_SELF)
-
-# macOS arm64 can build the stage-0 interpreter and a cross x86-64 seedc, but it
-# cannot execute the generated x86-64 seedc for the self-host step. A native
-# Mach-O arm64 backend is a port milestone, not a host-toolchain step.
-ifeq ($(UNAME_S),Darwin)
-$(SEEDC_CROSS): $(SEED0_BIN) $(wildcard compiler/*.sd)
-	@mkdir -p $(BUILD_DIR)
-	$(SEED0_BIN) compiler/seedc.sd -- compiler/seedc.sd $(SEEDC_CROSS)
-TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_CROSS)
-TOOLCHAIN_READY := $(SEEDC_CROSS)
-else
 TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
 TOOLCHAIN_READY := $(SEEDC_BIN)
 endif

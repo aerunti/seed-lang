@@ -39,7 +39,7 @@ exec bash "$ROOT/tools/seed_project.sh" "\$@"
 EOS
 chmod +x "$TMP/bin/seed"
 
-compiles() { if [ -f "$TMP/compile.log" ]; then wc -l < "$TMP/compile.log"; else printf 0; fi; }
+compiles() { if [ -f "$TMP/compile.log" ]; then wc -l < "$TMP/compile.log" | tr -d ' '; else printf 0; fi; }
 reset_cache() { rm -rf "$TMP/cache"; mkdir -p "$TMP/cache"; rm -f "$TMP/compile.log"; }
 
 # 1. shebang through the installed-style dispatcher
@@ -55,7 +55,10 @@ eq "hello via seed run" "$out" "hello-script"
 # 3. argv: 0, spaces, 64 cap
 reset_cache
 eq "args 0" "$(bash "$RUN" "$HERE/args.sd" | head -n 1)" "0"
-mapfile -t got < <(bash "$RUN" "$HERE/args.sd" alpha "beta gamma" delta)
+got=()
+while IFS= read -r line; do
+  got+=("$line")
+done < <(bash "$RUN" "$HERE/args.sd" alpha "beta gamma" delta)
 eq "args count" "${got[0]}" "3"
 eq "args spaced" "${got[2]}" "beta gamma"
 eq "args 64 cap" "$(bash "$RUN" "$HERE/args.sd" $(seq 1 70) | head -n 1)" "64"

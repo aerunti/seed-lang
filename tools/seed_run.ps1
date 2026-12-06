@@ -283,13 +283,15 @@ if (-not $NoCache -and (Test-Path -LiteralPath $Meta -PathType Leaf)) {
     }
 }
 
-# Serialize compilation of the same source.
+# Serialize compilation of the same source. Directory.CreateDirectory is
+# idempotent, so the lock is an exclusive file handle (FileMode.CreateNew).
 $Lock = Join-Path $Index "$PathKey.lock"
+$lockStream = $null
 $tries = 0
-while ($true) {
+while ($null -eq $lockStream) {
     try {
-        [void][IO.Directory]::CreateDirectory($Lock)
-        break
+        $lockStream = [IO.File]::Open($Lock, [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::Write, [IO.FileShare]::None)
     } catch [System.IO.IOException] {
         $tries++
         if ($tries -gt 600) { Fail "timed out waiting for compile lock: $Lock" }
@@ -310,7 +312,6 @@ try {
             $m['mtime'] = "$MTime"
             $m['last_used'] = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             Write-Meta $Meta $m
-            Remove-Item -LiteralPath $Lock -Force -ErrorAction SilentlyContinue
             Invoke-Gc
             & $Bin @ScriptArgs
             exit $LASTEXITCODE
@@ -346,6 +347,7 @@ try {
     }
     Write-Meta $Meta $metaMap
 } finally {
+    if ($null -ne $lockStream) { $lockStream.Dispose() }
     Remove-Item -LiteralPath $Lock -Force -ErrorAction SilentlyContinue
 }
 

@@ -13,8 +13,12 @@ All notable changes to Seed are recorded here. The project is alpha; the
   Windows (`seed_run.ps1`) share the content-addressed cache, the 24h idle TTL,
   `seed cache stat|clean` and the concurrency lock.
 - `read_line()` (fd 0, LF/CRLF, empty at EOF) and `eprintln(string)` (fd 2) as
-  runtime builtins; `env(name)` on POSIX.
-- `tests/scripting/` with `run.sh` (21 checks) and `run.ps1` (20 checks).
+  runtime builtins; `env(name)` on POSIX (including macOS arm64, where the
+  synthetic argv block now copies the entry `envp`).
+- `tests/scripting/` with `run.sh` (21 checks) and `run.ps1` (20 checks),
+  green on Linux, Windows (PowerShell 5.1) and macOS arm64.
+- `make toolchain CC=clang` on macOS arm64 now emits a native Mach-O `seedc`
+  (and `seedc-self`) instead of only the cross ELF artifact.
 
 ### Changed
 

@@ -3447,6 +3447,10 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
 fn ma_emit_stub() {
   ma_mov_reg(19, 0);
   ma_mov_reg(20, 1);
+  // LC_MAIN also hands envp in x2. The dyld stack layout is not the Linux one,
+  // so keep envp in a scratch word before x2 is reused by the relocation pass.
+  ma_adrp_add_abs(7, ma_ctx_base());
+  ma_str(2, 7, 0 - 16, 8);
   ma_add_imm(21, 31, 0, 0);
   // slide = runtime_base - MA_TEX_BASE, from the PC of this ADR.
   let pc_off = g_ma_em_len;
@@ -3511,6 +3515,26 @@ fn ma_emit_stub() {
     if kd == 8 { set(ref g_ma_patches, j + 1, done); }
     j = j + 4;
   }
+  // Complete the Linux-shaped block with the NULL terminator and the envp
+  // array. The entry registers only carry argc/argv, but the original stack
+  // still holds envp after [argc][argv...][NULL], so copy it from there. env()
+  // computes envp as argv + 8*(argc+1), which now lands on the copy.
+  ma_mov_u64(26, 3, 8);
+  ma_lsl_reg(25, 22, 26);          // x25 = argc * 8
+  ma_add_imm(25, 25, 8, 0);        // + 8
+  ma_add_reg(25, 24, 25, 0, 0);    // block + 8 + 8*argc = NULL slot
+  ma_mov_u64(26, 0, 8);
+  ma_str(26, 25, 0, 8);            // store the argv NULL terminator
+  ma_add_imm(25, 25, 8, 0);        // destination envp[0]
+  ma_adrp_add_abs(23, ma_ctx_base());
+  ma_ldr(23, 23, 0 - 16, 8);       // source envp[0], saved from the entry x2
+  let eloop = g_ma_em_len / 4;
+  ma_ldr(27, 23, 0, 8);
+  ma_str(27, 25, 0, 8);
+  ma_add_imm(23, 23, 8, 0);
+  ma_add_imm(25, 25, 8, 0);
+  ma_cbnz(27, 0);
+  push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, eloop); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
   ma_mov_reg(4, 24);
   ma_jump_patch(g_ma_em_len / 4, g_ma_entry);
 }

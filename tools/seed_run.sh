@@ -62,7 +62,7 @@ file_mtime() {
 }
 
 path_hash() {
-  printf '%s' "$1" | "$SHA" | cut -c1-16
+  printf '%s' "$1" | "${SHA[@]}" | cut -c1-16
 }
 
 sha256_of_files() {
@@ -77,7 +77,7 @@ sha256_of_files() {
       cat "$f"
       printf '\n'
     done
-  } | "$SHA" | cut -c1-16
+  } | "${SHA[@]}" | cut -c1-16
 }
 
 compiler_id() {
@@ -217,9 +217,9 @@ FLAGS="${SEED_SCRIPT_FLAGS:-}"
 COMPILER_ID=$(compiler_id)
 
 if command -v sha256sum >/dev/null 2>&1; then
-  SHA="sha256sum"
+  SHA=(sha256sum)
 elif command -v shasum >/dev/null 2>&1; then
-  SHA="shasum -a 256"
+  SHA=(shasum -a 256)
 else
   die "no SHA-256 tool (sha256sum or shasum)"
 fi
@@ -250,7 +250,10 @@ if [ "$NO_CACHE" -eq 0 ] && [ -f "$META" ]; then
   fi
 fi
 
-mapfile -t FILES < <(collect_closure "$SRC_ABS")
+FILES=()
+while IFS= read -r line; do
+  FILES+=("$line")
+done < <(collect_closure "$SRC_ABS")
 HASH=$(sha256_of_files "${FILES[@]}")
 BIN_NAME="$NAME-$HASH"
 BIN="$SCRIPTS/$BIN_NAME"
