@@ -4763,6 +4763,149 @@ pub fn emit_rt_net_udp_bind(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xc3);
 }
 
+pub fn emit_rt_net_udp_recv_from(ref em: Buf, ref labels: List[int],
+                                 ref patches: List[int]) {
+  // fd, max -> payload descriptor with a 6-byte peer prefix (IPv4 in
+  // network order + port in network order) or -errno. Bounded to 65507.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let success = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                           // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                           // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                           // push r14
+  rx_subi(ref em, 4, 48);
+  rx_movr(ref em, 3, 7);                                         // rbx=fd
+  rx_movr(ref em, 13, 6);                                        // r13=max
+  rx_cmpi(ref em, 13, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);
+  rx_cmpi(ref em, 13, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_movr(ref em, 7, 13);
+  rx_addi(ref em, 7, 6);                                         // max + peer
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_movr(ref em, 14, 0);                                        // chunk
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // reclaim marker
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_sti32(ref em, 4, 16, 16);                                   // addrlen
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);                                         // fd
+  rx_movr(ref em, 6, 14);
+  rx_addi(ref em, 6, 6);                                         // buf = chunk+6
+  rx_movr(ref em, 2, 13);                                        // max
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);                                      // &sockaddr
+  rx_leai(ref em, 9, 4, 16);                                     // &addrlen
+  rx_movi(ref em, 0, SYS_RECVFROM);
+  net_os_enter(ref em, SYS_RECVFROM);
+  rx_cmpi(ref em, 0, 0 - 4);                                     // EINTR
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_movr(ref em, 12, 0);                                        // bytes received
+  rx_ld8(ref em, 1, 4, 4); rx_st8(ref em, 1, 14, 0);
+  rx_ld8(ref em, 1, 4, 5); rx_st8(ref em, 1, 14, 1);
+  rx_ld8(ref em, 1, 4, 6); rx_st8(ref em, 1, 14, 2);
+  rx_ld8(ref em, 1, 4, 7); rx_st8(ref em, 1, 14, 3);
+  rx_ld8(ref em, 1, 4, 2); rx_st8(ref em, 1, 14, 4);
+  rx_ld8(ref em, 1, 4, 3); rx_st8(ref em, 1, 14, 5);
+  rx_addi(ref em, 12, 6);
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 14, 0, 0);                                       // [desc]=data
+  rx_st(ref em, 12, 0, 8);                                       // [desc+8]=length
+  rx_movr(ref em, 12, 14);                                       // owner=chunk
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  pjmp(ref em, ref patches, success);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 13, 0);                                        // save -errno
+  rx_movi64(ref em, 1, 0 - 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // free chunk
+  rx_movr(ref em, 0, 13);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, success);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 48);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_send_to(ref em: Buf, ref labels: List[int],
+                               ref patches: List[int]) {
+  // fd, payload pointer, payload length, address bytes[4], port -> bytes
+  // sent or -errno. The payload is a string: the lowering loads its data
+  // pointer and length, so the stub never interprets a descriptor.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                           // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                           // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                           // push r14
+  rx_subi(ref em, 4, 32);
+  rx_movr(ref em, 3, 7);                                         // rbx=fd
+  rx_movr(ref em, 12, 6);                                        // r12=payload ptr
+  rx_movr(ref em, 13, 2);                                        // r13=payload len
+  rx_movr(ref em, 14, 1);                                        // r14=address
+  rx_st(ref em, 8, 4, 24);                                       // save port
+  rx_ld(ref em, 0, 14, 0);
+  rx_cmpi(ref em, 0, 4);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 4, 24);
+  rx_cmpi(ref em, 0, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);
+  rx_cmpi(ref em, 0, 65535);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_cmpi(ref em, 13, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_ld(ref em, 11, 4, 24);                                      // port
+  rx_rol16(ref em, 11);
+  rx_st16(ref em, 11, 4, 2);                                     // htons(port)
+  rx_ld(ref em, 0, 14, -8);                                      // address data
+  let ai = 0;
+  while ai < 4 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 4 + ai);
+    ai = ai + 1;
+  }
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);                                         // fd (rbx)
+  rx_movr(ref em, 6, 12);                                        // payload ptr
+  rx_movr(ref em, 2, 13);                                        // payload len
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);
+  rx_movi(ref em, 9, 16);
+  rx_movi(ref em, 0, SYS_SENDTO);
+  net_os_enter(ref em, SYS_SENDTO);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 32);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
 pub fn emit_rt_net_connect_addr(ref em: Buf, ref labels: List[int],
                                 ref patches: List[int]) {
   // Same address contract as net_listen(address, port); blocking IPv4 connect.

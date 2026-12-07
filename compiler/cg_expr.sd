@@ -2490,6 +2490,7 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       node.name == "is_open" || node.name == "read_dir" ||
       node.name == "net_listen" || node.name == "net_accept" ||
       node.name == "net_udp_bind" ||
+      node.name == "net_udp_recv_from" || node.name == "net_udp_send_to" ||
       node.name == "net_connect" || node.name == "net_read" ||
       node.name == "net_try_read" || node.name == "net_listen6" ||
       node.name == "net_connect6" || node.name == "net_wait_readable" ||
@@ -2586,6 +2587,42 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     emit_handle_result(ref em, node, ref nodes, ref slots, ref labels,
                        ref patches, ref flabels, rt, ref next_slot,
                        g_rt_net_udp_bind);
+    return;
+  }
+  if node.name == "net_udp_recv_from" && n == 2 && node.ival == 0 {
+    if g_use_net == 0 {
+      die("seedc: internal: net stub labels were not reserved");
+    }
+    emit_string_result(ref em, node, ref nodes, ref slots, ref labels,
+                       ref patches, ref flabels, rt, ref next_slot,
+                       g_rt_net_udp_recv_from, 0);
+    return;
+  }
+  if node.name == "net_udp_send_to" && n == 4 && node.ival == 0 {
+    if g_use_net == 0 {
+      die("seedc: internal: net stub labels were not reserved");
+    }
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);                              // fd
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_ld(ref em, REG_ARG1, REG_ACC, 0);                   // payload ptr
+    lower_ld8(ref em, REG_RDX, REG_ACC, 8);                   // payload length
+    lower_push(ref em, REG_RDX);
+    lower_push(ref em, REG_ARG1);
+    emit_expr(ref em, get(ref kids, 2), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);                              // address
+    emit_expr(ref em, get(ref kids, 3), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_R8, REG_ACC);                       // port
+    lower_pop(ref em, REG_IDX);                               // rcx=address
+    lower_pop(ref em, REG_ARG1);                              // rsi=ptr
+    lower_pop(ref em, REG_RDX);                               // rdx=len
+    lower_pop(ref em, REG_ARG0);                              // rdi=fd
+    lower_call(ref em, ref patches, g_rt_net_udp_send_to);
+    emit_int_result(ref em, ref labels, ref patches);
     return;
   }
   if (node.name == "net_listen" || node.name == "net_connect" ||

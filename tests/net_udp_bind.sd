@@ -1,28 +1,48 @@
-// net_udp_bind binds a datagram socket and refuses a second bind on the
-// same address while the first handle is live.
+// net_udp_bind: bind, refuse a duplicate bind, send_to a second socket and
+// receive the datagram with the 6-byte peer prefix.
 fn main() {
   let address = buffer(4);
   address[0] = 127;
   address[3] = 1;
-  let port = 20000 + (clock_monotonic_ms() % 20000);
-  match net_udp_bind(address, port) {
-    Result.Ok(sock) => {
-      print("udp-bind: bound " + str(port));
-      sleep_ms(800);
-      match net_udp_bind(address, port) {
+  let base = 20000 + (clock_monotonic_ms() % 20000);
+  match net_udp_bind(address, base) {
+    Result.Ok(recv_sock) => {
+      print("udp: bound " + str(base));
+      match net_udp_bind(address, base) {
         Result.Ok(dup) => {
           close(dup);
-          die("udp-bind: a second bind on the same port succeeded");
+          die("udp: a second bind on the same port succeeded");
         }
         Result.Err(e) => {
-          print("udp-bind: second bind refused: " + e);
+          print("udp: second bind refused: " + e);
         }
       }
-      close(sock);
-      print("udp-bind: ok");
+      match net_udp_bind(address, base + 1) {
+        Result.Ok(send_sock) => {
+          match net_udp_send_to(send_sock, "ping", address, base) {
+            Result.Ok(sent) => {
+              if sent != 4 { die("udp: send count " + str(sent)); }
+            }
+            Result.Err(e) => { die("udp: send failed: " + e); }
+          }
+          match net_udp_recv_from(recv_sock, 64) {
+            Result.Ok(packet) => {
+              if len(packet) != 10 { die("udp: recv length " + str(len(packet))); }
+              let peer_port = byte_at(packet, 4) * 256 + byte_at(packet, 5);
+              if peer_port != base + 1 { die("udp: peer port mismatch"); }
+              let body = packet[6 .. len(packet)];
+              if body != "ping" { die("udp: body " + body); }
+              print("udp: loopback ok");
+            }
+            Result.Err(e) => { die("udp: recv failed: " + e); }
+          }
+          close(send_sock);
+        }
+        Result.Err(e) => { die("udp: send bind failed: " + e); }
+      }
+      close(recv_sock);
+      print("udp: ok");
     }
-    Result.Err(e) => {
-      die("udp-bind: bind failed: " + e);
-    }
+    Result.Err(e) => { die("udp: bind failed: " + e); }
   }
 }

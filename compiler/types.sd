@@ -687,6 +687,12 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "net_try_write" {
     return type_tag(std_result("int", "string"));
   }
+  if node.kind == N_CALL && node.name == "net_udp_recv_from" {
+    return type_tag(std_result("string", "string"));
+  }
+  if node.kind == N_CALL && node.name == "net_udp_send_to" {
+    return type_tag(std_result("int", "string"));
+  }
   if node.kind == N_CALL && node.name == "net_set_timeout" {
     return type_tag(std_result("int", "string"));
   }
