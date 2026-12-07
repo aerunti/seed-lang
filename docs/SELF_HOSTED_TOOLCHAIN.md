@@ -154,9 +154,10 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/seeddeps.sh` | `tools/seed/seed_seeddeps_test.sd` | diferencial no `evolua`: `pass=9 fail=0` e linha final idênticos nos dois |
 | `tools/llm_baseline.sh` | `tools/seed/seed_llm_baseline.sd` | diferencial no `evolua`: sem chave falha igual; com endpoint mock local, a linha do `results.json` é idêntica à do original (`ok`, 1 attempt, 3 LOC); `REPORT_ONLY=1` regenera os registros |
 | `tools/release_toolchain.sh` | `tools/seed/seed_release_toolchain.sd` | diferencial no `evolua`: JSON do release idêntico sem os campos voláteis (sha256/bytes/built_at) e listagem do stage idêntica; smoke `hello, world` executado nos dois |
+| `tools/win64_dis.py` | `tools/seed/win64_dis.sd` | diferencial no `evolua`: saída byte-idêntica à do Python sobre o PE do corpus e sobre o `seedc.exe` gerado (969.899 linhas), incluindo modo com faixa start/end |
 
 O gate final hoje lista **52** scripts `.sh`/`.ps1` no `seed-lang` (78 com
-`seed-libs`) e **7** `.py` no `seed-lang` (`win64_dis.py` + 6 fixtures de
+`seed-libs`) e **6** `.py` no `seed-lang` (6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),

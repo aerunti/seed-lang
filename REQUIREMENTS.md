@@ -46,7 +46,7 @@ platform parity.
 | `subst.exe` | Windows corpus absolute-path cases; built into Windows | n/a | yes |
 | `gcc` on `PATH` | Windows C fixtures: `rebase_loader`, `ffi`, `net_udp` | n/a | optional; three corpus cases break without it |
 | `objdump` (binutils) | `tests/windows_corpus.ps1 -CheckInstructions` | optional | optional |
-| Python 3 | `tools/win64_dis.py` and a few developer checks | optional | optional |
+| Python 3 | a few developer checks and library-test oracles | optional | optional |
 | OpenSSL 3 (runtime/dev) | HTTPS/TLS tests and `seed-libs/crypto` integration | optional | optional; DLLs must be beside the executable or on the DLL search path |
 
 `tools/seedbuild.sh` and `tools/seedbuild.ps1` do not require Python. Python is
