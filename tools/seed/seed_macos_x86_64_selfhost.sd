@@ -1,0 +1,318 @@
+// seed_macos_x86_64_selfhost.sd — the x86-64 compiler compiles itself on
+// macOS: seed0 emits gen1, gen1 emits gen2, gen2 emits gen3; gen2 and gen3
+// must be byte-identical (fixed point), each stage checks the compiler
+// source, and the self-hosted compiler still emits a running hello.
+// No clang, no SDK and no external linker are involved.
+//
+// Env: SEED_ROOT.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn fatal(msg: string) {
+  errln("macos-x86-64-selfhost: FAIL - " + msg);
+  err_prefixed(G_TMP + "/stage.log");
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn files_equal(a: string, b: string) -> bool {
+  return run_sh("cmp -s " + q(a) + " " + q(b)) == 0;
+}
+
+fn is_x64_macho(path: string) -> bool {
+  return contains(cap_sh("file " + q(path)),
+                  "Mach-O 64-bit executable x86_64");
+}
+
+fn stage_emit(host: string, out: string) {
+  let cmd = "cd " + q(G_ROOT) + " && " + host + " " +
+            q(G_ROOT + "/compiler/seedc.sd") + " " + q(out) +
+            " macos-x86-64 >" + q(G_TMP + "/stage.log") + " 2>&1";
+  if run_secs(cmd, 600) != 0 {
+    fatal("did not emit " + out);
+  }
+  if !is_x64_macho(out) {
+    fatal(out + " is not an x86-64 Mach-O");
+  }
+  chmod_x(out);
+}
+
+fn check_stage(stage_path: string) {
+  let cmd = q(stage_path) + " --check " +
+            q(G_ROOT + "/compiler/seedc.sd") + " >" +
+            q(G_TMP + "/check.log") + " 2>&1";
+  if run_secs(cmd, 300) != 0 {
+    err_prefixed(G_TMP + "/check.log");
+    fatal(stage_path + " --check compiler/seedc.sd failed");
+  }
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  if trim(cap_sh("uname -s")) != "Darwin" {
+    print("macos-x86-64-selfhost: skipped (requires macOS)");
+    return;
+  }
+  if trim(cap_sh("uname -m")) == "arm64" {
+    if run_sh("arch -x86_64 /usr/bin/true >/dev/null 2>&1") != 0 {
+      print("macos-x86-64-selfhost: skipped (requires Rosetta 2 on Apple Silicon)");
+      return;
+    }
+  }
+  if len(which("file")) == 0 {
+    errln("macos-x86-64-selfhost: file is required");
+    exit(1);
+  }
+
+  let template = "/tmp/seed-x64-selfhost.XXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 { template = tmpdir + "/seed-x64-selfhost.XXXXXX"; }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("macos-x86-64-selfhost: cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  let mk_cmd = "make -C " + q(G_ROOT + "/bootstrap") + " seed0 >" +
+               q(G_TMP + "/bootstrap.log") + " 2>&1";
+  if run_sh(mk_cmd) != 0 {
+    errln("macos-x86-64-selfhost: bootstrap failed");
+    err_prefixed(G_TMP + "/bootstrap.log");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  let seed0_host = q(seed0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+
+  stage_emit(seed0_host, G_TMP + "/gen1");
+  check_stage(G_TMP + "/gen1");
+
+  let g2_cmd = "cd " + q(G_ROOT) + " && " + q(G_TMP + "/gen1") +
+               " " + q(G_ROOT + "/compiler/seedc.sd") + " " +
+               q(G_TMP + "/gen2") + " macos-x86-64 >" +
+               q(G_TMP + "/g2.log") + " 2>&1";
+  if run_secs(g2_cmd, 600) != 0 {
+    fatal("gen1 did not emit gen2");
+  }
+  chmod_x(G_TMP + "/gen2");
+  check_stage(G_TMP + "/gen2");
+
+  let g3_cmd = "cd " + q(G_ROOT) + " && " + q(G_TMP + "/gen2") +
+               " " + q(G_ROOT + "/compiler/seedc.sd") + " " +
+               q(G_TMP + "/gen3") + " macos-x86-64 >" +
+               q(G_TMP + "/g3.log") + " 2>&1";
+  if run_secs(g3_cmd, 600) != 0 {
+    fatal("gen2 did not emit gen3");
+  }
+  chmod_x(G_TMP + "/gen3");
+
+  if !files_equal(G_TMP + "/gen2", G_TMP + "/gen3") {
+    fatal("gen2 and gen3 differ (the self-host is not a fixed point)");
+  }
+
+  let hello_cmd = "cd " + q(G_ROOT) + " && " + q(G_TMP + "/gen2") +
+                  " " + q(G_ROOT + "/examples/01_hello.sd") + " " +
+                  q(G_TMP + "/hello") + " macos-x86-64 >" +
+                  q(G_TMP + "/hello.log") + " 2>&1";
+  if run_secs(hello_cmd, 300) != 0 {
+    fatal("gen2 did not emit 01_hello");
+  }
+  chmod_x(G_TMP + "/hello");
+  let run_cmd = q(G_TMP + "/hello") + " >" + q(G_TMP + "/hello.out") +
+                " 2>" + q(G_TMP + "/hello.err");
+  if run_secs(run_cmd, 60) != 0 {
+    fatal("the self-hosted hello did not run");
+  }
+  if !files_equal(G_ROOT + "/examples/01_hello.out",
+                  G_TMP + "/hello.out") {
+    fatal("the self-hosted hello output differs");
+  }
+
+  print("macos-x86-64-selfhost: ok (seed0 -> gen1 -> gen2 -> gen3, fixed point, 01_hello)");
+  remove_tree(G_TMP);
+}
