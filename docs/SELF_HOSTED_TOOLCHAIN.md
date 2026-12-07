@@ -215,8 +215,7 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tools/seed_project.ps1` + `tools/seed_wrapper.ps1` | `tools/seed/seed_project.sd` (ramo `win_main`, POSIX intacto) + `tools/seed/seed_wrapper.sd` | diferencial no Windows local: bateria do projeto idêntica ao `.ps1` (new/init com árvore e `seed.lock` byte-idênticos incl. CRLF, pkg resolve/verify/install, check/build miss+hit, run, test, doc/doc-check, tamper de dependência, usos/erros) com artefactos `myproj.exe` e `build/doc` byte-idênticos; bateria do wrapper em layout instalado simulado idêntica (`--version`, usos, arquivo direto, `-o`, `cache stat`); `tests/scripting/run.ps1` 26/26 com `seed_project.exe`. Extras: TOML/lock/snapshot-cache portados (o `.sd` POSIX era subconjunto), `seed_install` constrói `seed_project.exe` e `bin/seed.exe`, launchers `.cmd` sem PowerShell, template `DOCS.md` alinhado. O wrapper `.ps1` injetava `SEEDC_BIN` nos filhos; sem `setenv` na linguagem, o `seed_run` deriva o compilador de `SEED_ROOT` no layout instalado |
 
 O gate final hoje lista **0** scripts `.sh`/`.ps1` no `seed-lang` (3 com
-`seed-libs`) e **6** `.py` no `seed-lang` (6 fixtures de
-oráculo do seedc-net) mais 0 no `seed-libs`.
+`seed-libs`) e **0** `.py` no `seed-lang` e no `seed-libs`.
 
 `seed-libs/net/tests/net_dns_wire.sh` e
 `seed-libs/http/tests/http_ipv6_only_consumer.sh` ficam bloqueados: os
@@ -235,15 +234,13 @@ conta `.sh`/`.ps1`/`.py` no `seed-lang` e no irmão `seed-libs` e falha
 para arquivo fora da lista de exceções. A lista é exata nos dois
 sentidos: arquivo não listado falha o gate, e exceção cujo arquivo sumiu
 falha como obsoleta (para a lista não apodrecer). Hoje: seed-lang
-0/0/6 (os seis fixtures do seedc-net) e seed-libs 4/1/0. Irmão ausente é
-skip, não falha.
+0/0/0 e seed-libs 2/1/0. Irmão ausente é skip, não falha.
 
-Os fixtures do seedc-net começaram a migrar de Python para C, para
-deixar apenas C e Seed como linguagens de teste: `udp_server.c` e
-`silent_udp_server.c` já reproduzem os `.py` byte a byte (`0x12 0x34` +
-payload, marcador e `.request`; silêncio de 2 s). A religação do gate
-para os binários C vem na próxima fatia, junto de `dns_server.c`,
-`udp6_server.c`, `http_server.c` e `http6_server.c`.
+Os seis fixtures do seedc-net são C (`tests/seedc_net_fixtures/*.c`)
+ligados ao gate via `spawn_c_fixture`, com diferencial byte a byte
+contra os antigos `.py` (que foram removidos): eco IPv4/IPv6,
+silencioso, os dois HTTP e o DNS com spoof. O gate não exige mais
+`python3`, só `cc`, e o `seed-lang` ficou sem nenhum `.py`.
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 `sed` (225), `grep` (210), `rm` (186), `cmp` (142), `head` (120), `mktemp`

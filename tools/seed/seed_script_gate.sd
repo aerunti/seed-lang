@@ -152,19 +152,11 @@ fn in_list(ref xs: List[string], v: string) -> bool {
 
 fn allowed_py_lang() -> List[string] {
   let xs = List[string]();
-  push(ref xs, "tests/seedc_net_fixtures/dns_server.py");
-  push(ref xs, "tests/seedc_net_fixtures/http6_server.py");
-  push(ref xs, "tests/seedc_net_fixtures/http_server.py");
-  push(ref xs, "tests/seedc_net_fixtures/silent_udp_server.py");
-  push(ref xs, "tests/seedc_net_fixtures/udp6_server.py");
-  push(ref xs, "tests/seedc_net_fixtures/udp_server.py");
   return xs;
 }
 
 fn allowed_sh_libs() -> List[string] {
   let xs = List[string]();
-  push(ref xs, "net/tests/net_dns_wire.sh");
-  push(ref xs, "http/tests/http_ipv6_only_consumer.sh");
   push(ref xs, "tls/tests/tls_interop.sh");
   push(ref xs, "http/tests/http_tls.sh");
   return xs;
