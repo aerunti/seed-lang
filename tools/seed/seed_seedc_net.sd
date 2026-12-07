@@ -1,9 +1,11 @@
-// seed_seedc_net.sd — read_dir and the TCP/UDP/HTTP/DNS builtins through
-// the emitted runtime, against independent Python fixture servers
-// (tests/seedc_net_fixtures/, generated into TMP at run time: the runtime
-// has no UDP-server primitive yet, and an independent oracle is what makes
-// this gate evidence). The client program under test is the fixture
-// tests/seedc_net/client.sd with its placeholders substituted here.
+// seed_seedc_net.sd - read_dir and the TCP/UDP/HTTP/DNS builtins through
+// the emitted runtime, against independent fixture servers
+// (tests/seedc_net_fixtures/, generated into TMP at run time). The UDP
+// echo and silent peers are C now (spawn_c_fixture); the rest are still
+// Python oracles. An independent oracle is what makes this gate evidence:
+// the runtime has no UDP-server primitive. The client program under test
+// is the fixture tests/seedc_net/client.sd with its placeholders
+// substituted here.
 //
 // Env: SEED_ROOT, SEED0, SEEDC/SEEDC_BIN, SEED_LIBS, KEEP_SEEDC_NET_TMP=1.
 import "vendor/process.sd";
@@ -220,6 +222,30 @@ fn spawn_fixture(pyname: string, args: string, pidname: string,
   if !file_exists(ready) { fatal(failmsg); }
 }
 
+fn spawn_c_fixture(name: string, args: string, pidname: string,
+                   ready: string, failmsg: string) {
+  let csrc = G_ROOT + "/tests/seedc_net_fixtures/" + name + ".c";
+  write_file(G_TMP + "/" + name + ".c", read_file(csrc));
+  let bin = G_TMP + "/" + name;
+  let cc = env_or_cc();
+  let build = cc + " -O2 -o " + q(bin) + " " + q(G_TMP + "/" + name + ".c") +
+              " >" + q(G_TMP + "/" + pidname + ".cc.log") + " 2>&1";
+  if run_sh(build) != 0 {
+    fatal("C fixture failed to compile: " + name);
+  }
+  let pidf = G_TMP + "/" + pidname + ".pid";
+  let cmd = "nohup " + q(bin) + " " + args +
+            " >" + q(G_TMP + "/" + pidname + ".log") +
+            " 2>&1 & echo $! >" + q(pidf);
+  run_sh(cmd);
+  let i = 0;
+  while i < 100 && !file_exists(ready) {
+    sleep_ms(10);
+    i = i + 1;
+  }
+  if !file_exists(ready) { fatal(failmsg); }
+}
+
 fn main() {
   let root = env("SEED_ROOT");
   if len(root) == 0 { root = "."; }
@@ -278,11 +304,11 @@ fn main() {
     " " + q(G_TMP + "/http-sent"),
     "http", G_TMP + "/http-ready",
     "HTTP fixture server did not start");
-  spawn_fixture("udp_server.py",
+  spawn_c_fixture("udp_server",
     str(udp_port) + " " + q(G_TMP + "/udp-ready"),
     "udp", G_TMP + "/udp-ready",
     "UDP fixture server did not start");
-  spawn_fixture("silent_udp_server.py",
+  spawn_c_fixture("silent_udp_server",
     str(silent_udp_port) + " " + q(G_TMP + "/silent-udp-ready"),
     "silent-udp", G_TMP + "/silent-udp-ready",
     "silent UDP fixture server did not start");
