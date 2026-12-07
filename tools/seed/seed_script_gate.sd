@@ -157,8 +157,6 @@ fn allowed_py_lang() -> List[string] {
 
 fn allowed_sh_libs() -> List[string] {
   let xs = List[string]();
-  push(ref xs, "tls/tests/tls_interop.sh");
-  push(ref xs, "http/tests/http_tls.sh");
   return xs;
 }
 
