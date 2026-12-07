@@ -2489,6 +2489,7 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       node.name == "write" || node.name == "close" ||
       node.name == "is_open" || node.name == "read_dir" ||
       node.name == "net_listen" || node.name == "net_accept" ||
+      node.name == "net_udp_bind" ||
       node.name == "net_connect" || node.name == "net_read" ||
       node.name == "net_try_read" || node.name == "net_listen6" ||
       node.name == "net_connect6" || node.name == "net_wait_readable" ||
@@ -2576,6 +2577,15 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     emit_string_result(ref em, node, ref nodes, ref slots, ref labels,
                        ref patches, ref flabels, rt, ref next_slot,
                        g_rt_read_dir_soft, 1);
+    return;
+  }
+  if node.name == "net_udp_bind" && n == 2 && node.ival == 0 {
+    if g_use_net == 0 {
+      die("seedc: internal: net stub labels were not reserved");
+    }
+    emit_handle_result(ref em, node, ref nodes, ref slots, ref labels,
+                       ref patches, ref flabels, rt, ref next_slot,
+                       g_rt_net_udp_bind);
     return;
   }
   if (node.name == "net_listen" || node.name == "net_connect" ||

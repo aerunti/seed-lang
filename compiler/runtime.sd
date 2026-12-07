@@ -4693,6 +4693,76 @@ pub fn emit_rt_net_listen_addr(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xc3);
 }
 
+pub fn emit_rt_net_udp_bind(ref em: Buf, ref labels: List[int],
+                            ref patches: List[int]) {
+  // address: bytes[4] in network order; port: int. Returns fd or -errno.
+  // Same shape as emit_rt_net_listen_addr without listen(): a bound
+  // SOCK_DGRAM socket is ready for recvfrom/sendto.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_movr(ref em, 3, 7);                                         // rbx=descriptor
+  rx_subi(ref em, 4, 32);
+  rx_st32(ref em, 6, 4, 20);                                     // save port
+  rx_ld(ref em, 0, 3, 0);                                        // descriptor length
+  rx_cmpi(ref em, 0, 4);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 3, -8);                                       // frame data pointer
+  let ai = 0;
+  while ai < 4 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 4 + ai);
+    ai = ai + 1;
+  }
+  rx_movi(ref em, 7, AF_INET);
+  rx_movi(ref em, 6, SOCK_DGRAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_st(ref em, 0, 4, 24);                                       // fd
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_ld16(ref em, 3, 4, 20);
+  rx_rol16(ref em, 3);
+  rx_st16(ref em, 3, 4, 2);                                      // port
+  rx_sti32(ref em, 4, 8, 0);
+  rx_sti32(ref em, 4, 16, 1);                                    // SO_REUSEADDR
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_REUSEADDR);
+  rx_leai(ref em, 1, 4, 16);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movr(ref em, 6, 4);
+  rx_movi(ref em, 2, 16);
+  rx_movi(ref em, 0, SYS_BIND);
+  net_os_enter(ref em, SYS_BIND);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 24);                                       // fd
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 32);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
 pub fn emit_rt_net_connect_addr(ref em: Buf, ref labels: List[int],
                                 ref patches: List[int]) {
   // Same address contract as net_listen(address, port); blocking IPv4 connect.

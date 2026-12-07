@@ -1,0 +1,28 @@
+// net_udp_bind binds a datagram socket and refuses a second bind on the
+// same address while the first handle is live.
+fn main() {
+  let address = buffer(4);
+  address[0] = 127;
+  address[3] = 1;
+  let port = 20000 + (clock_monotonic_ms() % 20000);
+  match net_udp_bind(address, port) {
+    Result.Ok(sock) => {
+      print("udp-bind: bound " + str(port));
+      sleep_ms(800);
+      match net_udp_bind(address, port) {
+        Result.Ok(dup) => {
+          close(dup);
+          die("udp-bind: a second bind on the same port succeeded");
+        }
+        Result.Err(e) => {
+          print("udp-bind: second bind refused: " + e);
+        }
+      }
+      close(sock);
+      print("udp-bind: ok");
+    }
+    Result.Err(e) => {
+      die("udp-bind: bind failed: " + e);
+    }
+  }
+}

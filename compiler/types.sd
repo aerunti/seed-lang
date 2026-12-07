@@ -731,6 +731,7 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
     return type_tag(std_result("string", "string"));
   }
   if node.kind == N_CALL && (node.name == "net_listen" ||
+      node.name == "net_udp_bind" ||
       node.name == "net_listen6" || node.name == "net_connect6" ||
       node.name == "net_accept" || node.name == "net_connect") {
     return type_tag(std_result("file", "string"));

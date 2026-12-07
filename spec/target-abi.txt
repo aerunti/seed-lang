@@ -32,6 +32,7 @@ std.isa store64be
 # library over the unsafe `syscall` primitive (Linux) and extern FFI (Windows).
 std.os net_listen
 std.os net_listen6
+std.os net_udp_bind
 std.os net_accept
 std.os net_wait_readable
 std.os net_dup
