@@ -153,8 +153,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/macos_x86_64_intel_evidence.sh` | `tools/seed/seed_macos_x86_64_intel_evidence.sd` | diferencial no `macbook-intel`: cabeçalho idêntico (`diff` vazio) e mesma falha pré-existente do smoke (`stack overflow`) nos dois lados |
 | `tests/seeddeps.sh` | `tools/seed/seed_seeddeps_test.sd` | diferencial no `evolua`: `pass=9 fail=0` e linha final idênticos nos dois |
 | `tools/llm_baseline.sh` | `tools/seed/seed_llm_baseline.sd` | diferencial no `evolua`: sem chave falha igual; com endpoint mock local, a linha do `results.json` é idêntica à do original (`ok`, 1 attempt, 3 LOC); `REPORT_ONLY=1` regenera os registros |
+| `tools/release_toolchain.sh` | `tools/seed/seed_release_toolchain.sd` | diferencial no `evolua`: JSON do release idêntico sem os campos voláteis (sha256/bytes/built_at) e listagem do stage idêntica; smoke `hello, world` executado nos dois |
 
-O gate final hoje lista **60** scripts `.sh`/`.ps1` no `seed-lang` (86 com
+O gate final hoje lista **52** scripts `.sh`/`.ps1` no `seed-lang` (78 com
 `seed-libs`) e **7** `.py` no `seed-lang` (`win64_dis.py` + 6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 

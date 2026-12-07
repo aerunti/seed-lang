@@ -1,0 +1,255 @@
+// seed_release_toolchain.sd — build a portable Seed toolchain artifact.
+//
+//   seed0 tools/seed/seed_release_toolchain.sd -- linux-x86_64 dist
+//   seed0 tools/seed/seed_release_toolchain.sd -- macos-arm64 dist
+//
+// Mirrors tools/release_toolchain.ps1. The macOS artifact is produced on
+// the Mac mini with the target mode passed to seedc for the smoke test.
+// Run from the repository root. Env: SEED_ROOT, SKIP_SMOKE=1,
+// KEEP_STAGE=1.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn first_field(s: string) -> string {
+  let t = trim(s);
+  let i = 0;
+  while i < len(t) && byte_at(t, i) != 32 && byte_at(t, i) != 9 { i = i + 1; }
+  return t[0 .. i];
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fail(msg: string) {
+  errln("release: " + msg);
+  exit(1);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  let av = args();
+  let target = "linux-x86_64";
+  if len(av) > 0 { target = get(ref av, 0); }
+  let out = "dist";
+  if len(av) > 1 { out = get(ref av, 1); }
+
+  if target != "linux-x86_64" && target != "macos-arm64" {
+    fail("unsupported target: " + target);
+  }
+
+  let version = trim(read_or_empty(G_ROOT + "/VERSION"));
+  let name = "seed-" + version + "-" + target;
+  let stage = out + "/" + name;
+
+  run_sh("mkdir -p " + q(out));
+  remove_tree(stage);
+
+  print("release: installing the " + target + " toolchain into " + stage);
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  if !file_exists(seed0) {
+    if run_sh("make -C " + q(G_ROOT + "/bootstrap") + " seed0") != 0 {
+      fail("the stage-0 (seed0) build failed");
+    }
+  }
+  if run_sh(q(seed0) + " " + q(G_ROOT + "/tools/seed/seed_install.sd") +
+            " -- " + q(stage)) != 0 {
+    exit(1);
+  }
+
+  let share = stage + "/share/seed";
+  run_sh("mkdir -p " + q(share));
+  let items = List[string]();
+  push(ref items, "docs");
+  push(ref items, "examples");
+  push(ref items, "spec");
+  push(ref items, "README.md");
+  push(ref items, "LICENSE");
+  push(ref items, "VERSION");
+  let ii = 0;
+  while ii < len(items) {
+    let item = get(ref items, ii);
+    if !file_exists(G_ROOT + "/" + item) {
+      fail("missing release input: " + item);
+    }
+    run_sh("cp -R " + q(G_ROOT + "/" + item) + " " + q(share + "/"));
+    ii = ii + 1;
+  }
+
+  if file_exists(seed0) {
+    run_sh("cp " + q(seed0) + " " + q(stage + "/lib/seed/seed0"));
+  }
+
+  let seedbin = stage + "/bin/seed";
+  if run_sh("test -x " + q(seedbin)) != 0 {
+    fail("the installed wrapper is missing: " + seedbin);
+  }
+  let compiler_version = trim(cap_sh(q(seedbin) + " --version"));
+  print("release: " + compiler_version);
+
+  let smoke_output = "skipped";
+  let smoke_dir = out + "/.smoke-" + target;
+  if env("SKIP_SMOKE") != "1" {
+    remove_tree(smoke_dir);
+    run_sh("mkdir -p " + q(smoke_dir));
+    let hello = smoke_dir + "/hello.sd";
+    write_file(hello, "fn main() { print(\"hello, world\"); }\n");
+    let hello_out = smoke_dir + "/hello";
+    if target == "macos-arm64" {
+      let cmd = q(stage + "/lib/seed/seedc") + " " + q(hello) + " " +
+                q(hello_out) + " macos-arm64";
+      if run_sh(cmd) != 0 {
+        fail("the installed compiler failed to build hello.sd for macos-arm64");
+      }
+    } else {
+      let cmd = q(seedbin) + " " + q(hello) + " -o " + q(hello_out);
+      if run_sh(cmd) != 0 {
+        fail("the installed compiler failed to build hello.sd");
+      }
+    }
+    run_sh("chmod +x " + q(hello_out) + " 2>/dev/null");
+    smoke_output = trim(cap_sh(q(hello_out)));
+    if smoke_output != "hello, world" {
+      fail("unexpected hello output: [" + smoke_output + "]");
+    }
+    remove_tree(smoke_dir);
+  }
+
+  let archive = out + "/" + name + ".tar.gz";
+  run_sh("rm -f " + q(archive));
+  if run_sh("tar -czf " + q(archive) + " -C " + q(stage) + " .") != 0 {
+    exit(1);
+  }
+  let hash = "";
+  if len(which("sha256sum")) > 0 {
+    hash = first_field(cap_sh("sha256sum " + q(archive)));
+  } else {
+    hash = first_field(cap_sh("shasum -a 256 " + q(archive)));
+  }
+  let bytes_n = trim(cap_sh("wc -c < " + q(archive)));
+  let commit = trim(cap_sh("git -C " + q(G_ROOT) +
+                           " rev-parse HEAD 2>/dev/null"));
+  let built_at = trim(cap_sh("date -u +%Y-%m-%dT%H:%M:%SZ"));
+
+  let record = "{\n" +
+               "  \"schema\": 1,\n" +
+               "  \"version\": \"" + version + "\",\n" +
+               "  \"target\": \"" + target + "\",\n" +
+               "  \"commit\": \"" + commit + "\",\n" +
+               "  \"built_at\": \"" + built_at + "\",\n" +
+               "  \"archive\": \"" + name + ".tar.gz\",\n" +
+               "  \"sha256\": \"" + hash + "\",\n" +
+               "  \"bytes\": " + bytes_n + ",\n" +
+               "  \"compiler_version\": \"" + compiler_version + "\",\n" +
+               "  \"smoke\": \"" + smoke_output + "\",\n" +
+               "  \"signing\": \"unsigned\"\n" +
+               "}\n";
+  write_file(out + "/release-" + target + ".json", record);
+
+  print("release: " + archive + " (" + bytes_n + " bytes)");
+  print("release: sha256 " + hash);
+  print("release: record " + out + "/release-" + target + ".json");
+  if env("KEEP_STAGE") != "1" { remove_tree(stage); }
+}
