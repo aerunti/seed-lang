@@ -50,7 +50,7 @@ pwsh -NoProfile -File .\tests\gates.ps1 -CheckInstructions
 `tests/gates.ps1` runs:
 
 1. `tests/bootstrap/run_diff.ps1` — the stage-0 differential gate.
-2. `tests/windows_corpus.ps1` — the Windows PE corpus.
+2. `tools/seed/seed_windows_corpus.sd` (compiled `seed_windows_corpus.exe`) — the Windows PE corpus.
 3. `tests/windows_http_signal_integration.ps1` — the HTTP signal fixture.
 
 Useful options: `-SkipDiff`, `-SkipCorpus`, `-SkipHttpSignal`, `-NoInstructions`,
@@ -69,7 +69,7 @@ faster positive/runtime/negative subset; `-Seed0` selects another interpreter;
 ## Windows PE corpus
 
 ```powershell
-.\tests\windows_corpus.ps1 -CheckInstructions
+.\.build\seed_windows_corpus.exe --check-instructions
 ```
 
 The runner compiles each example for Windows, runs the PE in an isolated

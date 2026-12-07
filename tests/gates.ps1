@@ -92,15 +92,20 @@ if (-not $SkipDiff) {
 
 if (-not $SkipCorpus) {
     Invoke-Gate -Name 'Windows PE corpus' -Action {
-        $arguments = @{
-            Seed0 = $Seed0
+        $corpusExe = Join-Path $Root '.build/seed_windows_corpus.exe'
+        if (-not (Test-Path -LiteralPath $corpusExe -PathType Leaf)) {
+            & $Seed0 (Join-Path $Root 'compiler/seedc.sd') -- `
+                (Join-Path $Root 'tools/seed/seed_windows_corpus.sd') $corpusExe windows
+            if ($LASTEXITCODE -ne 0) { throw 'windows corpus tool build failed' }
         }
+        $corpusArgs = @('--seed0', $Seed0)
         $hasObjdump = $null -ne (Get-Command objdump.exe -ErrorAction SilentlyContinue)
-        if (-not $NoInstructions -and $hasObjdump) { $arguments.CheckInstructions = $true }
+        if (-not $NoInstructions -and $hasObjdump) { $corpusArgs += '--check-instructions' }
         elseif (-not $NoInstructions) {
             Write-Host 'gates: objdump not found; corpus runs without -CheckInstructions'
         }
-        & (Join-Path $Root 'tests/windows_corpus.ps1') @arguments
+        $env:SEED_ROOT = $Root
+        & $corpusExe @corpusArgs
     }
 }
 

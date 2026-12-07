@@ -1,0 +1,2187 @@
+// seed_windows_corpus.sd — Windows PE corpus gate (port of
+// tests/windows_corpus.ps1). Compiles the examples corpus and the
+// focused tests/windows cases for the windows target through seed0,
+// validates PE headers, runs each binary and compares stdout bytes
+// with the reviewed goldens / inline expectations.
+//
+//   seed_windows_corpus [--seed0 PATH] [--compile-timeout N]
+//                       [--case-timeout N] [--check-instructions]
+//                       [--no-isolated-drive-root] [--keep-temp]
+//
+// Env: SEED_ROOT (default ".").
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEED0 = "";
+let G_COMPILE_TIMEOUT = 60;
+let G_CASE_TIMEOUT = 10;
+let G_CHECK_INSTRUCTIONS = 0;
+let G_NO_ISOLATED = 0;
+let G_KEEP_TEMP = 0;
+let G_DRIVE_ROOT = "";
+let G_MAPPED_DRIVE = "";
+let G_SEQ = 0;
+let G_OBJDUMP = "";
+
+struct Res {
+  exit: int;
+  out: string;
+  err: string;
+}
+
+fn errln_win(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    errln_win(msg);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn trim_end_nl(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn words_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0 - 1;
+  let i = 0;
+  while i <= len(s) {
+    let at_end = i == len(s);
+    let sep = at_end || byte_at(s, i) == 32 || byte_at(s, i) == 9 ||
+              byte_at(s, i) == 10 || byte_at(s, i) == 13;
+    if sep {
+      if start >= 0 { push(ref out, s[start .. i]); }
+      start = 0 - 1;
+    } else if start < 0 {
+      start = i;
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  // Double-quoted for cmd.exe command lines (args here never embed quotes).
+  return "\"" + s + "\"";
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn mkdir_p(path: string) {
+  let p = replace_all(path, "\\", "/");
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + replace_all(path, "/", "\\") + "\"");
+  process_run(a);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  if byte_at(t, 0) == 45 { i = 1; }
+  if i >= len(t) { return dflt; }
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  if byte_at(t, 0) == 45 { return 0 - v; }
+  return v;
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if get(ref xs, j) < get(ref xs, i) {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn next_seq() -> int {
+  G_SEQ = G_SEQ + 1;
+  return G_SEQ;
+}
+
+fn absolutize(path: string) -> string {
+  if starts(path, "/") { return path; }
+  if len(path) > 2 && byte_at(path, 1) == 58 { return path; }
+  return cwd() + "/" + path;
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = words_of(env("PATH"));
+  // PATH is ';'-separated on Windows; words_of splits on whitespace too,
+  // which is fine for the entries we probe (no spaces in practice).
+  let semi = List[string]();
+  let i = 0;
+  while i < len(dirs) {
+    semi = words_of(replace_all(get(ref dirs, i), ";", " "));
+    let j = 0;
+    while j < len(semi) {
+      let dir = replace_all(get(ref semi, j), "\\", "/");
+      if len(dir) > 0 {
+        let cand = dir + "/" + name;
+        if file_exists(cand) { return cand; }
+        if file_exists(cand + ".exe") { return cand + ".exe"; }
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn inv(file: string, ref args: List[string], cwd: string,
+       timeout_s: int) -> Res {
+  return inv_mode(file, ref args, cwd, timeout_s, 0);
+}
+
+fn inv_keep(file: string, ref args: List[string], cwd: string,
+            timeout_s: int) -> Res {
+  return inv_mode(file, ref args, cwd, timeout_s, 1);
+}
+
+fn inv_mode(file: string, ref args: List[string], cwd: string,
+            timeout_s: int, keep_partial: int) -> Res {
+  let seq = next_seq();
+  let outf = G_TMP + "/cap-" + str(seq) + ".out";
+  let errf = G_TMP + "/cap-" + str(seq) + ".err";
+  let cmdline = q(file);
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " " + q(get(ref args, i));
+    i = i + 1;
+  }
+  cmdline = cmdline + " >" + q(outf) + " 2>" + q(errf);
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, timeout_s * 1000);
+  chdir(old_cwd);
+  if rc == 124 && keep_partial == 0 {
+    return Res { exit: 124, out: "", err: "timeout" };
+  }
+  return Res {
+    exit: rc,
+    out: read_or_empty(outf),
+    err: read_or_empty(errf)
+  };
+}
+
+fn spawn_detached(file: string, ref args: List[string], cwd: string) {
+  let cmdline = "start \"\" /b " + q(file);
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " " + q(get(ref args, i));
+    i = i + 1;
+  }
+  cmdline = cmdline + " >nul 2>nul";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  process_run(argv);
+  chdir(old_cwd);
+}
+
+fn kill_image(name: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "taskkill /F /IM " + name + " >nul 2>nul");
+  process_run(a);
+  sleep_ms(100);
+}
+
+fn image_running(name: string) -> bool {
+  let a = List[string]();
+  push(ref a, "tasklist");
+  push(ref a, "/FI");
+  push(ref a, "IMAGENAME eq " + name);
+  let out = process_capture(a);
+  return contains(out, name);
+}
+
+fn wait_image_gone(name: string, timeout_ms: int) -> bool {
+  let deadline = clock_monotonic_ms() + timeout_ms;
+  while clock_monotonic_ms() < deadline {
+    if !image_running(name) { return true; }
+    sleep_ms(25);
+  }
+  return !image_running(name);
+}
+
+fn poll_ready(path: string, timeout_s: int) -> bool {
+  let deadline = clock_monotonic_ms() + timeout_s * 1000;
+  while clock_monotonic_ms() < deadline {
+    if file_exists(path) { return true; }
+    sleep_ms(20);
+  }
+  return file_exists(path);
+}
+
+fn compile_seed(src_rel: string, exe: string) -> Res {
+  let a = List[string]();
+  push(ref a, "compiler/seedc.sd");
+  push(ref a, "--");
+  push(ref a, src_rel);
+  push(ref a, exe);
+  push(ref a, "windows");
+  return inv(G_SEED0, ref a, G_ROOT, G_COMPILE_TIMEOUT);
+}
+
+fn run_exe(exe: string, cwd: string, timeout_s: int) -> Res {
+  let a = List[string]();
+  return inv(exe, ref a, cwd, timeout_s);
+}
+
+fn u16_at(data: string, off: int) -> int {
+  return byte_at(data, off) | (byte_at(data, off + 1) << 8);
+}
+
+fn u32_at(data: string, off: int) -> int {
+  return byte_at(data, off) | (byte_at(data, off + 1) << 8) |
+         (byte_at(data, off + 2) << 16) | (byte_at(data, off + 3) << 24);
+}
+
+fn u64_at(data: string, off: int) -> int {
+  let lo = u32_at(data, off);
+  let hi = u32_at(data, off + 4);
+  return lo + hi * 4294967296;
+}
+
+fn ascii_at(data: string, off: int, n: int) -> string {
+  let out = "";
+  let i = 0;
+  while i < n {
+    let c = byte_at(data, off + i);
+    if c == 0 { break; }
+    out = out + str(rune(c));
+    i = i + 1;
+  }
+  return out;
+}
+
+fn pe_header_errors(path: string) -> List[string] {
+  let errors = List[string]();
+  if !file_exists(path) {
+    push(ref errors, "image missing");
+    return errors;
+  }
+  let data = read_file(path);
+  if len(data) < 512 {
+    push(ref errors, "image shorter than PE headers");
+    return errors;
+  }
+  let checks = List[string]();
+  // value|expected|label packed as "label=value=expected" via helper below.
+  let vals = List[int]();
+  let exps = List[int]();
+  let labels = List[string]();
+  push(ref vals, u32_at(data, 60)); push(ref exps, 64); push(ref labels, "e_lfanew");
+  push(ref vals, u16_at(data, 68)); push(ref exps, 34404); push(ref labels, "machine");
+  push(ref vals, u16_at(data, 70)); push(ref exps, 3); push(ref labels, "sections");
+  push(ref vals, u16_at(data, 84)); push(ref exps, 240); push(ref labels, "optional header size");
+  push(ref vals, u16_at(data, 86)); push(ref exps, 34); push(ref labels, "COFF characteristics");
+  push(ref vals, u16_at(data, 88)); push(ref exps, 523); push(ref labels, "PE32+ magic");
+  push(ref vals, u32_at(data, 120)); push(ref exps, 4096); push(ref labels, "section alignment");
+  push(ref vals, u32_at(data, 124)); push(ref exps, 512); push(ref labels, "file alignment");
+  push(ref vals, u32_at(data, 148)); push(ref exps, 512); push(ref labels, "header size");
+  push(ref vals, u16_at(data, 156)); push(ref exps, 3); push(ref labels, "subsystem");
+  push(ref vals, u16_at(data, 158)); push(ref exps, 320); push(ref labels, "DYNAMIC_BASE|NX_COMPAT");
+  push(ref vals, u32_at(data, 196)); push(ref exps, 16); push(ref labels, "directory count");
+  push(ref vals, u32_at(data, 340)); push(ref exps, u32_at(data, 104)); push(ref labels, "entry point RVA");
+  let ci = 0;
+  while ci < len(vals) {
+    if get(ref vals, ci) != get(ref exps, ci) {
+      push(ref errors, get(ref labels, ci) + "=" + str(get(ref vals, ci)) +
+                       ", expected " + str(get(ref exps, ci)));
+    }
+    ci = ci + 1;
+  }
+  if u64_at(data, 112) != 5368709120 { push(ref errors, "image base"); }
+  if u64_at(data, 160) != 8388608 { push(ref errors, "stack reserve"); }
+  if u64_at(data, 168) != 8388608 { push(ref errors, "stack commit"); }
+  if u32_at(data, 104) == 0 { push(ref errors, "empty entry point"); }
+  if u32_at(data, 208) == 0 || u32_at(data, 212) == 0 {
+    push(ref errors, "missing imports");
+  }
+  if u32_at(data, 100) != 67108864 {
+    push(ref errors, "SizeOfUninitializedData is not the 64 MiB arena");
+  }
+  let reloc_rva = u32_at(data, 240);
+  let reloc_size = u32_at(data, 244);
+  if reloc_rva == 0 || reloc_size == 0 {
+    push(ref errors, "missing base relocations");
+  }
+  if ascii_at(data, 328, 8) != ".text" {
+    push(ref errors, "section 0 is not .text");
+  }
+  if u32_at(data, 348) != 512 { push(ref errors, "unexpected .text raw offset"); }
+  if u32_at(data, 364) != 1610612768 {
+    push(ref errors, "unexpected .text flags");
+  }
+  if ascii_at(data, 368, 8) != ".data" {
+    push(ref errors, "section 1 is not .data");
+  }
+  let data_vsize = u32_at(data, 376);
+  let data_rva = u32_at(data, 380);
+  let image_size = u32_at(data, 144);
+  if u32_at(data, 404) != 3221225536 {
+    push(ref errors, "unexpected .data flags");
+  }
+  if reloc_rva < data_rva || reloc_rva >= data_rva + data_vsize {
+    push(ref errors, "relocations outside .data");
+  }
+  let import_rva = u32_at(data, 208);
+  if import_rva < data_rva || import_rva >= data_rva + data_vsize {
+    push(ref errors, "imports outside .data");
+  }
+  if ascii_at(data, 408, 8) != ".bss" {
+    push(ref errors, "section 2 is not .bss");
+  }
+  let bss_vsize = u32_at(data, 416);
+  let bss_rva = u32_at(data, 420);
+  if bss_vsize != 67108864 {
+    push(ref errors, ".bss VirtualSize is not the 64 MiB arena");
+  }
+  if u32_at(data, 424) != 0 || u32_at(data, 428) != 0 {
+    push(ref errors, ".bss has raw file bytes");
+  }
+  if u32_at(data, 444) != 3221225600 {
+    push(ref errors, "unexpected .bss flags");
+  }
+  if bss_rva < data_rva + data_vsize { push(ref errors, ".bss overlaps .data"); }
+  if image_size < bss_rva + bss_vsize {
+    push(ref errors, "SizeOfImage too small for .bss");
+  }
+  return errors;
+}
+
+fn join_errs(ref errs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(errs) {
+    if i > 0 { out = out + "; "; }
+    out = out + get(ref errs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn join_space(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + " "; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn escape_nl(s: string) -> string {
+  // The .ps1 replacements used '\\n' (two backslashes + n); match byte-for-byte.
+  return replace_all(s, "\n", "\\\\n");
+}
+
+fn write_text(path: string, text: string) {
+  write_file(path, text);
+}
+
+fn main() {
+  let all = args();
+  let seed0_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seed0" && ai + 1 < len(all) {
+      seed0_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--compile-timeout" && ai + 1 < len(all) {
+      G_COMPILE_TIMEOUT = to_int(get(ref all, ai + 1), 60);
+      ai = ai + 2;
+    } else if a == "--case-timeout" && ai + 1 < len(all) {
+      G_CASE_TIMEOUT = to_int(get(ref all, ai + 1), 10);
+      ai = ai + 2;
+    } else if a == "--check-instructions" {
+      G_CHECK_INSTRUCTIONS = 1;
+      ai = ai + 1;
+    } else if a == "--no-isolated-drive-root" {
+      G_NO_ISOLATED = 1;
+      ai = ai + 1;
+    } else if a == "--keep-temp" {
+      G_KEEP_TEMP = 1;
+      ai = ai + 1;
+    } else {
+      errln("usage: seed_windows_corpus [--seed0 PATH] [--compile-timeout N] [--case-timeout N] [--check-instructions] [--no-isolated-drive-root] [--keep-temp]");
+      exit(2);
+    }
+  }
+
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = replace_all(root_env, "\\", "/"); }
+  if len(seed0_arg) > 0 {
+    G_SEED0 = absolutize(replace_all(seed0_arg, "\\", "/"));
+  } else {
+    G_SEED0 = G_ROOT + "/bootstrap/seed0.exe";
+  }
+  if G_CHECK_INSTRUCTIONS == 1 {
+    G_OBJDUMP = find_in_path("objdump.exe");
+  }
+
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = env("TMP"); }
+  if len(tbase) == 0 { tbase = "."; }
+  G_TMP = replace_all(tbase, "\\", "/") + "/seed-windows-corpus-" +
+          str(clock_epoch_ms()) + "-" + str(clock_monotonic_ms());
+  mkdir_p(G_TMP);
+  G_DRIVE_ROOT = G_TMP;
+
+  if G_NO_ISOLATED == 0 {
+    let candidates = List[string]();
+    push(ref candidates, "Z");
+    push(ref candidates, "Y");
+    push(ref candidates, "X");
+    push(ref candidates, "W");
+    push(ref candidates, "V");
+    push(ref candidates, "U");
+    push(ref candidates, "T");
+    push(ref candidates, "S");
+    push(ref candidates, "R");
+    push(ref candidates, "Q");
+    let ci2 = 0;
+    while ci2 < len(candidates) && len(G_MAPPED_DRIVE) == 0 {
+      let cand = get(ref candidates, ci2);
+      let a2 = List[string]();
+      push(ref a2, "cmd");
+      push(ref a2, "/c");
+      push(ref a2, "subst " + cand + ": \"" +
+                   replace_all(G_TMP, "/", "\\") + "\"");
+      if process_run(a2) == 0 {
+        let probe = cand + ":/";
+        let is_dir = 0;
+        match read_dir(probe) {
+          Result.Ok(t2) => {
+            let why = t2;
+            if len(why) >= 0 { is_dir = 1; }
+          }
+          Result.Err(e2) => {
+            let why = e2;
+            if len(why) == 0 { is_dir = 0; }
+          }
+        }
+        if is_dir == 1 {
+          G_MAPPED_DRIVE = cand;
+          G_DRIVE_ROOT = cand + ":/";
+          mkdir_p(G_DRIVE_ROOT + "tmp");
+          mkdir_p(G_DRIVE_ROOT + "dev");
+          write_file(G_DRIVE_ROOT + "dev/null", "");
+        }
+      }
+      ci2 = ci2 + 1;
+    }
+    if len(G_MAPPED_DRIVE) == 0 {
+      errln("WARNING: SUBST is unavailable in this restricted session; absolute-drive-root cases will be reported as skipped.");
+    }
+  }
+
+  let absolute_cases = List[string]();
+  push(ref absolute_cases, "40_loop_break_resource");
+  push(ref absolute_cases, "80_stored_result");
+  push(ref absolute_cases, "result_file_bind");
+  push(ref absolute_cases, "try_open_bind");
+
+  let ok_list = List[string]();
+  let refused_list = List[string]();
+  let gap_list = List[string]();
+  let break_list = List[string]();
+  let skip_list = List[string]();
+
+  // ---- examples corpus
+  let ex_names = List[string]();
+  match read_dir(G_ROOT + "/examples") {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of(l, "\t", 0);
+        let name = l;
+        if tab > 0 { name = l[0 .. tab]; }
+        let n = len(name);
+        if n > 3 && name[n - 3 .. n] == ".sd" {
+          push(ref ex_names, name[0 .. n - 3]);
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+  sort_strings(ref ex_names);
+
+  let ei = 0;
+  while ei < len(ex_names) {
+    let name = get(ref ex_names, ei);
+    let golden = G_ROOT + "/examples/" + name + ".out";
+    if file_exists(golden) {
+      let exe = G_TMP + "/" + name + ".exe";
+      let comp = compile_seed("examples/" + name + ".sd", exe);
+      if comp.exit != 0 {
+        if contains(comp.err, "not available on the Windows target") {
+          push(ref refused_list, name);
+        } else {
+          let ref_err_path = G_ROOT + "/tests/bootstrap/goldens/corpus/" +
+                             name + ".err";
+          let is_gap = 0;
+          if file_exists(ref_err_path) {
+            let la = List[string]();
+            push(ref la, "compiler/seedc.sd");
+            push(ref la, "--");
+            push(ref la, "examples/" + name + ".sd");
+            push(ref la, G_TMP + "/" + name + ".linux");
+            let linux = inv(G_SEED0, ref la, G_ROOT, G_COMPILE_TIMEOUT);
+            let expected_err = read_file(ref_err_path);
+            if linux.exit != 0 && linux.err == comp.err &&
+               linux.err == expected_err {
+              is_gap = 1;
+            }
+          }
+          if is_gap == 1 {
+            push(ref gap_list, name);
+          } else {
+            push(ref break_list, name + " (compile): " + trim(comp.err));
+          }
+        }
+      } else {
+        let perrs = pe_header_errors(exe);
+        if len(perrs) > 0 {
+          push(ref break_list, name + " (PE header): " + join_errs(ref perrs));
+        } else {
+          let objdump_failed = "";
+          let has_syscall = 0;
+          if G_CHECK_INSTRUCTIONS == 1 {
+            if len(G_OBJDUMP) == 0 {
+              objdump_failed = "objdump.exe not found";
+            } else {
+              let oa = List[string]();
+              push(ref oa, "-d");
+              push(ref oa, exe);
+              let dis = inv(G_OBJDUMP, ref oa, G_ROOT, 30);
+              if dis.exit != 0 {
+                objdump_failed = trim(dis.err);
+              } else {
+                let dls = lines_of(dis.out);
+                let di = 0;
+                while di < len(dls) {
+                  let dl = get(ref dls, di);
+                  if contains(dl, "syscall") { has_syscall = 1; }
+                  di = di + 1;
+                }
+              }
+            }
+          }
+          if len(objdump_failed) > 0 {
+            push(ref break_list, name + " (objdump failed): " + objdump_failed);
+          } else if has_syscall == 1 {
+            push(ref break_list, name + " (contains syscall instruction in .text)");
+          } else if len(G_MAPPED_DRIVE) == 0 && has(ref absolute_cases, name) {
+            push(ref skip_list, name);
+          } else {
+            let case_dir = G_DRIVE_ROOT + "run-" + name;
+            mkdir_p(case_dir);
+            let run = run_exe(exe, case_dir, G_CASE_TIMEOUT);
+            let wanted_exit = 0;
+            if name == "70_exit" { wanted_exit = 7; }
+            if run.exit != wanted_exit {
+              push(ref break_list, name + " (exit " + str(run.exit) +
+                   ", expected " + str(wanted_exit) + "): " + trim(run.err));
+            } else if run.out != read_file(golden) {
+              push(ref break_list, name + " (stdout differs; got " +
+                   str(len(run.out)) + " bytes, expected " +
+                   str(len(read_file(golden))) + ")");
+            } else {
+              push(ref ok_list, name);
+            }
+          }
+        }
+      }
+    }
+    ei = ei + 1;
+  }
+
+  // ---- focused cases (see main_cases.sd.part2 included below via helpers)
+  run_focused(ref ok_list, ref break_list);
+
+  let cases_total = len(ok_list) + len(refused_list) + len(gap_list) +
+                    len(break_list) + len(skip_list);
+  let drive_note = "";
+  if len(G_MAPPED_DRIVE) > 0 { drive_note = " isolatedDriveRoot=" + G_MAPPED_DRIVE + ":"; }
+  print("Windows corpus: cases=" + str(cases_total) + " ok=" + str(len(ok_list)) +
+        " refused=" + str(len(refused_list)) + " gaps=" + str(len(gap_list)) +
+        " breaks=" + str(len(break_list)) + " skipped=" + str(len(skip_list)) +
+        drive_note);
+  if len(ok_list) > 0 { print("  ok: " + join_space(ref ok_list)); }
+  if len(refused_list) > 0 { print("  refused: " + join_space(ref refused_list)); }
+  if len(gap_list) > 0 { print("  gaps: " + join_space(ref gap_list)); }
+  if len(break_list) > 0 { print("  breaks: " + join_breaks(ref break_list)); }
+  if len(skip_list) > 0 { print("  skipped: " + join_space(ref skip_list)); }
+
+  if len(G_MAPPED_DRIVE) > 0 {
+    let u = List[string]();
+    push(ref u, "cmd");
+    push(ref u, "/c");
+    push(ref u, "subst " + G_MAPPED_DRIVE + ": /D");
+    process_run(u);
+  }
+  if G_KEEP_TEMP == 1 {
+    print("Artifacts kept at: " + G_TMP);
+  } else {
+    remove_tree(G_TMP);
+  }
+  if len(break_list) > 0 || len(skip_list) > 0 { exit(1); }
+}
+
+fn join_breaks(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + " | "; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn has(ref xs: List[string], x: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if get(ref xs, i) == x { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn find_gcc() -> string {
+  return find_in_path("gcc.exe");
+}
+
+fn compile_case(src_rel: string, exe: string) -> Res {
+  return compile_seed(src_rel, exe);
+}
+
+// Returns "" on success (ok recorded by caller) or the break message.
+fn pe_break(name: string, exe: string) -> string {
+  let errs = pe_header_errors(exe);
+  if len(errs) == 0 { return ""; }
+  return name + " (PE header): " + join_errs(ref errs);
+}
+
+fn expect42(name: string, run: Res, detail: string) -> string {
+  if run.exit != 0 || run.out != "42\n" {
+    return name + " (exit " + str(run.exit) + ", stdout '" +
+           escape_nl(run.out) + "'): " + detail;
+  }
+  return "";
+}
+
+fn lock_holder_exe() -> string {
+  let holder = G_TMP + "/lock_holder.exe";
+  if file_exists(holder) { return holder; }
+  let src = G_TMP + "/lock_holder.c";
+  write_file(src,
+    "#include <windows.h>\n" +
+    "#include <stdio.h>\n" +
+    "#include <string.h>\n" +
+    "int main(int argc, char **argv) {\n" +
+    "  DWORD share = strcmp(argv[2], \"deny\") == 0 ? 0 :\n" +
+    "      (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);\n" +
+    "  HANDLE h = CreateFileA(argv[1], GENERIC_READ | GENERIC_WRITE, share,\n" +
+    "                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);\n" +
+    "  if (h == INVALID_HANDLE_VALUE) return 2;\n" +
+    "  if (strcmp(argv[2], \"lock\") == 0) {\n" +
+    "    OVERLAPPED ov; ZeroMemory(&ov, sizeof(ov));\n" +
+    "    if (!LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK, 0, 8192, 0, &ov)) return 3;\n" +
+    "  }\n" +
+    "  FILE *f = fopen(argv[3], \"w\");\n" +
+    "  if (f) { fputs(\"ready\", f); fclose(f); }\n" +
+    "  Sleep(30000);\n" +
+    "  return 0;\n" +
+    "}\n");
+  let gcc = find_gcc();
+  if len(gcc) == 0 { return ""; }
+  let a = List[string]();
+  push(ref a, "-O2");
+  push(ref a, "-o");
+  push(ref a, holder);
+  push(ref a, src);
+  let r = inv(gcc, ref a, G_TMP, G_COMPILE_TIMEOUT);
+  if r.exit != 0 { return ""; }
+  return holder;
+}
+
+fn hold_lock(file: string, mode: string, ready: string) -> bool {
+  let holder = lock_holder_exe();
+  if len(holder) == 0 { return false; }
+  let a = List[string]();
+  push(ref a, file);
+  push(ref a, mode);
+  push(ref a, ready);
+  spawn_detached(holder, ref a, G_TMP);
+  return poll_ready(ready, 5);
+}
+
+fn run_focused(ref ok_list: List[string], ref break_list: List[string]) {
+  // try_composition
+  {
+    let exe = G_TMP + "/try-composition.exe";
+    let c = compile_case("tests/windows/try_composition.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "try_composition (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let want = "true\nnumber error\n91\ndynamic 123\nindexed 23\nresource error\n9\ntrue\n";
+      if run.exit != 0 || run.out != want {
+        push(ref break_list, "try_composition (exit " + str(run.exit) +
+             ", stdout '" + trim(run.out) + "')");
+      } else {
+        push(ref ok_list, "try_composition");
+      }
+    }
+  }
+  // try_file_resource
+  {
+    let exe = G_TMP + "/try-file-resource.exe";
+    let c = compile_case("tests/windows/try_file_resource.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "try_file_resource (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let want = "2\ntrue\nfailed as expected\ntrue\nlocal failed as expected\ntrue\n5\n6\ntrue\npair failed as expected\ntrue\nlocal pair failed as expected\ntrue\nopen failed as expected\ntrue\nmove failed as expected\ntrue\n1\n1\n73\ntrue\nargument failure\ntrue\n1\n71\ntrue\n1\ntrue\nargument failure\ntrue\n1\n72\ntrue\nargument failure\ntrue\n1\n74\ntrue\n1\n75\ntrue\nreverse failed as expected\ntrue\n1\n76\ntrue\n";
+      if run.exit != 0 || run.out != want {
+        push(ref break_list, "try_file_resource (exit " + str(run.exit) +
+             ", stdout '" + trim(run.out) + "')");
+      } else {
+        push(ref ok_list, "try_file_resource");
+      }
+    }
+  }
+  // struct_field_order
+  {
+    let exe = G_TMP + "/struct-field-order.exe";
+    let c = compile_case("tests/windows/struct_field_order.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "struct_field_order (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let want = "1\n2\n4\n3\n1\n2\n4\n3\n1\n2\n4\n3\n";
+      if run.exit != 0 || run.out != want {
+        push(ref break_list, "struct_field_order (exit " + str(run.exit) +
+             ", stdout '" + trim(run.out) + "')");
+      } else {
+        push(ref ok_list, "struct_field_order");
+      }
+    }
+  }
+  // resource_list
+  {
+    let exe = G_TMP + "/resource-list.exe";
+    let c = compile_case("tests/windows/resource_list.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "resource_list (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let want = "9\n22\n9\n22\n2\n11\n33\n11\n33\n0\ntrue\nfailed\ntrue\n1\n1\n1\ntrue\n1\ntrue\n";
+      if run.exit != 0 || run.out != want {
+        push(ref break_list, "resource_list (exit " + str(run.exit) +
+             ", stdout '" + trim(run.out) + "')");
+      } else {
+        push(ref ok_list, "resource_list");
+      }
+    }
+  }
+  // list_index
+  {
+    let exe = G_TMP + "/list-index.exe";
+    let c = compile_case("tests/windows/list_index.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "list_index (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let want = "1\n2\n9\n1\n2\n5\n7\n2\nnew\ndynamic 17\ndynamic 17\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n44\n1\nindex failure\nindex failure\ntrue\n";
+      if run.exit != 0 || run.out != want {
+        push(ref break_list, "list_index (exit " + str(run.exit) +
+             ", stdout '" + trim(run.out) + "')");
+      } else {
+        push(ref ok_list, "list_index");
+      }
+    }
+  }
+  // struct_literal_arg
+  {
+    let exe = G_TMP + "/struct-literal-arg.exe";
+    let c = compile_case("tests/windows/struct_literal_arg.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "struct_literal_arg (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let want = "1\n2\n7\n8\n1\n2\n4\n3\n8\nfailure\nfailure\nfailure\nfailure\nfailure\n2\ntrue\nfailure\ntrue\n";
+      if run.exit != 0 || run.out != want {
+        push(ref break_list, "struct_literal_arg (exit " + str(run.exit) +
+             ", stdout '" + trim(run.out) + "')");
+      } else {
+        push(ref ok_list, "struct_literal_arg");
+      }
+    }
+  }
+  // bounds cases: nonzero exit + bounds diagnostic mentioning index out of bounds in List
+  let bounds_cases = words_of("list_index_oob_read list_index_oob_write resource_list_oob");
+  let bi = 0;
+  while bi < len(bounds_cases) {
+    let name = get(ref bounds_cases, bi);
+    let exe = G_TMP + "/" + name + ".exe";
+    let c = compile_case("tests/windows/" + name + ".sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, name + " (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      if run.exit == 0 ||
+         !contains(run.out + run.err, "index out of bounds in List") {
+        push(ref break_list, name + " did not report the bounds error");
+      } else {
+        push(ref ok_list, name);
+      }
+    }
+    bi = bi + 1;
+  }
+
+  // fd_limit (+PE)
+  {
+    let exe = G_TMP + "/windows-fd-limit.exe";
+    let c = compile_case("tests/windows/fd_limit.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "fd_limit (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("fd_limit", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let dir = G_DRIVE_ROOT + "run-fd-limit";
+        mkdir_p(dir);
+        let run = run_exe(exe, dir, G_CASE_TIMEOUT);
+        if run.exit != 0 || run.out != "io error\n" {
+          push(ref break_list, "fd_limit (exit " + str(run.exit) +
+               ", stdout '" + trim(run.out) +
+               "'): expected recoverable EMFILE");
+        } else {
+          push(ref ok_list, "fd_limit");
+        }
+      }
+    }
+  }
+  // open_directory_failure (+PE)
+  {
+    let exe = G_TMP + "/windows-open-directory-failure.exe";
+    let c = compile_case("tests/windows/open_directory_failure.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "open_directory_failure (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("open_directory_failure", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let path = G_TMP + "/directory-as-file";
+        mkdir_p(path);
+        let a = List[string]();
+        push(ref a, path);
+        let run = inv(exe, ref a, G_TMP, G_CASE_TIMEOUT);
+        if run.exit != 0 || run.out != "permission denied\n" {
+          push(ref break_list, "open_directory_failure (exit " + str(run.exit) +
+               ", stdout '" + escape_nl(run.out) +
+               "'): expected EACCES from CreateFileW");
+        } else {
+          push(ref ok_list, "open_directory_failure");
+        }
+      }
+    }
+  }
+  // beneath (+PE)
+  {
+    let exe = G_TMP + "/windows-beneath.exe";
+    let c = compile_case("tests/windows/beneath.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "beneath (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("beneath", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let base = G_DRIVE_ROOT + "run-beneath";
+        let root = base + "/root";
+        let outside = base + "/outside";
+        let sibling = base + "/root-sibling";
+        mkdir_p(root + "/sub");
+        mkdir_p(outside);
+        mkdir_p(sibling);
+        write_text(root + "/sub/safe.txt", "safe text");
+        write_text(outside + "/secret.txt", "secret");
+        write_text(sibling + "/secret.txt", "sibling");
+        let failures = List[string]();
+        {
+          let a = List[string]();
+          push(ref a, root);
+          push(ref a, "sub/safe.txt");
+          let run = inv(exe, ref a, G_DRIVE_ROOT, G_CASE_TIMEOUT);
+          if run.exit != 0 || run.out != "OK:safe text\n" {
+            push(ref failures, "inside file was not read (exit " + str(run.exit) +
+                 ", stdout '" + escape_nl(run.out) + "')");
+          }
+        }
+        {
+          let a = List[string]();
+          push(ref a, root);
+          push(ref a, "../outside/secret.txt");
+          let run = inv(exe, ref a, G_DRIVE_ROOT, G_CASE_TIMEOUT);
+          if run.exit != 0 || run.out != "ERR:io error\n" {
+            push(ref failures, "parent traversal was not refused (exit " + str(run.exit) +
+                 ", stdout '" + escape_nl(run.out) + "')");
+          }
+        }
+        {
+          let a = List[string]();
+          push(ref a, root);
+          push(ref a, "../root-sibling/secret.txt");
+          let run = inv(exe, ref a, G_DRIVE_ROOT, G_CASE_TIMEOUT);
+          if run.exit != 0 || run.out != "ERR:io error\n" {
+            push(ref failures, "root-prefix sibling was not refused (exit " + str(run.exit) +
+                 ", stdout '" + escape_nl(run.out) + "')");
+          }
+        }
+        let junction = root + "/escape";
+        let mk = List[string]();
+        push(ref mk, "cmd");
+        push(ref mk, "/c");
+        push(ref mk, "mklink /J \"" + replace_all(junction, "/", "\\") +
+                     "\" \"" + replace_all(outside, "/", "\\") + "\" >nul");
+        if process_run(mk) != 0 {
+          push(ref failures, "junction fixture failed: mklink exit " +
+               str(process_status()));
+        } else {
+          let a = List[string]();
+          push(ref a, root);
+          push(ref a, "escape/secret.txt");
+          let run = inv(exe, ref a, G_DRIVE_ROOT, G_CASE_TIMEOUT);
+          if run.exit != 0 || run.out != "ERR:io error\n" {
+            push(ref failures, "junction escape was not refused (exit " + str(run.exit) +
+                 ", stdout '" + escape_nl(run.out) + "')");
+          }
+        }
+        if len(failures) > 0 {
+          push(ref break_list, "beneath (" + join_errs(ref failures) + ")");
+        } else {
+          push(ref ok_list, "beneath");
+        }
+      }
+    }
+  }
+  // read_dir (+PE)
+  {
+    let exe = G_TMP + "/windows-read-dir.exe";
+    let c = compile_case("tests/windows/read_dir.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "read_dir (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("read_dir", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let fixture = G_DRIVE_ROOT + "run-read-dir";
+        mkdir_p(fixture + "/omega");
+        write_text(fixture + "/zulu.txt", "z");
+        write_text(fixture + "/beta.txt", "bb");
+        write_text(fixture + "/aardvark.txt", "aaa");
+        write_text(fixture + "/café.txt", "utf8");
+        let run = run_exe(exe, fixture, G_CASE_TIMEOUT);
+        let want = "aardvark.txt\t3\tf\nbeta.txt\t2\tf\ncafé.txt\t4\tf\nomega\t0\td\nzulu.txt\t1\tf\n\n";
+        if run.exit != 0 || run.out != want {
+          push(ref break_list, "read_dir (exit " + str(run.exit) +
+               ", output '" + trim(run.out) +
+               "'): expected sorted names, sizes and kinds");
+        } else {
+          push(ref ok_list, "read_dir");
+        }
+      }
+    }
+  }
+  // read_dir_file_failure (+PE)
+  {
+    let exe = G_TMP + "/windows-read-dir-file-failure.exe";
+    let c = compile_case("tests/windows/read_dir_file_failure.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "read_dir_file_failure (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("read_dir_file_failure", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let path = G_TMP + "/read-dir-regular-file.txt";
+        write_text(path, "not a directory");
+        let a = List[string]();
+        push(ref a, path);
+        let run = inv(exe, ref a, G_TMP, G_CASE_TIMEOUT);
+        if run.exit != 0 || run.out != "not a directory\n" {
+          push(ref break_list, "read_dir_file_failure (exit " + str(run.exit) +
+               ", stdout '" + escape_nl(run.out) + "'): expected ENOTDIR");
+        } else {
+          push(ref ok_list, "read_dir_file_failure");
+        }
+      }
+    }
+  }
+  // long_path (+PE)
+  {
+    let exe = G_TMP + "/windows-long-path.exe";
+    let c = compile_case("tests/windows/long_path.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "long_path (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("long_path", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let dir = G_DRIVE_ROOT + "run-long-path";
+        mkdir_p(dir);
+        let run = run_exe(exe, dir, G_CASE_TIMEOUT);
+        if run.exit != 0 || run.out != "refused\n0\n" {
+          push(ref break_list, "long_path (exit " + str(run.exit) +
+               ", stdout '" + trim(run.out) +
+               "'): expected recoverable ENAMETOOLONG");
+        } else {
+          push(ref ok_list, "long_path");
+        }
+      }
+    }
+  }
+  // arena_growth (+PE)
+  {
+    let exe = G_TMP + "/windows-arena-growth.exe";
+    let c = compile_case("tests/windows/arena_growth.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "arena_growth (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("arena_growth", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+        if run.exit != 0 || run.out != "42\n" {
+          push(ref break_list, "arena_growth (exit " + str(run.exit) +
+               ", stdout '" + escape_nl(run.out) + "'): expected 42");
+        } else {
+          push(ref ok_list, "arena_growth");
+        }
+      }
+    }
+  }
+  // read_failure (+PE, byte-lock fixture held by a helper process)
+  {
+    let exe = G_TMP + "/windows-read-failure.exe";
+    let c = compile_case("tests/windows/read_failure.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "read_failure (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("read_failure", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let dir = G_DRIVE_ROOT + "run-read-failure";
+        mkdir_p(dir);
+        let path = dir + "/locked.txt";
+        write_text(path, "locked");
+        let ready = G_TMP + "/read-failure.ready";
+        if !hold_lock(path, "lock", ready) {
+          push(ref break_list, "read_failure (lock fixture): holder did not lock");
+        } else {
+          let a = List[string]();
+          push(ref a, path);
+          let run = inv(exe, ref a, dir, G_CASE_TIMEOUT);
+          kill_image("lock_holder.exe");
+          if run.exit != 0 || run.out != "ERR:permission denied\n" {
+            push(ref break_list, "read_failure (exit " + str(run.exit) +
+                 ", stdout '" + escape_nl(run.out) +
+                 "'): expected recoverable permission error");
+          } else {
+            push(ref ok_list, "read_failure");
+          }
+        }
+      }
+    }
+  }
+  // open_sharing_failure (+PE, deny-share fixture)
+  {
+    let exe = G_TMP + "/windows-open-sharing-failure.exe";
+    let c = compile_case("tests/windows/open_sharing_failure.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "open_sharing_failure (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("open_sharing_failure", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let path = G_TMP + "/open-sharing-locked.txt";
+        write_text(path, "locked");
+        let ready = G_TMP + "/open-sharing.ready";
+        if !hold_lock(path, "deny", ready) {
+          push(ref break_list, "open_sharing_failure (fixture): holder did not open");
+        } else {
+          let a = List[string]();
+          push(ref a, path);
+          let run = inv(exe, ref a, G_TMP, G_CASE_TIMEOUT);
+          kill_image("lock_holder.exe");
+          if run.exit != 0 || run.out != "permission denied\n" {
+            push(ref break_list, "open_sharing_failure (exit " + str(run.exit) +
+                 ", stdout '" + escape_nl(run.out) +
+                 "'): expected EACCES from ERROR_SHARING_VIOLATION");
+          } else {
+            push(ref ok_list, "open_sharing_failure");
+          }
+        }
+      }
+    }
+  }
+  // invalid_handle_read (+PE)
+  {
+    let exe = G_TMP + "/windows-invalid-handle-read.exe";
+    let c = compile_case("tests/windows/invalid_handle_read.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "invalid_handle_read (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("invalid_handle_read", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let path = G_TMP + "/invalid-handle-read.txt";
+        write_text(path, "stale");
+        let a = List[string]();
+        push(ref a, path);
+        let run = inv(exe, ref a, G_TMP, G_CASE_TIMEOUT);
+        if run.exit != 0 || run.out != "42\n" {
+          push(ref break_list, "invalid_handle_read (exit " + str(run.exit) +
+               ", stdout '" + escape_nl(run.out) + "'): expected EBADF mapping");
+        } else {
+          push(ref ok_list, "invalid_handle_read");
+        }
+      }
+    }
+  }
+  // write_failure (+PE)
+  {
+    let exe = G_TMP + "/windows-write-failure.exe";
+    let c = compile_case("tests/windows/write_failure.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "write_failure (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("write_failure", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let dir = G_DRIVE_ROOT + "run-write-failure";
+        mkdir_p(dir);
+        let run = run_exe(exe, dir, G_CASE_TIMEOUT);
+        let file_bytes = read_or_empty(dir + "/write_failure.tmp");
+        if run.exit != 1 || run.err != "seedc: I/O error or file too large\n" ||
+           file_bytes != "seed" {
+          push(ref break_list, "write_failure (exit " + str(run.exit) +
+               ", stderr '" + trim(run.err) +
+               "'): expected io error and unchanged file");
+        } else {
+          push(ref ok_list, "write_failure");
+        }
+      }
+    }
+  }
+  // rebase_loader (gcc-built C probe)
+  {
+    let exe = G_TMP + "/windows-rebase-hold.exe";
+    let c = compile_case("tests/windows/rebase_hold.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "rebase_loader (Seed compile): " + trim(c.err));
+    } else {
+      let gcc = find_gcc();
+      if len(gcc) == 0 {
+        push(ref break_list, "rebase_loader (gcc.exe not found)");
+      } else {
+        let probe = G_TMP + "/rebase_loader.exe";
+        let pa = List[string]();
+        push(ref pa, "-O2");
+        push(ref pa, "-Wall");
+        push(ref pa, "-Wextra");
+        push(ref pa, "-o");
+        push(ref pa, probe);
+        push(ref pa, G_ROOT + "/tests/windows/rebase_loader.c");
+        let pc = inv(gcc, ref pa, G_ROOT, G_COMPILE_TIMEOUT);
+        if pc.exit != 0 {
+          push(ref break_list, "rebase_loader (probe compile): " + trim(pc.err));
+        } else {
+          let ra = List[string]();
+          push(ref ra, exe);
+          let run = inv(probe, ref ra, G_ROOT, 10);
+          if run.exit != 0 {
+            push(ref break_list, "rebase_loader (exit " + str(run.exit) +
+                 "): " + trim(run.err));
+          } else {
+            push(ref ok_list, "rebase_loader");
+          }
+        }
+      }
+    }
+  }
+  // ffi (+PE, gcc-built DLL)
+  {
+    let ffi_dir = G_TMP + "/ffi";
+    mkdir_p(ffi_dir);
+    let gcc = find_gcc();
+    if len(gcc) == 0 {
+      push(ref break_list, "ffi (gcc.exe not found)");
+    } else {
+      let dll = ffi_dir + "/seedffi.dll";
+      let da = List[string]();
+      push(ref da, "-shared");
+      push(ref da, "-O2");
+      push(ref da, "-o");
+      push(ref da, dll);
+      push(ref da, G_ROOT + "/tests/windows/ffi_native.c");
+      let dc = inv(gcc, ref da, G_ROOT, G_COMPILE_TIMEOUT);
+      if dc.exit != 0 {
+        push(ref break_list, "ffi (DLL compile): " + trim(dc.err));
+      } else {
+        let exe = ffi_dir + "/windows-ffi.exe";
+        let c = compile_case("tests/windows/ffi.sd", exe);
+        if c.exit != 0 {
+          push(ref break_list, "ffi (Seed compile): " + trim(c.err));
+        } else {
+          let pb = pe_break("ffi", exe);
+          if len(pb) > 0 {
+            push(ref break_list, pb);
+          } else {
+            let run = run_exe(exe, ffi_dir, G_CASE_TIMEOUT);
+            let msg = expect42("ffi", run,
+              "expected native ABI and CRT TLS checks to print 42");
+            if len(msg) > 0 {
+              push(ref break_list, msg);
+            } else {
+              push(ref ok_list, "ffi");
+            }
+          }
+        }
+      }
+    }
+  }
+  // task_close
+  {
+    let exe = G_TMP + "/windows-task-close.exe";
+    let c = compile_case("tests/windows/task_close.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "task_close (compile): " + trim(c.err));
+    } else {
+      let dir = G_TMP + "/task-close-run";
+      mkdir_p(dir);
+      let run = run_exe(exe, dir, G_CASE_TIMEOUT);
+      if run.exit != 0 || run.out != "42\n" ||
+         !file_exists(dir + "/task-close.txt") {
+        push(ref break_list, "task_close (exit " + str(run.exit) +
+             ", stdout '" + escape_nl(run.out) +
+             "'): expected the child to close its transferred file");
+      } else {
+        push(ref ok_list, "task_close");
+      }
+    }
+  }
+  // task_file_io
+  {
+    let exe = G_TMP + "/windows-task-file-io.exe";
+    let c = compile_case("tests/windows/task_file_io.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "task_file_io (compile): " + trim(c.err));
+    } else {
+      let dir = G_TMP + "/task-file-io-run";
+      mkdir_p(dir);
+      let run = run_exe(exe, dir, G_CASE_TIMEOUT);
+      let fa = read_or_empty(dir + "/task-file-a.txt");
+      let fb = read_or_empty(dir + "/task-file-b.txt");
+      let fo = read_or_empty(dir + "/task-file-owned.txt");
+      if run.exit != 0 || run.out != "42\n" || fa != "written by child" ||
+         fb != "written by child" || fo != "written through moved handle" {
+        push(ref break_list, "task_file_io (exit " + str(run.exit) +
+             ", stdout '" + escape_nl(run.out) +
+             "'): expected concurrent reads, writes, and transferred-handle ownership");
+      } else {
+        push(ref ok_list, "task_file_io");
+      }
+    }
+  }
+  // task_directory_services
+  {
+    let exe = G_TMP + "/windows-task-directory-services.exe";
+    let c = compile_case("tests/windows/task_directory_services.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "task_directory_services (compile): " + trim(c.err));
+    } else {
+      let dir = G_TMP + "/task-directory-services-run";
+      mkdir_p(dir + "/dir-a");
+      mkdir_p(dir + "/dir-b");
+      mkdir_p(dir + "/root-a");
+      mkdir_p(dir + "/root-b");
+      write_text(dir + "/dir-a/a-only.txt", "A");
+      write_text(dir + "/dir-b/b-only.txt", "B");
+      write_text(dir + "/root-a/inside.txt", "beneath-a");
+      write_text(dir + "/root-b/inside.txt", "beneath-b");
+      let run = run_exe(exe, dir, G_CASE_TIMEOUT);
+      let la = read_or_empty(dir + "/list-a.txt");
+      let lb = read_or_empty(dir + "/list-b.txt");
+      let ba = read_or_empty(dir + "/beneath-a.txt");
+      let bb = read_or_empty(dir + "/beneath-b.txt");
+      if run.exit != 0 || run.out != "42\n" ||
+         !contains(la, "a-only.txt") || contains(la, "b-only.txt") ||
+         !contains(lb, "b-only.txt") || contains(lb, "a-only.txt") ||
+         ba != "beneath-a" || bb != "beneath-b" {
+        push(ref break_list, "task_directory_services (exit " + str(run.exit) +
+             ", stdout '" + escape_nl(run.out) +
+             "'): expected isolated concurrent directory and beneath results");
+      } else {
+        push(ref ok_list, "task_directory_services");
+      }
+    }
+  }
+  // net_random_u16 (+PE)
+  {
+    let exe = G_TMP + "/windows-net-random.exe";
+    let c = compile_case("tests/windows/net_random_u16.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "net_random_u16 (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("net_random_u16", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+        let v = to_int(run.out, 0 - 1);
+        if run.exit != 0 || v < 0 || v > 65535 {
+          push(ref break_list, "net_random_u16 (exit " + str(run.exit) +
+               ", stdout '" + trim(run.out) + "'): expected a u16 value");
+        } else {
+          push(ref ok_list, "net_random_u16");
+        }
+      }
+    }
+  }
+  // net_tcp (+PE)
+  {
+    let exe = G_TMP + "/windows-net-tcp.exe";
+    let c = compile_case("tests/windows/net_tcp.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "net_tcp (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("net_tcp", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+        let msg = expect42("net_tcp", run,
+          "expected the loopback payload check to print 42");
+        if len(msg) > 0 { push(ref break_list, msg); }
+        else { push(ref ok_list, "net_tcp"); }
+      }
+    }
+  }
+  // net_tcp_addr
+  {
+    let exe = G_TMP + "/windows-net-tcp-addr.exe";
+    let c = compile_case("tests/windows/net_tcp_addr.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "net_tcp_addr (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let msg = expect42("net_tcp_addr", run,
+        "expected the address-based payload check to print 42");
+      if len(msg) > 0 { push(ref break_list, msg); }
+      else { push(ref ok_list, "net_tcp_addr"); }
+    }
+  }
+  // net_accept_wait
+  {
+    let exe = G_TMP + "/windows-net-accept-wait.exe";
+    let c = compile_case("tests/windows/net_accept_wait.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "net_accept_wait (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let msg = expect42("net_accept_wait", run,
+        "expected the worker accept check to print 42");
+      if len(msg) > 0 { push(ref break_list, msg); }
+      else { push(ref ok_list, "net_accept_wait"); }
+    }
+  }
+  // net_dup
+  {
+    let exe = G_TMP + "/windows-net-dup.exe";
+    let c = compile_case("tests/windows/net_dup.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "net_dup (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let msg = expect42("net_dup", run,
+        "expected the shared socket check to print 42");
+      if len(msg) > 0 { push(ref break_list, msg); }
+      else { push(ref ok_list, "net_dup"); }
+    }
+  }
+  // net_ipv6 (+PE)
+  {
+    let exe = G_TMP + "/windows-net-ipv6.exe";
+    let c = compile_case("tests/windows/net_ipv6.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "net_ipv6 (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("net_ipv6", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+        let msg = expect42("net_ipv6", run,
+          "expected the IPv6 loopback payload check to print 42");
+        if len(msg) > 0 { push(ref break_list, msg); }
+        else { push(ref ok_list, "net_ipv6"); }
+      }
+    }
+  }
+  // net_udp / net_udp6 (gcc echo server)
+  run_udp_cases(ref ok_list, ref break_list);
+  // net_connect_timeout (+PE)
+  {
+    let exe = G_TMP + "/windows-net-connect-timeout.exe";
+    let c = compile_case("tests/windows/net_connect_timeout.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "net_connect_timeout (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("net_connect_timeout", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let tmo = G_CASE_TIMEOUT;
+        if tmo < 15 { tmo = 15; }
+        let run = run_exe(exe, G_TMP, tmo);
+        let msg = expect42("net_connect_timeout", run,
+          "expected bounded IPv6 connect failure to print 42");
+        if len(msg) > 0 { push(ref break_list, msg); }
+        else { push(ref ok_list, "net_connect_timeout"); }
+      }
+    }
+  }
+  // web_crawl_system_dns
+  run_web_crawl(ref ok_list, ref break_list);
+  // http_windows
+  run_http_windows(ref ok_list, ref break_list);
+  // system_dns (+PE)
+  {
+    let exe = G_TMP + "/windows-system-dns.exe";
+    let c = compile_case("tests/windows/system_dns_config.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "system_dns (compile): " + trim(c.err));
+    } else {
+      let pb = pe_break("system_dns", exe);
+      if len(pb) > 0 {
+        push(ref break_list, pb);
+      } else {
+        let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+        let msg = expect42("system_dns", run,
+          "expected hosts and resolver configuration checks to pass");
+        if len(msg) > 0 { push(ref break_list, msg); }
+        else { push(ref ok_list, "system_dns"); }
+      }
+    }
+  }
+  // openssl TLS block (only when nothing broke before it, as in the .ps1)
+  run_openssl_block(ref ok_list, ref break_list);
+  // syscall_unsupported
+  {
+    let exe = G_TMP + "/windows-syscall-unsupported.exe";
+    let c = compile_case("tests/windows/syscall_unsupported.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "syscall_unsupported (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let msg = expect42("syscall_unsupported", run, "expected ENOSYS");
+      if len(msg) > 0 { push(ref break_list, msg); }
+      else { push(ref ok_list, "syscall_unsupported"); }
+    }
+  }
+  // signal_control
+  {
+    let exe = G_TMP + "/windows-signal-control.exe";
+    let c = compile_case("tests/windows/signal_control.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "signal_control (compile): " + trim(c.err));
+    } else {
+      let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+      let msg = expect42("signal_control", run,
+        "expected synthetic signal descriptor lifecycle and polling to pass");
+      if len(msg) > 0 { push(ref break_list, msg); }
+      else { push(ref ok_list, "signal_control"); }
+    }
+  }
+}
+
+fn run_udp_cases(ref ok_list: List[string], ref break_list: List[string]) {
+  let gcc = find_gcc();
+  if len(gcc) == 0 {
+    push(ref break_list, "net_udp (gcc.exe not found)");
+    return;
+  }
+  let server = G_TMP + "/udp-echo.exe";
+  let sa = List[string]();
+  push(ref sa, "-O2");
+  push(ref sa, "-Wall");
+  push(ref sa, "-Wextra");
+  push(ref sa, "-o");
+  push(ref sa, server);
+  push(ref sa, G_ROOT + "/tests/windows/udp_echo.c");
+  push(ref sa, "-lws2_32");
+  let sb = inv(gcc, ref sa, G_ROOT, G_COMPILE_TIMEOUT);
+  if sb.exit != 0 {
+    push(ref break_list, "net_udp (server compile): " + trim(sb.err));
+    return;
+  }
+  let names = words_of("net_udp net_udp6");
+  let fams = words_of("4 6");
+  let ports = words_of("39274 39275");
+  let srcs = words_of("net_udp.sd net_udp6.sd");
+  let i = 0;
+  while i < len(names) {
+    let name = get(ref names, i);
+    let exe = G_TMP + "/" + name + ".exe";
+    let c = compile_case("tests/windows/" + get(ref srcs, i), exe);
+    if c.exit != 0 {
+      push(ref break_list, name + " (compile): " + trim(c.err));
+    } else {
+      let ready = G_TMP + "/" + name + ".ready";
+      let sargs = List[string]();
+      push(ref sargs, get(ref fams, i));
+      push(ref sargs, get(ref ports, i));
+      push(ref sargs, ready);
+      spawn_detached(server, ref sargs, G_TMP);
+      let bound = poll_ready(ready, 3);
+      if !bound {
+        push(ref break_list, name + " (server did not bind)");
+      } else {
+        let run = run_exe(exe, G_TMP, G_CASE_TIMEOUT);
+        let msg = expect42(name, run,
+          "expected the UDP reply check to print 42");
+        if len(msg) > 0 { push(ref break_list, msg); }
+        else { push(ref ok_list, name); }
+      }
+      kill_image("udp-echo.exe");
+      let rm = List[string]();
+      push(ref rm, ready);
+      remove(ready);
+    }
+    i = i + 1;
+  }
+}
+
+fn run_web_crawl(ref ok_list: List[string], ref break_list: List[string]) {
+  let server_exe = G_TMP + "/windows-web-crawl-server.exe";
+  let sc = compile_case("tests/windows/web_crawl_server.sd", server_exe);
+  if sc.exit != 0 {
+    push(ref break_list, "web_crawl_system_dns (server compile): " + trim(sc.err));
+    return;
+  }
+  let client_exe = G_TMP + "/windows-web-crawl-client.exe";
+  let cc2 = compile_case("tests/windows/web_crawl_system_dns.sd", client_exe);
+  if cc2.exit != 0 {
+    push(ref break_list, "web_crawl_system_dns (client compile): " + trim(cc2.err));
+    return;
+  }
+  let ready = G_TMP + "/web-crawl.ready";
+  let sargs = List[string]();
+  push(ref sargs, "39276");
+  push(ref sargs, ready);
+  spawn_detached(server_exe, ref sargs, G_TMP);
+  if !poll_ready(ready, 5) {
+    push(ref break_list, "web_crawl_system_dns (server did not become ready)");
+  } else {
+    let ca = List[string]();
+    push(ref ca, "39276");
+    let run = inv(client_exe, ref ca, G_TMP, G_CASE_TIMEOUT);
+    let msg = expect42("web_crawl_system_dns", run,
+      "expected a successful localhost crawl");
+    if len(msg) > 0 { push(ref break_list, msg); }
+    else { push(ref ok_list, "web_crawl_system_dns"); }
+  }
+  kill_image("windows-web-crawl-server.exe");
+  remove(ready);
+}
+
+fn run_http_windows(ref ok_list: List[string], ref break_list: List[string]) {
+  let server_exe = G_TMP + "/windows-http-server.exe";
+  let client_exe = G_TMP + "/windows-http-client.exe";
+  let sc = compile_case("tests/windows/http_server.sd", server_exe);
+  let cc2 = compile_case("tests/windows/http_client.sd", client_exe);
+  if sc.exit != 0 || cc2.exit != 0 {
+    let e = trim(cc2.err);
+    if sc.exit != 0 { e = trim(sc.err); }
+    push(ref break_list, "http_windows (Seed compile): " + e);
+    return;
+  }
+  let ready = G_TMP + "/http.ready";
+  let sargs = List[string]();
+  push(ref sargs, "39278");
+  push(ref sargs, ready);
+  spawn_detached(server_exe, ref sargs, G_TMP);
+  if !poll_ready(ready, 5) {
+    push(ref break_list, "http_windows (Seed server did not become ready)");
+    kill_image("windows-http-server.exe");
+    remove(ready);
+    return;
+  }
+  let ca = List[string]();
+  push(ref ca, "39278");
+  let run = inv(client_exe, ref ca, G_TMP, G_CASE_TIMEOUT);
+  let gone = wait_image_gone("windows-http-server.exe",
+                             G_CASE_TIMEOUT * 1000);
+  if run.exit != 0 || run.out != "42\n" || !gone {
+    push(ref break_list, "http_windows (client exit " + str(run.exit) +
+         ", stdout '" + escape_nl(run.out) + "', server exit -1" +
+         "): expected one successful HTTP request and response");
+  } else {
+    push(ref ok_list, "http_windows");
+  }
+  kill_image("windows-http-server.exe");
+  remove(ready);
+}
+
+fn find_openssl() -> string {
+  let git_exe = find_in_path("git.exe");
+  if len(git_exe) > 0 {
+    // gitRoot = grandparent of git.exe's bin dir (mingw64 lives there).
+    let bin_dir = replace_all(git_exe, "\\", "/");
+    // strip file, then one more component
+    let i = len(bin_dir) - 1;
+    while i >= 0 && byte_at(bin_dir, i) != 47 { i = i - 1; }
+    let parent = bin_dir[0 .. i];
+    let j = i - 1;
+    while j >= 0 && byte_at(bin_dir, j) != 47 { j = j - 1; }
+    let git_root = parent[0 .. j];
+    let cand = git_root + "/mingw64/bin/openssl.exe";
+    if file_exists(cand) { return cand; }
+  }
+  return find_in_path("openssl.exe");
+}
+
+fn parent_dir(p: string) -> string {
+  let i = len(p) - 1;
+  while i >= 0 && byte_at(p, i) != 47 { i = i - 1; }
+  if i < 0 { return "."; }
+  return p[0 .. i];
+}
+
+fn run_openssl_block(ref ok_list: List[string], ref break_list: List[string]) {
+  let openssl = replace_all(find_openssl(), "\\", "/");
+  if len(openssl) == 0 {
+    push(ref break_list, "openssl_tls (OpenSSL 3 CLI not found)");
+    return;
+  }
+  let tls_dir = G_TMP + "/openssl-tls";
+  mkdir_p(tls_dir);
+  let openssl_bin = parent_dir(openssl);
+  let dlls = words_of("libssl-3-x64.dll libcrypto-3-x64.dll");
+  let di = 0;
+  while di < len(dlls) {
+    let dll_name = get(ref dlls, di);
+    let dll_path = openssl_bin + "/" + dll_name;
+    if !file_exists(dll_path) {
+      push(ref break_list, "openssl_tls (" + dll_name + " not found)");
+    } else {
+      write_file(tls_dir + "/" + dll_name, read_file(dll_path));
+    }
+    di = di + 1;
+  }
+  // The .ps1 only runs the TLS cases when nothing has broken so far.
+  if len(break_list) > 0 { return; }
+
+  let ca = List[string]();
+  push(ref ca, "req");
+  push(ref ca, "-x509");
+  push(ref ca, "-newkey");
+  push(ref ca, "rsa:2048");
+  push(ref ca, "-nodes");
+  push(ref ca, "-keyout");
+  push(ref ca, tls_dir + "/ca.key");
+  push(ref ca, "-out");
+  push(ref ca, tls_dir + "/ca.pem");
+  push(ref ca, "-days");
+  push(ref ca, "2");
+  push(ref ca, "-subj");
+  push(ref ca, "/CN=Seed Test CA");
+  push(ref ca, "-addext");
+  push(ref ca, "basicConstraints=critical,CA:TRUE");
+  push(ref ca, "-addext");
+  push(ref ca, "keyUsage=critical,keyCertSign,cRLSign");
+  let ca_run = inv(openssl, ref ca, tls_dir, G_COMPILE_TIMEOUT);
+  if ca_run.exit != 0 {
+    push(ref break_list, "openssl_tls (CA generation): " + trim(ca_run.err));
+    return;
+  }
+  let key_args = List[string]();
+  push(ref key_args, "req");
+  push(ref key_args, "-newkey");
+  push(ref key_args, "rsa:2048");
+  push(ref key_args, "-nodes");
+  push(ref key_args, "-keyout");
+  push(ref key_args, tls_dir + "/server.key");
+  push(ref key_args, "-out");
+  push(ref key_args, tls_dir + "/server.csr");
+  push(ref key_args, "-subj");
+  push(ref key_args, "/CN=localhost");
+  let key_run = inv(openssl, ref key_args, tls_dir, G_COMPILE_TIMEOUT);
+  write_text(tls_dir + "/server.ext",
+    "subjectAltName=DNS:localhost,IP:127.0.0.1\n" +
+    "extendedKeyUsage=serverAuth\n" +
+    "keyUsage=digitalSignature,keyEncipherment");
+  if key_run.exit != 0 {
+    push(ref break_list, "openssl_tls (server key generation): " +
+         trim(key_run.err));
+    return;
+  }
+  let sign_args = List[string]();
+  push(ref sign_args, "x509");
+  push(ref sign_args, "-req");
+  push(ref sign_args, "-in");
+  push(ref sign_args, tls_dir + "/server.csr");
+  push(ref sign_args, "-CA");
+  push(ref sign_args, tls_dir + "/ca.pem");
+  push(ref sign_args, "-CAkey");
+  push(ref sign_args, tls_dir + "/ca.key");
+  push(ref sign_args, "-CAcreateserial");
+  push(ref sign_args, "-out");
+  push(ref sign_args, tls_dir + "/server.pem");
+  push(ref sign_args, "-days");
+  push(ref sign_args, "2");
+  push(ref sign_args, "-extfile");
+  push(ref sign_args, tls_dir + "/server.ext");
+  let sign_run = inv(openssl, ref sign_args, tls_dir, G_COMPILE_TIMEOUT);
+  if sign_run.exit != 0 {
+    push(ref break_list, "openssl_tls (server certificate): " +
+         trim(sign_run.err));
+    return;
+  }
+  let other_args = List[string]();
+  push(ref other_args, "req");
+  push(ref other_args, "-x509");
+  push(ref other_args, "-newkey");
+  push(ref other_args, "rsa:2048");
+  push(ref other_args, "-nodes");
+  push(ref other_args, "-keyout");
+  push(ref other_args, tls_dir + "/other-ca.key");
+  push(ref other_args, "-out");
+  push(ref other_args, tls_dir + "/other-ca.pem");
+  push(ref other_args, "-days");
+  push(ref other_args, "2");
+  push(ref other_args, "-subj");
+  push(ref other_args, "/CN=Other Test CA");
+  push(ref other_args, "-addext");
+  push(ref other_args, "basicConstraints=critical,CA:TRUE");
+  push(ref other_args, "-addext");
+  push(ref other_args, "keyUsage=critical,keyCertSign,cRLSign");
+  let other_run = inv(openssl, ref other_args, tls_dir, G_COMPILE_TIMEOUT);
+  if other_run.exit != 0 {
+    push(ref break_list, "http_tls_windows (untrusted CA generation): " +
+         trim(other_run.err));
+  }
+
+  // openssl_tls against s_server
+  {
+    let exe = tls_dir + "/openssl-tls.exe";
+    let c = compile_case("tests/windows/openssl_tls.sd", exe);
+    if c.exit != 0 {
+      push(ref break_list, "openssl_tls (Seed compile): " + trim(c.err));
+    } else {
+      let sargs = List[string]();
+      push(ref sargs, "s_server");
+      push(ref sargs, "-accept");
+      push(ref sargs, "127.0.0.1:39277");
+      push(ref sargs, "-cert");
+      push(ref sargs, tls_dir + "/server.pem");
+      push(ref sargs, "-key");
+      push(ref sargs, tls_dir + "/server.key");
+      push(ref sargs, "-WWW");
+      push(ref sargs, "-quiet");
+      push(ref sargs, "-naccept");
+      push(ref sargs, "1");
+      spawn_detached(openssl, ref sargs, tls_dir);
+      sleep_ms(300);
+      let ca2 = List[string]();
+      push(ref ca2, "39277");
+      push(ref ca2, tls_dir + "/ca.pem");
+      let run = inv(exe, ref ca2, tls_dir, G_CASE_TIMEOUT);
+      kill_image("openssl.exe");
+      if run.exit != 0 || run.out != "42\n" {
+        push(ref break_list, "openssl_tls (exit " + str(run.exit) +
+             ", stdout '" + escape_nl(run.out) + "', stderr '" +
+             trim(run.err) +
+             "'): expected verified TLS handshake and HTTP response");
+      } else {
+        push(ref ok_list, "openssl_tls");
+      }
+    }
+  }
+
+  // http_tls_windows (Seed https server/client)
+  {
+    let server_exe = tls_dir + "/seed-https-server.exe";
+    let client_exe = tls_dir + "/seed-https-client.exe";
+    let sc = compile_case("tests/windows/http_tls_server.sd", server_exe);
+    let cc2 = compile_case("tests/windows/http_tls_client.sd", client_exe);
+    if sc.exit != 0 || cc2.exit != 0 {
+      let e = trim(cc2.err);
+      if sc.exit != 0 { e = trim(sc.err); }
+      push(ref break_list, "http_tls_windows (Seed compile): " + e);
+    } else {
+      let ready = tls_dir + "/seed-https.ready";
+      let sargs = List[string]();
+      push(ref sargs, "39279");
+      push(ref sargs, tls_dir + "/server.pem");
+      push(ref sargs, tls_dir + "/server.key");
+      push(ref sargs, ready);
+      spawn_detached(server_exe, ref sargs, tls_dir);
+      if !poll_ready(ready, 5) {
+        push(ref break_list, "http_tls_windows (Seed server did not become ready)");
+      } else {
+        let ca2 = List[string]();
+        push(ref ca2, "39279");
+        push(ref ca2, tls_dir + "/ca.pem");
+        push(ref ca2, tls_dir + "/other-ca.pem");
+        let run = inv(client_exe, ref ca2, tls_dir, G_CASE_TIMEOUT);
+        let msg = expect42("http_tls_windows", run,
+          "expected a trusted exchange and rejection of an untrusted CA and hostname mismatch");
+        if len(msg) > 0 { push(ref break_list, msg); }
+        else { push(ref ok_list, "http_tls_windows"); }
+      }
+      kill_image("seed-https-server.exe");
+      remove(ready);
+    }
+  }
+
+  // http_tls_concurrent
+  {
+    let server_exe = tls_dir + "/seed-https-pool-server.exe";
+    let client_exe = tls_dir + "/seed-https-pool-client.exe";
+    let sc = compile_case("tests/windows/http_tls_concurrent_server.sd", server_exe);
+    let cc2 = compile_case("tests/windows/http_tls_concurrent_client.sd", client_exe);
+    if sc.exit != 0 || cc2.exit != 0 {
+      let e = trim(cc2.err);
+      if sc.exit != 0 { e = trim(sc.err); }
+      push(ref break_list, "http_tls_concurrent (Seed compile): " + e);
+    } else {
+      let ready = tls_dir + "/seed-https-pool.ready";
+      let sargs = List[string]();
+      push(ref sargs, "39280");
+      push(ref sargs, tls_dir + "/server.pem");
+      push(ref sargs, tls_dir + "/server.key");
+      push(ref sargs, ready);
+      spawn_detached(server_exe, ref sargs, tls_dir);
+      if !poll_ready(ready, 5) {
+        push(ref break_list, "http_tls_concurrent (Seed server did not become ready)");
+      } else {
+        let ca2 = List[string]();
+        push(ref ca2, "39280");
+        push(ref ca2, tls_dir + "/ca.pem");
+        let run = inv(client_exe, ref ca2, tls_dir, G_CASE_TIMEOUT);
+        let msg = expect42("http_tls_concurrent", run,
+          "expected two concurrent trusted HTTPS exchanges");
+        if len(msg) > 0 { push(ref break_list, msg); }
+        else { push(ref ok_list, "http_tls_concurrent"); }
+      }
+      kill_image("seed-https-pool-server.exe");
+      remove(ready);
+    }
+  }
+
+  // http_tls_redirect
+  {
+    let server_exe = tls_dir + "/seed-https-redirect-server.exe";
+    let client_exe = tls_dir + "/seed-https-redirect-client.exe";
+    let sc = compile_case("tests/windows/http_tls_redirect_server.sd", server_exe);
+    let cc2 = compile_case("tests/windows/http_tls_redirect_client.sd", client_exe);
+    if sc.exit != 0 || cc2.exit != 0 {
+      let e = trim(cc2.err);
+      if sc.exit != 0 { e = trim(sc.err); }
+      push(ref break_list, "http_tls_redirect (Seed compile): " + e);
+    } else {
+      let ready = tls_dir + "/seed-https-redirect.ready";
+      let sargs = List[string]();
+      push(ref sargs, "39281");
+      push(ref sargs, tls_dir + "/server.pem");
+      push(ref sargs, tls_dir + "/server.key");
+      push(ref sargs, ready);
+      spawn_detached(server_exe, ref sargs, tls_dir);
+      if !poll_ready(ready, 5) {
+        push(ref break_list, "http_tls_redirect (Seed server did not become ready)");
+      } else {
+        let ca2 = List[string]();
+        push(ref ca2, "39281");
+        push(ref ca2, tls_dir + "/ca.pem");
+        let run = inv(client_exe, ref ca2, tls_dir, G_CASE_TIMEOUT);
+        let gone = wait_image_gone("seed-https-redirect-server.exe",
+                                   G_CASE_TIMEOUT * 1000);
+        if run.exit != 0 || run.out != "42\n" || !gone {
+          push(ref break_list, "http_tls_redirect (client exit " +
+               str(run.exit) + ", stdout '" + escape_nl(run.out) +
+               "', server exit -1, stderr '" + trim(run.err) +
+               "'): expected relative redirect following and redirect limit enforcement");
+        } else {
+          push(ref ok_list, "http_tls_redirect");
+        }
+      }
+      kill_image("seed-https-redirect-server.exe");
+      remove(ready);
+    }
+  }
+
+  // http_tls_timeout
+  {
+    let server_exe = tls_dir + "/seed-https-timeout-server.exe";
+    let sc = compile_case("tests/windows/http_tls_timeout_server.sd", server_exe);
+    if sc.exit != 0 {
+      push(ref break_list, "http_tls_timeout (Seed compile): " + trim(sc.err));
+    } else {
+      let result = tls_dir + "/seed-https-timeout.result";
+      let sargs = List[string]();
+      push(ref sargs, "39282");
+      push(ref sargs, tls_dir + "/server.pem");
+      push(ref sargs, tls_dir + "/server.key");
+      push(ref sargs, result);
+      spawn_detached(server_exe, ref sargs, tls_dir);
+      let ready = 0;
+      let deadline = clock_monotonic_ms() + 5000;
+      while clock_monotonic_ms() < deadline {
+        if trim(read_or_empty(result)) == "ready" {
+          ready = 1;
+          break;
+        }
+        sleep_ms(25);
+      }
+      if ready == 0 {
+        push(ref break_list, "http_tls_timeout (Seed server did not become ready)");
+      } else {
+        let ca2 = List[string]();
+        push(ref ca2, "s_client");
+        push(ref ca2, "-connect");
+        push(ref ca2, "127.0.0.1:39282");
+        push(ref ca2, "-servername");
+        push(ref ca2, "localhost");
+        push(ref ca2, "-CAfile");
+        push(ref ca2, tls_dir + "/ca.pem");
+        push(ref ca2, "-quiet");
+        let run = inv_keep(openssl, ref ca2, tls_dir, G_CASE_TIMEOUT);
+        let gone = wait_image_gone("seed-https-timeout-server.exe",
+                                   G_CASE_TIMEOUT * 1000);
+        let marker = read_or_empty(result);
+        if !gone {
+          push(ref break_list, "http_tls_timeout (server did not enforce request deadline)");
+        } else if !starts(trim(marker), "timed-out:") ||
+                  !contains(run.out, "408 Request Timeout") {
+          push(ref break_list, "http_tls_timeout (server exit -1, marker '" +
+               trim(marker) + "', client output '" + escape_nl(run.out) +
+               "', server stderr '')");
+        } else {
+          push(ref ok_list, "http_tls_timeout");
+        }
+      }
+      kill_image("openssl.exe");
+      kill_image("seed-https-timeout-server.exe");
+      remove(result);
+    }
+  }
+}
+

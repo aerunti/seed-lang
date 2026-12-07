@@ -27,7 +27,7 @@ The support-level definitions are in
 
 | Area | Windows status | Regression coverage and limits |
 |---|---|---|
-| Compiler and PE runtime | Supported | `tests/windows_corpus.ps1 -CheckInstructions`; stage-0 differential gate. |
+| Compiler and PE runtime | Supported | `seed_windows_corpus --check-instructions`; stage-0 differential gate. |
 | Files and paths | Supported subset | Open, read, write, close, directory listing, bounded reads, and UTF-8 paths. `43_try_open` and `49_try_read_file` cover missing paths; `open_directory_failure` covers `ERROR_ACCESS_DENIED`/`EACCES` when opening a directory as a regular file; `open_sharing_failure` covers `ERROR_SHARING_VIOLATION`/`EACCES`; `read_dir_file_failure` covers `ENOTDIR` for a regular file passed to `read_dir`; `write_failure` covers access denied; `read_failure` covers a locked file; `invalid_handle_read` covers stale-handle `EBADF` mapping. `task_file_io` repeats concurrent `write_file`/`read_file` cycles and checks transferred-handle ownership; `task_directory_services` repeats eight concurrent `read_dir` and `try_read_file_beneath` cycles on distinct roots. Handle-table allocation and retirement use an atomic lock, and directory enumeration keeps per-descriptor search data. |
 | Seed tasks | Supported | `spawn`, `join`, implicit task-scope waits, and `parallel_for`; see the task cases in the Windows corpus. |
 | Native FFI | Supported | Win64 ABI, multiple imported DLLs, and CRT thread-local state have native fixture coverage. |
