@@ -332,9 +332,40 @@ fn main() {
   push(ref seedc_args, "-Seedc");
   push(ref seedc_args, seedc);
 
-  run_gate("Windows import paths (backslash)",
-           G_ROOT + "/tests/windows_import_path.ps1",
-           ref seedc_args, ref failures);
+  {
+    print("gates: Windows import paths (backslash)");
+    let imp_exe = G_ROOT + "/.build/seed_windows_import_path.exe";
+    let imp_ok = 1;
+    if !file_exists(imp_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tools/seed/seed_windows_import_path.sd");
+      push(ref a, imp_exe);
+      push(ref a, "windows");
+      let old_cwd_i = cwd();
+      chdir(G_ROOT);
+      let rc_i = run_stream(ref a);
+      chdir(old_cwd_i);
+      if rc_i != 0 || !file_exists(imp_exe) { imp_ok = 0; }
+    }
+    if imp_ok == 0 {
+      push(ref failures, "Windows import paths (backslash) (windows import path tool build failed)");
+    } else {
+      let ia = List[string]();
+      push(ref ia, imp_exe);
+      push(ref ia, "--seedc");
+      push(ref ia, seedc);
+      let old_cwd_i2 = cwd();
+      chdir(G_ROOT);
+      let rc_i2 = run_stream(ref ia);
+      chdir(old_cwd_i2);
+      if rc_i2 != 0 {
+        push(ref failures, "Windows import paths (backslash) (exit " + str(rc_i2) + ")");
+      }
+    }
+  }
 
   if G_SKIP_DIFF == 0 {
     print("gates: stage-0 differential");

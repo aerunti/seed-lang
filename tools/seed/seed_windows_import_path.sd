@@ -1,0 +1,274 @@
+// seed_windows_import_path.sd — Windows import-path regression gate
+// (port of tests/windows_import_path.ps1). A source invoked through a
+// Windows backslash path must resolve its imports relative to that
+// source, not to the working directory; the same program through
+// forward slashes must keep working.
+//
+//   seed_windows_import_path --seedc PATH
+//
+// Env: SEED_ROOT not required; TEMP/TMP for the scratch tree.
+import "vendor/process.sd";
+
+let G_TMP = "";
+let G_SEEDC = "";
+let G_SEQ = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn errln_win(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    errln_win(msg);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + slash(path) + "\"");
+  process_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  if starts(p, "/") { return p; }
+  if len(p) > 2 && byte_at(p, 1) == 58 { return p; }
+  return slash(cwd()) + "/" + p;
+}
+
+// Runs file with args, stdout+stderr merged into one capture file
+// (the .ps1's `2>&1 | Out-String`). Returns the exit code; the merged
+// text is left in G_TMP/cap-<seq>.txt for the caller to read.
+fn inv_merge(file: string, ref args: List[string]) -> int {
+  G_SEQ = G_SEQ + 1;
+  let capf = G_TMP + "/cap-" + str(G_SEQ) + ".txt";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + slash(capf) + "\" 2>&1";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 60000);
+  if rc == 124 { return 124; }
+  return rc;
+}
+
+fn inv_stream(file: string, ref args: List[string]) -> int {
+  return proc_run_args(file, ref args);
+}
+
+fn proc_run_args(file: string, ref args: List[string]) -> int {
+  let a = List[string]();
+  push(ref a, file);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  return proc_run(a);
+}
+
+fn cap_path() -> string {
+  return G_TMP + "/cap-" + str(G_SEQ) + ".txt";
+}
+
+fn cleanup_and_exit(code: int) {
+  remove_tree(G_TMP);
+  exit(code);
+}
+
+fn check(name: string, source: string, output: string) {
+  let a = List[string]();
+  push(ref a, source);
+  push(ref a, output);
+  push(ref a, "windows");
+  let rc = inv_stream(G_SEEDC, ref a);
+  if rc != 0 || !file_exists(output) {
+    errln(name + ": compile failed (exit " + str(rc) + ")");
+    cleanup_and_exit(1);
+  }
+  let none = List[string]();
+  let rrc = inv_merge(output, ref none);
+  let actual = trim(read_or_empty(cap_path()));
+  if rrc != 0 || actual != "42" {
+    errln(name + ": run failed (exit " + str(rrc) +
+          ", output '" + actual + "')");
+    cleanup_and_exit(1);
+  }
+}
+
+fn main() {
+  let all = args();
+  let seedc_arg = "";
+  let i = 0;
+  while i < len(all) {
+    let a = get(ref all, i);
+    if a == "--seedc" && i + 1 < len(all) {
+      seedc_arg = get(ref all, i + 1);
+      i = i + 2;
+    } else {
+      errln("usage: seed_windows_import_path --seedc PATH");
+      exit(2);
+    }
+  }
+  if len(seedc_arg) == 0 {
+    errln("usage: seed_windows_import_path --seedc PATH");
+    exit(2);
+  }
+  G_SEEDC = absolutize(seedc_arg);
+  if !file_exists(G_SEEDC) {
+    errln("seedc not found: " + G_SEEDC);
+    exit(1);
+  }
+
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = env("TMP"); }
+  if len(tbase) == 0 { tbase = "."; }
+  G_TMP = slash(tbase) + "/seed-import-path-" + str(clock_epoch_ms()) +
+          "-" + str(clock_monotonic_ms());
+  mkdir_p(G_TMP + "/lib");
+  mkdir_p(G_TMP + "/app");
+
+  write_file(G_TMP + "/lib/helper.sd",
+             "pub fn helper() -> int { return 42; }\n");
+  write_file(G_TMP + "/app/main.sd",
+             "import \"..\\lib\\helper.sd\";\nfn main() { print(helper()); }\n");
+
+  // Absolute path with backslashes: the regression this gate exists for.
+  check("backslash source path",
+        slash(G_TMP) + "\\app\\main.sd",
+        G_TMP + "/backslash.exe");
+
+  // The same program through forward slashes keeps working.
+  check("forward-slash source path",
+        G_TMP + "/app/main.sd",
+        G_TMP + "/slash.exe");
+
+  print("windows-import-path: ok (backslash and forward-slash imports)");
+  cleanup_and_exit(0);
+}
