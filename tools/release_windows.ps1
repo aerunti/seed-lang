@@ -56,21 +56,19 @@ try {
         if ($null -eq $cert) { Fail "certificate not found: $CertificateThumbprint" }
     }
 
-    $packArgs = @{
-        Exe = $Exe
-        Name = $Name
-        Version = $Version
-        Out = $Out
-        Installer = $true
-        Sign = $true
-        Seedc = $Seedc
+    $PackExe = Join-Path $Root '.build/seed_pack.exe'
+    if (-not (Test-Path -LiteralPath $PackExe -PathType Leaf)) {
+        & $Seedc (Join-Path $Root 'tools/seed/seed_pack.sd') $PackExe windows
+        if ($LASTEXITCODE -ne 0) { Fail 'seed pack tool build failed' }
     }
-    if ($Libs.Count -gt 0) { $packArgs.Libs = $Libs }
-    if ($Icon) { $packArgs.Icon = $Icon }
-    if ($Iscc) { $packArgs.Iscc = $Iscc }
-    if ($CertificateThumbprint) { $packArgs.CertificateThumbprint = $CertificateThumbprint }
-    if ($TimestampServer) { $packArgs.TimestampServer = $TimestampServer }
-    & (Join-Path $Root 'tools/seed_pack.ps1') @packArgs
+    $packCallArgs = @('--exe', $Exe, '--name', $Name, '--version', $Version,
+                      '--out', $Out, '--installer', '--sign', '--seedc', $Seedc)
+    if ($Libs.Count -gt 0) { $packCallArgs += @('--libs', ($Libs -join ',')) }
+    if ($Icon) { $packCallArgs += @('--icon', $Icon) }
+    if ($Iscc) { $packCallArgs += @('--iscc', $Iscc) }
+    if ($CertificateThumbprint) { $packCallArgs += @('--cert-thumbprint', $CertificateThumbprint) }
+    if ($TimestampServer) { $packCallArgs += @('--timestamp-server', $TimestampServer) }
+    & $PackExe @packCallArgs
     if ($LASTEXITCODE -ne 0) { Fail 'seed pack failed' }
 
     $payload = Join-Path $Out "$Name-$Version-x86_64-windows"

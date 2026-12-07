@@ -109,7 +109,7 @@ library the app does not import (an ABI mismatch); each shipped library's
 manifest `Seed.libNAME-MAJOR.dll.manifest`, which the application manifest's
 `dependency` element resolves side by side.
 Inno Setup is a **release-time** tool (`-Iscc PATH`, or the default per-user
-install); installed apps need no Seed toolchain. `tests/pack.ps1` covers
+install); installed apps need no Seed toolchain. `tools/seed/seed_pack_test_win.sd` covers
 build → pack → per-user install → Programs and Features → run → uninstall.
 
 `-Icon app.ico` embeds the icon in the app and uses it for the setup; a
@@ -117,7 +117,7 @@ build → pack → per-user install → Programs and Features → run → uninst
 payload executables/DLLs and the setup with `Set-AuthenticodeSignature`; pass
 `-CertificateThumbprint` (default: the first code-signing certificate in
 `Cert:\CurrentUser\My`) and `-TimestampServer` for a production release. The
-manifest records the signed bytes. `tests/pack.ps1` uses a self-signed test
+manifest records the signed bytes. `tools/seed/seed_pack_test_win.sd` uses a self-signed test
 certificate and asserts that a tampered copy fails verification. How to obtain
 a production certificate — including the free SignPath Foundation route for
 open source — is in [CODE_SIGNING.md](CODE_SIGNING.md).

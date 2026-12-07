@@ -582,9 +582,40 @@ fn main() {
   }
 
   if G_SKIP_INSTALLER == 0 {
-    run_gate("Windows packaging (install/uninstall)",
-             G_ROOT + "/tests/pack.ps1",
-             ref seedc_args, ref failures);
+    {
+      print("gates: Windows packaging (install/uninstall)");
+      let pk_exe = G_ROOT + "/.build/seed_pack_test_win.exe";
+      let pk_ok = 1;
+      if !file_exists(pk_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tools/seed/seed_pack_test_win.sd");
+        push(ref a, pk_exe);
+        push(ref a, "windows");
+        let old_cwd_pk = cwd();
+        chdir(G_ROOT);
+        let rc_pk = run_stream(ref a);
+        chdir(old_cwd_pk);
+        if rc_pk != 0 || !file_exists(pk_exe) { pk_ok = 0; }
+      }
+      if pk_ok == 0 {
+        push(ref failures, "Windows packaging (install/uninstall) (packaging gate tool build failed)");
+      } else {
+        let pa = List[string]();
+        push(ref pa, pk_exe);
+        push(ref pa, "--seedc");
+        push(ref pa, seedc);
+        let old_cwd_pk2 = cwd();
+        chdir(G_ROOT);
+        let rc_pk2 = run_stream(ref pa);
+        chdir(old_cwd_pk2);
+        if rc_pk2 != 0 {
+          push(ref failures, "Windows packaging (install/uninstall) (exit " + str(rc_pk2) + ")");
+        }
+      }
+    }
     run_gate("Windows release job",
              G_ROOT + "/tests/release.ps1",
              ref seedc_args, ref failures);

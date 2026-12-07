@@ -1,7 +1,7 @@
 # Windows code signing
 
 Status: the signing pipeline is implemented (`tools/seed/seed_pack.sd --sign`,
-`tools/release_windows.ps1`, `tests/pack.ps1`, `tests/release.ps1`); the
+`tools/release_windows.ps1`, `tools/seed/seed_pack_test_win.sd`, `tests/release.ps1`); the
 production credential is the remaining external dependency. This page records
 how to obtain one, with emphasis on the free open-source route.
 
