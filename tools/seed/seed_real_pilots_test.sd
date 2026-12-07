@@ -1,0 +1,394 @@
+// seed_real_pilots_test.sd — real-consumer pilots for the E3/E4/E5
+// decision: Stack over int and FsOut reused by two modules, the shipped
+// flat_tree preorder/subtree_size pair, and the real sortfield
+// sf_key/sf_sort. Positive cases run and compare stdout; the target
+// forms that the bounded subsets cannot express are expected refusals
+// with a recorded diagnostic, so the measurement says exactly what is
+// missing. Prints production line counts for the measurement.
+//
+// Env: SEED_ROOT, SEEDC (default .build/seedc), SEED_TEST_TARGET.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEEDC = "";
+let G_TARGET = "";
+let G_TIMEOUT_BIN = "";
+let G_PASS = 0;
+let G_SKIP = 0;
+let G_FAIL = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn trim_end_nl(s: string) -> string {
+  let b = len(s);
+  while b > 0 && byte_at(s, b - 1) == 10 { b = b - 1; }
+  return s[0 .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_xp(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn files_equal(a: string, b: string) -> bool {
+  return run_sh("cmp -s " + q(a) + " " + q(b)) == 0;
+}
+
+fn target_suffix() -> string {
+  if len(G_TARGET) > 0 { return " " + q(G_TARGET); }
+  return "";
+}
+
+fn sign_if_available(path: string) {
+  if len(which("codesign")) > 0 {
+    run_sh("codesign --force --sign - " + q(path) + " >/dev/null 2>&1");
+  }
+}
+
+fn run_ok(name: string, want: string) {
+  let real = G_ROOT + "/tests/pilots/real";
+  let src = real + "/" + name + ".sd";
+  let bin = G_TMP + "/" + name;
+  let cmd = q(G_SEEDC) + " " + q(src) + " " + q(bin) + target_suffix() +
+            " 2>" + q(G_TMP + "/" + name + ".err");
+  if run_sh(cmd) != 0 {
+    print("FAIL " + name + " (compile): " +
+          trim_end_nl(read_or_empty(G_TMP + "/" + name + ".err")));
+    G_FAIL = G_FAIL + 1;
+    return;
+  }
+  chmod_xp(bin);
+  sign_if_available(bin);
+  let rcmd = "cd " + q(G_TMP) + " && ./" + name + " >" +
+             q(G_TMP + "/" + name + ".out") + " 2>" +
+             q(G_TMP + "/" + name + ".runerr");
+  if run_secs(rcmd, 30) != 0 {
+    print("FAIL " + name + " (run): " +
+          trim_end_nl(read_or_empty(G_TMP + "/" + name + ".runerr")));
+    G_FAIL = G_FAIL + 1;
+    return;
+  }
+  if !files_equal(real + "/" + want, G_TMP + "/" + name + ".out") {
+    print("FAIL " + name + " (stdout): " +
+          trim_end_nl(read_or_empty(G_TMP + "/" + name + ".out")));
+    G_FAIL = G_FAIL + 1;
+    return;
+  }
+  G_PASS = G_PASS + 1;
+}
+
+fn refuse(name: string) {
+  let real = G_ROOT + "/tests/pilots/real";
+  let want = trim_end_nl(read_or_empty(real + "/" + name + ".err"));
+  let cmd = q(G_SEEDC) + " --check " + q(real + "/" + name + ".sd") +
+            " >/dev/null 2>" + q(G_TMP + "/refuse.err");
+  let rc = run_sh(cmd);
+  if rc == 0 {
+    print("FAIL " + name + " (accepted; the bounded subset changed)");
+    G_FAIL = G_FAIL + 1;
+    return;
+  }
+  if !contains(read_or_empty(G_TMP + "/refuse.err"), want) {
+    print("FAIL " + name + " (diagnostic): " +
+          trim_end_nl(read_or_empty(G_TMP + "/refuse.err")));
+    G_FAIL = G_FAIL + 1;
+    return;
+  }
+  G_PASS = G_PASS + 1;
+}
+
+fn line_counts(line: string) -> bool {
+  let j = 0;
+  while j < len(line) && (byte_at(line, j) == 32 || byte_at(line, j) == 9) {
+    j = j + 1;
+  }
+  let rest = line[j .. len(line)];
+  return len(rest) > 0 && !starts(rest, "//");
+}
+
+fn prod_lines(path: string) -> int {
+  let ls = lines_of(read_or_empty(path));
+  let n = 0;
+  let i = 0;
+  while i < len(ls) {
+    if line_counts(get(ref ls, i)) { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn range_lines(path: string, start_prefix: string, end_prefix: string) -> int {
+  let ls = lines_of(read_or_empty(path));
+  let n = 0;
+  let inside = 0;
+  let i = 0;
+  while i < len(ls) {
+    let l = get(ref ls, i);
+    if inside == 0 && starts(l, start_prefix) { inside = 1; }
+    if inside == 1 && starts(l, end_prefix) { inside = 0; }
+    if inside == 1 && line_counts(l) { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn pad_left_num(n: int, w: int) -> string {
+  let out = str(n);
+  while len(out) < w { out = " " + out; }
+  return out;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_SEEDC = env("SEEDC");
+  if len(G_SEEDC) == 0 { G_SEEDC = G_ROOT + "/.build/seedc"; }
+  G_TARGET = env("SEED_TEST_TARGET");
+
+  if !file_exists(G_SEEDC) {
+    errln("pilots: missing compiler " + G_SEEDC);
+    exit(1);
+  }
+  if !file_exists(G_ROOT + "/../seed-libs/fs/src") {
+    errln("pilots: missing sibling seed-libs at " + G_ROOT +
+          "/../seed-libs");
+    exit(1);
+  }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("pilots: cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  run_ok("e3_stack_fsout_baseline", "e3_stack_fsout_baseline.out");
+  run_ok("e3_stack_generic_struct", "e3_stack_generic_struct.out");
+  run_ok("e4_flat_tree_baseline", "e4_flat_tree_baseline.out");
+
+  // Real sortfield package: build and sort by field 1.
+  let real = G_ROOT + "/tests/pilots/real";
+  let sf_bin = G_TMP + "/sortfield";
+  let sf_cmd = q(G_SEEDC) + " " + q(G_ROOT + "/../seed-libs/sortfield.sd") +
+               " " + q(sf_bin) + target_suffix() + " 2>" +
+               q(G_TMP + "/sortfield.err");
+  if run_sh(sf_cmd) != 0 {
+    print("FAIL sortfield (compile): " +
+          trim_end_nl(read_or_empty(G_TMP + "/sortfield.err")));
+    G_FAIL = G_FAIL + 1;
+  } else {
+    chmod_xp(sf_bin);
+    sign_if_available(sf_bin);
+    write_file(G_TMP + "/sf.txt", "pear 2\napple 3\nfig 1\n");
+    // (run_secs applies the timeout wrapper)
+    let rc_sf = run_secs("cd " + q(G_TMP) + " && ./sortfield --field 1 " +
+                         "sf.txt >" + q(G_TMP + "/sf.out") + " 2>" +
+                         q(G_TMP + "/sf.runerr"), 30);
+    if rc_sf != 0 {
+      print("FAIL sortfield (run): " +
+            trim_end_nl(read_or_empty(G_TMP + "/sf.runerr")));
+      G_FAIL = G_FAIL + 1;
+    } else if !files_equal(real + "/sortfield_run.out",
+                           G_TMP + "/sf.out") {
+      print("FAIL sortfield (stdout): " +
+            trim_end_nl(read_or_empty(G_TMP + "/sf.out")));
+      G_FAIL = G_FAIL + 1;
+    } else {
+      G_PASS = G_PASS + 1;
+    }
+  }
+
+  refuse("e3_stack_generic_fn");
+  refuse("e4_flat_tree_fold");
+  refuse("e5_sortfield_closure");
+  refuse("e5_sortfield_callback");
+
+  print("real pilots: production lines");
+  let concrete = prod_lines(real + "/e3_concrete_lib.sd") +
+                 prod_lines(real + "/e3_consumer_a.sd") +
+                 prod_lines(real + "/e3_consumer_b.sd") +
+                 prod_lines(real + "/e3_stack_fsout_baseline.sd");
+  let generic = prod_lines(real + "/e3_generic_struct_lib.sd") +
+                prod_lines(real + "/e3_generic_struct_a.sd") +
+                prod_lines(real + "/e3_generic_struct_b.sd") +
+                prod_lines(real + "/e3_stack_generic_struct.sd");
+  print("  E3 concrete StackInt+StackFs, two modules   " +
+        pad_left_num(concrete, 3));
+  print("  E3 pub struct Stack[T], two modules         " +
+        pad_left_num(generic, 3));
+  let reduction = ((concrete - generic) * 100 + concrete / 2) / concrete;
+  print("  E3 reduction                                " +
+        pad_left_num(reduction, 3) + "%");
+  let e4n = range_lines(G_ROOT + "/../seed-libs/flat_tree/src/flat_tree.sd",
+                        "pub fn flat_tree_preorder",
+                        "pub fn flat_tree_clear");
+  print("  E4 flat_tree preorder+subtree_size          " +
+        pad_left_num(e4n, 3));
+  let e5n = range_lines(G_ROOT + "/../seed-libs/sortfield.sd",
+                        "pub fn sf_key", "pub fn sf_count");
+  print("  E5 sortfield sf_key+sf_sort                 " +
+        pad_left_num(e5n, 3));
+
+  remove_tree(G_TMP);
+  if G_FAIL != 0 {
+    print("real pilots: pass=" + str(G_PASS) + " skip=" + str(G_SKIP) +
+          " fail=" + str(G_FAIL));
+    exit(1);
+  }
+  print("real pilots: ok (" + str(G_PASS) + " cases, " + str(G_SKIP) +
+        " skipped; target forms refused as recorded)");
+}
