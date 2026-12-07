@@ -588,15 +588,43 @@ fn main() {
     run_gate("Windows release job",
              G_ROOT + "/tests/release.ps1",
              ref seedc_args, ref failures);
-    let ma = List[string]();
-    push(ref ma, "-Seedc");
-    push(ref ma, seedc);
-    if G_NO_MACHINE_ELEVATE == 1 {
-      push(ref ma, "-NoElevate");
+    {
+      print("gates: Windows installer preflight (machine)");
+      let mc_exe = G_ROOT + "/.build/seed_machine.exe";
+      let mc_ok = 1;
+      if !file_exists(mc_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tools/seed/seed_machine.sd");
+        push(ref a, mc_exe);
+        push(ref a, "windows");
+        let old_cwd_m = cwd();
+        chdir(G_ROOT);
+        let rc_m = run_stream(ref a);
+        chdir(old_cwd_m);
+        if rc_m != 0 || !file_exists(mc_exe) { mc_ok = 0; }
+      }
+      if mc_ok == 0 {
+        push(ref failures, "Windows installer preflight (machine) (machine tool build failed)");
+      } else {
+        let ma = List[string]();
+        push(ref ma, mc_exe);
+        push(ref ma, "--seedc");
+        push(ref ma, seedc);
+        if G_NO_MACHINE_ELEVATE == 1 {
+          push(ref ma, "--no-elevate");
+        }
+        let old_cwd_m2 = cwd();
+        chdir(G_ROOT);
+        let rc_m2 = run_stream(ref ma);
+        chdir(old_cwd_m2);
+        if rc_m2 != 0 {
+          push(ref failures, "Windows installer preflight (machine) (exit " + str(rc_m2) + ")");
+        }
+      }
     }
-    run_gate("Windows installer preflight (machine)",
-             G_ROOT + "/tests/machine.ps1",
-             ref ma, ref failures);
   }
 
   if len(failures) > 0 {

@@ -212,5 +212,5 @@ file, so it needs the same kind of adapter.
 - Per-user install works, with an unknown-publisher/SmartScreen warning.
 - Machine-wide install is refused by design:
   "A machine-wide install requires a valid, trusted signature."
-- `tests/machine.ps1 -Elevate` can run the real `/ALLUSERS` check once a
+- `tools/seed/seed_machine.sd --elevate` can run the real `/ALLUSERS` check once a
   trusted certificate (or a locally trusted test certificate) is available.

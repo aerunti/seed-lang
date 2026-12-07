@@ -152,11 +152,11 @@ payload, so a tampered installer is refused for **every** scope:
 
 The child PowerShell resets `PSModulePath` to the Windows PowerShell module
 directory so the check works even when Setup was launched from a PowerShell 7
-session. `tests/machine.ps1` covers the signed per-user install, the tampered
+session. `tools/seed/seed_machine.sd` covers the signed per-user install, the tampered
 refusal (no files copied) and the machine contract; on an elevated runner it
 imports the throwaway certificate into `LocalMachine\Root`, performs a real
 `/ALLUSERS` install, runs the app and checks the per-machine SxS layout and
-uninstall entry. `tests/machine.ps1 -Elevate` requests that elevation through
+uninstall entry. `tools/seed/seed_machine.sd --elevate` requests that elevation through
 the normal Windows UAC consent window (one confirmation) and then runs the
 elevated check; without it the gate asserts the contract only.
 

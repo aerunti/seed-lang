@@ -187,7 +187,7 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
   `tools/seed/seed_sxs_majors.sd` covers two major versions side by side.
 - The generated installer verifies its own Authenticode signature before
   copying anything: a tampered setup is refused for every scope and a
-  machine-wide install needs a trusted signature. `tests/machine.ps1` exercises
+  machine-wide install needs a trusted signature. `tools/seed/seed_machine.sd` exercises
   the per-user install, the tampered refusal and the machine contract, and does
   a real `/ALLUSERS` install plus per-machine SxS check on an elevated runner.
 
