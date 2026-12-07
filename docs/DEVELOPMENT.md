@@ -184,7 +184,7 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
   ordinary apps.
 - The Windows release job (`tools/release_windows.ps1`) packs, signs, verifies,
   installs, runs and uninstalls an app and records `release.json`;
-  `tests/sxs_majors.ps1` covers two major versions side by side.
+  `tools/seed/seed_sxs_majors.sd` covers two major versions side by side.
 - The generated installer verifies its own Authenticode signature before
   copying anything: a tampered setup is refused for every scope and a
   machine-wide install needs a trusted signature. `tests/machine.ps1` exercises

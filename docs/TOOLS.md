@@ -133,7 +133,7 @@ pwsh tools/release_windows.ps1 -Exe build/app.exe -Libs build/libname-1.dll `
 It runs pack → sign → verify → silent per-user install → run → uninstall and
 writes `release/release.json` with each artifact's SHA-256, signer thumbprint
 and verification status. `-SelfSigned` creates a throwaway certificate for
-gates (`tests/release.ps1`). `tests/sxs_majors.ps1` proves two major versions
+gates (`tests/release.ps1`). `tools/seed/seed_sxs_majors.sd` proves two major versions
 (`libname-1.dll`, `libname-2.dll`) coexist in one directory with two apps.
 
 ### Installer signature preflight and scopes

@@ -489,9 +489,40 @@ fn main() {
     }
   }
 
-  run_gate("Windows sxs majors",
-           G_ROOT + "/tests/sxs_majors.ps1",
-           ref seedc_args, ref failures);
+  {
+    print("gates: Windows sxs majors");
+    let sx_exe = G_ROOT + "/.build/seed_sxs_majors.exe";
+    let sx_ok = 1;
+    if !file_exists(sx_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tools/seed/seed_sxs_majors.sd");
+      push(ref a, sx_exe);
+      push(ref a, "windows");
+      let old_cwd_x = cwd();
+      chdir(G_ROOT);
+      let rc_x = run_stream(ref a);
+      chdir(old_cwd_x);
+      if rc_x != 0 || !file_exists(sx_exe) { sx_ok = 0; }
+    }
+    if sx_ok == 0 {
+      push(ref failures, "Windows sxs majors (sxs majors tool build failed)");
+    } else {
+      let xa = List[string]();
+      push(ref xa, sx_exe);
+      push(ref xa, "--seedc");
+      push(ref xa, seedc);
+      let old_cwd_x2 = cwd();
+      chdir(G_ROOT);
+      let rc_x2 = run_stream(ref xa);
+      chdir(old_cwd_x2);
+      if rc_x2 != 0 {
+        push(ref failures, "Windows sxs majors (exit " + str(rc_x2) + ")");
+      }
+    }
+  }
 
   if G_SKIP_INSTALLER == 0 {
     run_gate("Windows packaging (install/uninstall)",

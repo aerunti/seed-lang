@@ -1,0 +1,366 @@
+// seed_sxs_majors.sd — Windows side-by-side gate (port of
+// tests/sxs_majors.ps1): libmath-1.dll and libmath-2.dll are distinct
+// assemblies (identity Seed.libmath-MAJOR.dll); two applications,
+// each pinned to one major, sit in the same folder and both must
+// start and use their own library.
+//
+//   seed_sxs_majors [--seedc PATH] [--work DIR]
+//
+// Env: SEED_ROOT (default "."), TEMP/TMP.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_WORK = "";
+let G_CLEAN = 0;
+let G_SEEDC = "";
+let G_SEQ = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn slash(p: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(p) {
+    if byte_at(p, i) == 92 {
+      out = out + "/";
+    } else {
+      out = out + p[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn errln_win(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    errln_win(msg);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + slash(path) + "\"");
+  process_run(a);
+}
+
+fn cleanup() {
+  if G_CLEAN == 1 { remove_tree(G_WORK); }
+}
+
+fn fail(msg: string) {
+  errln("sxs-majors: FAIL - " + msg);
+  cleanup();
+  exit(1);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  if starts(p, "/") { return p; }
+  if len(p) > 2 && byte_at(p, 1) == 58 { return p; }
+  return slash(cwd()) + "/" + p;
+}
+
+fn trim_end_crlf(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn join_lines(text: string, sep: string) -> string {
+  let ls = lines_of(trim_end_crlf(text));
+  let out = "";
+  let i = 0;
+  while i < len(ls) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref ls, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+// Runs file+args with stdout+stderr captured to separate files in the
+// work dir; returns exit code (124 on timeout). Texts via cap_out().
+fn inv_cap(file: string, ref args: List[string], cwd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/cap-" + str(G_SEQ) + ".out";
+  let errf = G_WORK + "/cap-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + slash(outf) + "\" 2>\"" + slash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 120000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn cap_out() -> string {
+  return read_or_empty(G_WORK + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn build(name: string, src: string, out: string, extra: string) {
+  let a = List[string]();
+  push(ref a, G_SEEDC);
+  push(ref a, src);
+  push(ref a, out);
+  push(ref a, "windows");
+  if len(extra) > 0 { push(ref a, extra); }
+  let old_cwd = cwd();
+  chdir(G_WORK);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  if rc != 0 { fail(name + " did not build"); }
+}
+
+fn manifest(path: string, assembly: string, version: string, file: string) {
+  write_file(path,
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n" +
+    "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n" +
+    "  <assemblyIdentity type=\"win32\" name=\"" + assembly +
+    "\" version=\"" + version +
+    "\" processorArchitecture=\"amd64\"/>\n" +
+    "  <file name=\"" + file + "\"/>\n" +
+    "</assembly>");
+}
+
+fn main() {
+  if env("OS") != "Windows_NT" {
+    print("sxs-majors: skipped (requires Windows)");
+    return;
+  }
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let seedc_arg = "";
+  let work_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seedc" && ai + 1 < len(all) {
+      seedc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--work" && ai + 1 < len(all) {
+      work_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_sxs_majors [--seedc PATH] [--work DIR]");
+      exit(2);
+    }
+  }
+  let seedc_given = seedc_arg;
+  if len(seedc_arg) == 0 {
+    seedc_arg = G_ROOT + "/.build/seedc.exe";
+    seedc_given = seedc_arg;
+  }
+  G_SEEDC = absolutize(seedc_arg);
+  if !file_exists(G_SEEDC) {
+    errln("sxs-majors: seedc not found: " + seedc_given);
+    exit(1);
+  }
+
+  if len(work_arg) > 0 {
+    G_WORK = slash(work_arg);
+    G_CLEAN = 0;
+  } else {
+    let tbase = env("TEMP");
+    if len(tbase) == 0 { tbase = "."; }
+    G_WORK = slash(tbase) + "/seed-sxs-" + str(clock_epoch_ms()) +
+             "-" + str(clock_monotonic_ms());
+    G_CLEAN = 1;
+  }
+  mkdir_p(G_WORK);
+
+  write_file(G_WORK + "/math1.sd",
+             "pub fn seed_add(a: int, b: int) -> int { return a + b; }\r\n");
+  write_file(G_WORK + "/math2.sd",
+             "pub fn seed_add(a: int, b: int) -> int { return a + b + 100; }\r\n");
+  write_file(G_WORK + "/app1.sd",
+             "extern fn seed_add(a: int, b: int) -> int from \"libmath-1.dll\";\n" +
+             "fn main() { unsafe { print(seed_add(2, 3)); } }\r\n");
+  write_file(G_WORK + "/app2.sd",
+             "extern fn seed_add(a: int, b: int) -> int from \"libmath-2.dll\";\n" +
+             "fn main() { unsafe { print(seed_add(2, 3)); } }\r\n");
+
+  build("libmath-1.dll", "math1.sd", "libmath-1.dll", "lib=math@1.2.3");
+  build("libmath-2.dll", "math2.sd", "libmath-2.dll", "lib=math@2.0.0");
+  build("AppOne.exe", "app1.sd", "AppOne.exe", "");
+  build("AppTwo.exe", "app2.sd", "AppTwo.exe", "");
+
+  let side = G_WORK + "/side";
+  mkdir_p(side);
+  let copies = List[string]();
+  push(ref copies, "AppOne.exe");
+  push(ref copies, "AppTwo.exe");
+  push(ref copies, "libmath-1.dll");
+  push(ref copies, "libmath-2.dll");
+  let ci = 0;
+  while ci < len(copies) {
+    let n = get(ref copies, ci);
+    write_file(side + "/" + n, read_file(G_WORK + "/" + n));
+    ci = ci + 1;
+  }
+  manifest(side + "/Seed.libmath-1.dll.manifest",
+           "Seed.libmath-1.dll", "1.0.0.0", "libmath-1.dll");
+  manifest(side + "/Seed.libmath-2.dll.manifest",
+           "Seed.libmath-2.dll", "2.0.0.0", "libmath-2.dll");
+
+  let none = List[string]();
+  let rc1 = inv_cap(side + "/AppOne.exe", ref none, side);
+  if rc1 != 0 { fail("AppOne failed (exit " + str(rc1) + ")"); }
+  let out1 = cap_out();
+  if join_lines(out1, "\n") != "5" {
+    fail("AppOne output: [" + join_lines(out1, ",") + "]");
+  }
+  let rc2 = inv_cap(side + "/AppTwo.exe", ref none, side);
+  if rc2 != 0 { fail("AppTwo failed (exit " + str(rc2) + ")"); }
+  let out2 = cap_out();
+  if join_lines(out2, "\n") != "105" {
+    fail("AppTwo output: [" + join_lines(out2, ",") + "]");
+  }
+
+  let app2 = read_file(side + "/AppTwo.exe");
+  if !contains(app2, "name=\"Seed.libmath-2.dll\"") {
+    fail("AppTwo has no libmath-2 dependency");
+  }
+  if contains(app2, "name=\"Seed.libmath-1.dll\"") {
+    fail("AppTwo also depends on libmath-1");
+  }
+
+  print("sxs-majors: ok");
+  cleanup();
+}
