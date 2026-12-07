@@ -1,0 +1,714 @@
+// seed_release_toolchain_win.sd â€” Windows toolchain artifact build
+// (port of tools/release_toolchain.ps1; the POSIX twin is
+// seed_release_toolchain.sd, interpreted by seed0 there).
+//
+//   seed_release_toolchain_win [--target windows-x86_64|linux-x86_64]
+//       [--out DIR] [--version VER] [--skip-smoke] [--keep-stage]
+//
+// Env: SEED_ROOT (default "."), TEMP/TMP, LOCALAPPDATA.
+import "vendor/process.sd";
+import "vendor/sha256.sd";
+
+let G_ROOT = ".";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  win_main();
+}
+// ---------------------------------------------------------------------
+// Windows branch: the tools/release_toolchain.ps1 contract, native.
+// The POSIX main below (shell-driven, seed0-interpreted) is untouched.
+
+let G_WOUT = "";
+let G_WCAP = "";
+let G_WSEQ = 0;
+let G_WPWSH = "";
+
+fn w_errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn w_fail(msg: string) {
+  w_errln("release: " + msg);
+  exit(1);
+}
+
+fn w_slash(p: string) -> string {
+  return replace_all_w(p, "\\", "/");
+}
+
+fn replace_all_w(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn w_backslash(p: string) -> string {
+  return replace_all_w(p, "/", "\\");
+}
+
+fn w_mkdir_p(path: string) {
+  let p = w_slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn w_remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let tries = 0;
+  while tries < 10 {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    push(ref a, "rmdir /s /q \"" + w_backslash(path) + "\" >nul 2>nul");
+    process_run(a);
+    match read_dir(path) {
+      Result.Ok(t) => {
+        let why = t;
+        if len(why) >= 0 { sleep_ms(100); }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { return; }
+        sleep_ms(100);
+      }
+    }
+    tries = tries + 1;
+  }
+}
+
+fn w_abs(path: string) -> string {
+  let p = w_slash(path);
+  let rooted = starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = w_slash(cwd()) + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = split_char_w(p, 47);
+  let segs = List[string]();
+  let idx = 0;
+  while idx < len(parts) {
+    let seg = get(ref parts, idx);
+    idx = idx + 1;
+    if seg == "" || seg == "." {
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+  }
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
+fn split_char_w(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn w_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn w_trim_end_crlf(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn w_find_in_path(name: string) -> string {
+  let dirs = split_char_w(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = w_slash(trim(get(ref dirs, i)));
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn w_find_pwsh() -> string {
+  let found = w_find_in_path("pwsh.exe");
+  if len(found) > 0 { return found; }
+  let local = env("LOCALAPPDATA");
+  if len(local) > 0 {
+    return w_slash(local) + "/Microsoft/WindowsApps/pwsh.exe";
+  }
+  return "pwsh";
+}
+
+fn w_ps_quote(s: string) -> string {
+  return "'" + replace_all_w(s, "'", "''") + "'";
+}
+
+fn w_pwsh_command(cmd: string) -> int {
+  G_WSEQ = G_WSEQ + 1;
+  let outf = G_WCAP + "/ps-" + str(G_WSEQ) + ".out";
+  let errf = G_WCAP + "/ps-" + str(G_WSEQ) + ".err";
+  let cmdline = "\"" + G_WPWSH + "\" -NoProfile -Command \"" +
+                cmd + "\" >\"" + w_backslash(outf) + "\" 2>\"" +
+                w_backslash(errf) + "\"";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let old_cwd = cwd();
+  chdir(G_WCAP);
+  let rc = process_run_timeout(argv, 600000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn w_ps_out() -> string {
+  return read_or_empty(G_WCAP + "/ps-" + str(G_WSEQ) + ".out");
+}
+
+fn w_inv_stream(file: string, ref args: List[string], cwd: string) -> int {
+  let a = List[string]();
+  push(ref a, file);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  let old_cwd = cwd();
+  chdir(cwd);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn w_inv_cap(file: string, ref args: List[string], cwd: string) -> int {
+  G_WSEQ = G_WSEQ + 1;
+  let outf = G_WCAP + "/cap-" + str(G_WSEQ) + ".out";
+  let errf = G_WCAP + "/cap-" + str(G_WSEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + w_backslash(outf) + "\" 2>\"" +
+            w_backslash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let rc = process_run_timeout(argv_of(cmdline), 600000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn argv_of(cmdline: string) -> List[string] {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, cmdline);
+  return a;
+}
+
+fn w_cap_out() -> string {
+  return read_or_empty(G_WCAP + "/cap-" + str(G_WSEQ) + ".out");
+}
+
+fn w_copy_tree(src: string, dst: string) {
+  match read_dir(src) {
+    Result.Ok(text) => {
+      let ls = w_lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of(l, "\t", 0);
+        if tab > 0 {
+          let name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of(rest, "\t", 0);
+          let kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+          if kind == "d" {
+            w_mkdir_p(dst + "/" + name);
+            w_copy_tree(src + "/" + name, dst + "/" + name);
+          } else {
+            w_mkdir_p(dst);
+            write_file(dst + "/" + name, read_file(src + "/" + name));
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+}
+
+fn w_is_dir(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return 1; }
+      return 1;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn w_pad2(v: int) -> string {
+  if v < 10 { return "0" + str(v); }
+  return str(v);
+}
+
+fn w_utc_now() -> string {
+  let secs = clock_epoch_ms() / 1000;
+  let days = secs / 86400;
+  let tod = secs % 86400;
+  let hh = tod / 3600;
+  let mm = (tod % 3600) / 60;
+  let ss = tod % 60;
+  let z = days + 719468;
+  let era = z / 146097;
+  let doe = z - era * 146097;
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  let y0 = yoe + era * 400;
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  let mp = (5 * doy + 2) / 153;
+  let d = doy - (153 * mp + 2) / 5 + 1;
+  let m = mp + 3;
+  let y = y0;
+  if m > 12 {
+    m = m - 12;
+    y = y0 + 1;
+  }
+  let ys = str(y);
+  while len(ys) < 4 { ys = "0" + ys; }
+  return ys + "-" + w_pad2(m) + "-" + w_pad2(d) + "T" + w_pad2(hh) +
+         ":" + w_pad2(mm) + ":" + w_pad2(ss) + "Z";
+}
+
+fn w_json_escape(s: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 34);
+    } else if c == 92 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 92);
+    } else if c == 10 {
+      append_bytes(ref out, "\\n");
+    } else if c == 13 {
+      append_bytes(ref out, "\\r");
+    } else if c == 9 {
+      append_bytes(ref out, "\\t");
+    } else if c == 60 {
+      append_bytes(ref out, "\\u003c");
+    } else if c == 62 {
+      append_bytes(ref out, "\\u003e");
+    } else if c == 38 {
+      append_bytes(ref out, "\\u0026");
+    } else if c == 39 {
+      append_bytes(ref out, "\\u0027");
+    } else if c < 32 {
+      append_bytes(ref out, "\\u00");
+      let hex = "0123456789abcdef";
+      append_u8(ref out, byte_at(hex, (c >> 4) & 15));
+      append_u8(ref out, byte_at(hex, c & 15));
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn win_main() {
+  G_ROOT = w_slash(G_ROOT);
+  G_WPWSH = w_find_pwsh();
+  let all = args();
+  let target = "windows-x86_64";
+  let out_arg = "";
+  let version = "";
+  let skip_smoke = 0;
+  let keep_stage = 0;
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--target" && ai + 1 < len(all) {
+      target = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--out" && ai + 1 < len(all) {
+      out_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--version" && ai + 1 < len(all) {
+      version = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--skip-smoke" {
+      skip_smoke = 1;
+      ai = ai + 1;
+    } else if a == "--keep-stage" {
+      keep_stage = 1;
+      ai = ai + 1;
+    } else {
+      w_errln("usage: seed_release_toolchain [--target windows-x86_64|linux-x86_64] [--out DIR] [--version VER] [--skip-smoke] [--keep-stage]");
+      exit(2);
+    }
+  }
+  if target != "windows-x86_64" && target != "linux-x86_64" {
+    w_errln("usage: seed_release_toolchain [--target windows-x86_64|linux-x86_64] [--out DIR] [--version VER] [--skip-smoke] [--keep-stage]");
+    exit(2);
+  }
+  if len(version) == 0 {
+    version = trim(read_or_empty(G_ROOT + "/VERSION"));
+  }
+  if target == "windows-x86_64" && env("OS") != "Windows_NT" {
+    w_fail("the windows-x86_64 artifact must be built on Windows");
+  }
+  if target == "linux-x86_64" && env("OS") == "Windows_NT" {
+    w_fail("the linux-x86_64 artifact must be built on Linux (use GitHub Actions or the Linux host)");
+  }
+  let out_dir = out_arg;
+  if len(out_dir) == 0 { out_dir = "dist"; }
+  let rooted = starts(out_dir, "/") ||
+               (len(out_dir) > 2 && byte_at(out_dir, 1) == 58);
+  if !rooted { out_dir = G_ROOT + "/" + out_dir; }
+  out_dir = w_abs(out_dir);
+  G_WOUT = out_dir;
+  G_WCAP = out_dir;
+  w_mkdir_p(out_dir);
+
+  let name = "seed-" + version + "-" + target;
+  let stage = out_dir + "/" + name;
+  if w_is_dir(stage) == 1 { w_remove_tree(stage); }
+
+  print("release: installing the " + target + " toolchain into " + stage);
+  let seed0 = G_ROOT + "/bootstrap/seed0.exe";
+  if !file_exists(seed0) {
+    // The .ps1 invoked the (since removed) seedbuild.ps1 here; the
+    // native equivalent is building stage-0 from the C sources.
+    let gcc = w_find_in_path("gcc.exe");
+    if len(gcc) == 0 {
+      w_fail("the stage-0 build failed (exit 1)");
+    }
+    let ga = List[string]();
+    push(ref ga, "-std=c11");
+    push(ref ga, "-O2");
+    push(ref ga, "-Wall");
+    push(ref ga, "-Wextra");
+    push(ref ga, "-I");
+    push(ref ga, G_ROOT + "/bootstrap");
+    push(ref ga, "-o");
+    push(ref ga, seed0);
+    match read_dir(G_ROOT + "/bootstrap") {
+      Result.Ok(text) => {
+        let ls = w_lines(text);
+        let li2 = 0;
+        while li2 < len(ls) {
+          let l = get(ref ls, li2);
+          let tab = index_of(l, "\t", 0);
+          let nm = l;
+          if tab > 0 { nm = l[0 .. tab]; }
+          let nn = len(nm);
+          if nn > 2 && nm[nn - 2 .. nn] == ".c" {
+            push(ref ga, G_ROOT + "/bootstrap/" + nm);
+          }
+          li2 = li2 + 1;
+        }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { }
+      }
+    }
+    let grc = w_inv_stream(gcc, ref ga, G_ROOT);
+    if grc != 0 { w_fail("the stage-0 build failed (exit " + str(grc) + ")"); }
+  }
+  if !file_exists(seed0) { w_fail("seed0.exe is missing"); }
+  let installer = G_ROOT + "/tools/seed/seed_install.sd";
+  let ia = List[string]();
+  push(ref ia, installer);
+  push(ref ia, "--");
+  push(ref ia, stage);
+  let irc = w_inv_stream(seed0, ref ia, G_ROOT);
+  if irc != 0 { w_fail("seed_install.sd failed (exit " + str(irc) + ")"); }
+
+  let share = stage + "/share/seed";
+  w_mkdir_p(share);
+  let items = List[string]();
+  push(ref items, "docs");
+  push(ref items, "examples");
+  push(ref items, "spec");
+  push(ref items, "README.md");
+  push(ref items, "LICENSE");
+  push(ref items, "VERSION");
+  let ii = 0;
+  while ii < len(items) {
+    let item = get(ref items, ii);
+    let source = G_ROOT + "/" + item;
+    if !file_exists(source) && w_is_dir(source) == 0 {
+      w_fail("missing release input: " + item);
+    }
+    if w_is_dir(source) == 1 {
+      w_copy_tree(source, share + "/" + leaf_name(item));
+    } else {
+      write_file(share + "/" + leaf_name(item), read_file(source));
+    }
+    ii = ii + 1;
+  }
+
+  if file_exists(seed0) {
+    write_file(stage + "/lib/seed/seed0.exe", read_file(seed0));
+  }
+
+  let seedcmd = stage + "/bin/seed.cmd";
+  if !file_exists(seedcmd) {
+    w_fail("the installed wrapper is missing: " + seedcmd);
+  }
+  let va = List[string]();
+  push(ref va, "--version");
+  let vrc = w_inv_cap(seedcmd, ref va, stage);
+  let compiler_version = trim(w_cap_out());
+  if vrc != 0 { w_fail("the installed wrapper did not report a version"); }
+  print("release: " + compiler_version);
+
+  let smoke_output = "skipped";
+  let smoke_dir = out_dir + "/.smoke-" + target;
+  if skip_smoke == 0 {
+    if w_is_dir(smoke_dir) == 1 { w_remove_tree(smoke_dir); }
+    w_mkdir_p(smoke_dir);
+    let hello = smoke_dir + "/hello.sd";
+    write_file(hello, "fn main() { print(\"hello, world\"); }\r\n");
+    let hello_out = smoke_dir + "/hello.exe";
+    let sa = List[string]();
+    push(ref sa, hello);
+    push(ref sa, "-o");
+    push(ref sa, hello_out);
+    let src2 = w_inv_stream(seedcmd, ref sa, smoke_dir);
+    if src2 != 0 {
+      w_fail("the installed compiler failed to build hello.sd");
+    }
+    let no_args = List[string]();
+    let hrc = w_inv_cap(hello_out, ref no_args, smoke_dir);
+    smoke_output = trim(w_cap_out());
+    if hrc != 0 { w_fail("the hello binary failed to run"); }
+    if smoke_output != "hello, world" {
+      w_fail("unexpected hello output: [" + smoke_output + "]");
+    }
+    w_remove_tree(smoke_dir);
+  }
+
+  let archive = out_dir + "/" + name + ".zip";
+  if file_exists(archive) { remove(archive); }
+  let zrc = w_pwsh_command(
+    "Compress-Archive -Path " + w_ps_quote(w_backslash(stage) + "\\*") +
+    " -DestinationPath " + w_ps_quote(archive) +
+    " -CompressionLevel Optimal");
+  if zrc != 0 { w_fail("zip creation failed"); }
+  let hash = sha256_hex(read_file(archive));
+  let bytes_n = len(read_file(archive));
+  let commit = "";
+  if w_is_dir(G_ROOT + "/.git") == 1 || file_exists(G_ROOT + "/.git") {
+    let git = w_find_in_path("git.exe");
+    if len(git) > 0 {
+      let ga2 = List[string]();
+      push(ref ga2, "-C");
+      push(ref ga2, G_ROOT);
+      push(ref ga2, "rev-parse");
+      push(ref ga2, "HEAD");
+      G_WSEQ = G_WSEQ + 1;
+      let gargc = w_inv_cap(git, ref ga2, G_ROOT);
+      if gargc == 0 { commit = trim(w_cap_out()); }
+    }
+  }
+
+  let rl = List[string]();
+  push(ref rl, "{");
+  push(ref rl, "  \"schema\": 1,");
+  push(ref rl, "  \"version\": \"" + w_json_escape(version) + "\",");
+  push(ref rl, "  \"target\": \"" + w_json_escape(target) + "\",");
+  push(ref rl, "  \"commit\": \"" + w_json_escape(commit) + "\",");
+  push(ref rl, "  \"built_at\": \"" + w_utc_now() + "\",");
+  push(ref rl, "  \"archive\": \"" + w_json_escape(name + ".zip") + "\",");
+  push(ref rl, "  \"sha256\": \"" + hash + "\",");
+  push(ref rl, "  \"bytes\": " + str(bytes_n) + ",");
+  push(ref rl, "  \"compiler_version\": \"" +
+       w_json_escape(compiler_version) + "\",");
+  push(ref rl, "  \"smoke\": \"" + w_json_escape(smoke_output) + "\",");
+  push(ref rl, "  \"signing\": \"unsigned\"");
+  push(ref rl, "}");
+  let record_text = "";
+  let rj = 0;
+  while rj < len(rl) {
+    if rj > 0 { record_text = record_text + "\r\n"; }
+    record_text = record_text + get(ref rl, rj);
+    rj = rj + 1;
+  }
+  record_text = record_text + "\r\n";
+  let record_path = out_dir + "/release-" + target + ".json";
+  write_file(record_path, record_text);
+  print("release: " + archive + " (" + str(bytes_n) + " bytes)");
+  print("release: sha256 " + hash);
+  print("release: record " + record_path);
+  if keep_stage == 0 { w_remove_tree(stage); }
+}
+
+fn leaf_name(p: string) -> string {
+  let q = w_slash(p);
+  let i = len(q) - 1;
+  while i >= 0 && byte_at(q, i) != 47 { i = i - 1; }
+  return q[i + 1 .. len(q)];
+}

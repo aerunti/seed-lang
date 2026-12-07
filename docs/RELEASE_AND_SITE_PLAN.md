@@ -37,8 +37,7 @@ not.
 - **Phase 0:** the old `seed-site` application is backed up at
   `/root/backups/seed-site-20261201T152035Z` (git bundle, source tar, sitemap,
   Caddy/systemd units).
-- **Phase 1:** `tools/release_toolchain.ps1` and the Seed
-  `tools/seed/seed_release_toolchain.sd` (replacing the old `.sh`) build the Linux and
+- **Phase 1:** `tools/seed/seed_release_toolchain.sd` builds the Linux and
   Windows artifacts; `tools/release_manifest.ps1` emits `release.json` and
   `SHA256SUMS`. The `v0.1.2-alpha` tag points at `420bc0b`; the release
   workflow built both artifacts and the manifest and created a **draft**
