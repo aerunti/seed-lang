@@ -1,0 +1,487 @@
+// seed_windows_http_signal.sd — Windows HTTP Ctrl+Break integration
+// gate (port of tests/windows_http_signal_integration.ps1). Compiles
+// tests/windows/http_signal_integration.sd through seed0, launches
+// it in a new process group (via a small gcc-built helper, since
+// Seed externs cap at six arguments), waits for its listener, makes
+// two HTTP requests, then delivers Ctrl+Break and requires a
+// graceful exit 0.
+//
+//   seed_windows_http_signal [--seed0 PATH]
+//
+// Env: SEED_ROOT (default "."), TEMP/TMP. Requires gcc.exe on PATH
+// for the helper.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEED0 = "";
+let G_HELPER = "";
+let G_SEQ = 0;
+let G_PID = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn slash(p: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(p) {
+    if byte_at(p, i) == 92 {
+      out = out + "/";
+    } else {
+      out = out + p[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn errln_win(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    errln_win(msg);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + slash(path) + "\"");
+  process_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = split_char(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = slash(trim(get(ref dirs, i)));
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn cleanup() {
+  if G_PID > 0 { helper_kill(); }
+  remove_tree(G_TMP);
+}
+
+fn fail(msg: string) {
+  errln(msg);
+  cleanup();
+  exit(1);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  if byte_at(t, 0) == 45 { i = 1; }
+  if i >= len(t) { return dflt; }
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  if byte_at(t, 0) == 45 { return 0 - v; }
+  return v;
+}
+
+// Runs a command with stdout+stderr captured to G_TMP/cap-<seq>.*;
+// returns exit code (124 on timeout).
+fn inv_cap(file: string, ref args: List[string], cwd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_TMP + "/cap-" + str(G_SEQ) + ".out";
+  let errf = G_TMP + "/cap-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + slash(outf) + "\" 2>\"" + slash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 120000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn cap_out() -> string {
+  return read_or_empty(G_TMP + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn cap_err() -> string {
+  return read_or_empty(G_TMP + "/cap-" + str(G_SEQ) + ".err");
+}
+
+fn helper(ref args: List[string]) -> int {
+  return inv_cap(G_HELPER, ref args, G_TMP);
+}
+
+fn helper_kill() {
+  let a = List[string]();
+  push(ref a, "kill");
+  push(ref a, str(G_PID));
+  inv_cap(G_HELPER, ref a, G_TMP);
+}
+
+fn write_helper_src() {
+  write_file(G_TMP + "/signal_helper.c",
+    "#include <windows.h>\n" +
+    "#include <stdio.h>\n" +
+    "#include <stdlib.h>\n" +
+    "#include <string.h>\n" +
+    "#include <winsock2.h>\n" +
+    "int main(int argc, char **argv) {\n" +
+    "  if (argc < 2) return 2;\n" +
+    "  if (strcmp(argv[1], \"spawn\") == 0 && argc == 5) {\n" +
+    "    STARTUPINFOA si; ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);\n" +
+    "    PROCESS_INFORMATION pi; ZeroMemory(&pi, sizeof(pi));\n" +
+    "    char cmd[1024];\n" +
+    "    sprintf(cmd, \"\\\"%s\\\"\", argv[2]);\n" +
+    "    if (!CreateProcessA(argv[2], cmd, NULL, NULL, TRUE,\n" +
+    "        CREATE_NEW_PROCESS_GROUP, NULL, argv[3], &si, &pi)) {\n" +
+    "      printf(\"ERR %lu\\n\", (unsigned long)GetLastError());\n" +
+    "      return 1;\n" +
+    "    }\n" +
+    "    FILE *f = fopen(argv[4], \"w\");\n" +
+    "    if (f) { fprintf(f, \"%lu\\n\", (unsigned long)pi.dwProcessId);\n" +
+    "      fclose(f); }\n" +
+    "    CloseHandle(pi.hThread);\n" +
+    "    CloseHandle(pi.hProcess);\n" +
+    "    return 0;\n" +
+    "  }\n" +
+    "  if (strcmp(argv[1], \"signal\") == 0 && argc == 3) {\n" +
+    "    if (!GenerateConsoleCtrlEvent(1, (DWORD)strtoul(argv[2], NULL, 10))) {\n" +
+    "      printf(\"ERR %lu\\n\", (unsigned long)GetLastError());\n" +
+    "      return 1;\n" +
+    "    }\n" +
+    "    return 0;\n" +
+    "  }\n" +
+    "  if (strcmp(argv[1], \"wait\") == 0 && argc == 4) {\n" +
+    "    DWORD pid = (DWORD)strtoul(argv[2], NULL, 10);\n" +
+    "    DWORD ms = (DWORD)strtoul(argv[3], NULL, 10);\n" +
+    "    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,\n" +
+    "        FALSE, pid);\n" +
+    "    if (!h) { printf(\"ERR %lu\\n\", (unsigned long)GetLastError());\n" +
+    "      return 1; }\n" +
+    "    DWORD rc = WaitForSingleObject(h, ms);\n" +
+    "    if (rc != WAIT_OBJECT_0) { CloseHandle(h); return 2; }\n" +
+    "    DWORD code = 0;\n" +
+    "    GetExitCodeProcess(h, &code);\n" +
+    "    printf(\"%lu\\n\", (unsigned long)code);\n" +
+    "    CloseHandle(h);\n" +
+    "    return 0;\n" +
+    "  }\n" +
+    "  if (strcmp(argv[1], \"kill\") == 0 && argc == 3) {\n" +
+    "    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE,\n" +
+    "        (DWORD)strtoul(argv[2], NULL, 10));\n" +
+    "    if (h) { TerminateProcess(h, 1); CloseHandle(h); }\n" +
+    "    return 0;\n" +
+    "  }\n" +
+    "  if (strcmp(argv[1], \"listen\") == 0 && argc == 3) {\n" +
+    "    WSADATA wsa;\n" +
+    "    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;\n" +
+    "    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);\n" +
+    "    struct sockaddr_in addr;\n" +
+    "    ZeroMemory(&addr, sizeof(addr));\n" +
+    "    addr.sin_family = AF_INET;\n" +
+    "    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);\n" +
+    "    addr.sin_port = htons((u_short)atoi(argv[2]));\n" +
+    "    int rc = bind(s, (struct sockaddr *)&addr, sizeof(addr));\n" +
+    "    int err = WSAGetLastError();\n" +
+    "    closesocket(s);\n" +
+    "    WSACleanup();\n" +
+    "    if (rc == 0) return 1;\n" +
+    "    return err == WSAEADDRINUSE ? 0 : 1;\n" +
+    "  }\n" +
+    "  return 2;\n" +
+    "}\n");
+}
+
+fn http_get(path: string) -> string {
+  match net_connect(39440) {
+    Result.Ok(client) => {
+      match net_set_timeout(client, 5000) {
+        Result.Ok(_) => {}
+        Result.Err(_) => { die("HTTP signal fixture client timeout setup failed"); }
+      }
+      let req = "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n" +
+                "Connection: close\r\n\r\n";
+      match net_try_write(client, req) {
+        Result.Ok(_) => {}
+        Result.Err(_) => { die("HTTP signal fixture client write failed"); }
+      }
+      let resp = "";
+      let chunk = net_read(client, 4096);
+      while len(chunk) > 0 {
+        resp = resp + chunk;
+        chunk = net_read(client, 4096);
+      }
+      close(client);
+      return resp;
+    }
+    Result.Err(_) => { die("HTTP signal fixture client connect failed"); }
+  }
+  return "";
+}
+
+fn main() {
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seed0" && ai + 1 < len(all) {
+      G_SEED0 = slash(get(ref all, ai + 1));
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_windows_http_signal [--seed0 PATH]");
+      exit(2);
+    }
+  }
+  if len(G_SEED0) == 0 { G_SEED0 = G_ROOT + "/bootstrap/seed0.exe"; }
+
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = "."; }
+  G_TMP = slash(tbase) + "/seed-http-signal-" + str(clock_epoch_ms()) +
+          "-" + str(clock_monotonic_ms());
+  mkdir_p(G_TMP);
+  let exe = G_TMP + "/http_signal_integration.exe";
+
+  // Helper first (gcc), so a missing compiler fails before spawning.
+  let gcc = find_in_path("gcc.exe");
+  if len(gcc) == 0 {
+    fail("HTTP signal fixture helper build failed: gcc.exe not found");
+  }
+  write_helper_src();
+  G_HELPER = G_TMP + "/signal_helper.exe";
+  let ha = List[string]();
+  push(ref ha, "-O2");
+  push(ref ha, "-o");
+  push(ref ha, G_HELPER);
+  push(ref ha, G_TMP + "/signal_helper.c");
+  push(ref ha, "-lws2_32");
+  let hrc = inv_cap(gcc, ref ha, G_TMP);
+  if hrc != 0 || !file_exists(G_HELPER) {
+    fail("HTTP signal fixture helper build failed: " + trim(cap_err()));
+  }
+
+  // Compile the fixture through seed0 (cwd = repo root).
+  let ca = List[string]();
+  push(ref ca, "compiler/seedc.sd");
+  push(ref ca, "--");
+  push(ref ca, "tests/windows/http_signal_integration.sd");
+  push(ref ca, exe);
+  push(ref ca, "windows");
+  let crc = inv_cap(G_SEED0, ref ca, G_ROOT);
+  if crc != 0 || !file_exists(exe) {
+    let allout = trim(cap_out() + cap_err());
+    fail("HTTP signal fixture compilation failed: " + allout);
+  }
+
+  // Launch in a new process group with inherited stdio, so the
+  // fixture's "42" reaches our stdout like the .ps1's CreateProcess
+  // inherit=true; the helper reports the pid through a file.
+  let pidfile = G_TMP + "/child.pid";
+  let sa = List[string]();
+  push(ref sa, "spawn");
+  push(ref sa, exe);
+  push(ref sa, G_ROOT);
+  push(ref sa, pidfile);
+  let spawn_argv = List[string]();
+  push(ref spawn_argv, G_HELPER);
+  let si2 = 0;
+  while si2 < len(sa) {
+    push(ref spawn_argv, get(ref sa, si2));
+    si2 = si2 + 1;
+  }
+  let src_rc = proc_run(spawn_argv);
+  if src_rc != 0 || !file_exists(pidfile) {
+    fail("HTTP signal fixture launch failed: " + str(src_rc));
+  }
+  G_PID = to_int(read_file(pidfile), 0);
+  if G_PID <= 0 {
+    fail("HTTP signal fixture launch failed: " + str(src_rc));
+  }
+
+  // Poll for the listener without consuming an accept (bind probe).
+  let ready = 0;
+  let tries = 0;
+  while tries < 200 {
+    let la = List[string]();
+    push(ref la, "listen");
+    push(ref la, "39440");
+    if helper(ref la) == 0 {
+      ready = 1;
+      break;
+    }
+    sleep_ms(25);
+    tries = tries + 1;
+  }
+  if ready == 0 {
+    fail("HTTP signal fixture did not bind its listener");
+  }
+
+  let one = http_get("/one");
+  let two = http_get("/two");
+  if !contains(one, "200") || !contains(one, "one") ||
+     !contains(two, "200") || !contains(two, "two") {
+    fail("HTTP route responses were incorrect: [" + one + "] [" + two + "]");
+  }
+
+  let siga = List[string]();
+  push(ref siga, "signal");
+  push(ref siga, str(G_PID));
+  if helper(ref siga) != 0 {
+    fail("Ctrl+Break delivery failed: " + trim(cap_out()));
+  }
+  let wa = List[string]();
+  push(ref wa, "wait");
+  push(ref wa, str(G_PID));
+  push(ref wa, "10000");
+  let wrc = helper(ref wa);
+  if wrc == 2 {
+    fail("Signal-supervised HTTP server did not stop after Ctrl+Break");
+  }
+  if wrc != 0 {
+    fail("Signal-supervised HTTP server did not stop after Ctrl+Break");
+  }
+  let code = to_int(cap_out(), 0 - 1);
+  if code != 0 {
+    fail("Signal-supervised HTTP server exited with " + str(code));
+  }
+  G_PID = 0;
+  print("Windows HTTP Ctrl+Break integration passed: two routes and graceful worker shutdown");
+  remove_tree(G_TMP);
+}

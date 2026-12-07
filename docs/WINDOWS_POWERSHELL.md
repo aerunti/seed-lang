@@ -51,7 +51,7 @@ To build the compiler without installing it:
 
 1. `tools/seed/seed_bootstrap_diff.sd` - the stage-0 differential gate.
 2. `tools/seed/seed_windows_corpus.sd` (compiled `seed_windows_corpus.exe`) — the Windows PE corpus.
-3. `tests/windows_http_signal_integration.ps1` — the HTTP signal fixture.
+3. `tools/seed/seed_windows_http_signal.sd` (compiled `seed_windows_http_signal.exe`) - the HTTP signal fixture.
 
 Useful options: `--skip-diff`, `--skip-corpus`, `--skip-http-signal`, `--no-instructions`,
 `--seed0 PATH`, `--cache DIR`.

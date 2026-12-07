@@ -446,9 +446,36 @@ fn main() {
   }
 
   if G_SKIP_HTTP == 0 {
-    run_gate("HTTP signal integration",
-             G_ROOT + "/tests/windows_http_signal_integration.ps1",
-             ref no_args, ref failures);
+    print("gates: HTTP signal integration");
+    let hs_exe = G_ROOT + "/.build/seed_windows_http_signal.exe";
+    let hs_ok = 1;
+    if !file_exists(hs_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tools/seed/seed_windows_http_signal.sd");
+      push(ref a, hs_exe);
+      push(ref a, "windows");
+      let old_cwd_h = cwd();
+      chdir(G_ROOT);
+      let rc_h = run_stream(ref a);
+      chdir(old_cwd_h);
+      if rc_h != 0 || !file_exists(hs_exe) { hs_ok = 0; }
+    }
+    if hs_ok == 0 {
+      push(ref failures, "HTTP signal integration (HTTP signal tool build failed)");
+    } else {
+      let ha = List[string]();
+      push(ref ha, hs_exe);
+      let old_cwd_h2 = cwd();
+      chdir(G_ROOT);
+      let rc_h2 = run_stream(ref ha);
+      chdir(old_cwd_h2);
+      if rc_h2 != 0 {
+        push(ref failures, "HTTP signal integration (exit " + str(rc_h2) + ")");
+      }
+    }
     run_gate("HTTP adoption (containers + alias)",
              G_ROOT + "/tests/http_adoption.ps1",
              ref seedc_args, ref failures);
