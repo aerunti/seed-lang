@@ -1,0 +1,614 @@
+// seed_compiler_selfhost.sd — the native compiler (built from this tree)
+// compiles seedc.sd; the result compiles itself again to a byte-identical
+// fixed point. Corpus outputs are compared against the reviewed goldens
+// and against seed0's compiles; step 6 runs the cold chain (cc -> seed0
+// -> S1 -> S2 -> S3) and step 7 gates the Seed-side semantic checker.
+//
+// Env: SEED_ROOT, SEED0, CC, COMPILER_CORPUS, SEED_TEST_* timeouts.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_COMPILE_TIMEOUT = 120;
+let G_SELF_TIMEOUT = 1800;
+let G_RUN_TIMEOUT = 30;
+let G_FAIL = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn words_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0 - 1;
+  let i = 0;
+  while i <= len(s) {
+    let at_end = i == len(s);
+    let sep = at_end || byte_at(s, i) == 32 || byte_at(s, i) == 9 ||
+              byte_at(s, i) == 10 || byte_at(s, i) == 13;
+    if sep {
+      if start >= 0 { push(ref out, s[start .. i]); }
+      start = 0 - 1;
+    } else if start < 0 {
+      start = i;
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_xp(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn out_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines_of(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    print("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines_of(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn env_int(name: string, dflt: int) -> int {
+  let v = env(name);
+  if len(v) == 0 { return dflt; }
+  return to_int(v, dflt);
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn files_equal(a: string, b: string) -> bool {
+  return run_sh("cmp -s " + q(a) + " " + q(b)) == 0;
+}
+
+fn compile_run_corpus(compiler: string, tag: string, stage_label: string,
+                      ref corpus: List[string]) {
+  // tag "" = step 2 native ("seedc_native" / "exit native=N"),
+  // tag "2-" = step 3 fixed point ("seedc2 (fixed point)" / "exit seedc2=N").
+  let ci = 0;
+  while ci < len(corpus) {
+    let name = get(ref corpus, ci);
+    let src = G_ROOT + "/tests/compiler/" + name + ".sd";
+    let bin = G_TMP + "/" + tag + name + ".elf";
+    let errf = G_TMP + "/" + tag + name + ".err";
+    let cmd = q(compiler) + " " + q(src) + " " + q(bin) + " 2>" + q(errf);
+    if run_secs(cmd, G_COMPILE_TIMEOUT) != 0 {
+      print("FAIL " + name + ": " + stage_label + " refused");
+      out_prefixed(errf);
+      G_FAIL = 1;
+      ci = ci + 1;
+      continue;
+    }
+    chmod_xp(bin);
+    let golden = G_ROOT + "/tests/compiler/goldens/" + name + ".out";
+    if !file_exists(golden) {
+      print("FAIL " + name + ": golden missing");
+      G_FAIL = 1;
+      ci = ci + 1;
+      continue;
+    }
+    let gotf = G_TMP + "/" + tag + name + ".got";
+    let rcmd = "cd " + q(G_TMP) + " && " + q(bin) + " >" + q(gotf) +
+               " 2>/dev/null";
+    let rc = run_secs(rcmd, G_RUN_TIMEOUT);
+    if rc != 0 {
+      if tag == "2-" {
+        print("FAIL " + name + ": exit seedc2=" + str(rc));
+      } else {
+        print("FAIL " + name + ": exit native=" + str(rc));
+      }
+      G_FAIL = 1;
+    }
+    if !files_equal(golden, gotf) {
+      if tag == "2-" {
+        print("FAIL " + name +
+              ": seedc2 (fixed point) divergent output (vs golden)");
+      } else {
+        print("FAIL " + name + ": divergent output (vs golden)");
+      }
+      G_FAIL = 1;
+    }
+    ci = ci + 1;
+  }
+}
+
+fn run_seed_tool(bin_name: string, sd_rel: string, seed0: string) -> int {
+  let bin = G_ROOT + "/.build/" + bin_name;
+  if file_exists(bin) {
+    return run_sh(q(bin));
+  }
+  let cmd = "SEED_ROOT=" + q(G_ROOT) + " " + q(seed0) + " " +
+            q(G_ROOT + "/" + sd_rel) + " --";
+  return run_sh(cmd);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_COMPILE_TIMEOUT = env_int("SEED_TEST_COMPILE_TIMEOUT", 120);
+  if G_COMPILE_TIMEOUT <= 0 { G_COMPILE_TIMEOUT = 120; }
+  G_SELF_TIMEOUT = env_int("SEED_TEST_SELF_TIMEOUT", 1800);
+  if G_SELF_TIMEOUT <= 0 { G_SELF_TIMEOUT = 1800; }
+  G_RUN_TIMEOUT = env_int("SEED_TEST_RUN_TIMEOUT", 30);
+  if G_RUN_TIMEOUT <= 0 { G_RUN_TIMEOUT = 30; }
+
+  let corpus_env = env("COMPILER_CORPUS");
+  let corpus_str = "hello arith control recursion struct structfields globals globallist globalcont byteswrite readfile escapes logica lacos bits paramcont paramstruct retstruct appendbytes buf buf_big bytesview list list_big liststr liststruct str map conv refparam refnested refextra pushcall mapbig map256 manylocal shortcircuit bytes_slice bytes_slice_min listparam_lit rune rune8 f64 f64print mapcopy map400 mapref mapsix mapdobre bool_values bool_string token_compare bool_struct ref_struct_fields ref_struct_assign ref_struct_extra bool_conditions global_string_reassign global_string_ref global_int_ref return_local_struct return_local_struct_list return_local_two_lists struct_nested_calls buf_over bytes_value_copy call_list_element_ok call_order_extra container_value_args global_container_args list_over liststruct_over map_extra_arg f64_store bytes_arg_computed";
+  if len(corpus_env) > 0 { corpus_str = corpus_env; }
+  let corpus = words_of(corpus_str);
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("compiler-selfhost: failed to create temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  let seedc = G_ROOT + "/compiler/seedc.sd";
+  let native = G_TMP + "/seedc_native";
+
+  // stage-0 cocoon: seedc under seed0 is the reference compilation path.
+  let stage0_env = env("SEED0");
+  let stage0 = stage0_env;
+  if len(stage0) == 0 { stage0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(stage0) {
+    stage0 = G_TMP + "/seed0";
+    let cc_cmd = q(env_or_cc()) + " -std=c11 -O2 -Wall -Wextra -I " +
+                 q(G_ROOT + "/bootstrap") + " " +
+                 q(G_ROOT + "/bootstrap") + "/*.c -o " + q(stage0) +
+                 " 2>" + q(G_TMP + "/stage0.err");
+    if run_secs(cc_cmd, 600) != 0 {
+      errln("compiler-selfhost: FAIL — the stage-0 (seed0) build failed:");
+      err_prefixed(G_TMP + "/stage0.err");
+      remove_tree(G_TMP);
+      exit(1);
+    }
+  }
+
+  print("compiler-selfhost: step 1 — seedc is built from this tree (cold chain cc -> seed0 -> S1 on cache miss, or a cache entry whose key binds exactly these bytes)");
+  let b_cmd = "cd " + q(G_ROOT) + " && " + q(stage0) + " " +
+              q(G_ROOT + "/tools/seed/seedbuild.sd") + " -- build " +
+              q(seedc) + " --out " + q(native) + " 2>" +
+              q(G_TMP + "/self.err");
+  let rc1 = run_secs(b_cmd, G_SELF_TIMEOUT);
+  if rc1 != 0 {
+    if rc1 == 124 {
+      errln("compiler-selfhost: FAIL — initial compilation exceeded timeout (rc=" +
+            str(rc1) + "):");
+    } else {
+      errln("compiler-selfhost: FAIL — the compiler could not compile itself (rc=" +
+            str(rc1) + "):");
+    }
+    err_prefixed(G_TMP + "/self.err");
+    errln("compiler-selfhost: see docs/DEVELOPMENT.md for build and verification commands");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_xp(native);
+
+  print("compiler-selfhost: step 2 — the generated binary compiles the corpus");
+  compile_run_corpus(native, "", "seedc_native", ref corpus);
+  if G_FAIL != 0 {
+    print("compiler-selfhost: FAIL");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  print("compiler-selfhost: step 3 — fixed point: seedc_native compiles seedc.sd");
+  let s2_cmd = q(native) + " " + q(seedc) + " " + q(G_TMP + "/seedc2") +
+               " 2>" + q(G_TMP + "/self2.err");
+  let rc2 = run_secs(s2_cmd, G_SELF_TIMEOUT);
+  if rc2 != 0 {
+    errln("compiler-selfhost: FAIL — the binary does not compile its own source (rc=" +
+          str(rc2) + "):");
+    err_prefixed(G_TMP + "/self2.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_xp(G_TMP + "/seedc2");
+
+  print("compiler-selfhost: checking the negative corpus in both native stages");
+  let neg_file = G_ROOT + "/tests/compiler/negative_cases.txt";
+  if !file_exists(neg_file) || len(read_file(neg_file)) == 0 {
+    errln("compiler-selfhost: FAIL empty negative corpus");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let neg_names = lines_of(read_file(neg_file));
+  let compilers = List[string]();
+  push(ref compilers, native);
+  push(ref compilers, G_TMP + "/seedc2");
+  let cci = 0;
+  while cci < len(compilers) {
+    let compiler = get(ref compilers, cci);
+    let ni = 0;
+    while ni < len(neg_names) {
+      let name = trim(get(ref neg_names, ni));
+      if len(name) > 0 {
+        run_sh("rm -f " + q(G_TMP + "/negative.elf"));
+        let cmd = q(compiler) + " " +
+                  q(G_ROOT + "/tests/compiler/" + name + ".sd") + " " +
+                  q(G_TMP + "/negative.elf") + " 2>" +
+                  q(G_TMP + "/negative.err");
+        let rc = run_secs(cmd, G_COMPILE_TIMEOUT);
+        let err_text = read_or_empty(G_TMP + "/negative.err");
+        if rc == 0 || rc == 124 || rc > 128 ||
+           file_exists(G_TMP + "/negative.elf") ||
+           !contains(err_text, "seedc:") {
+          errln("compiler-selfhost: FAIL — " + compiler +
+                " did not refuse " + name + " correctly (rc=" + str(rc) +
+                ")");
+          err_prefixed(G_TMP + "/negative.err");
+          remove_tree(G_TMP);
+          exit(1);
+        }
+        if name == "bytes_ref_reassign_bad" &&
+           !contains(err_text,
+                     "reassignment of bytes ref parameter not supported") {
+          errln("compiler-selfhost: FAIL — " + compiler +
+                " did not refuse ref bytes with the expected diagnostic");
+          err_prefixed(G_TMP + "/negative.err");
+          remove_tree(G_TMP);
+          exit(1);
+        }
+      }
+      ni = ni + 1;
+    }
+    cci = cci + 1;
+  }
+
+  compile_run_corpus(G_TMP + "/seedc2", "2-", "seedc2 (fixed point)",
+                     ref corpus);
+  if G_FAIL != 0 {
+    print("compiler-selfhost: FAIL (fixed point)");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  print("compiler-selfhost: step 4 — byte-identical fixed point: seedc2 compiles seedc.sd");
+  let s3_cmd = q(G_TMP + "/seedc2") + " " + q(seedc) + " " +
+               q(G_TMP + "/seedc3") + " 2>" + q(G_TMP + "/self3.err");
+  let rc3 = run_secs(s3_cmd, G_SELF_TIMEOUT);
+  if rc3 != 0 {
+    errln("compiler-selfhost: FAIL — seedc2 does not compile its own source (rc=" +
+          str(rc3) + "):");
+    err_prefixed(G_TMP + "/self3.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_xp(G_TMP + "/seedc3");
+  if files_equal(G_TMP + "/seedc2", G_TMP + "/seedc3") {
+    print("compiler-selfhost: byte-identical fixed point (seedc2 == seedc3)");
+  } else {
+    print("compiler-selfhost: WARNING — seedc2 and seedc3 differ in bytes:");
+    run_sh("cmp -l " + q(G_TMP + "/seedc2") + " " + q(G_TMP + "/seedc3") +
+           " | head -5");
+    print("  (R9 accepts recording the divergence, but it must stay pinned)");
+    print("compiler-selfhost: FAIL (fixed point is not byte-identical)");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  print("compiler-selfhost: step 4b — stage-0 (seed0) and native emit the same ELF on the corpus");
+  if G_FAIL != 0 {
+    print("compiler-selfhost: FAIL");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let ci4 = 0;
+  while ci4 < len(corpus) {
+    let name = get(ref corpus, ci4);
+    let src = G_ROOT + "/tests/compiler/" + name + ".sd";
+    let cmd = "cd " + q(G_ROOT) + " && " + q(stage0) + " " + q(seedc) +
+              " -- " + q(src) + " " + q(G_TMP + "/4b-" + name + ".elf");
+    if run_secs(cmd, G_COMPILE_TIMEOUT) != 0 {
+      print("compiler-selfhost: FAIL " + name +
+            ": stage-0 compiler failed");
+      G_FAIL = 1;
+      ci4 = ci4 + 1;
+      continue;
+    }
+    if !files_equal(G_TMP + "/4b-" + name + ".elf",
+                    G_TMP + "/" + name + ".elf") {
+      print("compiler-selfhost: FAIL " + name +
+            ": ELF from stage-0 != ELF from native");
+      G_FAIL = 1;
+    }
+    ci4 = ci4 + 1;
+  }
+  if G_FAIL != 0 {
+    print("compiler-selfhost: FAIL");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("  ok   whole corpus: stage-0 == native (byte by byte)");
+
+  print("compiler-selfhost: step 5 — stage-0 and native emit the same binary");
+  let h_cmd = "cd " + q(G_ROOT) + " && " + q(stage0) + " " + q(seedc) +
+              " -- " + q(G_ROOT + "/tests/compiler/hello.sd") + " " +
+              q(G_TMP + "/5-stage0.elf");
+  if run_secs(h_cmd, G_COMPILE_TIMEOUT) != 0 {
+    print("compiler-selfhost: FAIL stage-0 did not compile hello");
+    G_FAIL = 1;
+  } else if G_FAIL == 0 {
+    if !files_equal(G_TMP + "/5-stage0.elf", G_TMP + "/2-hello.elf") {
+      print("compiler-selfhost: FAIL stage-0 and native diverge on the emitted hello");
+      let ls = cap_sh("ls -l " + q(G_TMP + "/5-stage0.elf") + " " +
+                      q(G_TMP + "/2-hello.elf"));
+      let lsl = lines_of(ls);
+      let li = 0;
+      while li < len(lsl) {
+        print("   " + get(ref lsl, li));
+        li = li + 1;
+      }
+      G_FAIL = 1;
+    } else {
+      print("  ok   hello: stage-0 == native (byte by byte)");
+    }
+  }
+
+  print("compiler-selfhost: step 5b — LIR parity (N10 L2): every layer's dump equals the oracle golden");
+  let lir_src = G_ROOT + "/tests/compiler/lir3.sd";
+  let lir_gold = G_ROOT + "/tests/compiler/goldens/lir3.oracle.dump";
+  let d_cmds = List[string]();
+  push(ref d_cmds, q(native) + " " + q(lir_src) + " " +
+       q(G_TMP + "/5b-native.elf") + " lir >" +
+       q(G_TMP + "/5b-native.dump") + " 2>" + q(G_TMP + "/5b-native.err"));
+  push(ref d_cmds, q(G_TMP + "/seedc2") + " " + q(lir_src) + " " +
+       q(G_TMP + "/5b-s2.elf") + " lir >" + q(G_TMP + "/5b-s2.dump") +
+       " 2>" + q(G_TMP + "/5b-s2.err"));
+  push(ref d_cmds, "cd " + q(G_ROOT) + " && " + q(stage0) + " " + q(seedc) +
+       " -- " + q(lir_src) + " " + q(G_TMP + "/5b-s0.elf") + " lir >" +
+       q(G_TMP + "/5b-s0.dump") + " 2>" + q(G_TMP + "/5b-s0.err"));
+  let d_labels = List[string]();
+  push(ref d_labels, "native dump compile");
+  push(ref d_labels, "fixed-point dump compile");
+  push(ref d_labels, "stage-0 dump compile");
+  let d_names = List[string]();
+  push(ref d_names, "5b-native");
+  push(ref d_names, "5b-s2");
+  push(ref d_names, "5b-s0");
+  let di5 = 0;
+  while di5 < 3 {
+    if run_secs(get(ref d_cmds, di5), G_COMPILE_TIMEOUT) != 0 {
+      print("compiler-selfhost: FAIL 5b — " + get(ref d_labels, di5));
+      print(read_or_empty(G_TMP + "/" + get(ref d_names, di5) + ".err"));
+      G_FAIL = 1;
+    }
+    di5 = di5 + 1;
+  }
+  let di6 = 0;
+  while di6 < 3 {
+    let dname = get(ref d_names, di6);
+    if !files_equal(lir_gold, G_TMP + "/" + dname + ".dump") {
+      print("compiler-selfhost: FAIL — " + dname +
+            " LIR dump != oracle golden");
+      run_sh("diff -u " + q(lir_gold) + " " + q(G_TMP + "/" + dname +
+             ".dump") + " | head -12");
+      G_FAIL = 1;
+    }
+    di6 = di6 + 1;
+  }
+  if G_FAIL != 0 {
+    print("compiler-selfhost: FAIL");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("  ok   LIR dump: oracle golden == native == fixed point == stage-0");
+
+  print("compiler-selfhost: step 6 — cold chain without Python: cc -> seed0 -> S1 -> S2 -> S3 (Milestone A)");
+  if run_seed_tool("seed_compiler_coldchain",
+                   "tools/seed/seed_compiler_coldchain.sd", stage0) != 0 {
+    print("compiler-selfhost: FAIL — the cold bootstrap chain did not complete");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  print("compiler-selfhost: step 7 — semantic checker in Seed (N9 P5): corpus + self-check + negative control");
+  if run_seed_tool("seed_compiler_checkgate",
+                   "tools/seed/seed_compiler_checkgate.sd", stage0) != 0 {
+    print("compiler-selfhost: FAIL — the Seed-side checker gate did not complete");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  if G_FAIL != 0 {
+    print("compiler-selfhost: FAIL");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("compiler-selfhost: ok (self-host + byte-identical fixed point + stage-0 == native + LIR parity + cold chain Milestone A + Seed checker gate)");
+  remove_tree(G_TMP);
+}
