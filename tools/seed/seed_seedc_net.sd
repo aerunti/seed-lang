@@ -312,7 +312,7 @@ fn main() {
     str(silent_udp_port) + " " + q(G_TMP + "/silent-udp-ready"),
     "silent-udp", G_TMP + "/silent-udp-ready",
     "silent UDP fixture server did not start");
-  spawn_fixture("udp6_server.py",
+  spawn_c_fixture("udp6_server",
     str(udp6_port) + " " + q(G_TMP + "/udp6-ready"),
     "udp6", G_TMP + "/udp6-ready",
     "IPv6 UDP fixture server did not start");
