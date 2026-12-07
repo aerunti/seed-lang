@@ -29,6 +29,8 @@ SEED_CODEGEN_DIVISION_BIN := $(abspath $(BUILD_DIR)/seed_codegen_division)
 SEED_CODEGEN_STORI_BIN := $(abspath $(BUILD_DIR)/seed_codegen_stori)
 SEED_CODEGEN_SSE2_BIN := $(abspath $(BUILD_DIR)/seed_codegen_sse2)
 SEED_BOOT_BIN := $(abspath $(BUILD_DIR)/seed_boot)
+SEED_SYMBOLS_BIN := $(abspath $(BUILD_DIR)/seed_symbols)
+SEED_SURFACE_EXISTS_BIN := $(abspath $(BUILD_DIR)/seed_surface_exists)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -210,11 +212,23 @@ $(SEED_BOOT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/see
 	chmod +x $(SEED_BOOT_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_BOOT_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN)
+$(SEED_SYMBOLS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_symbols.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_symbols.sd $(SEED_SYMBOLS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_SYMBOLS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_SYMBOLS_BIN))
+
+$(SEED_SURFACE_EXISTS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_surface_exists.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_surface_exists.sd $(SEED_SURFACE_EXISTS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_SURFACE_EXISTS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_SURFACE_EXISTS_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN)
 	@echo "seed-tools: ready"
 
-symbols:
-	bash tests/symbols.sh
+symbols: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_SYMBOLS_BIN)
 
 arena-reclaim:
 	bash tests/arena_reclaim.sh
@@ -309,8 +323,8 @@ macos-x86-64-intel:
 macos-x86-64-gates: macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost
 	@echo "macos-x86-64-gates: ok"
 
-surface-exists:
-	bash tests/surface_exists.sh
+surface-exists: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_SURFACE_EXISTS_BIN)
 
 shared-lib:
 	bash tests/shared_lib.sh
@@ -348,8 +362,8 @@ gates-smoke:
 	+@$(MAKE) --no-print-directory -j1 docs budget surface-audit
 	@echo "gates-smoke: ok"
 
-gates-fast-macos: gates-smoke test-native-macos
-	SEED_SURFACE_HOST=macos bash tests/surface_exists.sh
+gates-fast-macos: gates-smoke test-native-macos toolchain seed-tools
+	SEED_SURFACE_HOST=macos $(SEED_TOOL_ENV) $(SEED_SURFACE_EXISTS_BIN)
 	@echo "gates-fast-macos: ok"
 
 # The broad matrix is host-tooling heavy: the remaining targets inspect x86-64
