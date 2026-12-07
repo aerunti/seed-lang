@@ -159,8 +159,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/bootstrap/run_diff.sh` | `tools/seed/seed_bootstrap_diff.sd` | diferencial no `evolua`: saída idêntica à do original, inclusive os 94 shas do corpus já defasados (pré-existente) |
 | `tests/bootstrap/record_goldens.sh` | `tools/seed/seed_bootstrap_record.sd` | regrava só os `.sha` do corpus (94 arquivos); nenhum golden de comportamento muda |
 | `tests/bootstrap/run_mem.sh` | `tools/seed/seed_bootstrap_mem.sd` | diferencial no `evolua`: `seed0 mem probe: OK` nos dois (peak amostrado via `/proc` por watcher perl) |
+| `tests/scripting/run.sh` | `tools/seed/seed_scripting_test.sd` | diferencial no `evolua`: 39 checks, 0 failures nos dois (shebang/argv/stdin/env/cache/TTL/sinais/seed_compile CLI) |
 
-O gate final hoje lista **47** scripts `.sh`/`.ps1` no `seed-lang` (73 com
+O gate final hoje lista **46** scripts `.sh`/`.ps1` no `seed-lang` (72 com
 `seed-libs`) e **6** `.py` no `seed-lang` (6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 
