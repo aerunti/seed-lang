@@ -67,6 +67,7 @@ SEED_MACOS_ARM64_LIBS_BIN := $(abspath $(BUILD_DIR)/seed_macos_arm64_libs)
 SEED_RUN_BROAD_MACOS_BIN := $(abspath $(BUILD_DIR)/seed_run_broad_macos)
 SEED_MACOS_X86_64_INTEL_BIN := $(abspath $(BUILD_DIR)/seed_macos_x86_64_intel_evidence)
 SEED_SEEDDEPS_TEST_BIN := $(abspath $(BUILD_DIR)/seed_seeddeps_test)
+SEED_LLM_BASELINE_BIN := $(abspath $(BUILD_DIR)/seed_llm_baseline)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -472,7 +473,13 @@ $(SEED_SEEDDEPS_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools
 	chmod +x $(SEED_SEEDDEPS_TEST_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_SEEDDEPS_TEST_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN) $(SEED_SHARED_LIB_BIN) $(SEED_BEGINNER_KIT_BIN) $(SEED_TEST_RUNNER_BIN) $(SEED_NEW_PROJECT_BIN) $(SEED_DOC_TOOL_BIN) $(SEED_SEEDBUILD_TEST_BIN) $(SEED_NET_BIN) $(SEED_MACOS_ARM64_SMOKE_BIN) $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_MACOS_ARM64_CORPUS_BIN) $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_MACOS_ARM64_SELFHOST_BIN) $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_MACOS_ARM64_FS_BIN) $(SEED_MACOS_ARM64_NET_BIN) $(SEED_MACOS_ARM64_FFI_BIN) $(SEED_MACOS_ARM64_TLS_BIN) $(SEED_SHARED_LIB_MACOS_BIN) $(SEED_MACOS_ARM64_LIBS_BIN) $(SEED_RUN_BROAD_MACOS_BIN) $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_SEEDDEPS_TEST_BIN)
+$(SEED_LLM_BASELINE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_llm_baseline.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_llm_baseline.sd $(SEED_LLM_BASELINE_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_LLM_BASELINE_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_LLM_BASELINE_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN) $(SEED_SHARED_LIB_BIN) $(SEED_BEGINNER_KIT_BIN) $(SEED_TEST_RUNNER_BIN) $(SEED_NEW_PROJECT_BIN) $(SEED_DOC_TOOL_BIN) $(SEED_SEEDBUILD_TEST_BIN) $(SEED_NET_BIN) $(SEED_MACOS_ARM64_SMOKE_BIN) $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_MACOS_ARM64_CORPUS_BIN) $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_MACOS_ARM64_SELFHOST_BIN) $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_MACOS_ARM64_FS_BIN) $(SEED_MACOS_ARM64_NET_BIN) $(SEED_MACOS_ARM64_FFI_BIN) $(SEED_MACOS_ARM64_TLS_BIN) $(SEED_SHARED_LIB_MACOS_BIN) $(SEED_MACOS_ARM64_LIBS_BIN) $(SEED_RUN_BROAD_MACOS_BIN) $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_SEEDDEPS_TEST_BIN) $(SEED_LLM_BASELINE_BIN)
 	@echo "seed-tools: ready"
 
 symbols: toolchain seed-tools
@@ -536,8 +543,8 @@ codegen-sse2: toolchain seed-tools
 llm-refs: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_LLM_REFS_BIN)
 
-llm-baseline:
-	./tools/llm_baseline.sh
+llm-baseline: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_LLM_BASELINE_BIN)
 
 .PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
 

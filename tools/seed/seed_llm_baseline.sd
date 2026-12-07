@@ -1,0 +1,1052 @@
+// seed_llm_baseline.sd — LLM baseline: the ten N7a beginner tasks
+// attempted by small models through OpenCode Go. The same protocol shape
+// as the human session — a prompt, then the compiler's verbatim message
+// as feedback, counting attempts until the output matches. This is the
+// WEAKEST evidence class: a model is not a beginner, so this record
+// cannot close N7a; it shows where a program gets stuck, cheaply.
+//
+//   seed0 tools/seed/seed_llm_baseline.sd --
+//   MODELS="beam-free" ... TASKS="01_hello 10_lines" ATTEMPTS=3
+//
+// Output: tests/llm/BASELINE_RESULTS.md (generated) and
+// tests/llm/results.json. Needs: curl, cc. Fails closed without a key —
+// an unrun case is never a pass.
+//
+// Env: SEED_ROOT, CC, SEED_LLM_KEY (or ~/opencode.txt),
+// SEED_LLM_ENDPOINT, MODELS, TASKS, ATTEMPTS, HTTP_TIMEOUT,
+// RUN_TIMEOUT, REPORT_ONLY=1, PAUSE.
+import "vendor/process.sd";
+import "vendor/json.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_RUN_TIMEOUT = 10;
+
+struct Row {
+  model: string;
+  task: string;
+  status: string;
+  attempts: int;
+  loc: int;
+  ref_loc: int;
+  first_error: string;
+  errors: List[string];
+}
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn trim_end_nl(s: string) -> string {
+  let b = len(s);
+  while b > 0 && byte_at(s, b - 1) == 10 { b = b - 1; }
+  return s[0 .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn words_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0 - 1;
+  let i = 0;
+  while i <= len(s) {
+    let at_end = i == len(s);
+    let sep = at_end || byte_at(s, i) == 32 || byte_at(s, i) == 9 ||
+              byte_at(s, i) == 10 || byte_at(s, i) == 13;
+    if sep {
+      if start >= 0 { push(ref out, s[start .. i]); }
+      start = 0 - 1;
+    } else if start < 0 {
+      start = i;
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn json_escape(s: string) -> string {
+  let out = Buf();
+  let hex = "0123456789abcdef";
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 34);
+    } else if c == 92 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 92);
+    } else if c == 10 {
+      append_bytes(ref out, "\\n");
+    } else if c == 13 {
+      append_bytes(ref out, "\\r");
+    } else if c == 9 {
+      append_bytes(ref out, "\\t");
+    } else if c < 32 {
+      append_bytes(ref out, "\\u00");
+      append_u8(ref out, byte_at(hex, (c >> 4) & 15));
+      append_u8(ref out, byte_at(hex, c & 15));
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines_of(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn env_or(name: string, dflt: string) -> string {
+  let v = env(name);
+  if len(v) == 0 { return dflt; }
+  return v;
+}
+
+fn env_int(name: string, dflt: int) -> int {
+  let v = env(name);
+  if len(v) == 0 { return dflt; }
+  return to_int(v, dflt);
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if get(ref xs, j) < get(ref xs, i) {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn dir_entries(path: string) -> List[string] {
+  // Returns "name\tkind" lines for the entries of path.
+  let out = List[string]();
+  match read_dir(path) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let t1 = index_of(l, "\t", 0);
+        if t1 > 0 {
+          let name = l[0 .. t1];
+          let rest = l[t1 + 1 .. len(l)];
+          let t2 = index_of(rest, "\t", 0);
+          let kind = rest;
+          if t2 >= 0 { kind = rest[t2 + 1 .. len(rest)]; }
+          push(ref out, name + "\t" + kind);
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return out; }
+    }
+  }
+  return out;
+}
+
+fn entry_name(entry: string) -> string {
+  let t = index_of(entry, "\t", 0);
+  if t < 0 { return entry; }
+  return entry[0 .. t];
+}
+
+fn entry_kind(entry: string) -> string {
+  let t = index_of(entry, "\t", 0);
+  if t < 0 { return ""; }
+  return entry[t + 1 .. len(entry)];
+}
+
+fn count_loc(text: string) -> int {
+  let ls = lines_of(text);
+  let n = 0;
+  let i = 0;
+  while i < len(ls) {
+    let l = get(ref ls, i);
+    let j = 0;
+    while j < len(l) && (byte_at(l, j) == 32 || byte_at(l, j) == 9 ||
+                         byte_at(l, j) == 13) {
+      j = j + 1;
+    }
+    let rest = l[j .. len(l)];
+    let blank = len(rest) == 0;
+    let comment = starts(rest, "//");
+    if !blank && !comment { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn head_bytes(s: string, n: int) -> string {
+  if len(s) > n { return s[0 .. n]; }
+  return s;
+}
+
+fn replace_char(s: string, from: int, to: int) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == from {
+      append_u8(ref out, to);
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn seed_sandbox(tdir: string, dest: string) {
+  run_sh("mkdir -p " + q(dest));
+  let entries = dir_entries(tdir);
+  let i = 0;
+  while i < len(entries) {
+    let e = get(ref entries, i);
+    let name = entry_name(e);
+    if name != "ref.sd" && name != "prompt.txt" &&
+       entry_kind(e) == "f" {
+      run_sh("cp " + q(tdir + "/" + name) + " " + q(dest + "/"));
+    }
+    i = i + 1;
+  }
+}
+
+fn run_in_sandbox(dir: string, bin: string) -> string {
+  let outf = G_TMP + "/run.out";
+  let errf = G_TMP + "/run.err";
+  let cmd = "cd " + q(dir) + " && " + q(bin) + " >" + q(outf) +
+            " 2>" + q(errf);
+  let rc = run_secs(cmd, G_RUN_TIMEOUT);
+  let text = "rc=" + str(rc) + "\n--- stdout\n" +
+             read_or_empty(outf) + "--- files\n";
+  let entries = dir_entries(dir);
+  let names = List[string]();
+  let i = 0;
+  while i < len(entries) {
+    push(ref names, get(ref entries, i));
+    i = i + 1;
+  }
+  sort_strings(ref names);
+  let j = 0;
+  while j < len(names) {
+    let e = get(ref names, j);
+    let name = entry_name(e);
+    text = text + "== " + name + "\n";
+    if entry_kind(e) == "f" {
+      text = text + read_or_empty(dir + "/" + name);
+    }
+    j = j + 1;
+  }
+  return trim_end_nl(text);
+}
+
+fn longest_fenced(content: string) -> string {
+  let ls = lines_of(content);
+  let best = "";
+  let buf = "";
+  let inblk = 0;
+  let i = 0;
+  while i < len(ls) {
+    let l = get(ref ls, i);
+    if starts(l, "```") {
+      if inblk == 1 {
+        if len(buf) > len(best) { best = buf; }
+        buf = "";
+      }
+      inblk = 0 - inblk + 1;
+      if inblk == 2 { inblk = 0; }
+    } else if inblk == 1 {
+      buf = buf + l + "\n";
+    }
+    i = i + 1;
+  }
+  if inblk == 1 && len(buf) > len(best) { best = buf; }
+  return best;
+}
+
+fn resp_field_string(text: string, want_content: int) -> string {
+  let t = trim(text);
+  if len(t) == 0 || byte_at(t, 0) != 123 { return ""; }
+  let d = json_new();
+  json_parse_into(ref d, text);
+  if json_kind(ref d, 0) != 6 { return ""; }
+  if want_content == 1 {
+    let choices = json_object_get(ref d, 0, "choices");
+    if choices < 0 || json_kind(ref d, choices) != 5 { return ""; }
+    if json_array_len(ref d, choices) == 0 { return ""; }
+    let first = json_array_at(ref d, choices, 0);
+    let msg = json_object_get(ref d, first, "message");
+    if msg < 0 { return ""; }
+    let c = json_object_get(ref d, msg, "content");
+    if c < 0 || json_kind(ref d, c) != 4 { return ""; }
+    return json_string(ref d, c);
+  }
+  let e = json_object_get(ref d, 0, "error");
+  if e < 0 { return ""; }
+  if json_kind(ref d, e) == 6 {
+    let m = json_object_get(ref d, e, "message");
+    if m >= 0 && json_kind(ref d, m) == 4 {
+      return json_string(ref d, m);
+    }
+    return "";
+  }
+  if json_kind(ref d, e) == 4 { return json_string(ref d, e); }
+  return "";
+}
+
+fn add_row(ref rows: List[Row], row: Row) {
+  let i = 0;
+  while i < len(rows) {
+    let r = get(ref rows, i);
+    if r.model == row.model && r.task == row.task {
+      set(ref rows, i, row);
+      return;
+    }
+    i = i + 1;
+  }
+  push(ref rows, row);
+}
+
+fn row_less(a: Row, b: Row) -> bool {
+  if a.model != b.model { return a.model < b.model; }
+  return a.task < b.task;
+}
+
+fn sort_rows(ref rows: List[Row]) {
+  let i = 0;
+  while i < len(rows) {
+    let j = i + 1;
+    while j < len(rows) {
+      let a = get(ref rows, i);
+      let b = get(ref rows, j);
+      if row_less(b, a) {
+        set(ref rows, i, b);
+        set(ref rows, j, a);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn field_str(ref d: JsonDoc, idx: int) -> string {
+  if idx < 0 || json_kind(ref d, idx) != 4 { return ""; }
+  return json_string(ref d, idx);
+}
+
+fn field_int(ref d: JsonDoc, idx: int) -> int {
+  if idx < 0 { return 0; }
+  return json_int(ref d, idx);
+}
+
+fn load_existing_rows(path: string) -> List[Row] {
+  let rows = List[Row]();
+  if !file_exists(path) { return rows; }
+  let text = read_file(path);
+  let t = trim(text);
+  if len(t) == 0 || byte_at(t, 0) != 91 { return rows; }
+  let d = json_new();
+  json_parse_into(ref d, text);
+  if json_kind(ref d, 0) != 5 { return rows; }
+  let n = json_array_len(ref d, 0);
+  let i = 0;
+  while i < n {
+    let o = json_array_at(ref d, 0, i);
+    let model_i = json_object_get(ref d, o, "model");
+    let task_i = json_object_get(ref d, o, "task");
+    let status_i = json_object_get(ref d, o, "status");
+    let att_i = json_object_get(ref d, o, "attempts");
+    let loc_i = json_object_get(ref d, o, "loc");
+    let ref_i = json_object_get(ref d, o, "ref_loc");
+    let ferr_i = json_object_get(ref d, o, "first_error");
+    let errs_i = json_object_get(ref d, o, "errors");
+    let errs = List[string]();
+    if errs_i >= 0 && json_kind(ref d, errs_i) == 5 {
+      let en = json_array_len(ref d, errs_i);
+      let j = 0;
+      while j < en {
+        let e = json_array_at(ref d, errs_i, j);
+        if json_kind(ref d, e) == 4 {
+          push(ref errs, json_string(ref d, e));
+        }
+        j = j + 1;
+      }
+    }
+    let row = Row {
+      model: field_str(ref d, model_i),
+      task: field_str(ref d, task_i),
+      status: field_str(ref d, status_i),
+      attempts: field_int(ref d, att_i),
+      loc: field_int(ref d, loc_i),
+      ref_loc: field_int(ref d, ref_i),
+      first_error: field_str(ref d, ferr_i),
+      errors: errs
+    };
+    push(ref rows, row);
+    i = i + 1;
+  }
+  return rows;
+}
+
+fn rows_to_json(ref rows: List[Row]) -> string {
+  if len(rows) == 0 { return "[]\n"; }
+  let out = "[\n";
+  let i = 0;
+  while i < len(rows) {
+    let r = get(ref rows, i);
+    out = out + "  {\n";
+    out = out + "    \"model\": \"" + json_escape(r.model) + "\",\n";
+    out = out + "    \"task\": \"" + json_escape(r.task) + "\",\n";
+    out = out + "    \"status\": \"" + json_escape(r.status) + "\",\n";
+    out = out + "    \"attempts\": " + str(r.attempts) + ",\n";
+    out = out + "    \"loc\": " + str(r.loc) + ",\n";
+    out = out + "    \"ref_loc\": " + str(r.ref_loc) + ",\n";
+    out = out + "    \"first_error\": \"" + json_escape(r.first_error) +
+          "\",\n";
+    if len(r.errors) == 0 {
+      out = out + "    \"errors\": []\n";
+    } else {
+      out = out + "    \"errors\": [\n";
+      let j = 0;
+      while j < len(r.errors) {
+        out = out + "      \"" + json_escape(get(ref r.errors, j)) + "\"";
+        if j + 1 < len(r.errors) { out = out + ",\n"; }
+        else { out = out + "\n"; }
+        j = j + 1;
+      }
+      out = out + "    ]\n";
+    }
+    out = out + "  }";
+    if i + 1 < len(rows) { out = out + ",\n"; }
+    else { out = out + "\n"; }
+    i = i + 1;
+  }
+  out = out + "]\n";
+  return out;
+}
+
+fn words_join(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + " "; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn join_strs(ref xs: List[string], sep: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn escape_pipes(s: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 124 {
+      out = out + "\\|";
+    } else {
+      out = out + s[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let ccname = env_or("CC", "cc");
+  let endpoint = env_or(
+    "SEED_LLM_ENDPOINT",
+    "https://opencode.ai/inference/go/openai/v1/chat/completions");
+  let attempts_max = env_int("ATTEMPTS", 5);
+  let http_timeout = env_int("HTTP_TIMEOUT", 180);
+  G_RUN_TIMEOUT = env_int("RUN_TIMEOUT", 10);
+  let pause_s = env_int("PAUSE", 2);
+
+  let key = env("SEED_LLM_KEY");
+  if len(key) == 0 {
+    let home = env("HOME");
+    let key_path = home + "/opencode.txt";
+    if len(home) > 0 && file_exists(key_path) {
+      let raw = read_file(key_path);
+      let cleaned = Buf();
+      let i = 0;
+      while i < len(raw) {
+        let c = byte_at(raw, i);
+        if c != 13 && c != 10 && c != 32 {
+          append_u8(ref cleaned, c);
+        }
+        i = i + 1;
+      }
+      key = str(bytes(cleaned));
+    }
+  }
+  if len(key) == 0 {
+    errln("llm-baseline: FAIL — no API key (SEED_LLM_KEY or ~/opencode.txt)");
+    exit(1);
+  }
+
+  let tasks_env = env("TASKS");
+  let tasks = List[string]();
+  if len(trim(tasks_env)) > 0 {
+    tasks = words_of(tasks_env);
+  } else {
+    let entries = dir_entries(G_ROOT + "/tests/llm/tasks");
+    let i = 0;
+    while i < len(entries) {
+      let e = get(ref entries, i);
+      if entry_kind(e) == "d" { push(ref tasks, entry_name(e)); }
+      i = i + 1;
+    }
+    sort_strings(ref tasks);
+  }
+  if len(tasks) == 0 {
+    errln("llm-baseline: FAIL — no tasks under tests/llm/tasks");
+    exit(1);
+  }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("llm-baseline: FAIL — cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  // ---- the compiler under test: the cold chain, as every other gate ----
+  errln("llm-baseline: building the compiler");
+  let seed0 = G_TMP + "/seed0";
+  let cc_cmd = "cd " + q(G_ROOT) + " && " + q(ccname) +
+               " -std=c11 -O2 -I bootstrap bootstrap/*.c -o " + q(seed0) +
+               " 2>" + q(G_TMP + "/s0.err");
+  if run_secs(cc_cmd, 600) != 0 {
+    errln("llm-baseline: FAIL — the stage-0 build failed");
+    err_prefixed(G_TMP + "/s0.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let seedc = G_TMP + "/seedc";
+  let self_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) +
+                 " compiler/seedc.sd -- compiler/seedc.sd " + q(seedc) +
+                 " 2>" + q(G_TMP + "/self.err");
+  if run_secs(self_cmd, 600) != 0 {
+    errln("llm-baseline: FAIL — seedc did not compile under seed0");
+    err_prefixed(G_TMP + "/self.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_x(seedc);
+
+  // ---- the documentation a beginner has, verbatim ----
+  let docs = "Seed language reference (docs/LANGUAGE.md, verbatim):\n\n" +
+             read_file(G_ROOT + "/docs/LANGUAGE.md") +
+             "\n\nA complete example program (examples/01_hello.sd):\n\n" +
+             read_file(G_ROOT + "/examples/01_hello.sd") +
+             "\n\nAnswer with ONE fenced code block containing only the program.\n";
+
+  let models = words_of(env_or(
+    "MODELS", "mimo-v2.6-flash iceman-contributor-free beam-free"));
+  let model_count = len(models);
+  if env("REPORT_ONLY") == "1" { model_count = 0; }
+
+  let rows = List[Row]();
+  let total = 0;
+  let passed = 0;
+  let api_failures = 0;
+
+  let mi = 0;
+  while mi < model_count {
+    let model = get(ref models, mi);
+    let ti = 0;
+    while ti < len(tasks) {
+      let task = get(ref tasks, ti);
+      let tdir = G_ROOT + "/tests/llm/tasks/" + task;
+      if !file_exists(tdir + "/prompt.txt") {
+        errln("llm-baseline: FAIL — no task '" + task + "'");
+        remove_tree(G_TMP);
+        exit(1);
+      }
+      total = total + 1;
+
+      // The reference run, in its own sandbox: it defines what "correct" is.
+      let refdir = G_TMP + "/" + model + "/" + task + "/ref";
+      run_sh("mkdir -p " + q(refdir));
+      run_sh("cp " + q(tdir + "/ref.sd") + " " + q(refdir + "/ref.sd"));
+      let ref_cc = q(seedc) + " " + q(refdir + "/ref.sd") + " " +
+                   q(refdir + "/ref.bin") + " >/dev/null 2>" +
+                   q(G_TMP + "/ref.cc.err");
+      if run_sh(ref_cc) != 0 {
+        errln("llm-baseline: FAIL — the reference for '" + task +
+              "' does not compile");
+        err_prefixed(G_TMP + "/ref.cc.err");
+        remove_tree(G_TMP);
+        exit(1);
+      }
+      chmod_x(refdir + "/ref.bin");
+      let ref_loc = count_loc(read_file(tdir + "/ref.sd"));
+      seed_sandbox(tdir, refdir + "/run");
+      let expected = run_in_sandbox(refdir + "/run", refdir + "/ref.bin");
+
+      let prompt = read_file(tdir + "/prompt.txt");
+      let items = "{\"role\": \"system\", \"content\": \"" +
+                  json_escape(docs) + "\"}," +
+                  "{\"role\": \"user\", \"content\": \"" +
+                  json_escape(prompt) + "\"}";
+
+      let attempts = 0;
+      let status = "";
+      let first_error = "";
+      let last_error = "";
+      let loc = 0;
+      let empty_tries = 0;
+      let chain = List[string]();
+
+      while attempts < attempts_max && len(status) == 0 {
+        attempts = attempts + 1;
+        let req = "{\"model\": \"" + json_escape(model) +
+                  "\", \"messages\": [" + items +
+                  "], \"max_tokens\": 4000}";
+        write_file(G_TMP + "/req.json", req);
+
+        // A transport failure is retried a couple of times; if it persists
+        // it is recorded as `api` (a failure, never a skip).
+        let tries = 0;
+        let code_http = "";
+        let broken = 1;
+        while broken == 1 {
+          let curl_cmd = "curl -s -o " + q(G_TMP + "/resp.json") +
+                         " -w '%{http_code}' --max-time " +
+                         str(http_timeout) +
+                         " -H " + q("Authorization: Bearer " + key) +
+                         " -H " + q("Content-Type: application/json") +
+                         " -H " + q("x-opencode-session: seed-llm-baseline-" +
+                                   model + "-" + task) +
+                         " -H " + q("User-Agent: seed-llm-baseline/1.0") +
+                         " -d @" + q(G_TMP + "/req.json") + " " +
+                         q(endpoint) + " 2>" + q(G_TMP + "/curl.err");
+          code_http = trim(cap_sh(curl_cmd));
+          if code_http == "200" {
+            broken = 0;
+          } else {
+            tries = tries + 1;
+            if code_http == "429" {
+              if tries >= 5 { broken = 0; }
+              else { run_sh("sleep " + str(tries * 20)); }
+            } else {
+              if tries >= 3 { broken = 0; }
+              else { run_sh("sleep 3"); }
+            }
+          }
+        }
+        if code_http != "200" {
+          let resp_text = read_or_empty(G_TMP + "/resp.json");
+          let emsg = resp_field_string(resp_text, 0);
+          last_error = "HTTP " + code_http + ": " +
+                       head_bytes(emsg, 200) +
+                       head_bytes(read_or_empty(G_TMP + "/curl.err"), 100);
+          status = "api";
+          if len(first_error) == 0 { first_error = last_error; }
+          break;
+        }
+
+        let content = resp_field_string(
+          read_or_empty(G_TMP + "/resp.json"), 1);
+        if len(content) == 0 {
+          // A reasoning model can spend the whole budget before writing
+          // anything: a transport-level miss, retried before failing.
+          empty_tries = empty_tries + 1;
+          if empty_tries < 3 {
+            run_sh("sleep 3");
+            continue;
+          }
+          last_error = "empty completion (reasoning only) after " +
+                       str(empty_tries) + " tries";
+          status = "api";
+          if len(first_error) == 0 { first_error = last_error; }
+          break;
+        }
+
+        // The longest fenced block, not the last.
+        let code = longest_fenced(content);
+        if len(code) == 0 { code = content; }
+
+        let work = G_TMP + "/" + model + "/" + task + "/a" +
+                   str(attempts);
+        run_sh("mkdir -p " + q(work));
+        write_file(work + "/prog.sd", code);
+        loc = count_loc(code);
+
+        let chk = q(seedc) + " --check " + q(work + "/prog.sd") + " >" +
+                  q(work + "/chk.out") + " 2>" + q(work + "/chk.err");
+        if run_sh(chk) != 0 {
+          last_error = head_bytes(read_or_empty(work + "/chk.err"), 400);
+        } else {
+          let cc_cmd2 = q(seedc) + " " + q(work + "/prog.sd") + " " +
+                        q(work + "/prog") + " >" + q(work + "/cc.out") +
+                        " 2>" + q(work + "/cc.err");
+          if run_sh(cc_cmd2) != 0 {
+            last_error = head_bytes(read_or_empty(work + "/cc.err"), 400);
+          } else {
+            chmod_x(work + "/prog");
+            seed_sandbox(tdir, work + "/run");
+            let got = run_in_sandbox(work + "/run", work + "/prog");
+            if got == expected {
+              status = "ok";
+              break;
+            }
+            last_error = "output mismatch. Expected:\n" + expected +
+                         "\n\nGot:\n" + got;
+          }
+        }
+        if len(first_error) == 0 { first_error = last_error; }
+        let flat = replace_char(last_error, 10, 32);
+        if len(flat) > 0 { push(ref chain, flat); }
+        // Feedback turn: what a beginner sees, verbatim.
+        let feedback = "The Seed compiler said:\n" + last_error;
+        items = items + ",{\"role\": \"assistant\", \"content\": \"" +
+                json_escape(content) + "\"}," +
+                "{\"role\": \"user\", \"content\": \"" +
+                json_escape(feedback) + "\"}";
+      }
+      if len(status) == 0 { status = "gave-up"; }
+      if status == "ok" { passed = passed + 1; }
+      if status == "api" { api_failures = api_failures + 1; }
+
+      let ferr = replace_char(first_error, 9, 32);
+      ferr = replace_char(ferr, 10, 32);
+      ferr = head_bytes(ferr, 300);
+      let row = Row {
+        model: model,
+        task: task,
+        status: status,
+        attempts: attempts,
+        loc: loc,
+        ref_loc: ref_loc,
+        first_error: ferr,
+        errors: chain
+      };
+      add_row(ref rows, row);
+      errln("llm-baseline: " + model + " " + task + " -> " + status +
+            " after " + str(attempts) + " attempt(s), " + str(loc) +
+            " LOC");
+      if pause_s > 0 { run_sh("sleep " + str(pause_s)); }
+      ti = ti + 1;
+    }
+    mi = mi + 1;
+  }
+
+  // ---- records: merge into the existing record (newest row wins) ----
+  let results_path = G_ROOT + "/tests/llm/results.json";
+  let merged = load_existing_rows(results_path);
+  let ri = 0;
+  while ri < len(rows) {
+    let nr = get(ref rows, ri);
+    add_row(ref merged, nr);
+    ri = ri + 1;
+  }
+  sort_rows(ref merged);
+  write_file(results_path, rows_to_json(ref merged));
+
+  // ---- the human table ----
+  let date = trim(cap_sh("date -u '+%Y-%m-%d %H:%M UTC'"));
+  let models_str = "";
+  if len(merged) > 0 {
+    let uniq = List[string]();
+    let i = 0;
+    while i < len(merged) {
+      let mrow = get(ref merged, i);
+      let m = mrow.model;
+      let seen = 0;
+      let j = 0;
+      while j < len(uniq) {
+        if get(ref uniq, j) == m { seen = 1; }
+        j = j + 1;
+      }
+      if seen == 0 { push(ref uniq, m); }
+      i = i + 1;
+    }
+    sort_strings(ref uniq);
+    let j = 0;
+    while j < len(uniq) {
+      if j > 0 { models_str = models_str + ", "; }
+      models_str = models_str + "`" + get(ref uniq, j) + "`";
+      j = j + 1;
+    }
+  } else {
+    models_str = "`" + words_join(ref models) + "`";
+  }
+  let n_tasks = 0;
+  let tentries = dir_entries(G_ROOT + "/tests/llm/tasks");
+  let tei = 0;
+  while tei < len(tentries) {
+    if entry_kind(get(ref tentries, tei)) == "d" { n_tasks = n_tasks + 1; }
+    tei = tei + 1;
+  }
+  let n_ok = 0;
+  let n_api = 0;
+  let ci = 0;
+  while ci < len(merged) {
+    let crow = get(ref merged, ci);
+    let st = crow.status;
+    if st == "ok" { n_ok = n_ok + 1; }
+    if st == "api" { n_api = n_api + 1; }
+    ci = ci + 1;
+  }
+  let md = "# LLM baseline — the N7a tasks through OpenCode Go\n\n" +
+           "**Generated** by `tools/seed/seed_llm_baseline.sd` on " +
+           date + ".\n" +
+           "Endpoint `" + endpoint + "`, models: " + models_str + ",\n" +
+           str(n_tasks) + " tasks, up to " + str(attempts_max) +
+           " attempt(s) each, docs/LANGUAGE.md as the only reference.\n\n" +
+           "**Evidence class: the weakest.** A model is not a beginner: it has read\n" +
+           "every language, it never needs to ask a question, and it does not tire.\n" +
+           "The record shows where a program gets stuck; it does **not** close N7a.\n\n" +
+           "Rows: " + str(len(merged)) + ", of which `ok` " + str(n_ok) +
+           " and\n" +
+           "`api` (the endpoint never answered — **unrun**, not a model failure) " +
+           str(n_api) + ".\n\n" +
+           "| Model | Task | Result | Attempts | LOC | Ref LOC | First message |\n" +
+           "|---|---|---|---|---|---|---|\n";
+  let gi = 0;
+  while gi < len(merged) {
+    let r = get(ref merged, gi);
+    let cell = "";
+    let rerrs = r.errors;
+    if len(rerrs) > 1 {
+      cell = str(len(rerrs)) + " messages: " +
+             join_strs(ref rerrs, " ;; ");
+    } else {
+      cell = r.first_error;
+    }
+    cell = head_bytes(cell, 300);
+    cell = escape_pipes(cell);
+    cell = replace_char(cell, 10, 32);
+    md = md + "| `" + r.model + "` | " + r.task + " | " + r.status +
+         " | " + str(r.attempts) + " | " + str(r.loc) + " | " +
+         str(r.ref_loc) + " | " + cell + " |\n";
+    gi = gi + 1;
+  }
+  md = md +
+    "\n" +
+    "What the columns mean: *Attempts* counts compiler runs until the output\n" +
+    "matched the reference program in `tests/llm/tasks/<task>/ref.sd` (the\n" +
+    "human protocol's \"runs until first correct output\", goal ≤ 3); *First\n" +
+    "message* is the first diagnostic the model saw, verbatim and truncated.\n" +
+    "`api` means the endpoint refused or returned nothing — that is a failure,\n" +
+    "never a skip.\n";
+  write_file(G_ROOT + "/tests/llm/BASELINE_RESULTS.md", md);
+
+  remove_tree(G_TMP);
+  if api_failures > 0 {
+    errln("llm-baseline: FAIL — " + str(api_failures) +
+          " task run(s) never reached the compiler (see the table)");
+    errln("llm-baseline: the record was still written: an unrun case is not a pass.");
+    exit(1);
+  }
+  print("llm-baseline: ok (" + str(passed) + "/" + str(total) +
+        " task runs succeeded; tests/llm/BASELINE_RESULTS.md)");
+}
+
