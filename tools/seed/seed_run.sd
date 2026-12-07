@@ -823,9 +823,19 @@ fn main() {
   G_SEEDC = env("SEEDC_BIN");
   if len(G_SEEDC) == 0 { G_SEEDC = env("SEEDC"); }
   if len(G_SEEDC) == 0 {
-    if G_WIN == 1 && file_exists("compiler/seedc.exe") {
+    if G_WIN == 1 {
+      // Installed layout: the wrapper sets SEED_ROOT to lib/seed, where
+      // seedc.exe sits next to this runner (the .ps1 wrapper passed the
+      // same path via SEEDC_BIN; the language has no setenv).
+      let sroot = env("SEED_ROOT");
+      if len(sroot) > 0 {
+        let cand = replace_all(sroot, "\\", "/") + "/seedc.exe";
+        if file_exists(cand) { G_SEEDC = cand; }
+      }
+    }
+    if len(G_SEEDC) == 0 && G_WIN == 1 && file_exists("compiler/seedc.exe") {
       G_SEEDC = "compiler/seedc.exe";
-    } else {
+    } else if len(G_SEEDC) == 0 {
       G_SEEDC = "compiler/seedc-native";
     }
   }

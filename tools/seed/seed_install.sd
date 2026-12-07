@@ -305,7 +305,14 @@ fn install_posix(dest: string, version: string, seedc: string) {
 
 fn install_windows(dest: string, version: string, seedc: string) {
   let lib = dest + "/lib/seed";
-  install_file(G_ROOT + "/tools/seed_project.ps1", lib + "/seed_project.ps1", "644");
+  // seed_project is a compiled Seed binary now (built with the
+  // just-installed compiler), like seed_run below.
+  let proj_args = List[string]();
+  push(ref proj_args, seedc);
+  push(ref proj_args, G_ROOT + "/tools/seed/seed_project.sd");
+  push(ref proj_args, win_path(lib + "/seed_project.exe"));
+  push(ref proj_args, "windows");
+  check("the seed_project build", proj_args);
   // seed_run is a compiled Seed binary now (built with the just-installed
   // compiler); the wrapper and project dispatch fall back to it directly.
   let run_args = List[string]();
@@ -316,7 +323,12 @@ fn install_windows(dest: string, version: string, seedc: string) {
   check("the seed_run build", run_args);
   install_file(G_ROOT + "/tools/seed_doc.sd", lib + "/seed_doc.sd", "644");
   install_file(G_ROOT + "/tools/seed_doc_markdown.sd", lib + "/seed_doc_markdown.sd", "644");
-  install_file(G_ROOT + "/tools/seed_wrapper.ps1", dest + "/bin/seed.ps1", "644");
+  let wrap_args = List[string]();
+  push(ref wrap_args, seedc);
+  push(ref wrap_args, G_ROOT + "/tools/seed/seed_wrapper.sd");
+  push(ref wrap_args, win_path(dest + "/bin/seed.exe"));
+  push(ref wrap_args, "windows");
+  check("the seed wrapper build", wrap_args);
   install_file(G_ROOT + "/tools/seed_launcher.cmd", dest + "/bin/seed.cmd", "644");
   install_file(G_ROOT + "/tools/sdrun.cmd", dest + "/bin/sdrun.cmd", "644");
   install_file(G_ROOT + "/bootstrap/seed0.exe", lib + "/seed0.exe", "644");

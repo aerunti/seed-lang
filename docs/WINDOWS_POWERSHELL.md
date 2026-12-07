@@ -31,7 +31,7 @@ seed .\examples\01_hello.sd -o .\hello.exe
 
 The installer builds `bootstrap/seed0.exe` when needed, builds `seedc.exe`
 through `tools/seed/seedbuild.sd` (under `seed0.exe`), and installs `prefix\bin\seed.cmd` plus
-`prefix\bin\seed.ps1`. The launcher supports the project commands (`new`,
+`prefix\bin\seed.exe` (compiled `tools/seed/seed_wrapper.sd`). The launcher supports the project commands (`new`,
 `init`, `check`, `build`, `run`, `test`, `pkg`) and the legacy single-file form.
 
 To build the compiler without installing it:

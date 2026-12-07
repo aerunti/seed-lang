@@ -2,6 +2,8 @@
 import "vendor/project.sd";
 import "vendor/build.sd";
 import "vendor/process.sd";
+import "vendor/json.sd";
+import "vendor/sha256.sd";
 
 let G_ROOT = ".";
 let G_PROJECT = ".";
@@ -519,9 +521,1687 @@ fn cmd_pkg(project: string, sub: string, ref rest: List[string]) -> int {
   return proc_run_shell(a);
 }
 
+fn w_trim_end_nl(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) { b = b - 1; }
+  return s[0 .. b];
+}
+
+fn w_words_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0 - 1;
+  let i = 0;
+  while i <= len(s) {
+    let at_end = i == len(s);
+    let sep = at_end || byte_at(s, i) == 32 || byte_at(s, i) == 9 || byte_at(s, i) == 10 || byte_at(s, i) == 13;
+    if sep {
+      if start >= 0 { push(ref out, s[start .. i]); }
+      start = 0 - 1;
+    } else if start < 0 {
+      start = i;
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn w_dirname(p: string) -> string {
+  let q = w_replace_all(p, "\\", "/");
+  let i = len(q) - 1;
+  while i >= 0 && byte_at(q, i) != 47 { i = i - 1; }
+  if i < 0 { return "."; }
+  if i == 0 { return "/"; }
+  return q[0 .. i];
+}
+
+fn w_join_space(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + ","; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn w_sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if get(ref xs, j) < get(ref xs, i) {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn w_starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn w_ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// Windows branch: the seed_project.ps1 contract, native. The POSIX main
+// below is untouched; on Windows (env OS=Windows_NT) win_main runs the
+// PowerShell twin's semantics (TOML + lock assert, snapshot builds with
+// the .bin/.sha256 cache pair, lib/icon builds, doc/test/pkg).
+
+let G_WSEEDC = "";
+let G_WSEED0 = "";
+let G_WUNITS = "";
+let G_WCACHE = "";
+let G_WSEQ = 0;
+
+struct WRes {
+  exit: int;
+  out: string;
+  err: string;
+}
+
+struct WToml {
+  name: string;
+  version: string;
+  kind: string;
+  icon: string;
+  dep_names: List[string];
+  dep_paths: List[string];
+}
+
+struct WLock {
+  pkg_name: string;
+  pkg_version: string;
+  dep_names: List[string];
+  dep_paths: List[string];
+  file_keys: List[string];
+  file_shas: List[string];
+}
+
+fn w_errln_line(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn w_errln(msg: string) {
+  let ls = split_lines(msg);
+  let i = 0;
+  while i < len(ls) {
+    w_errln_line(get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn w_fail(msg: string) {
+  w_errln("seed: " + msg);
+  exit(1);
+}
+
+fn w_usage(status: int) {
+  let text = "usage:\n" +
+    "  seed new NAME [DIR]\n" +
+    "  seed init [DIR]\n" +
+    "  seed check [PROJECT]\n" +
+    "  seed build [PROJECT]\n" +
+    "  seed run [PROJECT] [-- ARG...]\n" +
+    "  seed run FILE.sd [--] [ARG...]\n" +
+    "  seed test [PROJECT]\n" +
+    "  seed doc [PROJECT] [--out DIR] [--check] [--strict] [--private] [--open]\n" +
+    "  seed pkg resolve|install|verify [PROJECT]\n" +
+    "  seed cache stat|clean [--all]\n" +
+    "\n" +
+    "Projects use src/main.sd, tests/*.sd, seed.toml and seed.lock. A FILE.sd runs\n" +
+    "through the compiled-script cache under SEED_BIN (default %LOCALAPPDATA%\\Seed\\bin).";
+  w_errln(text);
+  exit(status);
+}
+
+fn w_is_dir(path: string) -> bool {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return true; }
+      return true;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return false; }
+      return false;
+    }
+  }
+}
+
+fn w_replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn w_mkdir_p(path: string) {
+  let p = w_replace_all(path, "\\", "/");
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if w_starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn w_remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + w_replace_all(path, "/", "\\") + "\"");
+  process_run(a);
+}
+
+fn w_abs(path: string) -> string {
+  let p = w_replace_all(path, "\\", "/");
+  let rooted = w_starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = w_replace_all(cwd(), "\\", "/") + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if w_starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = split_lines(p);
+  let segs = List[string]();
+  let idx = 0;
+  while idx < len(parts) {
+    let seg = parts[idx];
+    idx = idx + 1;
+    if seg == "" || seg == "." {
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+  }
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
+fn w_seq() -> int {
+  G_WSEQ = G_WSEQ + 1;
+  return G_WSEQ;
+}
+
+fn w_inv(file: string, ref args: List[string], cwd: string,
+         timeout_s: int) -> WRes {
+  let seq = w_seq();
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = "."; }
+  let capdir = w_replace_all(tbase, "\\", "/") + "/seed-project-cap";
+  w_mkdir_p(capdir);
+  let outf = capdir + "/o" + str(seq) + ".txt";
+  let errf = capdir + "/e" + str(seq) + ".txt";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + w_replace_all(outf, "/", "\\") + "\" 2>\"" +
+            w_replace_all(errf, "/", "\\") + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = 0;
+  if timeout_s > 0 {
+    rc = process_run_timeout(argv, timeout_s * 1000);
+  } else {
+    rc = process_run(argv);
+  }
+  chdir(old_cwd);
+  if rc == 124 {
+    return WRes { exit: 124, out: "", err: "timeout" };
+  }
+  let out = "";
+  if file_exists(outf) { out = read_file(outf); }
+  let err = "";
+  if file_exists(errf) { err = read_file(errf); }
+  return WRes { exit: rc, out: out, err: err };
+}
+
+fn w_seedc() -> string {
+  if len(G_WSEEDC) > 0 { return G_WSEEDC; }
+  let s = env("SEEDC_BIN");
+  if len(s) == 0 { s = env("SEEDC"); }
+  if len(s) > 0 {
+    G_WSEEDC = w_replace_all(s, "\\", "/");
+    return G_WSEEDC;
+  }
+  let cands = List[string]();
+  push(ref cands, G_ROOT + "/seedc.exe");
+  push(ref cands, G_ROOT + "/lib/seed/seedc.exe");
+  push(ref cands, G_ROOT + "/compiler/seedc.exe");
+  push(ref cands, G_ROOT + "/compiler/seedc-native");
+  push(ref cands, G_ROOT + "/.build/seedc.exe");
+  push(ref cands, G_ROOT + "/.build/seedc");
+  let i = 0;
+  while i < len(cands) {
+    if file_exists(get(ref cands, i)) {
+      G_WSEEDC = get(ref cands, i);
+      return G_WSEEDC;
+    }
+    i = i + 1;
+  }
+  G_WSEEDC = G_ROOT + "/compiler/seedc-native";
+  return G_WSEEDC;
+}
+
+fn w_seed0() -> string {
+  if len(G_WSEED0) > 0 { return G_WSEED0; }
+  let s = env("SEED0_BIN");
+  if len(s) == 0 { s = env("SEED0"); }
+  if len(s) > 0 {
+    G_WSEED0 = w_replace_all(s, "\\", "/");
+    return G_WSEED0;
+  }
+  let cands = List[string]();
+  push(ref cands, G_ROOT + "/seed0.exe");
+  push(ref cands, G_ROOT + "/lib/seed/seed0.exe");
+  push(ref cands, G_ROOT + "/bootstrap/seed0.exe");
+  push(ref cands, G_ROOT + "/bootstrap/seed0");
+  let i = 0;
+  while i < len(cands) {
+    if file_exists(get(ref cands, i)) {
+      G_WSEED0 = get(ref cands, i);
+      return G_WSEED0;
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn w_units_path() -> string {
+  if len(G_WUNITS) > 0 { return G_WUNITS; }
+  let s = env("SEED_UNITS_SD");
+  if len(s) > 0 {
+    G_WUNITS = w_replace_all(s, "\\", "/");
+    return G_WUNITS;
+  }
+  if file_exists(G_ROOT + "/lib/seed/seed_units.sd") {
+    G_WUNITS = G_ROOT + "/lib/seed/seed_units.sd";
+    return G_WUNITS;
+  }
+  if file_exists(G_ROOT + "/seed_units.sd") {
+    G_WUNITS = G_ROOT + "/seed_units.sd";
+    return G_WUNITS;
+  }
+  G_WUNITS = G_ROOT + "/tools/seed/seed_units.sd";
+  return G_WUNITS;
+}
+
+fn w_cache_dir() -> string {
+  if len(G_WCACHE) > 0 { return G_WCACHE; }
+  let c = env("SEED_PROJECT_CACHE");
+  if len(c) > 0 {
+    G_WCACHE = w_replace_all(c, "\\", "/");
+    return G_WCACHE;
+  }
+  let base = env("LOCALAPPDATA");
+  if len(base) == 0 { base = env("USERPROFILE"); }
+  G_WCACHE = w_replace_all(base, "\\", "/") + "/seed/projects";
+  return G_WCACHE;
+}
+
+fn w_assert_compiler() {
+  let seedc = w_seedc();
+  if !file_exists(seedc) { w_fail("compiler not found: " + seedc); }
+}
+
+fn w_sha_file(path: string) -> string {
+  return sha256_hex(read_file(path));
+}
+
+fn w_valid_name(name: string) -> bool {
+  return project_valid_name(name);
+}
+
+fn w_rel_dep_path(path: string) -> string {
+  let p = path;
+  if w_starts(p, "/") || w_starts(p, "\\") ||
+     (len(p) > 2 && byte_at(p, 1) == 58) {
+    die("seed: absolute path is not allowed: " + path);
+  }
+  let norm = w_replace_all(p, "\\", "/");
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(norm) {
+    if i == len(norm) || byte_at(norm, i) == 47 {
+      push(ref parts, norm[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let stack = List[string]();
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) == 0 || part == "." {
+    } else if part == ".." {
+      if len(stack) == 0 {
+        die("seed: path escapes the project: " + path);
+      }
+      let cut = List[string]();
+      let k = 0;
+      while k < len(stack) - 1 {
+        push(ref cut, get(ref stack, k));
+        k = k + 1;
+      }
+      stack = cut;
+    } else {
+      push(ref stack, part);
+    }
+    j = j + 1;
+  }
+  if len(stack) == 0 {
+    die("seed: invalid empty dependency path: " + path);
+  }
+  let out = "";
+  let m = 0;
+  while m < len(stack) {
+    if m > 0 { out = out + "/"; }
+    out = out + get(ref stack, m);
+    m = m + 1;
+  }
+  return out;
+}
+
+fn w_read_toml(path: string) -> WToml {
+  if !file_exists(path) { w_fail("no seed.toml at " + path); }
+  let name = "";
+  let version = "";
+  let kind = "bin";
+  let icon = "";
+  let dep_names = List[string]();
+  let dep_paths = List[string]();
+  let section = "";
+  let raw_lines = split_lines(read_file(path));
+  let i = 0;
+  while i < len(raw_lines) {
+    let raw = get(ref raw_lines, i);
+    i = i + 1;
+    let line = trim(raw);
+    if w_starts(line, "#") { continue; }
+    let hash_at = index_of_sub(line, " #", 0);
+    if hash_at >= 0 { line = trim(line[0 .. hash_at]); }
+    if len(line) == 0 { continue; }
+    if w_starts(line, "[") && w_ends(line, "]") {
+      section = trim(line[1 .. len(line) - 1]);
+      continue;
+    }
+    let eq = index_of_sub(line, "=", 0);
+    let bad = 0;
+    let key = "";
+    let value = "";
+    if eq < 0 {
+      bad = 1;
+    } else {
+      key = trim(line[0 .. eq]);
+      let vraw = trim(line[eq + 1 .. len(line)]);
+      if len(vraw) < 2 || byte_at(vraw, 0) != 34 ||
+         byte_at(vraw, len(vraw) - 1) != 34 {
+        bad = 1;
+      } else {
+        value = vraw[1 .. len(vraw) - 1];
+      }
+      let k = 0;
+      while k < len(key) {
+        let c = byte_at(key, k);
+        let okc = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                  (c >= 48 && c <= 57) || c == 95;
+        if !okc { bad = 1; }
+        k = k + 1;
+      }
+      if len(key) == 0 { bad = 1; }
+    }
+    if bad == 1 {
+      w_fail("invalid line in " + path + ": " + raw);
+    }
+    if section == "package" {
+      if key == "name" { name = value; }
+      else if key == "version" { version = value; }
+      else if key == "kind" { kind = value; }
+      else if key == "icon" { icon = value; }
+    } else if section == "dependencies" {
+      let at = -1;
+      let j = 0;
+      while j < len(dep_names) {
+        if get(ref dep_names, j) == key { at = j; }
+        j = j + 1;
+      }
+      if at >= 0 {
+        set(ref dep_paths, at, value);
+      } else {
+        push(ref dep_names, key);
+        push(ref dep_paths, value);
+      }
+    }
+  }
+  if !w_valid_name(name) {
+    w_fail("seed.toml has no valid [package].name");
+  }
+  let vok = 1;
+  let dcount = 0;
+  let vi = 0;
+  while vi < len(version) {
+    let c = byte_at(version, vi);
+    if c == 46 { dcount = dcount + 1; }
+    else if c < 48 || c > 57 { vok = 0; }
+    vi = vi + 1;
+  }
+  if vok == 0 || dcount != 2 || w_starts(version, ".") || w_ends(version, ".") {
+    w_fail("seed.toml has no valid [package].version");
+  }
+  if kind != "bin" && kind != "lib" {
+    w_fail("seed.toml has an invalid [package].kind: " + kind);
+  }
+  return WToml {
+    name: name, version: version, kind: kind, icon: icon,
+    dep_names: dep_names, dep_paths: dep_paths
+  };
+}
+
+fn w_walk_sd(dir: string, prefix: string, ref rels: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = split_lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        let name = l;
+        let kind = "";
+        if tab > 0 {
+          name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+          if kind == "d" {
+            w_walk_sd(dir + "/" + name, prefix + name + "/",
+                      ref rels);
+          } else if w_ends(name, ".sd") {
+            push(ref rels, prefix + name);
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+}
+
+fn w_dep_files(dir: string) -> List[string] {
+  // Returns parallel "rel" list; hashes computed by caller via w_sha_file.
+  let rels = List[string]();
+  w_walk_sd(dir, "", ref rels);
+  w_sort_strings(ref rels);
+  return rels;
+}
+
+fn w_json_escape(s: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 34);
+    } else if c == 92 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 92);
+    } else if c == 10 {
+      append_bytes(ref out, "\\n");
+    } else if c == 13 {
+      append_bytes(ref out, "\\r");
+    } else if c == 9 {
+      append_bytes(ref out, "\\t");
+    } else if c == 60 {
+      append_bytes(ref out, "\\u003c");
+    } else if c == 62 {
+      append_bytes(ref out, "\\u003e");
+    } else if c == 38 {
+      append_bytes(ref out, "\\u0026");
+    } else if c == 39 {
+      append_bytes(ref out, "\\u0027");
+    } else if c < 32 {
+      append_bytes(ref out, "\\u00");
+      let hex = "0123456789abcdef";
+      append_u8(ref out, byte_at(hex, (c >> 4) & 15));
+      append_u8(ref out, byte_at(hex, c & 15));
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn w_sorted_copy(ref xs: List[string]) -> List[string] {
+  let out = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    push(ref out, get(ref xs, i));
+    i = i + 1;
+  }
+  w_sort_strings(ref out);
+  return out;
+}
+
+fn w_write_lock(project: string, ref toml: WToml) {
+  let names = List[string]();
+  let ni0 = 0;
+  while ni0 < len(toml.dep_names) { push(ref names, toml.dep_names[ni0]); ni0 = ni0 + 1; }
+  w_sort_strings(ref names);
+  let lines = List[string]();
+  push(ref lines, "{");
+  if len(names) == 0 {
+    push(ref lines, "  \"dependencies\": {},");
+  } else {
+    push(ref lines, "  \"dependencies\": {");
+    let ni = 0;
+    while ni < len(names) {
+      let name = get(ref names, ni);
+      let raw_path = "";
+      let ti = 0;
+      while ti < len(toml.dep_names) {
+        if get(ref toml.dep_names, ti) == name {
+          raw_path = get(ref toml.dep_paths, ti);
+        }
+        ti = ti + 1;
+      }
+      let rel = w_rel_dep_path(raw_path);
+      let full = project + "/" + rel;
+      if !w_is_dir(full) {
+        w_fail("dependency directory not found: " + name + " -> " + rel);
+      }
+      let files = w_dep_files(full);
+      push(ref lines, "    \"" + w_json_escape(name) + "\": {");
+      if len(files) == 0 {
+        push(ref lines, "      \"files\": {},");
+      } else {
+        push(ref lines, "      \"files\": {");
+        let fi = 0;
+        while fi < len(files) {
+          let rel_f = get(ref files, fi);
+          let comma = ",";
+          if fi + 1 == len(files) { comma = ""; }
+          push(ref lines, "        \"" + w_json_escape(rel_f) + "\": \"" +
+               w_sha_file(full + "/" + rel_f) + "\"" + comma);
+          fi = fi + 1;
+        }
+        push(ref lines, "      },");
+      }
+      push(ref lines, "      \"path\": \"" + w_json_escape(rel) + "\",");
+      push(ref lines, "      \"version\": \"\"");
+      if ni + 1 < len(names) {
+        push(ref lines, "    },");
+      } else {
+        push(ref lines, "    }");
+      }
+      ni = ni + 1;
+    }
+    push(ref lines, "  },");
+  }
+  push(ref lines, "  \"package\": {");
+  push(ref lines, "    \"name\": \"" + w_json_escape(toml.name) + "\",");
+  push(ref lines, "    \"version\": \"" + w_json_escape(toml.version) + "\"");
+  push(ref lines, "  }");
+  push(ref lines, "}");
+  let text = "";
+  let li = 0;
+  while li < len(lines) {
+    if li > 0 { text = text + "\r\n"; }
+    text = text + get(ref lines, li);
+    li = li + 1;
+  }
+  // ConvertTo-Json joins lines with CRLF and adds no trailing newline;
+  // the .ps1 appends a single LF.
+  text = text + "\n";
+  write_file(project + "/seed.lock", text);
+}
+
+fn w_read_lock(project: string) -> WLock {
+  let path = project + "/seed.lock";
+  if !file_exists(path) {
+    w_fail("seed.lock is missing; run 'seed pkg resolve' first");
+  }
+  let d = json_new();
+  json_parse_into(ref d, read_file(path));
+  let lock = WLock {
+    pkg_name: "", pkg_version: "",
+    dep_names: List[string](), dep_paths: List[string](),
+    file_keys: List[string](), file_shas: List[string]()
+  };
+  let pkg = json_object_get(ref d, 0, "package");
+  if pkg >= 0 {
+    let nv = json_object_get(ref d, pkg, "name");
+    if nv >= 0 && json_kind(ref d, nv) == 4 {
+      lock.pkg_name = json_string(ref d, nv);
+    }
+    let vv = json_object_get(ref d, pkg, "version");
+    if vv >= 0 && json_kind(ref d, vv) == 4 {
+      lock.pkg_version = json_string(ref d, vv);
+    }
+  }
+  let deps = json_object_get(ref d, 0, "dependencies");
+  if deps >= 0 && json_kind(ref d, deps) == 6 {
+    let dn = json_object_len(ref d, deps);
+    let di = 0;
+    while di < dn {
+      let dname = json_object_key(ref d, deps, di);
+      let entry = json_object_at(ref d, deps, di);
+      let pth = "";
+      let pv = json_object_get(ref d, entry, "path");
+      if pv >= 0 && json_kind(ref d, pv) == 4 {
+        pth = json_string(ref d, pv);
+      }
+      push(ref lock.dep_names, dname);
+      push(ref lock.dep_paths, pth);
+      let files = json_object_get(ref d, entry, "files");
+      if files >= 0 && json_kind(ref d, files) == 6 {
+        let fn2 = json_object_len(ref d, files);
+        let fj = 0;
+        while fj < fn2 {
+          let fk = json_object_key(ref d, files, fj);
+          let fv = json_object_at(ref d, files, fj);
+          let sha = "";
+          if json_kind(ref d, fv) == 4 { sha = json_string(ref d, fv); }
+          push(ref lock.file_keys, dname + "\t" + fk);
+          push(ref lock.file_shas, sha);
+          fj = fj + 1;
+        }
+      }
+      di = di + 1;
+    }
+  }
+  return lock;
+}
+
+fn w_assert_lock(project: string, ref toml: WToml, ref lock: WLock) {
+  if lock.pkg_name != toml.name || lock.pkg_version != toml.version {
+    w_fail("manifest package differs from seed.lock; run 'seed pkg resolve'");
+  }
+  let lock_names = List[string]();
+  let li0 = 0;
+  while li0 < len(lock.dep_names) { push(ref lock_names, lock.dep_names[li0]); li0 = li0 + 1; }
+  w_sort_strings(ref lock_names);
+  let toml_names = List[string]();
+  let ti0 = 0;
+  while ti0 < len(toml.dep_names) { push(ref toml_names, toml.dep_names[ti0]); ti0 = ti0 + 1; }
+  w_sort_strings(ref toml_names);
+  if w_join_space(ref lock_names) != w_join_space(ref toml_names) {
+    w_fail("manifest or dependencies differ from seed.lock; run 'seed pkg resolve'");
+  }
+  let ni = 0;
+  while ni < len(toml_names) {
+    let name = get(ref toml_names, ni);
+    let raw_path = "";
+    let ti = 0;
+    while ti < len(toml.dep_names) {
+      if get(ref toml.dep_names, ti) == name {
+        raw_path = get(ref toml.dep_paths, ti);
+      }
+      ti = ti + 1;
+    }
+    let rel = w_rel_dep_path(raw_path);
+    let lock_path = "";
+    let li = 0;
+    while li < len(lock.dep_names) {
+      if get(ref lock.dep_names, li) == name {
+        lock_path = get(ref lock.dep_paths, li);
+      }
+      li = li + 1;
+    }
+    if lock_path != rel {
+      w_fail("lock path differs for " + name + "; run 'seed pkg resolve'");
+    }
+    let full = project + "/" + rel;
+    if !w_is_dir(full) {
+      w_fail("locked dependency is missing: " + name);
+    }
+    let current = w_dep_files(full);
+    let locked_names = List[string]();
+    let fi = 0;
+    while fi < len(lock.file_keys) {
+      let k = get(ref lock.file_keys, fi);
+      let tab = index_of_sub(k, "\t", 0);
+      if tab > 0 && k[0 .. tab] == name {
+        push(ref locked_names, k[tab + 1 .. len(k)]);
+      }
+      fi = fi + 1;
+    }
+    w_sort_strings(ref locked_names);
+    if w_join_space(ref locked_names) != w_join_space(ref current) {
+      w_fail("locked dependency files differ for " + name +
+             "; run 'seed pkg resolve'");
+    }
+    let fj = 0;
+    while fj < len(current) {
+      let rel_f = get(ref current, fj);
+      let want_sha = "";
+      let fk2 = 0;
+      while fk2 < len(lock.file_keys) {
+        if get(ref lock.file_keys, fk2) == name + "\t" + rel_f {
+          want_sha = get(ref lock.file_shas, fk2);
+        }
+        fk2 = fk2 + 1;
+      }
+      if want_sha != w_sha_file(full + "/" + rel_f) {
+        w_fail("locked dependency file changed: " + name + "/" + rel_f +
+               "; run 'seed pkg resolve'");
+      }
+      fj = fj + 1;
+    }
+    ni = ni + 1;
+  }
+}
+
+fn w_find_project(candidate: string) -> string {
+  if !w_is_dir(candidate) {
+    w_fail("project directory not found: " + candidate);
+  }
+  let current = w_abs(candidate);
+  while true {
+    if file_exists(current + "/seed.toml") { return current; }
+    let parent = w_dirname(current);
+    if parent == current { break; }
+    current = parent;
+  }
+  w_fail("no seed.toml found from " + candidate +
+         "; run 'seed init' or pass a project directory");
+  return "";
+}
+
+fn w_project_name_from_dir(dir: string) -> string {
+  let abs = w_abs(dir);
+  let leaf = base(abs);
+  let out = "";
+  let i = 0;
+  while i < len(leaf) {
+    let c = byte_at(leaf, i);
+    if c >= 65 && c <= 90 {
+      out = out + str(rune(c + 32));
+    } else if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 {
+      out = out + leaf[i .. i + 1];
+    } else {
+      out = out + "_";
+    }
+    i = i + 1;
+  }
+  if !w_valid_name(out) {
+    w_fail("project directory must yield a package name [a-z][a-z0-9_]*; pass a valid name explicitly");
+  }
+  return out;
+}
+
+fn w_units(dir: string, main_file: string) -> List[string] {
+  let seed0 = w_seed0();
+  if len(seed0) == 0 {
+    die("seed: seed_units: the stage-0 interpreter is not available");
+  }
+  let helper = w_units_path();
+  if !file_exists(helper) {
+    die("seed: seed_units: helper not found: " + helper);
+  }
+  let a = List[string]();
+  push(ref a, helper);
+  push(ref a, "--");
+  push(ref a, dir);
+  push(ref a, main_file);
+  let r = w_inv(seed0, ref a, cwd(), 3600);
+  if r.exit != 0 {
+    die("seed: seed_units: import closure failed");
+  }
+  let out = List[string]();
+  let ls = split_lines(r.out);
+  let i = 0;
+  while i < len(ls) {
+    let l = trim(get(ref ls, i));
+    if len(l) > 0 { push(ref out, l); }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn w_new_temp() -> string {
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = "."; }
+  let cand = w_replace_all(tbase, "\\", "/") + "/seed-project-" +
+             str(clock_epoch_ms()) + "-" + str(clock_monotonic_ms());
+  w_mkdir_p(cand);
+  return cand;
+}
+
+fn w_copy_tree(src_dir: string, dst_dir: string) {
+  match read_dir(src_dir) {
+    Result.Ok(text) => {
+      let ls = split_lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        if tab > 0 {
+          let name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          let kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+          if kind == "d" {
+            w_mkdir_p(dst_dir + "/" + name);
+            w_copy_tree(src_dir + "/" + name, dst_dir + "/" + name);
+          } else {
+            w_mkdir_p(dst_dir);
+            write_file(dst_dir + "/" + name,
+                       read_file(src_dir + "/" + name));
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+}
+
+fn w_snapshot(project: string, entry_rel: string,
+              ref lock: WLock) -> List[string] {
+  // Returns [temp, snapshot_path, snapshot_entry].
+  let temp = w_new_temp();
+  let snapshot = temp + "/snapshot";
+  w_mkdir_p(snapshot);
+  let subdir = w_dirname(entry_rel);
+  if subdir == "." { subdir = ""; }
+  let source_root = project;
+  if len(subdir) > 0 { source_root = project + "/" + subdir; }
+  let leaf = base(entry_rel);
+  let units = w_units(source_root, leaf);
+  let count = 0;
+  let total = 0;
+  let ui = 0;
+  while ui < len(units) {
+    let unit = get(ref units, ui);
+    let source = source_root + "/" + unit;
+    let size = file_size_win(source);
+    count = count + 1;
+    total = total + size;
+    if count > 512 {
+      w_fail("project exceeds 512 source files");
+    }
+    if total > 33554432 {
+      w_fail("project exceeds 33554432 source bytes");
+    }
+    let relative = unit;
+    if len(subdir) > 0 { relative = subdir + "/" + unit; }
+    let target = snapshot + "/" + relative;
+    w_mkdir_p(w_dirname(target));
+    write_file(target, read_file(source));
+    ui = ui + 1;
+  }
+  let di = 0;
+  while di < len(lock.dep_names) {
+    let rel = get(ref lock.dep_paths, di);
+    let source = project + "/" + rel;
+    let dest = w_abs(snapshot + "/" + rel);
+    let temp_abs = w_abs(temp);
+    if !w_starts(dest, temp_abs + "/") && dest != temp_abs {
+      w_fail("dependency snapshot escapes the build directory: " + rel);
+    }
+    w_mkdir_p(dest);
+    w_copy_tree(source, dest);
+    di = di + 1;
+  }
+  let snap_entry = entry_rel;
+  let out = List[string]();
+  push(ref out, temp);
+  push(ref out, snapshot);
+  push(ref out, snap_entry);
+  return out;
+}
+
+fn file_size_win(path: string) -> int {
+  if !file_exists(path) { return 0; }
+  return len(read_file(path));
+}
+
+fn w_walk_all(dir: string, prefix: string, ref rels: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = split_lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        if tab > 0 {
+          let name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          let kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+          if kind == "d" {
+            w_walk_all(dir + "/" + name, prefix + name + "/", ref rels);
+          } else {
+            push(ref rels, prefix + name);
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+}
+
+fn w_snapshot_key(snapshot: string, entry: string, lock_path: string,
+                  salt: string) -> string {
+  let lines = List[string]();
+  push(ref lines, "seed-project-build-v1");
+  push(ref lines, "compiler " + w_sha_file(w_seedc()));
+  push(ref lines, "lock " + w_sha_file(lock_path));
+  push(ref lines, "entry " + entry);
+  if len(salt) > 0 { push(ref lines, "salt " + salt); }
+  let rels = List[string]();
+  w_walk_all(snapshot, "", ref rels);
+  w_sort_strings(ref rels);
+  let i = 0;
+  while i < len(rels) {
+    let rel = get(ref rels, i);
+    push(ref lines, rel + " " + str(file_size_win(snapshot + "/" + rel)) +
+         " " + w_sha_file(snapshot + "/" + rel));
+    i = i + 1;
+  }
+  let text = "";
+  let j = 0;
+  while j < len(lines) {
+    if j > 0 { text = text + "\n"; }
+    text = text + get(ref lines, j);
+    j = j + 1;
+  }
+  return sha256_hex(text);
+}
+
+fn w_cache_get(key: string, output: string) -> bool {
+  let cache = w_cache_dir();
+  let entry = cache + "/" + key + ".bin";
+  let meta = cache + "/" + key + ".sha256";
+  if !file_exists(entry) || !file_exists(meta) { return false; }
+  let expected = trim(read_file(meta));
+  if len(expected) != 64 { return false; }
+  let k = 0;
+  while k < len(expected) {
+    let c = byte_at(expected, k);
+    let okc = (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+    if !okc { return false; }
+    k = k + 1;
+  }
+  if w_sha_file(entry) != expected { return false; }
+  let parent = w_dirname(output);
+  if len(parent) > 0 { w_mkdir_p(parent); }
+  write_file(output, read_file(entry));
+  return true;
+}
+
+fn w_cache_set(key: string, source: string) {
+  let cache = w_cache_dir();
+  w_mkdir_p(cache);
+  let seq = w_seq();
+  let entry_tmp = cache + "/." + key + ".bin." + str(seq) + ".tmp";
+  let meta_tmp = cache + "/." + key + ".sha256." + str(seq) + ".tmp";
+  write_file(entry_tmp, read_file(source));
+  write_file(meta_tmp, w_sha_file(entry_tmp) + "\n");
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "move /y \"" + w_replace_all(entry_tmp, "/", "\\") +
+              "\" \"" + w_replace_all(cache + "/" + key + ".bin", "/", "\\") +
+              "\" >nul");
+  process_run(a);
+  let b = List[string]();
+  push(ref b, "cmd");
+  push(ref b, "/c");
+  push(ref b, "move /y \"" + w_replace_all(meta_tmp, "/", "\\") +
+              "\" \"" + w_replace_all(cache + "/" + key + ".sha256", "/", "\\") +
+              "\" >nul");
+  process_run(b);
+}
+
+fn w_compile_entry(source: string, output: string,
+                   ref extra: List[string]) -> WRes {
+  let a = List[string]();
+  push(ref a, source);
+  push(ref a, output);
+  push(ref a, "windows");
+  let i = 0;
+  while i < len(extra) {
+    push(ref a, get(ref extra, i));
+    i = i + 1;
+  }
+  return w_inv(w_seedc(), ref a, w_dirname(source), 0);
+}
+
+fn w_build_entry(project: string, entry: string, output: string,
+                 ref lock: WLock, ref extra: List[string], salt: string) {
+  let snap = w_snapshot(project, entry, ref lock);
+  let temp = get(ref snap, 0);
+  let snapshot = get(ref snap, 1);
+  let snap_entry = get(ref snap, 2);
+  let key = w_snapshot_key(snapshot, snap_entry,
+                           project + "/seed.lock", salt);
+  if w_cache_get(key, output) {
+    w_remove_tree(temp);
+    print("seed: build cache hit (" + key[0 .. 12] + ")");
+    return;
+  }
+  let artifact = snapshot + "/.seed-artifact";
+  let entry_path = snapshot + "/" + snap_entry;
+  let r = w_compile_entry(entry_path, artifact, ref extra);
+  if r.exit != 0 || !file_exists(artifact) {
+    w_remove_tree(temp);
+    w_fail("build failed: " + entry + "\n" + r.err);
+  }
+  w_cache_set(key, artifact);
+  let parent = w_dirname(output);
+  if len(parent) > 0 { w_mkdir_p(parent); }
+  write_file(output, read_file(artifact));
+  w_remove_tree(temp);
+  print("seed: build cache miss (" + key[0 .. 12] + ")");
+}
+
+fn w_check_entry(project: string, entry: string, ref lock: WLock) {
+  let snap = w_snapshot(project, entry, ref lock);
+  let temp = get(ref snap, 0);
+  let snapshot = get(ref snap, 1);
+  let snap_entry = get(ref snap, 2);
+  let entry_path = snapshot + "/" + snap_entry;
+  let a = List[string]();
+  push(ref a, "--check");
+  push(ref a, entry_path);
+  let r = w_inv(w_seedc(), ref a, w_dirname(entry_path), 0);
+  w_remove_tree(temp);
+  if r.exit != 0 {
+    w_fail("check failed: " + entry + "\n" + r.err);
+  }
+  print("seed: check ok (" + entry + ")");
+}
+
+fn w_project_output(project: string, name: string) -> string {
+  return project + "/build/" + name + ".exe";
+}
+
+fn w_seed_run() -> string {
+  let s = env("SEED_RUNNER");
+  if len(s) > 0 { return w_replace_all(s, "\\", "/"); }
+  let cands = List[string]();
+  push(ref cands, G_ROOT + "/seed_run.exe");
+  push(ref cands, G_ROOT + "/lib/seed/seed_run.exe");
+  push(ref cands, G_ROOT + "/.build/seed_run.exe");
+  push(ref cands, ".build/seed_run.exe");
+  let i = 0;
+  while i < len(cands) {
+    if file_exists(get(ref cands, i)) { return get(ref cands, i); }
+    i = i + 1;
+  }
+  w_fail("seed_run.exe not found (build the tools first)");
+  return "";
+}
+
+fn w_forward(text: string) {
+  // The .ps1 re-emits captured stdout with Write-Host -NoNewline.
+  if len(text) == 0 { return; }
+  let t = text;
+  if w_ends(t, "\n") { t = t[0 .. len(t) - 1]; }
+  print(t);
+}
+
+fn w_new_files(name: string, dir: string, allow_existing: int) {
+  if !w_valid_name(name) {
+    w_fail("invalid package name '" + name +
+           "' (use lowercase letters, digits and underscores)");
+  }
+  if file_exists(dir) && allow_existing == 0 {
+    w_fail("destination already exists: " + dir);
+  }
+  let existing = w_words_of("seed.toml seed.lock src/main.sd tests/smoke.sd AGENTS.md README.md docs/PRD.md docs/SPECS.md docs/ROADMAP.md docs/CHANGELOG.md docs/DECISIONS.md docs/RELEASE.md docs/DOCS.md");
+  let ei = 0;
+  while ei < len(existing) {
+    let e = get(ref existing, ei);
+    if file_exists(dir + "/" + e) {
+      w_fail(dir + "/" + e + " already exists");
+    }
+    ei = ei + 1;
+  }
+  w_mkdir_p(dir);
+  w_mkdir_p(dir + "/src");
+  w_mkdir_p(dir + "/tests");
+  copy_templates(name, dir);
+  let toml = WToml {
+    name: name, version: "0.1.0", kind: "bin", icon: "",
+    dep_names: List[string](), dep_paths: List[string]()
+  };
+  w_write_lock(dir, ref toml);
+}
+
+fn w_invoke_project(cmd: string, ref args: List[string]) {
+  // Script-mode shortcut: seed run FILE.sd [args...]
+  if cmd == "run" && len(args) >= 1 && w_ends(get(ref args, 0), ".sd") &&
+     file_exists(get(ref args, 0)) {
+    let script_args = List[string]();
+    let i = 1;
+    while i < len(args) {
+      push(ref script_args, get(ref args, i));
+      i = i + 1;
+    }
+    if len(script_args) > 0 && get(ref script_args, 0) == "--" {
+      let trimmed = List[string]();
+      let j = 1;
+      while j < len(script_args) {
+        push(ref trimmed, get(ref script_args, j));
+        j = j + 1;
+      }
+      script_args = trimmed;
+    }
+    let runner = w_seed_run();
+    let a = List[string]();
+    push(ref a, get(ref args, 0));
+    let k = 0;
+    while k < len(script_args) {
+      push(ref a, get(ref script_args, k));
+      k = k + 1;
+    }
+    let argv = List[string]();
+    push(ref argv, runner);
+    let m = 0;
+    while m < len(a) {
+      push(ref argv, get(ref a, m));
+      m = m + 1;
+    }
+    exit(process_run(argv));
+  }
+
+  let project_arg = "";
+  let run_args = List[string]();
+  let doc_args = List[string]();
+  if cmd == "doc" {
+    let rest = List[string]();
+    let i = 0;
+    while i < len(args) {
+      push(ref rest, get(ref args, i));
+      i = i + 1;
+    }
+    if len(rest) > 0 && !w_starts(get(ref rest, 0), "-") {
+      project_arg = get(ref rest, 0);
+      let trimmed = List[string]();
+      let j = 1;
+      while j < len(rest) {
+        push(ref trimmed, get(ref rest, j));
+        j = j + 1;
+      }
+      rest = trimmed;
+    }
+    doc_args = rest;
+  } else if cmd == "run" {
+    let rest = List[string]();
+    let i = 0;
+    while i < len(args) {
+      push(ref rest, get(ref args, i));
+      i = i + 1;
+    }
+    if len(rest) > 0 && get(ref rest, 0) != "--" &&
+       w_is_dir(get(ref rest, 0)) {
+      project_arg = get(ref rest, 0);
+      let trimmed = List[string]();
+      let j = 1;
+      while j < len(rest) {
+        push(ref trimmed, get(ref rest, j));
+        j = j + 1;
+      }
+      rest = trimmed;
+    }
+    if len(rest) > 0 && get(ref rest, 0) == "--" {
+      let j = 1;
+      while j < len(rest) {
+        push(ref run_args, get(ref rest, j));
+        j = j + 1;
+      }
+    } else if len(rest) > 0 {
+      w_usage(2);
+    }
+  } else {
+    if len(args) > 0 {
+      project_arg = get(ref args, 0);
+      if len(args) > 1 { w_usage(2); }
+    }
+  }
+
+  let candidate = project_arg;
+  if len(candidate) == 0 { candidate = "."; }
+  let project = w_find_project(candidate);
+  let toml = w_read_toml(project + "/seed.toml");
+  let lock = w_read_lock(project);
+  w_assert_lock(project, ref toml, ref lock);
+  let entry = "src/main.sd";
+  if toml.kind == "lib" { entry = "src/" + toml.name + ".sd"; }
+
+  if cmd == "check" {
+    w_check_entry(project, entry, ref lock);
+    return;
+  }
+  if cmd == "build" {
+    if toml.kind == "lib" {
+      let major = "";
+      let vi = 0;
+      while vi < len(toml.version) && byte_at(toml.version, vi) != 46 {
+        major = major + toml.version[vi .. vi + 1];
+        vi = vi + 1;
+      }
+      let output = project + "/build/lib" + toml.name + "-" + major + ".dll";
+      let extra = List[string]();
+      push(ref extra, "lib=" + toml.name + "@" + toml.version);
+      w_build_entry(project, entry, output, ref lock, ref extra,
+                    "lib " + toml.version);
+      print("seed: built " + output + " (identity lib" + toml.name + "-" +
+            major + ".dll)");
+    } else {
+      let output = w_project_output(project, toml.name);
+      let extra = List[string]();
+      let salt = "";
+      if len(toml.icon) > 0 {
+        let icon_path = w_abs(project + "/" + toml.icon);
+        if !file_exists(icon_path) {
+          w_fail("icon not found: " + icon_path);
+        }
+        push(ref extra, "icon=" + icon_path);
+        salt = "icon " + w_sha_file(icon_path);
+      }
+      w_build_entry(project, entry, output, ref lock, ref extra, salt);
+      print("seed: built " + output);
+    }
+    return;
+  }
+  if cmd == "run" {
+    if toml.kind == "lib" {
+      w_fail("a library project has no main; build it with 'seed build'");
+    }
+    let output = w_project_output(project, toml.name);
+    let extra = List[string]();
+    w_build_entry(project, entry, output, ref lock, ref extra, "");
+    let argv = List[string]();
+    push(ref argv, output);
+    let j = 0;
+    while j < len(run_args) {
+      push(ref argv, get(ref run_args, j));
+      j = j + 1;
+    }
+    let old_cwd = cwd();
+    chdir(project);
+    let rc = process_run(argv);
+    chdir(old_cwd);
+    exit(rc);
+  }
+  if cmd == "doc" {
+    w_doc(project, ref doc_args);
+    return;
+  }
+  if cmd == "test" {
+    w_test(project, ref lock);
+    return;
+  }
+  w_usage(2);
+}
+
+fn w_doc(project: string, ref doc_args: List[string]) {
+  let out_rel = "build/doc";
+  let check_flag = 0;
+  let strict_flag = 0;
+  let private_flag = 0;
+  let open_flag = 0;
+  let i = 0;
+  while i < len(doc_args) {
+    let x = get(ref doc_args, i);
+    if x == "--out" {
+      if i + 1 >= len(doc_args) { w_usage(2); }
+      out_rel = get(ref doc_args, i + 1);
+      i = i + 2;
+    } else if x == "--check" {
+      check_flag = 1;
+      i = i + 1;
+    } else if x == "--strict" {
+      strict_flag = 1;
+      i = i + 1;
+    } else if x == "--private" {
+      private_flag = 1;
+      i = i + 1;
+    } else if x == "--open" {
+      open_flag = 1;
+      i = i + 1;
+    } else {
+      w_usage(2);
+    }
+  }
+  let doc_tool = env("SEED_DOC_TOOL");
+  if len(doc_tool) == 0 {
+    if file_exists(G_ROOT + "/seed_doc.sd") {
+      doc_tool = G_ROOT + "/seed_doc.sd";
+    } else {
+      doc_tool = G_ROOT + "/tools/seed_doc.sd";
+    }
+  }
+  doc_tool = w_replace_all(doc_tool, "\\", "/");
+  let md_tool = w_replace_all(G_ROOT + "/seed_doc_markdown.sd", "\\", "/");
+  if !file_exists(G_ROOT + "/seed_doc_markdown.sd") {
+    md_tool = G_ROOT + "/tools/seed_doc_markdown.sd";
+  }
+  if !file_exists(doc_tool) || !file_exists(md_tool) {
+    w_fail("doc tool not found under " + G_ROOT);
+  }
+  let temp = w_new_temp();
+  let exe = temp + "/seed_doc.exe";
+  let extra = List[string]();
+  let comp = w_compile_entry(doc_tool, exe, ref extra);
+  if comp.exit != 0 {
+    w_remove_tree(temp);
+    w_fail("doc tool compile failed\n" + comp.err);
+  }
+  let out_abs = out_rel;
+  let rooted = w_starts(out_rel, "/") ||
+               (len(out_rel) > 2 && byte_at(out_rel, 1) == 58);
+  if !rooted { out_abs = project + "/" + out_rel; }
+  if check_flag == 0 {
+    w_mkdir_p(out_abs + "/api");
+    w_mkdir_p(out_abs + "/guide");
+    w_mkdir_p(out_abs + "/static");
+  }
+  let conf = temp + "/doc.conf";
+  write_file(conf,
+    "project=.\n" +
+    "out=" + out_rel + "\n" +
+    "check=" + str(check_flag) + "\n" +
+    "strict=" + str(strict_flag) + "\n" +
+    "private=" + str(private_flag) + "\n");
+  let a = List[string]();
+  push(ref a, conf);
+  let run = w_inv(exe, ref a, project, 0);
+  w_forward(run.out);
+  if len(trim(run.err)) > 0 {
+    let els = split_lines(w_trim_end_nl(run.err));
+    let ei = 0;
+    while ei < len(els) {
+      w_errln_line(get(ref els, ei));
+      ei = ei + 1;
+    }
+  }
+  if open_flag == 1 && run.exit == 0 {
+    let sa = List[string]();
+    push(ref sa, "cmd");
+    push(ref sa, "/c");
+    push(ref sa, "start \"\" \"" + w_replace_all(out_abs + "/index.html", "/", "\\") + "\"");
+    process_run(sa);
+  }
+  w_remove_tree(temp);
+  exit(run.exit);
+}
+
+fn w_test(project: string, ref lock: WLock) {
+  let tests = List[string]();
+  match read_dir(project + "/tests") {
+    Result.Ok(text) => {
+      let ls = split_lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        let name = l;
+        if tab > 0 { name = l[0 .. tab]; }
+        let n = len(name);
+        if n > 3 && name[n - 3 .. n] == ".sd" { push(ref tests, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+  w_sort_strings(ref tests);
+  let count = 0;
+  let ti = 0;
+  while ti < len(tests) {
+    let relative = "tests/" + get(ref tests, ti);
+    let snap = w_snapshot(project, relative, ref lock);
+    let temp = get(ref snap, 0);
+    let snapshot = get(ref snap, 1);
+    let entry_path = snapshot + "/" + relative;
+    let output = snapshot + "/.seed-test.exe";
+    let extra = List[string]();
+    let comp = w_compile_entry(entry_path, output, ref extra);
+    if comp.exit != 0 {
+      w_remove_tree(temp);
+      w_fail("test compile failed: " + relative + "\n" + comp.err);
+    }
+    let empty = List[string]();
+    let run = w_inv(output, ref empty, snapshot, 120);
+    w_forward(run.out);
+    if run.exit != 0 {
+      let stderr_text = run.err;
+      w_remove_tree(temp);
+      w_fail("test failed (" + str(run.exit) + "): " + relative + "\n" +
+             stderr_text);
+    }
+    w_remove_tree(temp);
+    print("seed: test ok (" + relative + ")");
+    count = count + 1;
+    ti = ti + 1;
+  }
+  print("seed: tests passed (" + str(count) + ")");
+}
+
+fn w_pkg(ref args: List[string]) {
+  if len(args) < 1 { w_usage(2); }
+  let sub = get(ref args, 0);
+  let project_arg = ".";
+  if len(args) >= 2 { project_arg = get(ref args, 1); }
+  if len(args) > 2 { w_usage(2); }
+  let project = w_find_project(project_arg);
+  let toml = w_read_toml(project + "/seed.toml");
+  if sub == "resolve" {
+    w_write_lock(project, ref toml);
+    print("seed: resolved local dependencies");
+    return;
+  }
+  if sub == "install" {
+    let lock = w_read_lock(project);
+    w_assert_lock(project, ref toml, ref lock);
+    print("seed: local dependencies are ready");
+    return;
+  }
+  if sub == "verify" {
+    let lock = w_read_lock(project);
+    w_assert_lock(project, ref toml, ref lock);
+    print("seed: dependencies verified");
+    return;
+  }
+  w_usage(2);
+}
+
+fn win_main() {
+  let all = args();
+  if len(all) == 0 { w_usage(2); }
+  let cmd = get(ref all, 0);
+  if cmd == "--help" || cmd == "-h" || cmd == "help" { w_usage(0); }
+  let rest = List[string]();
+  let i = 1;
+  while i < len(all) {
+    push(ref rest, get(ref all, i));
+    i = i + 1;
+  }
+  if cmd == "new" {
+    if len(rest) < 1 || len(rest) > 2 { w_usage(2); }
+    let name = get(ref rest, 0);
+    let dir = name;
+    if len(rest) == 2 { dir = get(ref rest, 1); }
+    w_new_files(name, dir, 0);
+    print("seed: created project " + name + " at " + dir);
+    return;
+  }
+  if cmd == "init" {
+    if len(rest) > 1 { w_usage(2); }
+    let dir = ".";
+    if len(rest) == 1 { dir = get(ref rest, 0); }
+    let name = w_project_name_from_dir(dir);
+    w_new_files(name, dir, 1);
+    print("seed: initialized project at " + dir);
+    return;
+  }
+  if cmd == "cache" {
+    let runner = w_seed_run();
+    let argv = List[string]();
+    push(ref argv, runner);
+    push(ref argv, "cache");
+    let j = 0;
+    while j < len(rest) {
+      push(ref argv, get(ref rest, j));
+      j = j + 1;
+    }
+    exit(process_run(argv));
+  }
+  if cmd == "check" || cmd == "build" || cmd == "run" ||
+     cmd == "test" || cmd == "doc" {
+    w_assert_compiler();
+    w_invoke_project(cmd, ref rest);
+    return;
+  }
+  if cmd == "pkg" {
+    w_assert_compiler();
+    w_pkg(ref rest);
+    return;
+  }
+  w_usage(2);
+}
+
 fn main() {
   G_ROOT = env("SEED_ROOT");
   if len(G_ROOT) == 0 { G_ROOT = "."; }
+  if env("OS") == "Windows_NT" {
+    G_ROOT = w_replace_all(G_ROOT, "\\", "/");
+    if G_ROOT == "" { G_ROOT = "."; }
+    win_main();
+    return;
+  }
   let a = args();
   if len(a) == 0 { usage(); }
   let cmd = a[0];

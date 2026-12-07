@@ -168,8 +168,14 @@ kind = "lib"
 pub fn winlib_add(a: int, b: int) -> int { return a + b; }
 '@
     $env:SEEDC_BIN = $Seedc
+    $env:SEED_ROOT = $Root
     $env:SEED_PROJECT_CACHE = Join-Path $Work 'projcache'
-    & (Join-Path $Root 'tools/seed_project.ps1') build $proj *> $null
+    $projTool = Join-Path $Root '.build/seed_project.exe'
+    if (-not (Test-Path -LiteralPath $projTool -PathType Leaf)) {
+        & $Seedc (Join-Path $Root 'tools/seed/seed_project.sd') $projTool windows
+        if ($LASTEXITCODE -ne 0) { Fail 'seed_project build failed' }
+    }
+    & $projTool build $proj *> $null
     if ($LASTEXITCODE -ne 0) { Fail 'the kind=lib project did not build' }
     $libOut = Join-Path $proj 'build/libwinlib-2.dll'
     if (-not (Test-Path -LiteralPath $libOut -PathType Leaf)) { Fail 'the project did not publish libwinlib-2.dll' }

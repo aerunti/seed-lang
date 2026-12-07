@@ -33,13 +33,6 @@ Link guides with normal Markdown: `[the PRD](../docs/PRD.md)`.
 
 ```sd
 /// Adds two integers.
-///
-/// # Arguments
-/// - `a`: left operand.
-/// - `b`: right operand.
-///
-/// # Returns
-/// The sum.
 pub fn add(a: int, b: int) -> int {
   return a + b;
 }

@@ -170,11 +170,11 @@ grupo/terminal; não há handler para `kill <pid-do-pai>` encaminhar ao filho.
 
 ### 5.4 Toolchain
 
-- `tools/seed/seed_project.sd`/`tools/seed_project.ps1`: subcomando `run` aceita
+- `tools/seed/seed_project.sd`: subcomando `run` aceita
   arquivo `.sd`; configura cache, compila com o alvo correto, executa.
 - `tools/seed/seed_run.sd`: implementação do modo script (POSIX e
   Windows, como binário compilado), reutilizável por `seed` e `sdrun`.
-- `tools/seed_wrapper.ps1`/wrapper POSIX: encaminhar `run` e o modo arquivo.
+- `tools/seed/seed_wrapper.sd` (Windows, binário compilado) e wrapper POSIX:\n  encaminhar `run` e o modo arquivo.
 - `tools/seed_install.*`: instalar `seed-sh`/`sdrun` e o runtime de script.
 - `seed new` continua criando projeto; **novo** `seed script FILE.sd` (ou
   template mínimo) é opcional.
@@ -288,7 +288,7 @@ Entregáveis:
 
 1. `seedc ... windows` validado (PE) — **feito**;
 2. modo script em `tools/seed/seed_run.sd` (binário único POSIX/Windows), com
-   `seed_project.ps1` e `seed_wrapper.ps1` despachando para ele —
+   `tools/seed/seed_project.sd` e `tools/seed/seed_wrapper.sd` despachando para ele —
    **feito** (PowerShell 5.1 e pwsh 7);
 3. cache em `%LOCALAPPDATA%\Seed\bin`; `.exe`; quoting de args com espaços —
    **feito**;

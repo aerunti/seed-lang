@@ -19,7 +19,7 @@ $Here = $PSScriptRoot
 $Root = (Resolve-Path (Join-Path $Here '../..')).Path
 $Seedc = if ($env:SEEDC_BIN) { $env:SEEDC_BIN } else { Join-Path $Root '.build/seedc.exe' }
 $Runner = Join-Path $Root '.build/seed_run.exe'
-$Project = Join-Path $Root 'tools/seed_project.ps1'
+$Project = Join-Path $Root '.build/seed_project.exe'
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) ('seed-scripting-' + [guid]::NewGuid().ToString('N'))
 $Fails = 0
 $Checks = 0
@@ -49,6 +49,12 @@ if (-not (Test-Path -LiteralPath $Runner -PathType Leaf)) {
         Die "runner build failed: $Runner"
     }
 }
+if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) {
+    & $Seedc (Join-Path $Root 'tools/seed/seed_project.sd') $Project windows
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Project -PathType Leaf)) {
+        Die "project tool build failed: $Project"
+    }
+}
 
 [void][IO.Directory]::CreateDirectory($Tmp)
 [void][IO.Directory]::CreateDirectory((Join-Path $Tmp 'cache'))
@@ -62,6 +68,8 @@ exit `$LASTEXITCODE
 "@ | Set-Content -LiteralPath $logSeedc -Encoding UTF8
     $env:SEEDC_BIN = $logSeedc
     $env:SEED_BIN = Join-Path $Tmp 'cache'
+    $env:SEED_ROOT = $Root
+    $env:SEED_RUNNER = $Runner
     if (Test-Path variable:SEED_SCRIPT_TTL) { Remove-Item variable:SEED_SCRIPT_TTL }
 
     $script:LastRunnerExit = 0
@@ -76,7 +84,7 @@ exit `$LASTEXITCODE
     function Invoke-Project([string[]]$RunnerArgs) {
         $savedEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
-        $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $Project @RunnerArgs 2>$null
+        $out = & $Project @RunnerArgs 2>$null
         $ErrorActionPreference = $savedEap
         $script:LastRunnerExit = $LASTEXITCODE
         return $out

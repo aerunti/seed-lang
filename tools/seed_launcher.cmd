@@ -1,10 +1,6 @@
 @echo off
-rem cmd.exe launcher for seed.ps1. PowerShell 7 is preferred; Windows
-rem PowerShell 5.1 also runs script mode when pwsh is not installed.
-where pwsh >nul 2>nul
-if %ERRORLEVEL%==0 (
-  pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0seed.ps1" %*
-) else (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0seed.ps1" %*
-)
+rem cmd.exe launcher for the compiled Seed dispatcher (bin/seed.exe).
+rem SEED_ROOT points the project tool at the installed lib/seed layout.
+set "SEED_ROOT=%~dp0..\lib\seed\"
+"%~dp0seed.exe" %*
 exit /b %ERRORLEVEL%
