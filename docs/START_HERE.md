@@ -421,7 +421,7 @@ make http-adoption      # 200, {"sum":13}
 ```
 
 The server is [`tests/http_adoption/server.sd`](../tests/http_adoption/server.sd);
-`tests/http_adoption.sh` (Linux/macOS) and `tests/http_adoption.ps1` (Windows)
+`tests/http_adoption.sh` (Linux/macOS) and `tools/seed/seed_http_adoption.sd` (Windows)
 start it, send one request and check the status and body. It runs inside
 `gates-broad` (Linux), `gates-broad-macos` and the Windows gates.
 

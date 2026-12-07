@@ -215,10 +215,252 @@ fn target_suffix() -> string {
   return "";
 }
 
+// ---------------------------------------------------------------------
+// Windows branch: the tests/http_adoption.ps1 contract, native (raw
+// TCP client in-process, Write-Host messages on stdout). The POSIX
+// main below compiles a separate client program and stays untouched.
+
+let G_WTMP = "";
+let G_WSEEDC = "";
+
+fn w_errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn w_slash(p: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(p) {
+    if byte_at(p, i) == 92 {
+      out = out + "/";
+    } else {
+      out = out + p[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn w_mkdir_p(path: string) {
+  let p = w_slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn w_remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + w_slash(path) + "\"");
+  process_run(a);
+}
+
+fn w_kill_server() {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "taskkill /F /IM server.exe >nul 2>nul");
+  process_run(a);
+  sleep_ms(100);
+}
+
+fn w_image_running(name: string) -> bool {
+  let a = List[string]();
+  push(ref a, "tasklist");
+  push(ref a, "/FI");
+  push(ref a, "IMAGENAME eq " + name);
+  let out = process_capture(a);
+  return contains(out, name);
+}
+
+fn w_fail(msg: string) {
+  print(msg);
+  w_kill_server();
+  w_remove_tree(G_WTMP);
+  exit(1);
+}
+
+fn w_inv_stream(file: string, ref args: List[string], cwd: string,
+                errfile: string) -> int {
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " 2>\"" + w_slash(errfile) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 120000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn win_main() {
+  G_ROOT = w_slash(G_ROOT);
+  if !file_exists(G_ROOT + "/../seed-libs/http/src/http.sd") {
+    print("http-adoption: skipped (../seed-libs/http not present)");
+    return;
+  }
+  let all = args();
+  let seedc_arg = "";
+  if len(all) > 0 { seedc_arg = get(ref all, 0); }
+  if len(seedc_arg) == 0 { seedc_arg = G_ROOT + "/.build/seedc.exe"; }
+  G_WSEEDC = w_slash(seedc_arg);
+  if !file_exists(G_WSEEDC) {
+    w_errln("http-adoption: missing compiler " + seedc_arg);
+    exit(1);
+  }
+
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = "."; }
+  G_WTMP = w_slash(tbase) + "/seed-http-adoption-" +
+           str(clock_epoch_ms()) + "-" + str(clock_monotonic_ms());
+  w_mkdir_p(G_WTMP);
+  let server = G_WTMP + "/server.exe";
+  let errlog = G_WTMP + "/server.err";
+  let sargs = List[string]();
+  push(ref sargs, G_ROOT + "/tests/http_adoption/server.sd");
+  push(ref sargs, server);
+  push(ref sargs, "windows");
+  let crc = w_inv_stream(G_WSEEDC, ref sargs, G_ROOT, errlog);
+  if crc != 0 || !file_exists(server) {
+    print("http-adoption: FAIL (compile)");
+    let els = lines(read_or_empty(errlog));
+    let ei = 0;
+    while ei < len(els) {
+      print(get(ref els, ei));
+      ei = ei + 1;
+    }
+    w_remove_tree(G_WTMP);
+    exit(1);
+  }
+
+  let port = clock_monotonic_ms() % 10000 + 30000;
+  let log = G_WTMP + "/server.log";
+  let spawn_line = "start \"\" /b \"" + w_slash(server) + "\" \"" +
+                   str(port) + "\" >\"" + w_slash(log) +
+                   "\" 2>\"" + w_slash(errlog) + "\"";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, spawn_line);
+  let old_cwd = cwd();
+  chdir(G_WTMP);
+  process_run(argv);
+  chdir(old_cwd);
+
+  let response = "";
+  let connected = 0;
+  let tries = 0;
+  while tries < 100 && connected == 0 {
+    match net_connect(port) {
+      Result.Ok(c) => {
+        connected = 1;
+        match net_set_timeout(c, 5000) {
+          Result.Ok(_) => {}
+          Result.Err(_) => { die("http-adoption: client timeout setup failed"); }
+        }
+        let req = "GET /adopt HTTP/1.1\r\nHost: localhost\r\n" +
+                  "Connection: close\r\n\r\n";
+        match net_try_write(c, req) {
+          Result.Ok(_) => {}
+          Result.Err(_) => { die("http-adoption: client write failed"); }
+        }
+        let chunk = net_read(c, 4096);
+        while len(chunk) > 0 {
+          response = response + chunk;
+          chunk = net_read(c, 4096);
+        }
+        close(c);
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { }
+        sleep_ms(50);
+      }
+    }
+    tries = tries + 1;
+  }
+  if connected == 0 {
+    w_fail("http-adoption: FAIL (server did not listen on " +
+           str(port) + ")");
+  }
+
+  // The server exits after serving one request; give it a moment,
+  // then the cleanup path kills any survivor by image name.
+  let deadline = clock_monotonic_ms() + 5000;
+  while clock_monotonic_ms() < deadline && w_image_running("server.exe") {
+    sleep_ms(25);
+  }
+
+  if !contains(response, "HTTP/1.1 200") {
+    w_fail("http-adoption: FAIL (missing 200): " + response);
+  }
+  if !contains(response, "\"sum\":13") {
+    w_fail("http-adoption: FAIL (body): " + response);
+  }
+  print("http-adoption: ok (200, {\"sum\":13})");
+  w_remove_tree(G_WTMP);
+}
+
 fn main() {
   let root = env("SEED_ROOT");
   if len(root) == 0 { root = "."; }
   G_ROOT = root;
+  if env("OS") == "Windows_NT" {
+    win_main();
+    return;
+  }
   G_TARGET = env("SEED_TEST_TARGET");
 
   if !file_exists(G_ROOT + "/../seed-libs/http/src/http.sd") {

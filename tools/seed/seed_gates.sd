@@ -476,9 +476,39 @@ fn main() {
         push(ref failures, "HTTP signal integration (exit " + str(rc_h2) + ")");
       }
     }
-    run_gate("HTTP adoption (containers + alias)",
-             G_ROOT + "/tests/http_adoption.ps1",
-             ref seedc_args, ref failures);
+    {
+      print("gates: HTTP adoption (containers + alias)");
+      let ha_exe = G_ROOT + "/.build/seed_http_adoption.exe";
+      let ha_ok = 1;
+      if !file_exists(ha_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tools/seed/seed_http_adoption.sd");
+        push(ref a, ha_exe);
+        push(ref a, "windows");
+        let old_cwd_a = cwd();
+        chdir(G_ROOT);
+        let rc_a = run_stream(ref a);
+        chdir(old_cwd_a);
+        if rc_a != 0 || !file_exists(ha_exe) { ha_ok = 0; }
+      }
+      if ha_ok == 0 {
+        push(ref failures, "HTTP adoption (containers + alias) (HTTP adoption tool build failed)");
+      } else {
+        let aa = List[string]();
+        push(ref aa, ha_exe);
+        push(ref aa, seedc);
+        let old_cwd_a2 = cwd();
+        chdir(G_ROOT);
+        let rc_a2 = run_stream(ref aa);
+        chdir(old_cwd_a2);
+        if rc_a2 != 0 {
+          push(ref failures, "HTTP adoption (containers + alias) (exit " + str(rc_a2) + ")");
+        }
+      }
+    }
   }
 
   {
