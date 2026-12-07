@@ -342,7 +342,7 @@ runners.
 
 ### Fase 6 — Experimentos, site e restos
 
-- `tests/compiler/run.sh`, `tests/devtime/harness/*`, `site/scripts/*`.
+- `tests/devtime/harness/*`, `site/scripts/*`.
 - Substituir Makefile por `seed build` (opcional, Fase 7).
 
 ### Fase 7 — Makefile e CI (opcional, mas coerente)
