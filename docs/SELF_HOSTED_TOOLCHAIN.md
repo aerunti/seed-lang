@@ -143,8 +143,16 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/macos_x86_64_corpus.sh` | `tools/seed/seed_macos_x86_64_corpus.sd` | diferencial no `macmini` (Rosetta): exit 0 e mesma linha final nos dois. No Intel o corpus está bloqueado pela mesma causa-raiz: `seed_native` usa `process_run`, indisponível no alvo `macos-x86-64` (o port constrói o `seedc` gen1 e o APP da arquitetura do host, mas a recusa do checker é pré-existente) |
 | `tests/macos_arm64_selfhost.sh` | `tools/seed/seed_macos_arm64_selfhost.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois (ponto fixo gen2→gen3→gen4) |
 | `tests/macos_x86_64_selfhost.sh` | `tools/seed/seed_macos_x86_64_selfhost.sd` | diferencial no `macmini` e no `macbook-intel`: exit 0 e mesma linha final nos dois hosts e nas duas implementações (no Intel o port roda interpretado pelo `seed0`, como o smoke) |
+| `tests/macos_arm64_fs.sh` | `tools/seed/seed_macos_arm64_fs.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois |
+| `tests/macos_arm64_net.sh` | `tools/seed/seed_macos_arm64_net.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois |
+| `tests/macos_arm64_ffi.sh` | `tools/seed/seed_macos_arm64_ffi.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois (bind table, dylib de usuário via clang, OpenSSL opcional) |
+| `tests/shared_lib_macos.sh` | `tools/seed/seed_shared_lib_macos.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois (MH_DYLIB, versão/SONAME, `--lib-check`) |
+| `tests/macos_arm64_tls.sh` | `tools/seed/seed_macos_arm64_tls.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois. O probe é construído/executado sob `env -i` com PATH fixo: binários traduzidos arm64 podem segfaultar na primeira chamada OpenSSL dependendo do bloco de ambiente herdado — o script original quebra igual sob o mesmo ambiente, logo é bug pré-existente do tradutor, contornado e documentado no tool |
+| `tests/macos_arm64_libs.sh` | `tools/seed/seed_macos_arm64_libs.sd` | diferencial no `macmini`: paridade exata — 28 ok e a mesma falha pré-existente `sqlite (run rc=139)` nos dois lados (`run_units` reimplementado em Seed; overlay `io_macos` mantido) |
+| `tests/run_broad_macos.sh` | `tools/seed/seed_run_broad_macos.sd` | o driver original estava quebrado (referenciava `.sh` já removidos: pass=0 fail=6); o port roda os seis behavior gates via tools Seed: pass=6 fail=0 no `macmini` |
+| `tests/macos_x86_64_intel_evidence.sh` | `tools/seed/seed_macos_x86_64_intel_evidence.sd` | diferencial no `macbook-intel`: cabeçalho idêntico (`diff` vazio) e mesma falha pré-existente do smoke (`stack overflow`) nos dois lados |
 
-O gate final hoje lista **63** scripts `.sh`/`.ps1` no `seed-lang` (89 com
+O gate final hoje lista **60** scripts `.sh`/`.ps1` no `seed-lang` (86 com
 `seed-libs`) e **7** `.py` no `seed-lang` (`win64_dis.py` + 6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 
