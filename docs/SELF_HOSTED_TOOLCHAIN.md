@@ -126,8 +126,12 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/parallel_for.sh` | `tools/seed/seed_parallel_for.sd` | diferencial no `evolua`: exit 0 e mesmas linhas (timings variam); exatamente-uma-vez, overlap, `lock xadd`, ranges pequenos, `r13`, recusa aninhada, reduce exato |
 | `tests/task_arena.sh` | `tools/seed/seed_task_arena.sd` | diferencial no `evolua`: saída idêntica; mutantes do teto (offset 16) e do contador (offset 24) por transformação direta em `cg_io_tasks.sd` |
 | `tests/task_allocator.sh` | `tools/seed/seed_task_allocator.sd` | diferencial no `evolua`: exit 0 e mesmas linhas; hook de injeção como fixture `tests/task_allocator/hook.txt`, mutantes `first`/`r9` por transforms em Seed |
+| `tests/llm_refs.sh` | `tools/seed/seed_llm_refs.sd` | diferencial no `evolua`: `llm-refs: ok (16 reference programs compile and run)` nos dois |
+| `tests/ffi.sh` | `tools/seed/seed_ffi.sd` | diferencial no `evolua`: `ffi: ok` nos dois |
+| `tests/http_adoption.sh` | `tools/seed/seed_http_adoption.sd` | diferencial no `evolua`: `ok (200, {"sum":13})` nos dois; retry de conexão num cliente-fixture Seed (o servidor aceita uma única conexão) |
+| `tests/net_wait_readable.sh` | `tools/seed/seed_net_wait_readable.sd` | diferencial no `evolua`: mesma linha final; o driver Python vira orquestração em Seed com cliente-fixture de conexão |
 
-O gate final hoje lista **81** scripts `.sh`/`.ps1` no `seed-lang` (106 com
+O gate final hoje lista **77** scripts `.sh`/`.ps1` no `seed-lang` (102 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),

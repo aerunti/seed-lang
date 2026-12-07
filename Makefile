@@ -41,6 +41,10 @@ SEED_RUNTIME_LIMITS_BIN := $(abspath $(BUILD_DIR)/seed_runtime_limits)
 SEED_PARALLEL_FOR_BIN := $(abspath $(BUILD_DIR)/seed_parallel_for)
 SEED_TASK_ARENA_BIN := $(abspath $(BUILD_DIR)/seed_task_arena)
 SEED_TASK_ALLOCATOR_BIN := $(abspath $(BUILD_DIR)/seed_task_allocator)
+SEED_LLM_REFS_BIN := $(abspath $(BUILD_DIR)/seed_llm_refs)
+SEED_FFI_BIN := $(abspath $(BUILD_DIR)/seed_ffi)
+SEED_HTTP_ADOPTION_BIN := $(abspath $(BUILD_DIR)/seed_http_adoption)
+SEED_NET_WAIT_BIN := $(abspath $(BUILD_DIR)/seed_net_wait_readable)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -294,7 +298,31 @@ $(SEED_TASK_ALLOCATOR_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tool
 	chmod +x $(SEED_TASK_ALLOCATOR_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_TASK_ALLOCATOR_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN)
+$(SEED_LLM_REFS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_llm_refs.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_llm_refs.sd $(SEED_LLM_REFS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_LLM_REFS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_LLM_REFS_BIN))
+
+$(SEED_FFI_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_ffi.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_ffi.sd $(SEED_FFI_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_FFI_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_FFI_BIN))
+
+$(SEED_HTTP_ADOPTION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_http_adoption.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_http_adoption.sd $(SEED_HTTP_ADOPTION_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_HTTP_ADOPTION_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_HTTP_ADOPTION_BIN))
+
+$(SEED_NET_WAIT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_net_wait_readable.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_net_wait_readable.sd $(SEED_NET_WAIT_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_NET_WAIT_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_NET_WAIT_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN)
 	@echo "seed-tools: ready"
 
 symbols: toolchain seed-tools
@@ -355,8 +383,8 @@ codegen-stori: toolchain seed-tools
 codegen-sse2: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_CODEGEN_SSE2_BIN)
 
-llm-refs:
-	bash tests/llm_refs.sh
+llm-refs: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_LLM_REFS_BIN)
 
 llm-baseline:
 	./tools/llm_baseline.sh
@@ -495,11 +523,14 @@ seedc-io: toolchain seed-tools
 seedc-net:
 	bash tests/seedc_net.sh
 
-http-adoption:
-	bash tests/http_adoption.sh
+http-adoption: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_HTTP_ADOPTION_BIN)
 
-ffi:
-	bash tests/ffi.sh
+net-wait-readable: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_NET_WAIT_BIN)
+
+ffi: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_FFI_BIN)
 
 codegen-division: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_CODEGEN_DIVISION_BIN)

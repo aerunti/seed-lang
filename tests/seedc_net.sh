@@ -756,4 +756,4 @@ cmp -s "$TMP/out" "$TMP/want" || {
 }
 
 echo "seedc-net: ok (read_dir, TCP/UDP, HTTP framing, writes and redirects)"
-bash "$ROOT/tests/net_wait_readable.sh" "$SEED0" || fail "net_wait_readable(a, b, ms) runtime probe failed"
+SEED_ROOT="$ROOT" "$SEED0" "$ROOT/tools/seed/seed_net_wait_readable.sd" -- "$SEED0" || fail "net_wait_readable(a, b, ms) runtime probe failed"
