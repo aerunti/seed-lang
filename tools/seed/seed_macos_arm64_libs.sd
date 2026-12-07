@@ -356,7 +356,7 @@ fn main() {
   let pi = 0;
   while pi < len(pkgs) {
     let pkg = get(ref pkgs, pi);
-    let mut src = G_LIBS + "/" + pkg + "/tests/" + pkg + "_test.sd";
+    let src = G_LIBS + "/" + pkg + "/tests/" + pkg + "_test.sd";
     let osrc = G_OVERLAY + "/" + pkg + "/tests/" + pkg + "_test.sd";
     if file_exists(osrc) { src = osrc; }
     let bin = G_TMP + "/" + pkg;
