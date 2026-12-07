@@ -301,9 +301,8 @@ fn main() {
               shim);
   ensure_tool("seed_diagnostics", "tools/seed/seed_diagnostics.sd", shim);
   ensure_tool("seed_parked", "tools/seed/seed_parked.sd", shim);
-  ensure_tool("seed_project", "tools/seed/seed_project.sd", shim);
-  ensure_tool("seed_run", "tools/seed/seed_run.sd", shim);
-  ensure_tool("seed_test", "tools/seed/seed_test.sd", shim);
+  ensure_tool("seed_surface_coverage", "tools/seed/surface_coverage.sd",
+              shim);
 
   run_gate("truncation", q(G_ROOT + "/.build/seed_truncation"));
   run_gate("intersections", q(G_ROOT + "/.build/seed_intersections"));
@@ -311,8 +310,8 @@ fn main() {
   run_gate("diagnostics", q(G_ROOT + "/.build/seed_diagnostics"));
   run_gate("parked", q(G_ROOT + "/.build/seed_parked"));
   run_gate("surface-coverage",
-           "cd " + q(G_ROOT) + " && " + q(G_ROOT + "/.build/seed_project") +
-           " run " + q("tools/seed/surface_coverage.sd"));
+           "cd " + q(G_ROOT) + " && " +
+           q(G_ROOT + "/.build/seed_surface_coverage"));
 
   print("broad-macos: pass=" + str(G_PASS) + " fail=" + str(G_FAIL));
   remove_tree(G_TMP);
