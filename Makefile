@@ -282,7 +282,7 @@ surface-audit: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_LIBS="$(SEED_LIBS)" $(SEED_PROJECT_BIN) run tools/seed/surface_audit.sd -- --strict
 
 diagnostics: toolchain seed-tools
-	$(SEED_TOOL_ENV) $(SEED_DIAGNOSTICS_BIN)
+	$(SEED_TOOL_ENV) SEED_TEST_TARGET=$(SEED_APP_TARGET) $(SEED_DIAGNOSTICS_BIN)
 
 # The branch-codegen control pins this load-independent instruction invariant:
 # a regression would return the same answer but emit more instructions.

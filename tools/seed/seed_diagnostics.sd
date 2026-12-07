@@ -12,6 +12,7 @@ import "vendor/process.sd";
 let G_ROOT = ".";
 let G_TMP = "";
 let G_SEEDC = "";
+let G_TARGET = "";
 let G_TIMEOUT_BIN = "";
 let G_STATUS = 0;
 
@@ -233,10 +234,26 @@ fn setup_compiler() {
   G_SEEDC = seedc;
 }
 
+fn target_suffix() -> string {
+  if len(G_TARGET) > 0 { return " " + q(G_TARGET); }
+  return "";
+}
+
+fn sign_if_macos(path: string) {
+  if G_TARGET != "macos-arm64" { return; }
+  let a = List[string]();
+  push(ref a, "codesign");
+  push(ref a, "--force");
+  push(ref a, "--sign");
+  push(ref a, "-");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
 fn compile_case(name: string, program: string) -> int {
   write_file(G_TMP + "/" + name + ".sd", program);
   let cmd = q(G_SEEDC) + " " + q(G_TMP + "/" + name + ".sd") + " " +
-            q(G_TMP + "/" + name + ".elf") + " >" +
+            q(G_TMP + "/" + name + ".elf") + target_suffix() + " >" +
             q(G_TMP + "/" + name + ".out") + " 2>&1";
   return run_secs(cmd, 120);
 }
@@ -294,6 +311,7 @@ fn main() {
   let root = env("SEED_ROOT");
   if len(root) == 0 { root = "."; }
   G_ROOT = root;
+  G_TARGET = env("SEED_TEST_TARGET");
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
@@ -400,12 +418,13 @@ fn main() {
   append_bytes(ref buf, "fn main() { print(\"bom ok\"); }\n");
   write_file(G_TMP + "/bom.sd", bytes(buf));
   let bom_cmd = q(G_SEEDC) + " " + q(G_TMP + "/bom.sd") + " " +
-                q(G_TMP + "/bom.elf") + " >/dev/null 2>&1";
+                q(G_TMP + "/bom.elf") + target_suffix() + " >/dev/null 2>&1";
   if run_secs(bom_cmd, 120) != 0 {
     errln("diagnostics: FAIL - a UTF-8 BOM was not skipped");
     G_STATUS = 1;
   } else {
     chmod_x(G_TMP + "/bom.elf");
+    sign_if_macos(G_TMP + "/bom.elf");
     let ran = trim(cap_shell(q(G_TMP + "/bom.elf") + " 2>/dev/null"));
     if ran == "bom ok" {
       print("diagnostics: BOM is skipped and the program runs");
@@ -417,7 +436,7 @@ fn main() {
 
   // Control: a message that does NOT name a fix must not satisfy the cases.
   let nofix_cmd = q(G_SEEDC) + " " + q(G_TMP + "/nofix.sd") + " " +
-                  q(G_TMP + "/nofix.elf") + " >/dev/null 2>&1";
+                  q(G_TMP + "/nofix.elf") + target_suffix() + " >/dev/null 2>&1";
   write_file(G_TMP + "/nofix.sd", "fn main() {\n  print(1);\n}\n");
   if run_secs(nofix_cmd, 120) != 0 {
     fatal("diagnostics: FAIL — the control program did not compile");
