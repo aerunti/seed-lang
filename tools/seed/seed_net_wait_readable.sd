@@ -174,12 +174,26 @@ fn wait_marker(marker: string, value: string, statusf: string,
       remove_tree(G_TMP);
       exit(1);
     }
-    sleep_ms(10);
+    run_sh("sleep 0.01");
     i = i + 1;
   }
   errln("poll program did not reach " + value);
   remove_tree(G_TMP);
   exit(1);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
 }
 
 fn main() {
@@ -262,7 +276,8 @@ fn main() {
   chmod_x(client);
   sign_if_macos(client);
 
-  let port = clock_monotonic_ms() % 10000 + 42000;
+  let port = to_int(trim(cap_sh("echo $((42000 + $(date +%s) % 10000))")),
+                    42000);
   let marker = G_TMP + "/marker";
   let outf = G_TMP + "/probe.out";
   let errf = G_TMP + "/probe.err";
@@ -289,7 +304,7 @@ fn main() {
 
   let waited = 0;
   while !file_exists(statusf) && waited < 500 {
-    sleep_ms(10);
+    run_sh("sleep 0.01");
     waited = waited + 1;
   }
   let rc = -1;

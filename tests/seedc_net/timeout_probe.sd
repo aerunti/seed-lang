@@ -1,0 +1,12 @@
+fn main() {
+  let address = buffer(4);
+  address[0] = 127;
+  address[1] = 0;
+  address[2] = 0;
+  address[3] = 1;
+  match net_udp_exchange_timeout(address, SILENT_UDP_PORT,
+                                bytes("probe"), 64, 100) {
+    Result.Ok(reply) => { die("unexpected UDP response"); }
+    Result.Err(error) => { print("timeout bounded"); }
+  }
+}

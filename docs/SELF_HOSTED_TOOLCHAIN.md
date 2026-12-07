@@ -136,9 +136,11 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/seed_doc_tool.sh` | `tools/seed/seed_doc_tool.sd` | diferencial no `evolua`: `seed doc tool: ok` nos dois |
 | `tests/shared_lib.sh` | `tools/seed/seed_shared_lib.sd` | diferencial no `evolua`: `shared-lib: ok` nos dois (versões/SONAME/`--lib-check`/ABI/projeto `kind="lib"`) |
 | `tests/seedbuild.sh` | `tools/seed/seed_seedbuild_test.sd` | diferencial no `evolua`: linha final idêntica (hit, corrupção, toolchain, source, import, nested, symlink, concorrência) |
+| `tests/seedc_net.sh` | `tools/seed/seed_seedc_net.sd` | diferencial no `evolua`: exit 0 e mesmas linhas finais; cliente em `tests/seedc_net/client.sd` (placeholders substituídos pelo tool) e servers-fixture como oráculo independente em `tests/seedc_net_fixtures/*.py` (o runtime não tem primitiva de servidor UDP — exceção documentada até a Fase 5) |
 
-O gate final hoje lista **70** scripts `.sh`/`.ps1` no `seed-lang` (95 com
-`seed-libs`) e **2** `.py` (um em cada repositório).
+O gate final hoje lista **69** scripts `.sh`/`.ps1` no `seed-lang` (94 com
+`seed-libs`) e **7** `.py` no `seed-lang` (`win64_dis.py` + 6 fixtures de
+oráculo do seedc-net) mais 1 no `seed-libs`.
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 `sed` (225), `grep` (210), `rm` (186), `cmp` (142), `head` (120), `mktemp`

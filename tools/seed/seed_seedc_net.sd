@@ -1,0 +1,417 @@
+// seed_seedc_net.sd — read_dir and the TCP/UDP/HTTP/DNS builtins through
+// the emitted runtime, against independent Python fixture servers
+// (tests/seedc_net_fixtures/, generated into TMP at run time: the runtime
+// has no UDP-server primitive yet, and an independent oracle is what makes
+// this gate evidence). The client program under test is the fixture
+// tests/seedc_net/client.sd with its placeholders substituted here.
+//
+// Env: SEED_ROOT, SEED0, SEEDC/SEEDC_BIN, SEED_LIBS, KEEP_SEEDC_NET_TMP=1.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn kill_servers() {
+  let names = List[string]();
+  push(ref names, "http");
+  push(ref names, "udp");
+  push(ref names, "silent-udp");
+  push(ref names, "dns");
+  push(ref names, "udp6");
+  push(ref names, "http6");
+  let i = 0;
+  while i < len(names) {
+    let pf = G_TMP + "/" + get(ref names, i) + ".pid";
+    if file_exists(pf) {
+      run_sh("kill $(cat " + q(pf) + ") 2>/dev/null");
+    }
+    i = i + 1;
+  }
+}
+
+fn cleanup_tmp() {
+  kill_servers();
+  if env("KEEP_SEEDC_NET_TMP") == "1" {
+    print("seedc-net: preserved " + G_TMP);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, G_TMP);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln("seedc-net: FAIL " + msg);
+  cleanup_tmp();
+  exit(1);
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn spawn_fixture(pyname: string, args: string, pidname: string,
+                 ready: string, failmsg: string) {
+  write_file(G_TMP + "/" + pyname,
+             read_file(G_ROOT + "/tests/seedc_net_fixtures/" + pyname));
+  let pidf = G_TMP + "/" + pidname + ".pid";
+  let cmd = "nohup python3 " + q(G_TMP + "/" + pyname) + " " + args +
+            " >" + q(G_TMP + "/" + pidname + ".log") +
+            " 2>&1 & echo $! >" + q(pidf);
+  run_sh(cmd);
+  let i = 0;
+  while i < 100 && !file_exists(ready) {
+    sleep_ms(10);
+    i = i + 1;
+  }
+  if !file_exists(ready) { fatal(failmsg); }
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
+  find_timeout();
+
+  if len(which("python3")) == 0 {
+    fatal("python3 fixture oracle not found on PATH");
+  }
+
+  let seed0 = env("SEED0");
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(seed0) {
+    let built = G_TMP + "/seed0";
+    let cmd = q(env_or_cc()) + " -std=c11 -O2 -Wall -Wextra -I " +
+              q(G_ROOT + "/bootstrap") + " " + q(G_ROOT + "/bootstrap") +
+              "/*.c -o " + q(built);
+    if run_secs(cmd, 600) != 0 { fatal("stage-0 build failed"); }
+    seed0 = built;
+  }
+
+  let libs = env("SEED_LIBS");
+  if len(libs) == 0 { libs = G_ROOT + "/../seed-libs"; }
+  if !file_exists(libs + "/http/src/http.sd") {
+    fatal("missing sibling seed-libs checkout at " + libs);
+  }
+  run_sh("mkdir -p " + q(G_TMP + "/dir/sub") + " " +
+         q(G_TMP + "/net/src") + " " + q(G_TMP + "/http/src") + " " +
+         q(G_TMP + "/web/src") + " " + q(G_TMP + "/www"));
+  write_file(G_TMP + "/www/page.txt", "static-data");
+  run_sh("cp " + q(libs + "/http/src/http.sd") + " " +
+         q(G_TMP + "/http/src/http.sd"));
+  run_sh("cp " + q(libs + "/web/src/web.sd") + " " +
+         q(G_TMP + "/web/src/web.sd"));
+  run_sh("cp " + q(libs + "/net/src/net.sd") + " " +
+         q(G_TMP + "/net/src/net.sd"));
+  write_file(G_TMP + "/dir/a.txt", "abc");
+  write_file(G_TMP + "/dir/b.txt", "12345");
+
+  let port = clock_monotonic_ms() % 20000 + 20000;
+  let http_client_port = port + 3;
+  let udp_port = port + 4;
+  let silent_udp_port = port + 9;
+  let dns_port = port + 5;
+  let udp6_port = port + 7;
+  let http6_port = port + 8;
+
+  spawn_fixture("http_server.py",
+    str(http_client_port) + " " + q(G_TMP + "/http-ready") + " " +
+    q(G_TMP + "/http-accepted") + " " + q(G_TMP + "/http-request") +
+    " " + q(G_TMP + "/http-sent"),
+    "http", G_TMP + "/http-ready",
+    "HTTP fixture server did not start");
+  spawn_fixture("udp_server.py",
+    str(udp_port) + " " + q(G_TMP + "/udp-ready"),
+    "udp", G_TMP + "/udp-ready",
+    "UDP fixture server did not start");
+  spawn_fixture("silent_udp_server.py",
+    str(silent_udp_port) + " " + q(G_TMP + "/silent-udp-ready"),
+    "silent-udp", G_TMP + "/silent-udp-ready",
+    "silent UDP fixture server did not start");
+  spawn_fixture("udp6_server.py",
+    str(udp6_port) + " " + q(G_TMP + "/udp6-ready"),
+    "udp6", G_TMP + "/udp6-ready",
+    "IPv6 UDP fixture server did not start");
+  spawn_fixture("http6_server.py",
+    str(http6_port) + " " + q(G_TMP + "/http6-ready"),
+    "http6", G_TMP + "/http6-ready",
+    "IPv6 HTTP fixture server did not start");
+  spawn_fixture("dns_server.py",
+    str(dns_port) + " " + q(G_TMP + "/dns-ready"),
+    "dns", G_TMP + "/dns-ready",
+    "DNS fixture server did not start");
+
+  let host = "";
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    host = q(pre);
+  } else {
+    host = q(seed0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+  }
+
+  let client_text = read_file(G_ROOT + "/tests/seedc_net/client.sd");
+  client_text = replace_all(client_text, "WWW_ROOT_PLACEHOLDER",
+                            G_TMP + "/www");
+  client_text = replace_all(client_text, "HTTP_CLIENT_PORT",
+                            str(http_client_port));
+  client_text = replace_all(client_text, "HTTP6_PORT",
+                            str(http6_port));
+  client_text = replace_all(client_text, "UDP6_PORT", str(udp6_port));
+  client_text = replace_all(client_text, "UDP_PORT", str(udp_port));
+  client_text = replace_all(client_text, "DNS_PORT", str(dns_port));
+  client_text = replace_all(client_text, "IPV6_PORT",
+                            str(port + 6));
+  client_text = replace_all(client_text, "DIR_PLACEHOLDER",
+                            G_TMP + "/dir");
+  client_text = replace_all(client_text, "PORT_PLACEHOLDER",
+                            str(port));
+  write_file(G_TMP + "/net.sd", client_text);
+
+  let build_cmd = "cd " + q(G_ROOT) + " && " + host + " " +
+                  q(G_TMP + "/net.sd") + " " + q(G_TMP + "/net.elf") +
+                  " >" + q(G_TMP + "/build.out") + " 2>" +
+                  q(G_TMP + "/build.err");
+  if run_secs(build_cmd, 300) != 0 {
+    fatal("compile failed: " + trim(read_or_empty(G_TMP + "/build.err")));
+  }
+  chmod_x(G_TMP + "/net.elf");
+
+  let probe_text = replace_all(
+    read_file(G_ROOT + "/tests/seedc_net/timeout_probe.sd"),
+    "SILENT_UDP_PORT", str(silent_udp_port));
+  write_file(G_TMP + "/timeout_probe.sd", probe_text);
+  let tp_cmd = "cd " + q(G_ROOT) + " && " + host + " " +
+               q(G_TMP + "/timeout_probe.sd") + " " +
+               q(G_TMP + "/timeout_probe.elf") + " >" +
+               q(G_TMP + "/timeout-build.out") + " 2>" +
+               q(G_TMP + "/timeout-build.err");
+  if run_secs(tp_cmd, 300) != 0 {
+    fatal("timeout probe compile failed: " +
+          trim(read_or_empty(G_TMP + "/timeout-build.err")));
+  }
+  chmod_x(G_TMP + "/timeout_probe.elf");
+
+  let t0 = clock_monotonic_ms();
+  let tp_run = q(G_TMP + "/timeout_probe.elf") + " >" +
+               q(G_TMP + "/timeout.out") + " 2>" +
+               q(G_TMP + "/timeout.err");
+  let tp_rc = run_secs(tp_run, 2);
+  let elapsed = clock_monotonic_ms() - t0;
+  if tp_rc == 124 {
+    fatal("100 ms UDP timeout exceeded 1.2 seconds");
+  }
+  if tp_rc != 0 ||
+     trim(read_or_empty(G_TMP + "/timeout.out")) != "timeout bounded" {
+    fatal("probe failed: rc=" + str(tp_rc) + ", out=" +
+          trim(read_or_empty(G_TMP + "/timeout.out")) + ", err=" +
+          trim(read_or_empty(G_TMP + "/timeout.err")));
+  }
+  if elapsed > 800 {
+    fatal("configured UDP timeout took too long: " + str(elapsed) + "ms");
+  }
+
+  let run_cmd = q(G_TMP + "/net.elf") + " >" + q(G_TMP + "/out") +
+                " 2>" + q(G_TMP + "/err");
+  let rc = run_secs(run_cmd, 20);
+  if rc != 0 {
+    fatal("run: exit " + str(rc) + " (" +
+          trim(read_or_empty(G_TMP + "/err")) + "); output=" +
+          trim(read_or_empty(G_TMP + "/out")) + "; fixture=" +
+          read_or_empty(G_TMP + "/http-accepted") +
+          read_or_empty(G_TMP + "/http-request") +
+          read_or_empty(G_TMP + "/http-sent"));
+  }
+
+  write_file(G_TMP + "/want",
+    "net random ok\nnet try returned read error\n3\nyes\nyes\nerr\n" +
+    "net try rejected invalid size\nping\ntry eof\nipv6 loopback ok\n" +
+    "http client ok\nhttp redirect ok\nhttp redirect limit ok\n" +
+    "http cross-origin blocked\nweb crawl ok\nhttp client path checked\n" +
+    "bad address rejected\nudp exchange ok\nudp timeout exchange ok\n" +
+    "udp exchange rejected invalid timeout\n" +
+    "udp exchange rejected invalid size\nudp6 exchange ok\n" +
+    "udp6 timeout exchange ok\ndns AAAA lookup ok\ndns CNAME follow ok\n" +
+    "dns A over IPv6 resolver ok\nHTTP IPv6 hostname request ok\n" +
+    "DNS question mismatch rejected\nDNS truncated response rejected\n" +
+    "dns A lookup ok\ndns AAAA over IPv4 resolver ok\n" +
+    "dns A CNAME follow ok\nHTTP hostname request ok\n" +
+    "web hostname crawl ok\nipv4\nhttp request served\n" +
+    "http response parsed\nroute table response parsed\n" +
+    "static response sent\nstatic response parsed\ntraversal rejected\n");
+  if run_sh("cmp -s " + q(G_TMP + "/want") + " " +
+            q(G_TMP + "/out")) != 0 {
+    errln("seedc-net: got:");
+    errln(read_or_empty(G_TMP + "/out"));
+    fatal("read_dir or TCP output differs");
+  }
+
+  print("seedc-net: ok (read_dir, TCP/UDP, HTTP framing, writes and redirects)");
+
+  let nw_cmd = "SEED_ROOT=" + q(G_ROOT) + " " + q(seed0) + " " +
+               q(G_ROOT + "/tools/seed/seed_net_wait_readable.sd") +
+               " -- " + q(seed0);
+  if run_secs(nw_cmd, 300) != 0 {
+    fatal("net_wait_readable(a, b, ms) runtime probe failed");
+  }
+  cleanup_tmp();
+}
