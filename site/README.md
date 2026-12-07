@@ -24,7 +24,7 @@ by the release job).
 
 The production target is the existing `seed-lang.com` Caddy vhost on `evolua`:
 
-1. build `site/public/` (`sync_docs.ps1`, Hugo, `check_links.ps1`);
+1. build `site/public/` (`sync_docs.ps1`, Hugo, `seed_check_links`);
 2. copy it to `/var/www/seed-lang.com/releases/<git-sha>/`;
 3. switch `/var/www/seed-lang.com/current` atomically;
 4. keep the previous release for rollback;
@@ -52,7 +52,7 @@ The build runs, in order:
 - `site/scripts/generate_libs.ps1 -SeedLibs <checkout>` — catalog and
   compatibility matrix from `seed-libs/catalog.json` + `*/seed.toml`;
 - `site/scripts/generate_llms.ps1` — `llms.txt` and `llms-full.txt`;
-- `site/scripts/check_links.ps1` — internal link gate.
+- `tools/seed/seed_check_links.sd` — internal link gate.
 
 `data/libs.json`, the generated docs and the llms files are ignored by git; the
 site workflow regenerates them.
