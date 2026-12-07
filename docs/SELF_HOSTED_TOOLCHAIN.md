@@ -139,8 +139,10 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/seedc_net.sh` | `tools/seed/seed_seedc_net.sd` | diferencial no `evolua`: exit 0 e mesmas linhas finais; cliente em `tests/seedc_net/client.sd` (placeholders substituídos pelo tool) e servers-fixture como oráculo independente em `tests/seedc_net_fixtures/*.py` (o runtime não tem primitiva de servidor UDP — exceção documentada até a Fase 5) |
 | `tests/macos_arm64_smoke.sh` | `tools/seed/seed_macos_arm64_smoke.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois |
 | `tests/macos_x86_64_smoke.sh` | `tools/seed/seed_macos_x86_64_smoke.sd` | diferencial no `macmini` (Rosetta + universal): exit 0 e mesma linha final nos dois. No Intel nativo o gate está vermelho nos dois lados (`stack overflow` em `24_parallel_for`/`25_spawn`, pré-existente) — o port roda via `seed0` interpretado porque `process_run` não existe no alvo `macos-x86-64` |
+| `tests/macos_arm64_corpus.sh` | `tools/seed/seed_macos_arm64_corpus.sd` | diferencial no `macmini`: exit 0 e mesma linha final nos dois (42 exemplos via runner compartilhado) |
+| `tests/macos_x86_64_corpus.sh` | `tools/seed/seed_macos_x86_64_corpus.sd` | diferencial no `macmini` (Rosetta): exit 0 e mesma linha final nos dois. No Intel o corpus está bloqueado pela mesma causa-raiz: `seed_native` usa `process_run`, indisponível no alvo `macos-x86-64` (o port constrói o `seedc` gen1 e o APP da arquitetura do host, mas a recusa do checker é pré-existente) |
 
-O gate final hoje lista **67** scripts `.sh`/`.ps1` no `seed-lang` (93 com
+O gate final hoje lista **65** scripts `.sh`/`.ps1` no `seed-lang` (91 com
 `seed-libs`) e **7** `.py` no `seed-lang` (`win64_dis.py` + 6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 
