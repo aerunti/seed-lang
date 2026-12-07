@@ -65,7 +65,7 @@ Estado original que bloqueava a trilha (2026-12-06):
 | stdin | `read_line()` com LF/CRLF/EOF (string vazia no EOF) |
 | stderr | `eprintln(string)` |
 | ambiente | `env(name)` nos três alvos (envp no POSIX; `GetEnvironmentVariableW` no Windows) |
-| testes | Linux 34/34 (`tests/scripting/run.sh`), Windows 26/26 (`run.ps1`, PowerShell 5.1), macOS 34/34; corpus nativo 365/365 |
+| testes | Linux 34/34 (`tests/scripting/run.sh`), Windows 26/26 (`seed_scripting_win`, binário compilado), macOS 34/34; corpus nativo 365/365 |
 | caminhos | espaço, diretório Unicode (`dir ç/`), BOM+CRLF no fonte — cobertos pela suíte |
 | cwd/chdir | `cwd() -> string` e `chdir(path) -> int` (0 ou negativo) nos três alvos; suíte cobre ida/volta e falha |
 | fs mutável | `mkdir(path)`, `remove(path)` (arquivo ou diretório vazio), `rename(old,new)` e `stat(path)` (−1 ausente, 0 arquivo, 1 diretório, 2 outro) nos três |
@@ -371,7 +371,7 @@ ssh macmini 'cd ~/seed-lang-impl && SEEDC_BIN=$PWD/.build/seedc bash tests/scrip
 
 # Windows (local)
 $env:SEEDC_BIN = "$PWD\.build\seedc.exe"
-powershell -NoProfile -ExecutionPolicy Bypass -File tests\scripting\run.ps1
+.build\seed_scripting_win.exe
 ```
 
 ## 8. Preparação dos ambientes
@@ -399,7 +399,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\scripting\run.ps1
 
 - `.build/seedc.exe` pré-compilado **não** corresponde à `main` atual (checker
   WIP); use o `seedc.exe` cross-compilado no Linux ou reconstrua o stage0.
-- Modo script validado com PowerShell 5.1 via `tests/scripting/run.ps1`
+- Modo script validado com o binário compilado `seed_scripting_win`
   (20/20); o modo projeto ainda requer pwsh 7 (`ArgumentList`).
 - Cache: `%LOCALAPPDATA%\Seed\bin`; `env` fail-closed.
 

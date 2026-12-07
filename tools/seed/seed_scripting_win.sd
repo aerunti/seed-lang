@@ -1,0 +1,591 @@
+// seed_scripting_win.sd — script-mode acceptance for Windows (port
+// of tests/scripting/run.ps1): argv, stdin, stderr/exit, imports,
+// the compiled-binary cache (hit/touch/edit/concurrency/TTL),
+// spaces in paths, BOM+CRLF sources, cwd/fs/process fixtures, and
+// the documented env gate. The POSIX twin is seed_scripting_test.sd.
+//
+//   seed_scripting_win
+//
+// Env: SEED_ROOT (default "."), SEEDC_BIN (default <root>/.build/seedc.exe).
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEEDC = "";
+let G_RUNNER = "";
+let G_PROJECT = "";
+let G_LOG_SEEDC = "";
+let G_SEQ = 0;
+let G_CHECKS = 0;
+let G_FAILS = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn backslash(p: string) -> string {
+  return replace_all(p, "/", "\\");
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln_win(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    errln_win(msg);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn die(msg: string) {
+  errln("scripting: " + msg);
+  exit(1);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let tries = 0;
+  while tries < 10 {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    push(ref a, "rmdir /s /q \"" + backslash(path) + "\" >nul 2>nul");
+    process_run(a);
+    match read_dir(path) {
+      Result.Ok(t) => {
+        let why = t;
+        if len(why) >= 0 { sleep_ms(100); }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { return; }
+        sleep_ms(100);
+      }
+    }
+    tries = tries + 1;
+  }
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  if starts(p, "/") { return p; }
+  if len(p) > 2 && byte_at(p, 1) == 58 { return p; }
+  return slash(cwd()) + "/" + p;
+}
+
+fn normalize(s: string) -> string {
+  return trim(replace_all(s, "\r\n", "\n"));
+}
+
+fn ok() {
+  G_CHECKS = G_CHECKS + 1;
+}
+
+fn bad(msg: string) {
+  G_CHECKS = G_CHECKS + 1;
+  G_FAILS = G_FAILS + 1;
+  errln("FAIL: " + msg);
+}
+
+fn eq(name: string, got: string, want: string) {
+  let g = normalize(got);
+  let w = normalize(want);
+  if g == w {
+    ok();
+  } else {
+    bad(name + ": expected [" + w + "], got [" + g + "]");
+  }
+}
+
+fn env_prefix(extra: string) -> string {
+  let p = "set \"SEEDC_BIN=" + G_LOG_SEEDC + "\"&" +
+          "set \"SEED_BIN=" + G_TMP + "/cache\"&" +
+          "set \"SEED_ROOT=" + G_ROOT + "\"&" +
+          "set \"SEED_RUNNER=" + G_RUNNER + "\"&";
+  if len(extra) > 0 { p = p + extra; }
+  return p;
+}
+
+// Runs exe with args under the runner env, capturing stdout to
+// cap-<seq>.out (stderr discarded unless merge=1). Returns exit code.
+fn inv_env(exe: string, ref args: List[string], extra_env: string,
+           merge: int) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_TMP + "/cap-" + str(G_SEQ) + ".out";
+  let errf = G_TMP + "/cap-" + str(G_SEQ) + ".err";
+  let cmdline = env_prefix(extra_env) + "\"" + exe + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  if merge == 1 {
+    cmdline = cmdline + " >\"" + backslash(outf) + "\" 2>&1";
+  } else {
+    cmdline = cmdline + " >\"" + backslash(outf) + "\" 2>\"" +
+              backslash(errf) + "\"";
+  }
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 120000);
+  return rc;
+}
+
+fn invoke_runner(ref args: List[string]) -> string {
+  inv_env(G_RUNNER, ref args, "", 0);
+  return read_or_empty(G_TMP + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn invoke_project(ref args: List[string]) -> string {
+  inv_env(G_PROJECT, ref args, "", 0);
+  return read_or_empty(G_TMP + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn compiles() -> int {
+  let text = read_or_empty(G_TMP + "/compile.log");
+  if len(trim(text)) == 0 { return 0; }
+  let ls = lines_of(text);
+  let n = 0;
+  let i = 0;
+  while i < len(ls) {
+    if len(get(ref ls, i)) > 0 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn reset_cache() {
+  remove_tree(G_TMP + "/cache");
+  mkdir_p(G_TMP + "/cache");
+  remove(G_TMP + "/compile.log");
+}
+
+fn image_running(name: string) -> int {
+  let a = List[string]();
+  push(ref a, "tasklist");
+  push(ref a, "/FI");
+  push(ref a, "IMAGENAME eq " + name);
+  let out = process_capture(a);
+  if contains(out, name) { return 1; }
+  return 0;
+}
+
+fn build_tool(src: string, exe: string, what: string) {
+  if file_exists(exe) { return; }
+  let a = List[string]();
+  push(ref a, G_SEEDC);
+  push(ref a, src);
+  push(ref a, exe);
+  push(ref a, "windows");
+  let rc = proc_run(a);
+  if rc != 0 || !file_exists(exe) {
+    die(what + " build failed: " + exe);
+  }
+}
+
+fn main() {
+  if env("OS") != "Windows_NT" {
+    errln("scripting: run.ps1 is the Windows runner; use run.sh");
+    exit(2);
+  }
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  G_SEEDC = env("SEEDC_BIN");
+  if len(G_SEEDC) == 0 { G_SEEDC = G_ROOT + "/.build/seedc.exe"; }
+  G_SEEDC = absolutize(G_SEEDC);
+  G_RUNNER = G_ROOT + "/.build/seed_run.exe";
+  G_PROJECT = G_ROOT + "/.build/seed_project.exe";
+  if !file_exists(G_SEEDC) {
+    die("compiler not found: " + G_SEEDC + " (set SEEDC_BIN)");
+  }
+  build_tool(G_ROOT + "/tools/seed/seed_run.sd", G_RUNNER, "runner");
+  build_tool(G_ROOT + "/tools/seed/seed_project.sd", G_PROJECT, "project tool");
+
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = "."; }
+  G_TMP = slash(tbase) + "/seed-scripting-" + str(clock_epoch_ms()) +
+          "-" + str(clock_monotonic_ms());
+  mkdir_p(G_TMP + "/cache");
+
+  let real_seedc = G_SEEDC;
+  G_LOG_SEEDC = G_TMP + "/seedc-log.ps1";
+  write_file(G_LOG_SEEDC,
+    "param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)\n" +
+    "Add-Content -LiteralPath '" + G_TMP + "/compile.log' -Value ($Rest -join ' ')\n" +
+    "& '" + real_seedc + "' @Rest\n" +
+    "exit $LASTEXITCODE\n");
+
+  let here = G_ROOT + "/tests/scripting";
+  let hello = here + "/hello.sd";
+
+  // 1. seed run FILE.sd
+  let a1 = List[string]();
+  push(ref a1, hello);
+  eq("hello via seed run", invoke_runner(ref a1), "hello-script");
+
+  // 2. seed project run FILE.sd
+  let a2 = List[string]();
+  push(ref a2, "run");
+  push(ref a2, hello);
+  eq("hello via seed_project", invoke_project(ref a2), "hello-script");
+
+  // 3. argv: 0, spaces, 63 cap
+  reset_cache();
+  let args_file = here + "/args.sd";
+  let a3 = List[string]();
+  push(ref a3, args_file);
+  let out3 = invoke_runner(ref a3);
+  let ls3 = lines_of(out3);
+  let first3 = "";
+  if len(ls3) > 0 { first3 = get(ref ls3, 0); }
+  eq("args 0", first3, "0");
+  let a4 = List[string]();
+  push(ref a4, args_file);
+  push(ref a4, "alpha");
+  push(ref a4, "beta gamma");
+  push(ref a4, "delta");
+  let out4 = invoke_runner(ref a4);
+  let ls4 = lines_of(out4);
+  let c4 = "";
+  if len(ls4) > 0 { c4 = get(ref ls4, 0); }
+  eq("args count", c4, "3");
+  let s4 = "";
+  if len(ls4) > 2 { s4 = get(ref ls4, 2); }
+  eq("args spaced", s4, "beta gamma");
+  let a5 = List[string]();
+  push(ref a5, args_file);
+  let mi = 1;
+  while mi <= 70 {
+    push(ref a5, str(mi));
+    mi = mi + 1;
+  }
+  let out5 = invoke_runner(ref a5);
+  let ls5 = lines_of(out5);
+  let c5 = "";
+  if len(ls5) > 0 { c5 = get(ref ls5, 0); }
+  eq("args 63 cap", c5, "63");
+
+  // 4. stdin (cmd pipe, CRLF)
+  let stdin_file = here + "/stdin.sd";
+  let stdin_data = G_TMP + "/stdin.txt";
+  write_file(stdin_data, "one\r\ntwo\r\n");
+  G_SEQ = G_SEQ + 1;
+  let outf4 = G_TMP + "/cap-" + str(G_SEQ) + ".out";
+  let errf4 = G_TMP + "/cap-" + str(G_SEQ) + ".err";
+  let pipe = env_prefix("") + "type \"" + backslash(stdin_data) +
+             "\" | \"" + G_RUNNER + "\" \"" + stdin_file +
+             "\" >\"" + backslash(outf4) + "\" 2>\"" + backslash(errf4) + "\"";
+  let argv4 = List[string]();
+  push(ref argv4, "cmd");
+  push(ref argv4, "/c");
+  push(ref argv4, pipe);
+  process_run_timeout(argv4, 120000);
+  eq("stdin crlf", read_or_empty(outf4),
+     "first=one\nsecond=two\neof_len=0");
+
+  // 5. stderr and exit code
+  let exit_file = here + "/exit.sd";
+  let a6 = List[string]();
+  push(ref a6, exit_file);
+  let rc6 = inv_env(G_RUNNER, ref a6, "", 0);
+  eq("exit code", str(rc6), "7");
+  eq("stderr", read_or_empty(G_TMP + "/cap-" + str(G_SEQ) + ".err"),
+     "diagnostic");
+
+  // 6. imports
+  let a7 = List[string]();
+  push(ref a7, here + "/import.sd");
+  eq("import", invoke_runner(ref a7), "hi script");
+
+  // 7. error keeps the real line with a shebang on line 1
+  let a8 = List[string]();
+  push(ref a8, here + "/error.sd");
+  inv_env(G_RUNNER, ref a8, "", 1);
+  let msg7 = read_or_empty(G_TMP + "/cap-" + str(G_SEQ) + ".out");
+  if contains(msg7, "line 3") {
+    ok();
+  } else {
+    bad("diagnostic line: " + msg7);
+  }
+
+  // 8. env (Win32 GetEnvironmentVariableW -> UTF-8)
+  let a9 = List[string]();
+  push(ref a9, here + "/env.sd");
+  let out9 = inv_env_home(ref a9);
+  eq("env", out9, "home=C:\\seed-home\nmissing=[]");
+
+  // 9. cache: compile once, reuse, touch keeps, edit invalidates
+  reset_cache();
+  let cache_file = G_TMP + "/cachetest.sd";
+  copy_text(hello, cache_file);
+  let a10 = List[string]();
+  push(ref a10, cache_file);
+  invoke_runner(ref a10);
+  eq("cache first compile", str(compiles()), "1");
+  invoke_runner(ref a10);
+  eq("cache hit", str(compiles()), "1");
+  let a11 = List[string]();
+  push(ref a11, "cache");
+  push(ref a11, "stat");
+  let stat9 = invoke_runner(ref a11);
+  if contains(stat9, "hits=1") && contains(stat9, "misses=1") &&
+     contains(stat9, "compiles=1") {
+    ok();
+  } else {
+    bad("cache stats: " + stat9);
+  }
+  sleep_ms(1100);
+  write_file(cache_file, read_file(cache_file));
+  invoke_runner(ref a10);
+  eq("cache touch", str(compiles()), "1");
+  write_file(cache_file, read_file(cache_file) + "// cache edit\r\n");
+  invoke_runner(ref a10);
+  eq("cache edit", str(compiles()), "2");
+
+  // 10. concurrent first runs compile once
+  reset_cache();
+  spawn_runner(hello);
+  spawn_runner(hello);
+  let deadline = clock_monotonic_ms() + 30000;
+  while clock_monotonic_ms() < deadline && image_running("seed_run.exe") == 1 {
+    sleep_ms(50);
+  }
+  eq("cache concurrency", str(compiles()), "1");
+
+  // 11. path with a space
+  let space_dir = G_TMP + "/dir with space";
+  mkdir_p(space_dir);
+  let space_file = space_dir + "/hello.sd";
+  copy_text(hello, space_file);
+  let a12 = List[string]();
+  push(ref a12, space_file);
+  eq("space path", invoke_runner(ref a12), "hello-script");
+
+  // 11b. BOM + CRLF source
+  let bom_file = G_TMP + "/bom.sd";
+  let bom_text = replace_all(read_file(hello), "\n", "\r\n");
+  bom_text = replace_all(bom_text, "\r\r\n", "\r\n");
+  let bom = Buf();
+  append_u8(ref bom, 239);
+  append_u8(ref bom, 187);
+  append_u8(ref bom, 191);
+  let bi = 0;
+  while bi < len(bom_text) {
+    append_u8(ref bom, byte_at(bom_text, bi));
+    bi = bi + 1;
+  }
+  let bom_handle = open(bom_file, "w");
+  write(bom_handle, bytes(bom));
+  close(bom_handle);
+  let a13 = List[string]();
+  push(ref a13, bom_file);
+  eq("bom crlf", invoke_runner(ref a13), "hello-script");
+
+  // 11c. cwd/chdir
+  let a14 = List[string]();
+  push(ref a14, here + "/cwd.sd");
+  eq("cwd chdir", invoke_runner(ref a14),
+     "before_ok=true\nchdir=0\nchdir_back=0\nat_before=true\nchdir_bad_negative=true");
+
+  // 11d. mutable filesystem
+  let a15 = List[string]();
+  push(ref a15, here + "/fs.sd");
+  eq("fs mkdir rename remove", invoke_runner(ref a15),
+     "mkdir=0\nfile_exists=true\nstat_dir=1\nstat_file=0\nrename=0\nmoved=true\nold_gone=true\nrm_file=0\nfile_gone=true\nstat_gone=-1\nrm_dir=0\nrecreate=0\nrm_dir2=0");
+
+  // 11e. process run/capture
+  let a16 = List[string]();
+  push(ref a16, here + "/process_win.sd");
+  eq("process run capture", invoke_runner(ref a16),
+     "capture_nonempty=true\ncapture_status=0\nrun=7\nrun_status=7\nmissing=-1");
+
+  // 11f. process timeout
+  let a17 = List[string]();
+  push(ref a17, here + "/timeout_win.sd");
+  eq("process timeout", invoke_runner(ref a17),
+     "rc=124\nfast=true\nstatus=124");
+
+  // 12. cache stat and TTL clean
+  let a18 = List[string]();
+  push(ref a18, "cache");
+  push(ref a18, "stat");
+  let stat12 = invoke_runner(ref a18);
+  if contains(stat12, "scripts=") && !contains(stat12, "scripts=0 ") {
+    ok();
+  } else {
+    bad("cache stat: " + stat12);
+  }
+  sleep_ms(2000);
+  let a19 = List[string]();
+  push(ref a19, "cache");
+  push(ref a19, "clean");
+  inv_env(G_RUNNER, ref a19, "set \"SEED_SCRIPT_TTL=1\"&", 0);
+  let stat13 = invoke_runner(ref a18);
+  if contains(stat13, "scripts=0 ") {
+    ok();
+  } else {
+    bad("cache ttl clean: " + stat13);
+  }
+
+  print("scripting: " + str(G_CHECKS) + " checks, " + str(G_FAILS) +
+        " failures");
+  remove_tree(G_TMP);
+  if G_FAILS != 0 { exit(1); }
+}
+
+fn copy_text(src: string, dst: string) {
+  write_file(dst, read_file(src));
+}
+
+fn inv_env_home(ref args: List[string]) -> string {
+  inv_env(G_RUNNER, ref args, "set \"HOME=C:\\seed-home\"&", 0);
+  return read_or_empty(G_TMP + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn spawn_runner(file: string) {
+  let line = env_prefix("") + "start \"\" /b \"" + G_RUNNER +
+             "\" \"" + file + "\" >nul 2>nul";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, line);
+  process_run(argv);
+}
