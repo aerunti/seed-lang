@@ -1,0 +1,559 @@
+// seed_sync_docs.sd — render the canonical repository Markdown into
+// the Hugo site (port of site/scripts/sync_docs.ps1).
+//
+//   seed_sync_docs [--repo-root DIR]
+//
+// The repository docs stay the single source of truth. This tool
+// copies the selected files, adds front matter, strips the leading H1
+// (the layout prints the title) and rewrites relative links:
+//   * links to another generated doc become /docs/<slug>/
+//   * links to source/spec/examples/tools become GitHub blob/tree URLs
+//   * links to the seed-libs sibling become seed-libs GitHub URLs
+// Generated files are ignored by git; the site build runs this first.
+// The _index.md page is hand-written and is not touched.
+//
+// Env: SEED_ROOT (default ".").
+import "vendor/process.sd";
+
+let G_ROOT = "";
+
+struct DocSpec {
+  source: string;
+  slug: string;
+  title: string;
+  weight: int;
+  description: string;
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && ws(byte_at(s, a)) { a = a + 1; }
+  let b = len(s);
+  while b > a && ws(byte_at(s, b - 1)) { b = b - 1; }
+  return s[a .. b];
+}
+
+fn trim_start(s: string) -> string {
+  let a = 0;
+  while a < len(s) && ws(byte_at(s, a)) { a = a + 1; }
+  return s[a .. len(s)];
+}
+
+fn trim_end(s: string) -> string {
+  let b = len(s);
+  while b > 0 && ws(byte_at(s, b - 1)) { b = b - 1; }
+  return s[0 .. b];
+}
+
+fn ws(c: int) -> bool {
+  return c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12;
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    if len(msg) == 0 {
+      push(ref a, "echo.>&2");
+      proc_run(a);
+      return;
+    }
+    let esc = Buf();
+    let i = 0;
+    while i < len(msg) {
+      let c = byte_at(msg, i);
+      if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+         c == 37 {
+        append_u8(ref esc, 94);
+      }
+      append_u8(ref esc, c);
+      i = i + 1;
+    }
+    push(ref a, "echo " + str(bytes(esc)) + ">&2");
+    proc_run(a);
+    return;
+  }
+  let a2 = List[string]();
+  push(ref a2, "printf");
+  push(ref a2, "%s\n");
+  push(ref a2, msg);
+  proc_run_redirect(a2, 2);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn is_dir(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return 1; }
+      return 1;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  let rooted = starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = slash(cwd()) + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = split_char(p, 47);
+  let segs = List[string]();
+  let idx = 0;
+  while idx < len(parts) {
+    let seg = get(ref parts, idx);
+    idx = idx + 1;
+    if seg == "" || seg == "." {
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+  }
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+// (?s)^---\s*\r?\n.*?\r?\n---\s*\r?\n — returns the match length or -1.
+fn front_matter_len(text: string) -> int {
+  if !starts(text, "---") { return 0 - 1; }
+  let j = 3;
+  // \s* then \r?\n
+  let k = j;
+  while k < len(text) && ws(byte_at(text, k)) { k = k + 1; }
+  if k == j {
+    // no whitespace at all: the \s* is empty and \r?\n must match here
+    return 0 - 1;
+  }
+  // Backtrack: \s* greedy then \r?\n requires the last consumed char be \n.
+  if byte_at(text, k - 1) != 10 { return 0 - 1; }
+  let body_start = k;
+  // Find the earliest "\n---" whose suffix is whitespace ending in a newline.
+  let search = body_start - 1;
+  while search >= 0 {
+    let at = index_of_sub(text, "\n---", search);
+    if at < 0 { return 0 - 1; }
+    let after = at + 4;
+    let m = after;
+    while m < len(text) && ws(byte_at(text, m)) { m = m + 1; }
+    if m > after && byte_at(text, m - 1) == 10 {
+      return m;
+    }
+    search = at + 1;
+  }
+  return 0 - 1;
+}
+
+// (?m)^#\s+(.+?)\s*$ — first match start/end; ok flag.
+struct H1 {
+  ok: int;
+  start: int;
+  end: int;
+  title: string;
+}
+
+fn find_h1(text: string) -> H1 {
+  let i = 0;
+  while i < len(text) {
+    let line_start = i;
+    let nl = index_of_sub(text, "\n", line_start);
+    let line_end = len(text);
+    if nl >= 0 { line_end = nl; }
+    if line_end > line_start && byte_at(text, line_start) == 35 {
+      // '#'
+      let w = line_start + 1;
+      let w2 = w;
+      while w2 < line_end && ws(byte_at(text, w2)) { w2 = w2 + 1; }
+      if w2 > w {
+        let rest = text[w2 .. line_end];
+        let title = trim(rest);
+        if len(title) > 0 {
+          return H1 { ok: 1, start: line_start, end: line_end, title: title };
+        }
+      }
+    }
+    if nl < 0 { break; }
+    i = nl + 1;
+  }
+  return H1 { ok: 0, start: 0, end: 0, title: "" };
+}
+
+fn leaf_of(path: string) -> string {
+  let i = len(path) - 1;
+  while i >= 0 && byte_at(path, i) != 47 { i = i - 1; }
+  return path[i + 1 .. len(path)];
+}
+
+fn github_kind(path: string) -> string {
+  if ends(path, "/") { return "tree"; }
+  let leaf = leaf_of(path);
+  if contains(leaf, ".") { return "blob"; }
+  return "tree";
+}
+
+fn lookup_slug(ref sources: List[string], ref slugs: List[string],
+                key: string) -> string {
+  let i = 0;
+  while i < len(sources) {
+    if get(ref sources, i) == key { return get(ref slugs, i); }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn resolve_target(target: string, source: string, repo_url: string,
+                  libs_url: string, ref sources: List[string],
+                  ref slugs: List[string]) -> string {
+  if starts(target, "http://") || starts(target, "https://") ||
+     starts(target, "mailto:") || starts(target, "#") || starts(target, "/") {
+    return target;
+  }
+  let anchor = "";
+  let path = target;
+  let hash = index_of_sub(target, "#", 0);
+  if hash >= 0 {
+    path = target[0 .. hash];
+    anchor = target[hash .. len(target)];
+  }
+  if len(trim(path)) == 0 { return target; }
+
+  // Sibling repositories are not under the site.
+  if starts(path, "../seed-libs/") || starts(path, "../libs/") ||
+     path == "../seed-libs" || path == "../libs" {
+    let rel = "";
+    if starts(path, "../seed-libs") {
+      rel = path[12 .. len(path)];
+    } else {
+      rel = path[7 .. len(path)];
+    }
+    if starts(rel, "/") { rel = rel[1 .. len(rel)]; }
+    if len(trim(rel)) == 0 { return libs_url + anchor; }
+    let kind = github_kind(rel);
+    return libs_url + "/" + kind + "/main/" + rel + anchor;
+  }
+  if starts(path, "../seed-lang/") || path == "../seed-lang" {
+    let rel = "";
+    if path == "../seed-lang" {
+      rel = "";
+    } else {
+      rel = path[12 .. len(path)];
+    }
+    if starts(rel, "/") { rel = rel[1 .. len(rel)]; }
+    if len(trim(rel)) == 0 { return repo_url + anchor; }
+    let kind = github_kind(rel);
+    return repo_url + "/" + kind + "/main/" + rel + anchor;
+  }
+
+  let p = path;
+  if starts(source, "docs/") {
+    if starts(p, "../") {
+      p = p[3 .. len(p)];
+    } else if !starts(p, "./") {
+      p = "docs/" + p;
+    }
+  }
+  if starts(p, "./") { p = p[2 .. len(p)]; }
+  while starts(p, "../") { p = p[3 .. len(p)]; }
+  if len(p) == 0 { return repo_url + "/tree/main/" + anchor; }
+
+  let slug = lookup_slug(ref sources, ref slugs, p);
+  if len(slug) > 0 { return "/docs/" + slug + "/" + anchor; }
+
+  let kind2 = github_kind(p);
+  return repo_url + "/" + kind2 + "/main/" + p + anchor;
+}
+
+fn append_range(ref out: Buf, s: string, from: int, to: int) {
+  let i = from;
+  while i < to {
+    append_u8(ref out, byte_at(s, i));
+    i = i + 1;
+  }
+}
+
+// (!?\[[^\]]*\]\()([^)\s]+)(\)) — rewrite every match.
+fn rewrite_links(text: string, source: string, repo_url: string,
+                 libs_url: string, ref sources: List[string],
+                 ref slugs: List[string]) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(text) {
+    let start = i;
+    let prefix_end = 0 - 1;
+    if byte_at(text, i) == 33 && i + 1 < len(text) && byte_at(text, i + 1) == 91 {
+      // '!['
+      let j = i + 2;
+      while j < len(text) && byte_at(text, j) != 93 { j = j + 1; }
+      if j < len(text) && j + 1 < len(text) && byte_at(text, j + 1) == 40 {
+        prefix_end = j + 2;
+      }
+    } else if byte_at(text, i) == 91 {
+      let j = i + 1;
+      while j < len(text) && byte_at(text, j) != 93 { j = j + 1; }
+      if j < len(text) && j + 1 < len(text) && byte_at(text, j + 1) == 40 {
+        prefix_end = j + 2;
+      }
+    }
+    if prefix_end > 0 {
+      let t = prefix_end;
+      while t < len(text) && byte_at(text, t) != 41 && !ws(byte_at(text, t)) {
+        t = t + 1;
+      }
+      if t > prefix_end && t < len(text) && byte_at(text, t) == 41 {
+        let target = text[prefix_end .. t];
+        let resolved = resolve_target(target, source, repo_url, libs_url,
+                                      ref sources, ref slugs);
+        append_range(ref out, text, start, prefix_end);
+        let r = 0;
+        while r < len(resolved) {
+          append_u8(ref out, byte_at(resolved, r));
+          r = r + 1;
+        }
+        append_u8(ref out, 41);
+        i = t + 1;
+        continue;
+      }
+    }
+    append_u8(ref out, byte_at(text, i));
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn docs_specs() -> List[DocSpec] {
+  let out = List[DocSpec]();
+  push(ref out, DocSpec { source: "docs/START_HERE.md", slug: "start", title: "Start here", weight: 10, description: "The six program shapes, the memory rule, containers, Result/Option and the compiler refusals." });
+  push(ref out, DocSpec { source: "docs/LANGUAGE.md", slug: "language", title: "Language guide", weight: 20, description: "Syntax, types, ownership, builtins and the rules the compiler enforces." });
+  push(ref out, DocSpec { source: "docs/TOOLS.md", slug: "tools", title: "Tools", weight: 30, description: "seed new, check, build, run, test, pkg, seed.toml and the installed layout." });
+  push(ref out, DocSpec { source: "docs/WINDOWS.md", slug: "windows", title: "Windows x86-64", weight: 40, description: "Install the release or build from source with PowerShell 7, projects, libraries and troubleshooting." });
+  push(ref out, DocSpec { source: "docs/PLATFORMS.md", slug: "platforms", title: "Platforms and release strategy", weight: 50, description: "Target matrix, support levels, CI roles, signing and the seed-libs boundary." });
+  push(ref out, DocSpec { source: "docs/SHARED_LIBS_PLAN.md", slug: "shared-libs", title: "Shared libraries", weight: 60, description: "Versioned shared libraries, the store key and the static exception." });
+  push(ref out, DocSpec { source: "docs/CODE_SIGNING.md", slug: "code-signing", title: "Code signing", weight: 70, description: "Authenticode, the free open-source route, costs and the verification policy." });
+  push(ref out, DocSpec { source: "docs/DEVELOPMENT.md", slug: "development", title: "Development guide", weight: 80, description: "Compiler layout, builds, gates and the review workflow." });
+  push(ref out, DocSpec { source: "docs/BENCHMARKS.md", slug: "benchmarks", title: "Benchmarks", weight: 90, description: "Methods, accepted records and the current measurements." });
+  push(ref out, DocSpec { source: "docs/DECISIONS.md", slug: "decisions", title: "Decisions", weight: 100, description: "Design constraints, rationale and the decision records." });
+  push(ref out, DocSpec { source: "BUILDING.md", slug: "building", title: "Building and testing", weight: 110, description: "Bootstrap, toolchain, gates and reference measurements." });
+  push(ref out, DocSpec { source: "ROADMAP.md", slug: "roadmap", title: "Roadmap", weight: 120, description: "Current priorities, open work and the evidence required for support." });
+  push(ref out, DocSpec { source: "CHANGELOG.md", slug: "changelog", title: "Changelog", weight: 130, description: "Notable changes and the known limitations of each alpha release." });
+  push(ref out, DocSpec { source: "REQUIREMENTS.md", slug: "requirements", title: "Requirements", weight: 140, description: "Host prerequisites for Linux, macOS and Windows." });
+  push(ref out, DocSpec { source: "CONTRIBUTING.md", slug: "contributing", title: "Contributing", weight: 150, description: "Scope, design rules, DCO sign-off, gates and pull requests." });
+  push(ref out, DocSpec { source: "docs/WINDOWS_SUPPORT.md", slug: "windows-support", title: "Windows support", weight: 160, description: "The supported Windows subset and the documented gaps." });
+  push(ref out, DocSpec { source: "PORT_MACOS_ARM64.md", slug: "macos-arm64", title: "macOS arm64 port", weight: 170, description: "The current macOS arm64 port status and milestones." });
+  return out;
+}
+
+fn main() {
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  let all = args();
+  let repo_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--repo-root" && ai + 1 < len(all) {
+      repo_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_sync_docs [--repo-root DIR]");
+      exit(2);
+    }
+  }
+  let repo = repo_arg;
+  if len(repo) == 0 { repo = G_ROOT; }
+  repo = absolutize(repo);
+  let site_root = repo + "/site";
+  let docs_dir = site_root + "/content/docs";
+  mkdir_p(docs_dir);
+
+  let repo_url = "https://github.com/aerunti/seed-lang";
+  let libs_url = "https://github.com/aerunti/seed-libs";
+
+  let specs = docs_specs();
+  let sources = List[string]();
+  let slugs = List[string]();
+  let si = 0;
+  while si < len(specs) {
+    let sp = get(ref specs, si);
+    push(ref sources, sp.source);
+    push(ref slugs, sp.slug);
+    si = si + 1;
+  }
+
+  let generated = 0;
+  let di = 0;
+  while di < len(specs) {
+    let doc = get(ref specs, di);
+    let source_path = repo + "/" + doc.source;
+    if !file_exists(source_path) {
+      print("sync-docs: skipped missing " + doc.source);
+      di = di + 1;
+      continue;
+    }
+    let text0 = read_file(source_path);
+    let fm = front_matter_len(text0);
+    let text1 = "";
+    if fm > 0 { text1 = text0[fm .. len(text0)]; } else { text1 = text0; }
+    let h1 = find_h1(text1);
+    let title = doc.title;
+    let text2 = text1;
+    if h1.ok == 1 {
+      title = h1.title;
+      text2 = trim_start(text1[0 .. h1.start] + text1[h1.end .. len(text1)]);
+    }
+    let text3 = rewrite_links(text2, doc.source, repo_url, libs_url,
+                              ref sources, ref slugs);
+    let description = replace_all(doc.description, "\"", "'");
+    let title_yaml = replace_all(title, "\"", "'");
+    let banner = "> Canonical source: [" + doc.source + "](" + repo_url +
+                 "/blob/main/" + doc.source + "). " +
+                 "This page is generated for the site; edit the source, not this copy.\n\n";
+    let out = "---\n" +
+      "title: \"" + title_yaml + "\"\n" +
+      "description: \"" + description + "\"\n" +
+      "weight: " + str(doc.weight) + "\n" +
+      "generated: true\n" +
+      "---\n\n" +
+      banner + trim_end(text3) + "\n";
+    let out_path = docs_dir + "/" + doc.slug + ".md";
+    write_file(out_path, out);
+    generated = generated + 1;
+    di = di + 1;
+  }
+  print("sync-docs: generated " + str(generated) + " pages in " + docs_dir);
+}
