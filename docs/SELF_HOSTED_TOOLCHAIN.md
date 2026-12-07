@@ -344,8 +344,9 @@ Aceitação global:
 7. **Consolidação com `EXPRESSIVENESS.md` (2026-12-06):** a branch
    `feat/expressiveness` foi incorporada à `main` (cherry-pick `d6b657c` do
    commit único restante, idiom de rebuild de `Map`); a worktree de composição
-   está arquivada como fonte e o diff não-commitado em `cg_expr.sd` (remover as
-   guardas macOS de fn-values/closures) só entra com gates arm64/x86-64 verdes.
+   está arquivada como fonte e o diff não-commitado em `cg_expr.sd` foi
+   avaliado no `macmini`: a guarda de closures saiu (gate arm64 verde); a de
+   fn-values permanece até o tradutor aceitar a forma `0f 11`.
    Ordem conjunta: fechar a Fase 2 (suítes restantes de `tests/*.sh`) →
    Fase 3 macOS nos dois hosts Apple → ports Python da Fase 5.1 → milestone de
    decisão E4/E5 (fold do `flat_tree` / chave do `sortfield`) → Fase 4 Windows

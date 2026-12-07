@@ -377,7 +377,8 @@ fn main() {
   closure are allowed.
 - A closure cannot be reassigned, passed as a value, returned, stored in a
   container or struct, or nested inside another closure. Recursive closures are
-  not supported. `macos-arm64` rejects closures with a diagnostic (fail-closed).
+  not supported. Closures run on `macos-arm64` (the x86-64 image is translated);
+  named function values (E4.1) are still refused there with a diagnostic.
 - Only names that were locals before the closure literal are captured; locals
   declared inside the body and the closure parameters shadow them.
 
