@@ -141,13 +141,13 @@ Exit status: 0 all pass, 1 at least one failed, 2 usage or configuration.
 ```
 
 The package test must print **exactly** `ok` on stdout and exit 0. The runner
-is `run-tests.sh` (POSIX) / `run-tests.ps1` (Windows), driven by
-`tests/units.txt` and `tests/lib/units.sh`.
+is `run-tests.sd` (POSIX, a compiled Seed tool) / `run-tests.ps1` (Windows),
+driven by `tests/units.txt`.
 
 To discover packages instead of using the explicit list:
 
 ```sh
-SEED_UNITS_DISCOVER=1 bash run-tests.sh
+SEED_UNITS_DISCOVER=1 ./run-tests
 ```
 
 Discovery finds every `<pkg>/tests/<pkg>_test.sd`. The explicit list stays the

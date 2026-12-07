@@ -192,10 +192,11 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/shared_lib.ps1` | `tools/seed/seed_shared_lib.sd` (ramo Windows `win_main`) | diferencial no Windows local: caminho feliz idêntico (`shared-lib: ok`) com artefactos **byte-idênticos** ao `.ps1` (`app.ico` decodificado do base64, `libmath.dll`, `libmath-1.dll`, `app.exe`, `libinfo.txt`); VERSIONINFO lido por varredura UTF-16LE do recurso (o `.ps1` usava `(Get-Item).VersionInfo`) e ícone conferido pela presença do payload PNG do `.ico` nos recursos; `seed_gates` constrói e roda o tool compilado (log idêntico à base) |
 | `tests/windows_import_path.ps1` | `tools/seed/seed_windows_import_path.sd` | diferencial no Windows local: caminho feliz byte-idêntico (`windows-import-path: ok ...`); falha com seedc que não produz saída reproduz a mensagem central `backslash source path: compile failed (exit 1)`; `seed_gates` constrói e roda o tool compilado (log dos gates idêntico à base) |
 | `tests/bootstrap/run_diff.ps1` | `tools/seed/seed_bootstrap_diff.sd` (ramo Windows `win_main`) | diferencial no Windows local: caminho feliz byte-idêntico (`seed0 differential: fails=0`, exit 0, corpus incluso) e formato de falhas byte-idêntico com goldens adulterados (`direct positive/p_arith: stdout differs`, `negative x_enum: diagnostic differs; got [FILE:...]...`); `seed_gates` constrói e roda o tool compilado. SHA do corpus via `certutil -hashfile` (fallback SHA-256 puro); divergência documentada: `seed0` ausente vira erro limpo (o `.ps1` quebrava no `Resolve-Path` — e o default dele, `tests/seed0.exe`, já apontava para caminho inexistente) |
+| `seed-libs/run-tests.sh` + `tests/lib/units.sh` | `seed-libs/run-tests.sd` | diferencial no `evolua` contra o runner shell (mesmo compilador e entradas): resumo e gates vermelhos idênticos na primeira passada (`pass=75 fail=2`, `cache (compile)` e consumer HTTPS); depois da correção do diretório dos binários de unidade (`TMP/units`, antes `TMP/<pkg>` colidia com o cache do seedc), `pass=76 fail=1`, restando só o flake pré-existente "Text file busy" do consumer HTTPS. O loop de unidades obedece `tests/units.txt`, `SEED_UNITS_DISCOVER`, `RUN_UNITS_EXTRA/OVERLAY/SIGN` e `KEEP_SEEDLIB_TMP` |
 | `tests/gates.ps1` | `tools/seed/seed_gates.sd` | diferencial no Windows local: caminho com skips idêntico ao `.ps1` (import paths + shared lib + sxs majors, `gates: ok`); caminho do corpus com build-if-missing do tool reproduz o resumo da base (`cases=132 ok=129 breaks=2`) e registra `Windows PE corpus (exit 1)`; ramo `seed0` ausente (build via gcc) idêntico nos dois. Os sub-gates ainda em `.ps1` são invocados via `pwsh` localizado (PATH ou alias do WindowsApps, que `file_exists` não enxerga) até as fatias próprias |
 | `tools/seed_project.ps1` + `tools/seed_wrapper.ps1` | `tools/seed/seed_project.sd` (ramo `win_main`, POSIX intacto) + `tools/seed/seed_wrapper.sd` | diferencial no Windows local: bateria do projeto idêntica ao `.ps1` (new/init com árvore e `seed.lock` byte-idênticos incl. CRLF, pkg resolve/verify/install, check/build miss+hit, run, test, doc/doc-check, tamper de dependência, usos/erros) com artefactos `myproj.exe` e `build/doc` byte-idênticos; bateria do wrapper em layout instalado simulado idêntica (`--version`, usos, arquivo direto, `-o`, `cache stat`); `tests/scripting/run.ps1` 26/26 com `seed_project.exe`. Extras: TOML/lock/snapshot-cache portados (o `.sd` POSIX era subconjunto), `seed_install` constrói `seed_project.exe` e `bin/seed.exe`, launchers `.cmd` sem PowerShell, template `DOCS.md` alinhado. O wrapper `.ps1` injetava `SEEDC_BIN` nos filhos; sem `setenv` na linguagem, o `seed_run` deriva o compilador de `SEED_ROOT` no layout instalado |
 
-O gate final hoje lista **0** scripts `.sh`/`.ps1` no `seed-lang` (24 com
+O gate final hoje lista **0** scripts `.sh`/`.ps1` no `seed-lang` (22 com
 `seed-libs`) e **6** `.py` no `seed-lang` (6 fixtures de
 oráculo do seedc-net) mais 0 no `seed-libs`.
 
@@ -216,8 +217,8 @@ Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 | Testes de rede/TLS/HTTP | `seedc_net`, `http_*`, `tls_*`, `net_*` | alta (servidores, sockets, OpenSSL) | 2/5 |
 | macOS | `macos_*`, `shared_lib_macos`, `release_toolchain` | alta (codesign/otool/lipo) | 3 |
 | Windows | `windows_corpus.ps1`, `gates.ps1`, `machine.ps1`, `release_windows.ps1`, twins `.ps1` | muito alta (Win32, PE, assinatura) | 4 |
-| seed-libs | `run-tests.*`, `units.sh`, testes de pacote | média/alta | 5 |
-| Python versionado | `tools/win64_dis.py`, `crypto/tests/ghash_clmul_model.py` | média | 1/5 |
+| seed-libs | `run-tests.ps1`, `net/http/tls` tests, `gcm_bench.sh` | média/alta | 5 |
+| Python versionado | `tools/win64_dis.py` (portado), peers dos testes net/http/tls | média | 1/5 |
 | Python inline | peers HTTP/TLS/UDP/DNS, portas, certificados | alta | 5 |
 | Experimentos/site | `tests/compiler`, `devtime/harness`, `site/scripts` | baixa/média | 6 |
 
@@ -346,7 +347,8 @@ Aceite: corpus Windows completo sem `.ps1`; instalador/release funcionam.
 
 ### Fase 5 — seed-libs
 
-- `run-tests.sh/.ps1`, `tests/lib/units.sh`, testes HTTP/TLS/net/crypto.
+- `run-tests.ps1`, testes HTTP/TLS/net/crypto (o runner POSIX e o loop de
+  unidades já são `seed-libs/run-tests.sd`).
 - Servidores Python de teste substituídos por `seed-libs/http` onde possível;
   OpenSSL apenas para interop.
 - Remover o Python inline: alocação de portas, certificados, UDP/DNS peers e

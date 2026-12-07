@@ -615,5 +615,5 @@ To check the whole toolchain instead of trusting this page:
 ```sh
 make gates-fast        # the corpus, the refusals, the mutation controls
 make install-check     # the installed `seed` really compiles and runs a program
-bash ../seed-libs/run-tests.sh
+../seed-lang/.build/seedc run-tests.sd run-tests && ./run-tests
 ```

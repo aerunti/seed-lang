@@ -300,8 +300,7 @@ fn main() {
     print("macos-arm64-libs: skipped (requires macOS arm64)");
     return;
   }
-  if !file_exists(G_LIBS + "/tests/lib/units.sh") &&
-     !file_exists(G_LIBS + "/tests/units.txt") {
+  if !file_exists(G_LIBS + "/tests/units.txt") {
     print("macos-arm64-libs: skipped (sibling seed-libs not found)");
     return;
   }
