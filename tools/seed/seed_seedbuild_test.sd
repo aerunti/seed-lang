@@ -1,0 +1,458 @@
+// seed_seedbuild_test.sd — store/cache integrity of seedbuild.sd: cache
+// hit, corruption refused, toolchain change, source change, imported-module
+// change, nested import, symlinked entries refused without writing through,
+// and concurrent builds converging on one valid entry.
+//
+// Env: SEED_ROOT, SEED0.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEED0 = "";
+let G_TIMEOUT_BIN = "";
+let G_TARGET_FLAGS = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn has_line_prefix(text: string, prefix: string) -> bool {
+  let ls = lines(text);
+  let i = 0;
+  while i < len(ls) {
+    if starts(get(ref ls, i), prefix) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln("seedbuild: FAIL " + msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn files_equal(a: string, b: string) -> bool {
+  return run_sh("cmp -s " + q(a) + " " + q(b)) == 0;
+}
+
+fn build_inner(src: string, out: string, cache: string,
+               env_prefix: string) -> string {
+  return "cd " + q(G_ROOT) + " && " + env_prefix + q(G_SEED0) + " " +
+         q(G_ROOT + "/tools/seed/seedbuild.sd") + " -- build " +
+         q(src) + " --out " + q(out) + " --cache " + q(cache) +
+         G_TARGET_FLAGS;
+}
+
+fn run_build(src: string, out: string, cache: string, log: string,
+             env_prefix: string) -> int {
+  let cmd = build_inner(src, out, cache, env_prefix) + " >" +
+            q(log + ".out") + " 2>" + q(log + ".err");
+  return run_secs(cmd, 900);
+}
+
+fn expect_hit(log: string, msg: string) {
+  if !has_line_prefix(read_or_empty(log + ".out"), "seed build: hit") {
+    fatal(msg);
+  }
+}
+
+fn expect_miss(log: string, msg: string) {
+  if !has_line_prefix(read_or_empty(log + ".out"), "seed build: miss") {
+    fatal(msg);
+  }
+}
+
+fn expect_output(path: string, want: string, msg: string) {
+  chmod_x(path);
+  if trim(cap_sh(q(path))) != want {
+    fatal(msg);
+  }
+}
+
+fn small_cache_files(cache: string) -> List[string] {
+  return lines(cap_sh("find " + q(cache) + " -type f -size -100k"));
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("seedbuild: FAIL cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  G_SEED0 = env("SEED0");
+  if len(G_SEED0) == 0 { G_SEED0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(G_SEED0) {
+    let mk = List[string]();
+    push(ref mk, "make");
+    push(ref mk, "-C");
+    push(ref mk, G_ROOT + "/bootstrap");
+    push(ref mk, "seed0");
+    proc_run_shell(mk);
+    if !file_exists(G_SEED0) {
+      errln("seedbuild: FAIL no seed0");
+      remove_tree(G_TMP);
+      exit(1);
+    }
+  }
+  if trim(cap_sh("uname -s")) == "Darwin" &&
+     trim(cap_sh("uname -m")) == "arm64" {
+    G_TARGET_FLAGS = " --target macos-arm64";
+  }
+
+  let cache = G_TMP + "/cache";
+  let src = G_TMP + "/hello.sd";
+  write_file(src, "fn main() { print(7); }\n");
+
+  // 1. cold compiler + first artifact are misses; the artifact runs
+  if run_build(G_ROOT + "/compiler/seedc.sd", G_TMP + "/seedc", cache,
+               G_TMP + "/cold", "") != 0 {
+    fatal("cold compiler build: " +
+          trim(read_or_empty(G_TMP + "/cold.err")));
+  }
+  if run_build(src, G_TMP + "/hello", cache, G_TMP + "/first", "") != 0 {
+    fatal("first artifact build: " +
+          trim(read_or_empty(G_TMP + "/first.err")));
+  }
+  expect_output(G_TMP + "/hello", "7", "artifact output is not 7");
+
+  // 2. same source and toolchain: hit, same bytes
+  run_sh("cp " + q(G_TMP + "/hello") + " " + q(G_TMP + "/hello.first"));
+  if run_build(src, G_TMP + "/hello", cache, G_TMP + "/hit", "") != 0 {
+    fatal("hit build: " + trim(read_or_empty(G_TMP + "/hit.err")));
+  }
+  expect_hit(G_TMP + "/hit", "second build was not a hit");
+  if !files_equal(G_TMP + "/hello.first", G_TMP + "/hello") {
+    fatal("hit artifact differs");
+  }
+
+  // 3. every small cache entry corrupted: each must be refused
+  let files = small_cache_files(cache);
+  let fi = 0;
+  while fi < len(files) {
+    let f = get(ref files, fi);
+    if len(f) > 0 {
+      let size = to_int(trim(cap_sh("stat -c%s " + q(f))), 0);
+      run_sh("printf '\\377' | dd of=" + q(f) + " bs=1 seek=" +
+             str(size - 1) + " conv=notrunc status=none");
+    }
+    fi = fi + 1;
+  }
+  if run_build(src, G_TMP + "/hello", cache, G_TMP + "/corrupt", "") != 0 {
+    fatal("rebuild after corruption: " +
+          trim(read_or_empty(G_TMP + "/corrupt.err")));
+  }
+  expect_miss(G_TMP + "/corrupt", "corrupted entry was consumed");
+  expect_output(G_TMP + "/hello", "7", "artifact after corruption is wrong");
+
+  // 4. a toolchain/policy change invalidates the compiler cache
+  if run_build(src, G_TMP + "/hello", cache, G_TMP + "/toolchain",
+               "SEED_STACK=4096 ") != 0 {
+    fatal("build under a changed toolchain: " +
+          trim(read_or_empty(G_TMP + "/toolchain.err")));
+  }
+  expect_miss(G_TMP + "/toolchain", "toolchain change did not invalidate");
+
+  // 5. a source change invalidates the artifact cache
+  write_file(src, "fn main() { print(8); }\n");
+  if run_build(src, G_TMP + "/hello", cache, G_TMP + "/source", "") != 0 {
+    fatal("build after source change: " +
+          trim(read_or_empty(G_TMP + "/source.err")));
+  }
+  expect_miss(G_TMP + "/source", "source change did not invalidate");
+  expect_output(G_TMP + "/hello", "8", "artifact after source change is wrong");
+
+  // 5b. an imported module is part of the key
+  let imp = G_TMP + "/import_main.sd";
+  write_file(G_TMP + "/mod_a.sd", "pub fn n() -> int { return 1; }\n");
+  write_file(imp, "import \"mod_a.sd\";\nfn main() { print(n()); }\n");
+  if run_build(imp, G_TMP + "/imp", cache, G_TMP + "/imp1", "") != 0 {
+    fatal("build with an import: " +
+          trim(read_or_empty(G_TMP + "/imp1.err")));
+  }
+  expect_output(G_TMP + "/imp", "1", "import build output is not 1");
+  if run_build(imp, G_TMP + "/imp", cache, G_TMP + "/imp2", "") != 0 {
+    fatal("second import build: " +
+          trim(read_or_empty(G_TMP + "/imp2.err")));
+  }
+  expect_hit(G_TMP + "/imp2", "unchanged import build was not a hit");
+  write_file(G_TMP + "/mod_a.sd", "pub fn n() -> int { return 2; }\n");
+  if run_build(imp, G_TMP + "/imp", cache, G_TMP + "/imp3", "") != 0 {
+    fatal("build after import change: " +
+          trim(read_or_empty(G_TMP + "/imp3.err")));
+  }
+  expect_miss(G_TMP + "/imp3", "imported-module change did not invalidate");
+  expect_output(G_TMP + "/imp", "2", "artifact after import change is wrong");
+
+  // 5c. an import in a subdirectory is part of the closure too
+  let subdir = G_TMP + "/subapp";
+  run_sh("mkdir -p " + q(subdir + "/libs/lib/src"));
+  write_file(subdir + "/libs/lib/src/lib.sd",
+             "pub fn n() -> int { return 5; }\n");
+  write_file(subdir + "/main.sd",
+             "import \"libs/lib/src/lib.sd\";\nfn main() { print(n()); }\n");
+  if run_build(subdir + "/main.sd", G_TMP + "/sub", cache,
+               G_TMP + "/sub1", "") != 0 {
+    fatal("build with a subdirectory import: " +
+          trim(read_or_empty(G_TMP + "/sub1.err")));
+  }
+  expect_output(G_TMP + "/sub", "5",
+                "subdirectory import output is not 5");
+  if run_build(subdir + "/main.sd", G_TMP + "/sub", cache,
+               G_TMP + "/sub2", "") != 0 {
+    fatal("second subdirectory build: " +
+          trim(read_or_empty(G_TMP + "/sub2.err")));
+  }
+  expect_hit(G_TMP + "/sub2", "subdirectory rebuild was not a hit");
+  write_file(subdir + "/libs/lib/src/lib.sd",
+             "pub fn n() -> int { return 6; }\n");
+  if run_build(subdir + "/main.sd", G_TMP + "/sub", cache,
+               G_TMP + "/sub3", "") != 0 {
+    fatal("build after nested import change: " +
+          trim(read_or_empty(G_TMP + "/sub3.err")));
+  }
+  expect_miss(G_TMP + "/sub3", "nested import change did not invalidate");
+  expect_output(G_TMP + "/sub", "6",
+                "artifact after nested import change is wrong");
+
+  // 6. symlinked cache entries are refused; the target is never written
+  let target = G_TMP + "/outside";
+  write_file(target, "not an artifact\n");
+  let before = trim(cap_sh("sha256sum " + q(target)));
+  let sfiles = small_cache_files(cache);
+  let sfi = 0;
+  while sfi < len(sfiles) {
+    let f = get(ref sfiles, sfi);
+    if len(f) > 0 {
+      run_sh("rm -f " + q(f) + " && ln -s " + q(target) + " " + q(f));
+    }
+    sfi = sfi + 1;
+  }
+  if run_build(src, G_TMP + "/hello", cache, G_TMP + "/symlink", "") != 0 {
+    fatal("build with symlinked entries: " +
+          trim(read_or_empty(G_TMP + "/symlink.err")));
+  }
+  if trim(cap_sh("sha256sum " + q(target))) != before {
+    fatal("symlink target was written through");
+  }
+  expect_output(G_TMP + "/hello", "8",
+                "artifact after symlink entry is wrong");
+
+  // 7. simultaneous builds of one source converge on one valid entry
+  remove_tree(cache);
+  run_sh("mkdir -m 700 " + q(cache));
+  if run_build(G_ROOT + "/compiler/seedc.sd", G_TMP + "/seedc", cache,
+               G_TMP + "/warm", "") != 0 {
+    fatal("warm compiler for concurrency: " +
+          trim(read_or_empty(G_TMP + "/warm.err")));
+  }
+  let statusf = G_TMP + "/conc.status";
+  let conc_cmd = "(" + build_inner(src, G_TMP + "/a", cache, "") +
+                 " >" + q(G_TMP + "/a.out") + " 2>" +
+                 q(G_TMP + "/a.err") + ") & p1=$!; (" +
+                 build_inner(src, G_TMP + "/b", cache, "") + " >" +
+                 q(G_TMP + "/b.out") + " 2>" + q(G_TMP + "/b.err") +
+                 ") & p2=$!; wait $p1; r1=$?; wait $p2; r2=$?; " +
+                 "printf \"%s %s\" \"$r1\" \"$r2\" >" + q(statusf);
+  run_sh("timeout 900 /bin/sh -c " + q(conc_cmd));
+  let st = trim(read_or_empty(statusf));
+  let sp = index_of(st, " ", 0);
+  if to_int(st[0 .. sp], -1) != 0 {
+    fatal("concurrent build A");
+  }
+  if to_int(st[sp + 1 .. len(st)], -1) != 0 {
+    fatal("concurrent build B");
+  }
+  if !files_equal(G_TMP + "/a", G_TMP + "/b") {
+    fatal("concurrent artifacts differ");
+  }
+  if run_build(src, G_TMP + "/c", cache, G_TMP + "/after", "") != 0 {
+    fatal("build after concurrency: " +
+          trim(read_or_empty(G_TMP + "/after.err")));
+  }
+  expect_hit(G_TMP + "/after", "cache entry invalid after concurrency");
+  if !files_equal(G_TMP + "/a", G_TMP + "/c") {
+    fatal("artifact after concurrency differs");
+  }
+
+  print("seedbuild: ok (hit, corruption, toolchain, source, import, nested import, symlink, concurrency)");
+  remove_tree(G_TMP);
+}
