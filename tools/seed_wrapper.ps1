@@ -114,7 +114,11 @@ if ($null -eq $source) {
 if ($null -eq $output) {
     # No -o: run through the compiled-script cache instead of leaving a binary
     # next to the source. `-o` keeps the compile-only behavior.
-    $runner = Join-Path $libdir 'seed_run.ps1'
+    $runner = Join-Path $libdir 'seed_run.exe'
+    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) {
+        [Console]::Error.WriteLine("seed: runner not found at $runner")
+        exit 1
+    }
     $all = @($source) + $scriptArgs
     & $runner @all
     exit $LASTEXITCODE

@@ -303,10 +303,17 @@ fn install_posix(dest: string, version: string, seedc: string) {
   check("chmod seed wrapper", ch);
 }
 
-fn install_windows(dest: string, version: string) {
+fn install_windows(dest: string, version: string, seedc: string) {
   let lib = dest + "/lib/seed";
   install_file(G_ROOT + "/tools/seed_project.ps1", lib + "/seed_project.ps1", "644");
-  install_file(G_ROOT + "/tools/seed_run.ps1", lib + "/seed_run.ps1", "644");
+  // seed_run is a compiled Seed binary now (built with the just-installed
+  // compiler); the wrapper and project dispatch fall back to it directly.
+  let run_args = List[string]();
+  push(ref run_args, seedc);
+  push(ref run_args, G_ROOT + "/tools/seed/seed_run.sd");
+  push(ref run_args, win_path(lib + "/seed_run.exe"));
+  push(ref run_args, "windows");
+  check("the seed_run build", run_args);
   install_file(G_ROOT + "/tools/seed_doc.sd", lib + "/seed_doc.sd", "644");
   install_file(G_ROOT + "/tools/seed_doc_markdown.sd", lib + "/seed_doc_markdown.sd", "644");
   install_file(G_ROOT + "/tools/seed_wrapper.ps1", dest + "/bin/seed.ps1", "644");
@@ -355,8 +362,8 @@ fn main() {
   make_dir(dest + "/lib");
   make_dir(dest + "/lib/seed");
   if is_windows() {
-    build_windows(dest, G_CACHE);
-    install_windows(dest, "unknown");
+    let seedc = build_windows(dest, G_CACHE);
+    install_windows(dest, "unknown", seedc);
   } else {
     let seedc = build_posix(dest, G_CACHE);
     let version = trim(read_file(G_ROOT + "/VERSION"));

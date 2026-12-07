@@ -1,0 +1,166 @@
+// sha256.sd — SHA-256 (FIPS 180-4) over a byte string, in pure Seed.
+//
+// Used by the Windows branches of the toolchain tools, where there is no
+// sha256sum/shasum to shell out to. The digest is the standard one, so
+// values agree with the POSIX implementations byte for byte.
+
+fn sha_ks() -> List[int] {
+  let t = List[int]();
+  push(ref t, 0x428a2f98); push(ref t, 0x71374491);
+  push(ref t, 0xb5c0fbcf); push(ref t, 0xe9b5dba5);
+  push(ref t, 0x3956c25b); push(ref t, 0x59f111f1);
+  push(ref t, 0x923f82a4); push(ref t, 0xab1c5ed5);
+  push(ref t, 0xd807aa98); push(ref t, 0x12835b01);
+  push(ref t, 0x243185be); push(ref t, 0x550c7dc3);
+  push(ref t, 0x72be5d74); push(ref t, 0x80deb1fe);
+  push(ref t, 0x9bdc06a7); push(ref t, 0xc19bf174);
+  push(ref t, 0xe49b69c1); push(ref t, 0xefbe4786);
+  push(ref t, 0x0fc19dc6); push(ref t, 0x240ca1cc);
+  push(ref t, 0x2de92c6f); push(ref t, 0x4a7484aa);
+  push(ref t, 0x5cb0a9dc); push(ref t, 0x76f988da);
+  push(ref t, 0x983e5152); push(ref t, 0xa831c66d);
+  push(ref t, 0xb00327c8); push(ref t, 0xbf597fc7);
+  push(ref t, 0xc6e00bf3); push(ref t, 0xd5a79147);
+  push(ref t, 0x06ca6351); push(ref t, 0x14292967);
+  push(ref t, 0x27b70a85); push(ref t, 0x2e1b2138);
+  push(ref t, 0x4d2c6dfc); push(ref t, 0x53380d13);
+  push(ref t, 0x650a7354); push(ref t, 0x766a0abb);
+  push(ref t, 0x81c2c92e); push(ref t, 0x92722c85);
+  push(ref t, 0xa2bfe8a1); push(ref t, 0xa81a664b);
+  push(ref t, 0xc24b8b70); push(ref t, 0xc76c51a3);
+  push(ref t, 0xd192e819); push(ref t, 0xd6990624);
+  push(ref t, 0xf40e3585); push(ref t, 0x106aa070);
+  push(ref t, 0x19a4c116); push(ref t, 0x1e376c08);
+  push(ref t, 0x2748774c); push(ref t, 0x34b0bcb5);
+  push(ref t, 0x391c0cb3); push(ref t, 0x4ed8aa4a);
+  push(ref t, 0x5b9cca4f); push(ref t, 0x682e6ff3);
+  push(ref t, 0x748f82ee); push(ref t, 0x78a5636f);
+  push(ref t, 0x84c87814); push(ref t, 0x8cc70208);
+  push(ref t, 0x90befffa); push(ref t, 0xa4506ceb);
+  push(ref t, 0xbef9a3f7); push(ref t, 0xc67178f2);
+  return t;
+}
+
+fn sha_rotr(x: int, n: int) -> int {
+  return ((x >> n) | (x << (32 - n))) & 4294967295;
+}
+
+fn sha_hex_word(w: int) -> string {
+  let digits = "0123456789abcdef";
+  let out = Buf();
+  let shift = 28;
+  while shift >= 0 {
+    append_u8(ref out, byte_at(digits, (w >> shift) & 15));
+    shift = shift - 4;
+  }
+  return str(bytes(out));
+}
+
+pub fn sha256_hex(data: string) -> string {
+  return sha256_hex_range(data, 0, len(data));
+}
+
+pub fn sha256_hex_range(data: string, start: int, count: int) -> string {
+  let mask = 4294967295;
+  let ks = sha_ks();
+  let h = List[int]();
+  push(ref h, 0x6a09e667); push(ref h, 0xbb67ae85);
+  push(ref h, 0x3c6ef372); push(ref h, 0xa54ff53a);
+  push(ref h, 0x510e527f); push(ref h, 0x9b05688c);
+  push(ref h, 0x1f83d9ab); push(ref h, 0x5be0cd19);
+
+  // Padded message: data[start..start+count] || 0x80 || zeros || bitlen.
+  let msg = Buf();
+  let mlen = 0;
+  let i = 0;
+  while i < count {
+    append_u8(ref msg, byte_at(data, start + i));
+    mlen = mlen + 1;
+    i = i + 1;
+  }
+  append_u8(ref msg, 128);
+  mlen = mlen + 1;
+  while (mlen % 64) != 56 {
+    append_u8(ref msg, 0);
+    mlen = mlen + 1;
+  }
+  let bitlen = count * 8;
+  let li = 56;
+  while li >= 0 {
+    append_u8(ref msg, (bitlen >> li) & 255);
+    li = li - 8;
+  }
+  let padded = bytes(msg);
+  let total = len(padded);
+
+  let w = List[int]();
+  let wi = 0;
+  while wi < 64 {
+    push(ref w, 0);
+    wi = wi + 1;
+  }
+
+  let off = 0;
+  while off < total {
+    let t = 0;
+    while t < 16 {
+      let p = off + t * 4;
+      set(ref w, t, (padded[p] << 24) | (padded[p + 1] << 16) |
+                    (padded[p + 2] << 8) | padded[p + 3]);
+      t = t + 1;
+    }
+    t = 16;
+    while t < 64 {
+      let x = get(ref w, t - 15);
+      let s0 = sha_rotr(x, 7) ^ sha_rotr(x, 18) ^ (x >> 3);
+      let y = get(ref w, t - 2);
+      let s1 = sha_rotr(y, 17) ^ sha_rotr(y, 19) ^ (y >> 10);
+      let v = (get(ref w, t - 16) + s0 + get(ref w, t - 7) + s1) & mask;
+      set(ref w, t, v);
+      t = t + 1;
+    }
+    let a = get(ref h, 0);
+    let b = get(ref h, 1);
+    let c = get(ref h, 2);
+    let d = get(ref h, 3);
+    let e = get(ref h, 4);
+    let f = get(ref h, 5);
+    let g = get(ref h, 6);
+    let hh = get(ref h, 7);
+    t = 0;
+    while t < 64 {
+      let s1 = sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25);
+      let ch = (e & f) ^ ((e ^ mask) & g);
+      let t1 = (hh + s1 + ch + get(ref ks, t) + get(ref w, t)) & mask;
+      let s0 = sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22);
+      let maj = (a & b) ^ (a & c) ^ (b & c);
+      let t2 = (s0 + maj) & mask;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + t1) & mask;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) & mask;
+      t = t + 1;
+    }
+    set(ref h, 0, (get(ref h, 0) + a) & mask);
+    set(ref h, 1, (get(ref h, 1) + b) & mask);
+    set(ref h, 2, (get(ref h, 2) + c) & mask);
+    set(ref h, 3, (get(ref h, 3) + d) & mask);
+    set(ref h, 4, (get(ref h, 4) + e) & mask);
+    set(ref h, 5, (get(ref h, 5) + f) & mask);
+    set(ref h, 6, (get(ref h, 6) + g) & mask);
+    set(ref h, 7, (get(ref h, 7) + hh) & mask);
+    off = off + 64;
+  }
+
+  let out = "";
+  let hi = 0;
+  while hi < 8 {
+    out = out + sha_hex_word(get(ref h, hi));
+    hi = hi + 1;
+  }
+  return out;
+}

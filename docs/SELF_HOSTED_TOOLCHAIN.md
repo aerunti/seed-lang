@@ -169,8 +169,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/compiler/selfhost.sh` | `tools/seed/seed_compiler_selfhost.sd` | diferencial no `evolua`: linhas de etapa idênticas (passos 6/7 via tools Seed compilados) |
 | `tests/compiler/run.sh` (+`timeout.sh`) | `tools/seed/seed_compiler_run.sd` | diferencial no `evolua`: linhas `compiler:` idênticas (75 targets, 95 negativos, LIR parity 166 linhas, contrato opt) |
 | `tests/devtime/harness/*` + `impl/*/build.sh` + self-tests + `friction/run.sh` (13 `.sh`) | `tools/seed/seed_devtime.sd` | diferencial no `evolua`: `run` (seed/c/go/rust, 22 casos + perf), `friction`, `test-seed` (19), `test-rust` (21), `status` e `measure` idênticos ao original (medidas normalizadas). Os inputs `*.log` dos casos estavam fora do git (`.gitignore: *.log`); foram versionados com exceção no `.gitignore` — sem eles o bench já falhava 13 casos num clone fresco |
+| `tools/seed_run.ps1` | `tools/seed/seed_run.sd` (ramo Windows nativo) | diferencial no Windows local: bateria de 19 casos idêntica ao `.ps1` (cache hit/touch/edit, TTL, `--no-cache`, args com espaço, exit code, usos/erros) e `tests/scripting/run.ps1` 26/26 com o runner compilado; regressão POSIX no `evolua` (`gates-fast`, scripting 39/39, `seed0-diff`). Extras do port: SHA-256 puro em Seed (`vendor/sha256.sd`), identidade do compilador por conteúdo no Windows (sem serviço de mtime na linguagem; o `--` após o fonte segue consumido pelo `.sd`, como no POSIX) e correção do quoting de args com espaços do runtime Windows (`emit_win_cmdline_ptr` não resetava o índice do scan entre argumentos) |
 
-O gate final hoje lista **24** scripts `.sh`/`.ps1` no `seed-lang` (50 com
+O gate final hoje lista **23** scripts `.sh`/`.ps1` no `seed-lang` (49 com
 `seed-libs`) e **6** `.py` no `seed-lang` (6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 

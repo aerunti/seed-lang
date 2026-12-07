@@ -16,6 +16,7 @@
 // metadata and does not recompile. The idle TTL (default 24h) collects entries
 // whose last_used is older, and a size cap evicts the least recently used.
 import "vendor/process.sd";
+import "vendor/sha256.sd";
 
 let G_SEEDC = "";
 let G_SCRIPTS = "";
@@ -25,13 +26,52 @@ let G_MAX = 536870912;
 let G_NO_CACHE = 0;
 let G_KEEP = "";
 let G_TARGET = "";
+let G_WIN = 0;
+let G_CID = "";
+let G_CID_DONE = 0;
 
-fn die(msg: string) {
+fn errln_win(msg: string) {
+  // Windows has no printf(1) and no /bin/sh: stderr goes through
+  // `cmd /c echo ...>&2` with cmd metacharacters caret-escaped
+  // (including % — ^% keeps cmd from expanding %VAR%). An empty
+  // message uses `echo.` so cmd prints a blank line, not its state.
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln_any(msg: string) {
+  if G_WIN == 1 {
+    errln_win(msg);
+    return;
+  }
   let a = List[string]();
   push(ref a, "printf");
   push(ref a, "%s\n");
-  push(ref a, "seed: " + msg);
+  push(ref a, msg);
   proc_run_redirect(a, 2);
+}
+
+fn die(msg: string) {
+  errln_any("seed: " + msg);
   exit(1);
 }
 
@@ -40,7 +80,21 @@ fn usage(status: int) {
     "  seed run FILE.sd [--] [ARG...]\n" +
     "  seed run --clear-cache FILE.sd [ARG...]\n" +
     "  seed cache stat\n" +
-    "  seed cache clean [--all]\n";
+    "  seed cache clean [--all]\n" +
+    "\n" +
+    "Scripts are compiled into the seed binary cache (SEED_BIN, default\n" +
+    "%LOCALAPPDATA%\\Seed\\bin) and reused until their content changes. The cache is\n" +
+    "collected after SEED_SCRIPT_TTL seconds of idle time (default 86400; 0 keeps\n" +
+    "entries forever). SEED_SCRIPT_CACHE=0 or --no-cache bypasses reuse.\n";
+  if G_WIN == 1 {
+    let ls = lines(text);
+    let i = 0;
+    while i < len(ls) {
+      errln_win(get(ref ls, i));
+      i = i + 1;
+    }
+    exit(status);
+  }
   let a = List[string]();
   push(ref a, "printf");
   push(ref a, "%s");
@@ -184,6 +238,14 @@ fn meta_get(path: string, key: string) -> string {
   return "";
 }
 
+fn rename_over(tmp: string, dest: string) {
+  if G_WIN == 1 {
+    // Windows rename does not replace an existing destination.
+    remove(dest);
+  }
+  rename(tmp, dest);
+}
+
 fn meta_set(path: string, key: string, value: string) {
   let old = lines(read_or_empty(path));
   let out = List[string]();
@@ -202,7 +264,7 @@ fn meta_set(path: string, key: string, value: string) {
   }
   let tmp = path + ".tmp." + str(clock_epoch_ms());
   write_file(tmp, text);
-  rename(tmp, path);
+  rename_over(tmp, path);
 }
 
 fn run_argv(args: List[string]) -> int {
@@ -240,14 +302,24 @@ fn stat_num(path: string, linux_fmt: string, bsd_fmt: string) -> int {
 }
 
 fn file_size(path: string) -> int {
+  if G_WIN == 1 {
+    if !file_exists(path) { return 0; }
+    return len(read_file(path));
+  }
   return stat_num(path, "-c %s", "-f %z");
 }
 
 fn file_mtime(path: string) -> int {
+  if G_WIN == 1 {
+    // No mtime service in the language yet; the Windows fast path is
+    // skipped and the content hash decides (same hit/miss outcome).
+    return 0;
+  }
   return stat_num(path, "-c %Y", "-f %m");
 }
 
 fn sha_text(text: string) -> string {
+  if G_WIN == 1 { return sha256_hex(text); }
   let tmp = G_SCRIPTS + "/.sha." + str(clock_epoch_ms());
   if !file_exists(G_SCRIPTS) { run_argv(mkdir_args(G_SCRIPTS)); }
   write_file(tmp, text);
@@ -284,7 +356,75 @@ fn mkdir_args(path: string) -> List[string] {
   return a;
 }
 
+fn find_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = find_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn mkdir_p(path: string) {
+  let p = replace_all(path, "\\", "/");
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn ensure_dir(path: string) {
+  if G_WIN == 1 {
+    mkdir_p(path);
+    return;
+  }
+  run_argv(mkdir_args(path));
+}
+
 fn chmod_path(mode: string, path: string) {
+  if G_WIN == 1 { return; }
   let a = List[string]();
   push(ref a, "chmod");
   push(ref a, mode);
@@ -293,6 +433,11 @@ fn chmod_path(mode: string, path: string) {
 }
 
 fn is_symlink(path: string) -> bool {
+  if G_WIN == 1 {
+    // No reparse-point probe in the language yet; the cache path check
+    // is a POSIX-only guard for now (documented in the Phase 4 notes).
+    return false;
+  }
   let a = List[string]();
   push(ref a, "test");
   push(ref a, "-L");
@@ -304,7 +449,64 @@ fn check_plain(path: string) {
   if is_symlink(path) { die("cache path is a symlink: " + path); }
 }
 
+fn absolute_win(path: string) -> string {
+  let p = replace_all(path, "\\", "/");
+  let rooted = starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = replace_all(cwd(), "\\", "/") + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let segs = List[string]();
+  let j = 0;
+  while j < len(parts) {
+    let seg = get(ref parts, j);
+    if len(seg) == 0 || seg == "." {
+      // skip (drive/anchor handled by prefix below)
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+    j = j + 1;
+  }
+  // prefix was extracted above; segs holds only the remainder.
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
 fn absolute(path: string) -> string {
+  if G_WIN == 1 { return absolute_win(path); }
   let a = List[string]();
   push(ref a, "realpath");
   push(ref a, path);
@@ -314,6 +516,7 @@ fn absolute(path: string) -> string {
 }
 
 fn host_target() -> string {
+  if G_WIN == 1 { return "windows"; }
   let a = List[string]();
   push(ref a, "uname");
   push(ref a, "-s");
@@ -330,8 +533,34 @@ fn host_target() -> string {
 }
 
 fn compiler_id() -> string {
-  if !file_exists(G_SEEDC) { return "missing"; }
-  return str(file_size(G_SEEDC)) + ":" + str(file_mtime(G_SEEDC));
+  if G_CID_DONE == 1 { return G_CID; }
+  if !file_exists(G_SEEDC) {
+    G_CID = "missing";
+    G_CID_DONE = 1;
+    return G_CID;
+  }
+  if G_WIN == 1 {
+    // Content identity stands in for the size:mtime pair (no mtime
+    // service in the language yet). Hashing the whole compiler here
+    // faults this binary, so the identity samples both ends of the
+    // file (by range, never by slicing binary data): still strictly
+    // stronger than the .ps1 size+mtime pair.
+    let data = read_file(G_SEEDC);
+    let n = len(data);
+    let h = "";
+    if n > 262144 {
+      let h1 = sha256_hex_range(data, 0, 131072);
+      let h2 = sha256_hex_range(data, n - 131072, 131072);
+      h = h1[0 .. 8] + h2[0 .. 8] + h1[8 .. 16] + h2[8 .. 16];
+    } else {
+      h = sha256_hex_range(data, 0, n);
+    }
+    G_CID = str(n) + ":" + h[0 .. 16];
+  } else {
+    G_CID = str(file_size(G_SEEDC)) + ":" + str(file_mtime(G_SEEDC));
+  }
+  G_CID_DONE = 1;
+  return G_CID;
 }
 
 fn imports_of(path: string) -> List[string] {
@@ -503,7 +732,7 @@ fn sort_numeric(ref xs: List[string]) -> List[string] {
 
 fn meta_names() -> List[string] {
   let out = List[string]();
-  if !file_exists(G_INDEX) { return out; }
+  // No file_exists gate: it is false for directories on Windows.
   match read_dir(G_INDEX) {
     Result.Ok(text) => {
       let ls = lines(text);
@@ -558,11 +787,16 @@ fn cache_clean(all: int) {
     i = i + 1;
   }
   remove(G_SCRIPTS + "/.gc");
+  let cleaned = "seed: cache cleaned (expired entries)";
+  if all == 1 { cleaned = "seed: cache cleaned (all entries)"; }
+  if G_WIN == 1 {
+    errln_win(cleaned);
+    return;
+  }
   let a = List[string]();
   push(ref a, "printf");
   push(ref a, "%s\n");
-  if all == 1 { push(ref a, "seed: cache cleaned (all entries)"); }
-  else { push(ref a, "seed: cache cleaned (expired entries)"); }
+  push(ref a, cleaned);
   proc_run_redirect(a, 2);
 }
 
@@ -580,19 +814,32 @@ fn install_meta(meta: string, src: string, size: int, mtime: int, hash: string,
     "last_used=" + str(now()) + "\n";
   let tmp = meta + ".tmp." + str(clock_epoch_ms());
   write_file(tmp, text);
-  rename(tmp, meta);
+  rename_over(tmp, meta);
 }
 
 fn main() {
   let all = args();
+  if env("OS") == "Windows_NT" { G_WIN = 1; }
   G_SEEDC = env("SEEDC_BIN");
   if len(G_SEEDC) == 0 { G_SEEDC = env("SEEDC"); }
-  if len(G_SEEDC) == 0 { G_SEEDC = "compiler/seedc-native"; }
+  if len(G_SEEDC) == 0 {
+    if G_WIN == 1 && file_exists("compiler/seedc.exe") {
+      G_SEEDC = "compiler/seedc.exe";
+    } else {
+      G_SEEDC = "compiler/seedc-native";
+    }
+  }
   let root = env("SEED_BIN");
   if len(root) == 0 {
-    let x = env("XDG_CACHE_HOME");
-    if len(x) > 0 { root = x + "/seed/bin"; }
-    else { root = env("HOME") + "/.cache/seed/bin"; }
+    if G_WIN == 1 {
+      let base = env("LOCALAPPDATA");
+      if len(base) == 0 { base = env("USERPROFILE"); }
+      root = replace_all(base, "\\", "/") + "/Seed/bin";
+    } else {
+      let x = env("XDG_CACHE_HOME");
+      if len(x) > 0 { root = x + "/seed/bin"; }
+      else { root = env("HOME") + "/.cache/seed/bin"; }
+    }
   }
   G_SCRIPTS = root + "/scripts";
   G_INDEX = G_SCRIPTS + "/index";
@@ -668,14 +915,19 @@ fn main() {
   }
 
   let src_abs = absolute(src);
+
   G_TARGET = host_target();
   let flags = env("SEED_SCRIPT_FLAGS");
   let cid = compiler_id();
-  let name = stem(base(src));
+
+  let name = stem(base(src_abs));
   let size = file_size(src_abs);
   let mtime = file_mtime(src_abs);
+  let ext = "";
+  if G_WIN == 1 { ext = ".exe"; }
 
-  if !file_exists(G_INDEX) { run_argv(mkdir_args(G_INDEX)); }
+  if !file_exists(G_INDEX) { ensure_dir(G_INDEX); }
+
   check_plain(root);
   check_plain(G_SCRIPTS);
   check_plain(G_INDEX);
@@ -686,8 +938,9 @@ fn main() {
   let pathkey = path_hash(src_abs);
   let meta = G_INDEX + "/" + pathkey + ".meta";
 
-  // Fast path: unchanged stat + compiler + target + flags.
-  if G_NO_CACHE == 0 && file_exists(meta) {
+  // Fast path: unchanged stat + compiler + target + flags. Skipped on
+  // Windows (no mtime service); the content-hash tier below decides.
+  if G_WIN == 0 && G_NO_CACHE == 0 && file_exists(meta) {
     let bin_name = meta_get(meta, "binary");
     let bin = G_SCRIPTS + "/" + bin_name;
     if len(bin_name) > 0 &&
@@ -707,7 +960,7 @@ fn main() {
 
   let files = closure(src_abs);
   let hash = closure_hash(ref files, G_TARGET, flags);
-  let bin_name = name + "-" + hash;
+  let bin_name = name + "-" + hash + ext;
   let bin = G_SCRIPTS + "/" + bin_name;
 
   // Content hash matches: refresh the stat cache.
@@ -729,10 +982,18 @@ fn main() {
   // Serialize compilation through an atomic mkdir lock.
   let lock = G_INDEX + "/" + pathkey + ".lock";
   let tries = 0;
-  while proc_run_quiet(mkdir_one_args(lock)) != 0 {
-    tries = tries + 1;
-    if tries > 600 { die("timed out waiting for compile lock: " + lock); }
-    sleep_ms(100);
+  let locked = 0;
+  while locked == 0 {
+    if G_WIN == 1 {
+      if mkdir(lock) == 0 { locked = 1; }
+    } else if proc_run_quiet(mkdir_one_args(lock)) == 0 {
+      locked = 1;
+    }
+    if locked == 0 {
+      tries = tries + 1;
+      if tries > 600 { die("timed out waiting for compile lock: " + lock); }
+      sleep_ms(100);
+    }
   }
 
   // Another process may have installed the binary while we waited.
@@ -755,10 +1016,22 @@ fn main() {
   stats_bump("misses");
   stats_bump("compiles");
   check_plain(bin);
-  let tmp = G_SCRIPTS + "/.tmp." + str(clock_epoch_ms());
+  let tmp = G_SCRIPTS + "/.tmp." + str(clock_epoch_ms()) + ext;
   remove(tmp);
   let cc = List[string]();
-  push(ref cc, G_SEEDC);
+  if G_WIN == 1 && ends(G_SEEDC, ".ps1") {
+    // A .ps1 cannot be CreateProcess'd directly; the scripting gate
+    // points SEEDC_BIN at a logging .ps1 wrapper, so dispatch via
+    // powershell -File (the POSIX twin relies on the shebang instead).
+    push(ref cc, "powershell");
+    push(ref cc, "-NoProfile");
+    push(ref cc, "-ExecutionPolicy");
+    push(ref cc, "Bypass");
+    push(ref cc, "-File");
+    push(ref cc, G_SEEDC);
+  } else {
+    push(ref cc, G_SEEDC);
+  }
   push(ref cc, src_abs);
   push(ref cc, tmp);
   if len(G_TARGET) > 0 { push(ref cc, G_TARGET); }
@@ -799,6 +1072,7 @@ fn main() {
 }
 
 fn host_os() -> string {
+  if G_WIN == 1 { return "Windows"; }
   let a = List[string]();
   push(ref a, "uname");
   push(ref a, "-s");

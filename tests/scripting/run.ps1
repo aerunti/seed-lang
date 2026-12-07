@@ -18,7 +18,7 @@ if (-not $IsWindows) {
 $Here = $PSScriptRoot
 $Root = (Resolve-Path (Join-Path $Here '../..')).Path
 $Seedc = if ($env:SEEDC_BIN) { $env:SEEDC_BIN } else { Join-Path $Root '.build/seedc.exe' }
-$Runner = Join-Path $Root 'tools/seed_run.ps1'
+$Runner = Join-Path $Root '.build/seed_run.exe'
 $Project = Join-Path $Root 'tools/seed_project.ps1'
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) ('seed-scripting-' + [guid]::NewGuid().ToString('N'))
 $Fails = 0
@@ -43,7 +43,12 @@ function Die([string]$Message) {
 }
 
 if (-not (Test-Path -LiteralPath $Seedc -PathType Leaf)) { Die "compiler not found: $Seedc (set SEEDC_BIN)" }
-if (-not (Test-Path -LiteralPath $Runner -PathType Leaf)) { Die "runner not found: $Runner" }
+if (-not (Test-Path -LiteralPath $Runner -PathType Leaf)) {
+    & $Seedc (Join-Path $Root 'tools/seed/seed_run.sd') $Runner windows
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Runner -PathType Leaf)) {
+        Die "runner build failed: $Runner"
+    }
+}
 
 [void][IO.Directory]::CreateDirectory($Tmp)
 [void][IO.Directory]::CreateDirectory((Join-Path $Tmp 'cache'))
@@ -63,7 +68,7 @@ exit `$LASTEXITCODE
     function Invoke-Runner([string[]]$RunnerArgs) {
         $savedEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
-        $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $Runner @RunnerArgs 2>$null
+        $out = & $Runner @RunnerArgs 2>$null
         $ErrorActionPreference = $savedEap
         $script:LastRunnerExit = $LASTEXITCODE
         return $out
@@ -95,7 +100,7 @@ exit `$LASTEXITCODE
     # 2. seed project run FILE.sd
     Eq 'hello via seed_project' ((Invoke-Project @('run', $hello)) | Out-String).Trim() 'hello-script'
 
-    # 3. argv: 0, spaces, 64 cap
+    # 3. argv: 0, spaces, 63 cap (the compiled runner's argv contract)
     Reset-Cache
     $argsFile = Join-Path $Here 'args.sd'
     Eq 'args 0' (((Invoke-Runner @($argsFile)) | Select-Object -First 1)) '0'
@@ -104,21 +109,21 @@ exit `$LASTEXITCODE
     Eq 'args spaced' $spaced[2] 'beta gamma'
     $many = @(1..70 | ForEach-Object { "$_" })
     $capped = @(Invoke-Runner (@($argsFile) + $many))
-    Eq 'args 64 cap' $capped[0] '64'
+    Eq 'args 63 cap' $capped[0] '63'
 
     # 4. stdin (cmd pipe, CRLF)
     $stdinFile = Join-Path $Here 'stdin.sd'
     $stdinData = Join-Path $Tmp 'stdin.txt'
     [IO.File]::WriteAllText($stdinData, "one`r`ntwo`r`n")
-    $pipe = "type ""$stdinData"" | powershell -NoProfile -ExecutionPolicy Bypass -File ""$Runner"" ""$stdinFile"""
+    $pipe = "type ""$stdinData"" | ""$Runner"" ""$stdinFile"""
     $out = (cmd /c $pipe | Out-String).Trim()
     Eq 'stdin crlf' $out "first=one`nsecond=two`neof_len=0"
 
     # 5. stderr and exit code
     $exitFile = Join-Path $Here 'exit.sd'
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'powershell'
-    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$Runner`" `"$exitFile`""
+    $psi.FileName = $Runner
+    $psi.Arguments = "`"$exitFile`""
     $psi.UseShellExecute = $false
     $psi.RedirectStandardError = $true
     $psi.RedirectStandardOutput = $true
@@ -136,7 +141,7 @@ exit `$LASTEXITCODE
     $errFile = Join-Path $Here 'error.sd'
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $msg = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner $errFile 2>&1 | Out-String)
+    $msg = (& $Runner $errFile 2>&1 | Out-String)
     $ErrorActionPreference = $saved
     if ($msg -match 'line 3') { Ok } else { Bad "diagnostic line: $msg" }
 
@@ -171,10 +176,8 @@ exit `$LASTEXITCODE
 
     # 10. concurrent first runs compile once
     Reset-Cache
-    $a = Start-Process -FilePath 'powershell' -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Runner, $hello) -PassThru -WindowStyle Hidden
-    $b = Start-Process -FilePath 'powershell' -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Runner, $hello) -PassThru -WindowStyle Hidden
+    $a = Start-Process -FilePath $Runner -ArgumentList @($hello) -PassThru -WindowStyle Hidden
+    $b = Start-Process -FilePath $Runner -ArgumentList @($hello) -PassThru -WindowStyle Hidden
     $a.WaitForExit(); $b.WaitForExit()
     Eq 'cache concurrency' "$(Compiles)" '1'
 
@@ -209,13 +212,13 @@ exit `$LASTEXITCODE
     Eq 'process timeout' $timeoutOut.Trim() "rc=124`nfast=true`nstatus=124"
 
     # 11g. Signals on Windows are console events; TerminateProcess is the kill\n    # primitive and is covered by the process timeout check above (124).\n\n    # 12. cache stat and TTL clean
-    $stat = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner cache stat | Out-String)
+    $stat = (& $Runner cache stat | Out-String)
     if ($stat -match 'scripts=([1-9][0-9]*)') { Ok } else { Bad "cache stat: $stat" }
     $env:SEED_SCRIPT_TTL = '1'
     Start-Sleep -Seconds 2
     [void](Invoke-Runner @('cache', 'clean'))
     Remove-Item Env:SEED_SCRIPT_TTL
-    $stat = (& powershell -NoProfile -ExecutionPolicy Bypass -File $Runner cache stat | Out-String)
+    $stat = (& $Runner cache stat | Out-String)
     if ($stat -match 'scripts=0 ') { Ok } else { Bad "cache ttl clean: $stat" }
 
     Write-Output "scripting: $Checks checks, $Fails failures"

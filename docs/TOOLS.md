@@ -240,7 +240,7 @@ seed hello.sd -o /tmp/hello   # compile only, no cache
 ```
 
 On Windows, `seed hello.sd`, `seed run hello.sd` and `sdrun hello.sd` use
-`tools/seed_run.ps1` and the same cache. To associate `.sd` with the runner for
+the compiled `seed_run.exe` (built from `tools/seed/seed_run.sd`) and the same cache. To associate `.sd` with the runner for
 the current user (not done by the installer):
 
 ```powershell

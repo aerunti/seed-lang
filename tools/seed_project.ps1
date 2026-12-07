@@ -27,6 +27,19 @@ if (-not (Test-Path variable:IsWindows)) {
 }
 
 $ProjectScriptRoot = $PSScriptRoot
+function Get-SeedRun {
+    # Installed layout: seed_run.exe next to this script (lib/seed).
+    # Repo layout: .build/seed_run.exe (make seed-tools / seedbuild).
+    $candidates = @(
+        (Join-Path $ProjectScriptRoot 'seed_run.exe'),
+        (Join-Path $ProjectScriptRoot '../.build/seed_run.exe')
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    [Console]::Error.WriteLine('seed: seed_run.exe not found (build the tools first)')
+    exit 1
+}
 $UnitsHelper = if ($env:SEED_UNITS_SD) {
     $env:SEED_UNITS_SD
 } else {
@@ -1121,7 +1134,7 @@ function Invoke-ProjectCommand {
                 $scriptArgs = @($scriptArgs | Select-Object -Skip 1)
             }
         }
-        $runner = Join-Path $ProjectScriptRoot 'seed_run.ps1'
+        $runner = Get-SeedRun
         $all = @($Arguments[0]) + $scriptArgs
         & $runner @all
         exit $LASTEXITCODE
@@ -1362,7 +1375,7 @@ switch ($command) {
         Invoke-ProjectCommand -Command 'run' -Arguments $rest
     }
     'cache' {
-        $runner = Join-Path $ProjectScriptRoot 'seed_run.ps1'
+        $runner = Get-SeedRun
         $all = @('cache') + $rest
         & $runner @all
         exit $LASTEXITCODE
