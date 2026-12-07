@@ -44,17 +44,17 @@ To build the compiler without installing it:
 ## Gates
 
 ```powershell
-pwsh -NoProfile -File .\tests\gates.ps1 -CheckInstructions
+.\.build\seed_gates.exe --check-instructions
 ```
 
-`tests/gates.ps1` runs:
+`tools/seed/seed_gates.sd` (compiled `seed_gates.exe`) runs:
 
 1. `tests/bootstrap/run_diff.ps1` — the stage-0 differential gate.
 2. `tools/seed/seed_windows_corpus.sd` (compiled `seed_windows_corpus.exe`) — the Windows PE corpus.
 3. `tests/windows_http_signal_integration.ps1` — the HTTP signal fixture.
 
-Useful options: `-SkipDiff`, `-SkipCorpus`, `-SkipHttpSignal`, `-NoInstructions`,
-`-Seed0 PATH`, `-Cache DIR`.
+Useful options: `--skip-diff`, `--skip-corpus`, `--skip-http-signal`, `--no-instructions`,
+`--seed0 PATH`, `--cache DIR`.
 
 The stage-0 differential gate can also be run alone:
 

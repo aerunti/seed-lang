@@ -151,7 +151,7 @@ registry or `seed pkg add` yet; see [TOOLS.md](TOOLS.md#dependencies).
 ## Tests
 
 ```powershell
-pwsh -NoProfile -File .\tests\gates.ps1 -SkipDiff -SkipCorpus -SkipHttpSignal
+.\.build\seed_gates.exe --skip-diff --skip-corpus --skip-http-signal
 ```
 
 The corpus uses `gcc` for three C fixtures and the staged path for the
