@@ -1,0 +1,253 @@
+// seed_compiler_repro.sd — self-host repro: compiles a "parse-only seedc"
+// (lexer+parser+AST, no emitter) with seedc under the stage-0 (seed0 — no
+// Python on this path) and compares the AST printed by the generated
+// binary with the reviewed golden in goldens/repro_ast_m.out.
+//
+// Env: SEED_ROOT, SEED0, CC, SEED_TEST_COMPILE_TIMEOUT.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_COMPILE_TIMEOUT = 120;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_xp(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines_of(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_COMPILE_TIMEOUT = to_int(env("SEED_TEST_COMPILE_TIMEOUT"), 120);
+  if G_COMPILE_TIMEOUT <= 0 { G_COMPILE_TIMEOUT = 120; }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("repro: cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  let seedc = G_ROOT + "/compiler/seedc.sd";
+  write_file(G_TMP + "/m.sd", "fn main() {\n  print(1);\n}\n");
+
+  // stage-0 cocoon: prefer an existing seed0; otherwise build it.
+  let stage0 = env("SEED0");
+  if len(stage0) == 0 { stage0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(stage0) {
+    stage0 = G_TMP + "/seed0";
+    let cc_cmd = q(env_or_cc()) + " -std=c11 -O2 -Wall -Wextra -I " +
+                 q(G_ROOT + "/bootstrap") + " " +
+                 q(G_ROOT + "/bootstrap") + "/*.c -o " + q(stage0) +
+                 " 2>" + q(G_TMP + "/stage0.err");
+    if run_secs(cc_cmd, 600) != 0 {
+      errln("repro: FAIL — the stage-0 (seed0) build failed:");
+      err_prefixed(G_TMP + "/stage0.err");
+      remove_tree(G_TMP);
+      exit(1);
+    }
+  }
+
+  print("repro: step 1 — seedc under seed0 compiles parseonly.sd");
+  let build_cmd = "cd " + q(G_ROOT) + " && " + q(stage0) + " " + q(seedc) +
+                  " -- " + q("tests/compiler/parseonly.sd") + " " +
+                  q(G_TMP + "/pc.elf") + " 2>" + q(G_TMP + "/build.err");
+  if run_secs(build_cmd, G_COMPILE_TIMEOUT) != 0 {
+    errln("repro: FAIL in build");
+    err_prefixed(G_TMP + "/build.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_xp(G_TMP + "/pc.elf");
+
+  print("repro: step 2 — reviewed golden AST vs binary AST");
+  let golden = G_ROOT + "/tests/compiler/goldens/repro_ast_m.out";
+  if !file_exists(golden) {
+    errln("repro: FAIL — golden missing (" + golden + ")");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let run_cmd = q(G_TMP + "/pc.elf") + " " + q(G_TMP + "/m.sd") + " >" +
+                q(G_TMP + "/got") + " 2>&1";
+  run_secs(run_cmd, G_COMPILE_TIMEOUT);
+  let got_text = read_or_empty(G_TMP + "/got");
+  let want_text = read_or_empty(golden);
+  if got_text != want_text {
+    run_sh("diff -u " + q(golden) + " " + q(G_TMP + "/got"));
+    errln("repro: FAIL — the binary produces an AST different from the golden");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("repro: ok (parser self-host, no Python)");
+  remove_tree(G_TMP);
+}
