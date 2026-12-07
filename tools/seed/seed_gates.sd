@@ -616,9 +616,40 @@ fn main() {
         }
       }
     }
-    run_gate("Windows release job",
-             G_ROOT + "/tests/release.ps1",
-             ref seedc_args, ref failures);
+    {
+      print("gates: Windows release job");
+      let rt_exe = G_ROOT + "/.build/seed_release_test_win.exe";
+      let rt_ok = 1;
+      if !file_exists(rt_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tools/seed/seed_release_test_win.sd");
+        push(ref a, rt_exe);
+        push(ref a, "windows");
+        let old_cwd_rt = cwd();
+        chdir(G_ROOT);
+        let rc_rt = run_stream(ref a);
+        chdir(old_cwd_rt);
+        if rc_rt != 0 || !file_exists(rt_exe) { rt_ok = 0; }
+      }
+      if rt_ok == 0 {
+        push(ref failures, "Windows release job (release gate tool build failed)");
+      } else {
+        let ra = List[string]();
+        push(ref ra, rt_exe);
+        push(ref ra, "--seedc");
+        push(ref ra, seedc);
+        let old_cwd_rt2 = cwd();
+        chdir(G_ROOT);
+        let rc_rt2 = run_stream(ref ra);
+        chdir(old_cwd_rt2);
+        if rc_rt2 != 0 {
+          push(ref failures, "Windows release job (exit " + str(rc_rt2) + ")");
+        }
+      }
+    }
     {
       print("gates: Windows installer preflight (machine)");
       let mc_exe = G_ROOT + "/.build/seed_machine.exe";

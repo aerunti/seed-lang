@@ -133,7 +133,7 @@ For a complete release, use the job:
 It runs pack → sign → verify → silent per-user install → run → uninstall and
 writes `release/release.json` with each artifact's SHA-256, signer thumbprint
 and verification status. `--self-signed` creates a throwaway certificate for
-gates (`tests/release.ps1`). `tools/seed/seed_sxs_majors.sd` proves two major versions
+gates (`tools/seed/seed_release_test_win.sd`). `tools/seed/seed_sxs_majors.sd` proves two major versions
 (`libname-1.dll`, `libname-2.dll`) coexist in one directory with two apps.
 
 ### Installer signature preflight and scopes
