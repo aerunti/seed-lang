@@ -468,8 +468,8 @@ test-doc: toolchain seed-tools
 test-native-macos: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_TEST_TARGET=macos-arm64 $(SEED_NATIVE_BIN)
 
-macos-x86-64-smoke: toolchain $(SEED_MACOS_X86_64_SMOKE_BIN)
-	$(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_SMOKE_BIN)
+macos-x86-64-smoke: toolchain
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_SMOKE_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_SMOKE_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_x86_64_smoke.sd --; fi
 
 macos-x86-64-corpus:
 	bash tests/macos_x86_64_corpus.sh

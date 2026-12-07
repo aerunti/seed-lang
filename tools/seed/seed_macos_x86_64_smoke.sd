@@ -303,6 +303,20 @@ fn make_fat(base: string) {
   chmod_x(fat);
 }
 
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
 fn main() {
   let root = env("SEED_ROOT");
   if len(root) == 0 { root = "."; }
@@ -529,7 +543,8 @@ fn main() {
              "arena-growth output differs");
 
   // TCP loopback: two processes
-  let port = clock_monotonic_ms() % 8000 + 41000;
+  let port = to_int(trim(cap_sh("echo $((41000 + $(date +%s) % 8000))")),
+                    41000);
   write_file(G_TMP + "/server.sd",
     "fn main() {\n" +
     "  match net_listen(" + str(port) + ") {\n" +
@@ -568,7 +583,7 @@ fn main() {
          q(G_TMP + "/srv.out") + " 2>" + q(G_TMP + "/srv.err") +
          " & echo $! >" + q(srv_pidf));
   G_SPID = trim(read_or_empty(srv_pidf));
-  sleep_ms(1000);
+  run_sh("sleep 1");
   let cli_cmd = q(G_TMP + "/m5_client") + " >" + q(G_TMP + "/cli.out") +
                 " 2>" + q(G_TMP + "/cli.err");
   if run_secs(cli_cmd, 60) != 0 {
@@ -577,7 +592,7 @@ fn main() {
   }
   let wi = 0;
   while wi < 100 && run_sh("kill -0 " + G_SPID + " 2>/dev/null") == 0 {
-    sleep_ms(100);
+    run_sh("sleep 0.1");
     wi = wi + 1;
   }
   kill_server();
