@@ -182,7 +182,7 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
   checklist are in [CODE_SIGNING.md](CODE_SIGNING.md)) and explicit per-thread
   activation contexts for plugins; private per-user assemblies already cover
   ordinary apps.
-- The Windows release job (`tools/release_windows.ps1`) packs, signs, verifies,
+- The Windows release job (`tools/seed/seed_release_windows.sd`) packs, signs, verifies,
   installs, runs and uninstalls an app and records `release.json`;
   `tools/seed/seed_sxs_majors.sd` covers two major versions side by side.
 - The generated installer verifies its own Authenticode signature before

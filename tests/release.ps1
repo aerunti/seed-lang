@@ -71,10 +71,15 @@ fn main() { unsafe { print(seed_add(2, 3)); print(seed_mul(4, 5)); } }
     }
 
     $out = Join-Path $Work 'release'
-    & (Join-Path $Root 'tools/release_windows.ps1') `
-        -Exe (Join-Path $Work 'app.exe') -Libs (Join-Path $Work 'libmath-1.dll') `
-        -Name 'ReleaseDemo' -Version '1.0.0' -Out $out -Seedc $Seedc -Iscc $Iscc `
-        -SelfSigned -ExpectedOutput "5`n20"
+    $RelExe = Join-Path $Root '.build/seed_release_windows.exe'
+    if (-not (Test-Path -LiteralPath $RelExe -PathType Leaf)) {
+        & $Seedc (Join-Path $Root 'tools/seed/seed_release_windows.sd') $RelExe windows
+        if ($LASTEXITCODE -ne 0) { Fail 'release tool build failed' }
+    }
+    $env:SEED_ROOT = $Root
+    & $RelExe --exe (Join-Path $Work 'app.exe') --libs (Join-Path $Work 'libmath-1.dll') `
+        --name 'ReleaseDemo' --version '1.0.0' --out $out --seedc $Seedc --iscc $Iscc `
+        --self-signed --expected-output "5`n20"
     if ($LASTEXITCODE -ne 0) { Fail 'the release job failed' }
 
     $recordPath = Join-Path $out 'release.json'

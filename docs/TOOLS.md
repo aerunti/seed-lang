@@ -125,14 +125,14 @@ open source — is in [CODE_SIGNING.md](CODE_SIGNING.md).
 For a complete release, use the job:
 
 ```powershell
-pwsh tools/release_windows.ps1 -Exe build/app.exe -Libs build/libname-1.dll `
-  -Name App -Version 1.0.0 -Out release `
-  -CertificateThumbprint <thumb> -TimestampServer <url> -ExpectedOutput "ok"
+.build\seed_release_windows.exe --exe build/app.exe --libs build/libname-1.dll `
+  --name App --version 1.0.0 --out release `
+  --cert-thumbprint <thumb> --timestamp-server <url> --expected-output "ok"
 ```
 
 It runs pack → sign → verify → silent per-user install → run → uninstall and
 writes `release/release.json` with each artifact's SHA-256, signer thumbprint
-and verification status. `-SelfSigned` creates a throwaway certificate for
+and verification status. `--self-signed` creates a throwaway certificate for
 gates (`tests/release.ps1`). `tools/seed/seed_sxs_majors.sd` proves two major versions
 (`libname-1.dll`, `libname-2.dll`) coexist in one directory with two apps.
 

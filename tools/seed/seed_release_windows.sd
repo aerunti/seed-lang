@@ -1,0 +1,809 @@
+// seed_release_windows.sd — the Windows release job (port of
+// tools/release_windows.ps1).
+//
+//   seed_release_windows --exe APP.exe --name NAME [--libs a.dll,b.dll]
+//       [--version VER] [--out DIR] [--icon app.ico] [--seedc PATH]
+//       [--iscc PATH] [--self-signed] [--cert-thumbprint THUMB]
+//       [--timestamp-server URL] [--expected-output TEXT] [--skip-install]
+//
+// Steps: seed pack (payload + ZIP + installer) -> Authenticode sign
+// -> verify signatures -> silent per-user install -> run ->
+// uninstall -> write release.json with artifact hashes and the
+// verification result.
+//
+// Env: SEED_ROOT (default "."), TEMP/TMP.
+import "vendor/process.sd";
+import "vendor/sha256.sd";
+
+let G_ROOT = ".";
+let G_WORK = "";
+let G_CERT = "";
+let G_PWSH = "";
+let G_SEQ = 0;
+let G_INSTALL_DIR = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn lower_byte(c: int) -> int {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn lower(s: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    out = out + str(rune(lower_byte(byte_at(s, i))));
+    i = i + 1;
+  }
+  return out;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn backslash(p: string) -> string {
+  return replace_all(p, "/", "\\");
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let tries = 0;
+  while tries < 10 {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    push(ref a, "rmdir /s /q \"" + backslash(path) + "\" >nul 2>nul");
+    process_run(a);
+    match read_dir(path) {
+      Result.Ok(t) => {
+        let why = t;
+        if len(why) >= 0 { sleep_ms(100); }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { return; }
+        sleep_ms(100);
+      }
+    }
+    tries = tries + 1;
+  }
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  if starts(p, "/") { return p; }
+  if len(p) > 2 && byte_at(p, 1) == 58 { return p; }
+  return slash(cwd()) + "/" + p;
+}
+
+fn leaf(p: string) -> string {
+  let q = slash(p);
+  let i = len(q) - 1;
+  while i >= 0 && byte_at(q, i) != 47 { i = i - 1; }
+  return q[i + 1 .. len(q)];
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = split_char(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = slash(trim(get(ref dirs, i)));
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn find_pwsh() -> string {
+  let found = find_in_path("pwsh.exe");
+  if len(found) > 0 { return found; }
+  let local = env("LOCALAPPDATA");
+  if len(local) > 0 {
+    return slash(local) + "/Microsoft/WindowsApps/pwsh.exe";
+  }
+  return "pwsh";
+}
+
+fn ps_quote(s: string) -> string {
+  return "'" + replace_all(s, "'", "''") + "'";
+}
+
+fn pwsh_command(cmd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/ps-" + str(G_SEQ) + ".out";
+  let errf = G_WORK + "/ps-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + G_PWSH + "\" -NoProfile -Command \"" +
+                cmd + "\" >\"" + backslash(outf) + "\" 2>\"" +
+                backslash(errf) + "\"";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let old_cwd = cwd();
+  chdir(G_WORK);
+  let rc = process_run_timeout(argv, 600000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn ps_out() -> string {
+  return read_or_empty(G_WORK + "/ps-" + str(G_SEQ) + ".out");
+}
+
+fn inv_stream(file: string, ref args: List[string], cwd: string) -> int {
+  let a = List[string]();
+  push(ref a, file);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  let old_cwd = cwd();
+  chdir(cwd);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn inv_cap(file: string, ref args: List[string], cwd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/cap-" + str(G_SEQ) + ".out";
+  let errf = G_WORK + "/cap-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + backslash(outf) + "\" 2>\"" +
+            backslash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 600000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn cap_out() -> string {
+  return read_or_empty(G_WORK + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn trim_end_crlf(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn join_lines(text: string, sep: string) -> string {
+  let ls = lines_of(trim_end_crlf(text));
+  let out = "";
+  let i = 0;
+  while i < len(ls) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref ls, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn cleanup() {
+  if len(G_INSTALL_DIR) > 0 { remove_tree(G_INSTALL_DIR); }
+  if len(G_CERT) > 0 {
+    pwsh_command("Remove-Item -LiteralPath " +
+                 ps_quote("Cert:\\CurrentUser\\My\\" + G_CERT) +
+                 " -Force -ErrorAction SilentlyContinue");
+    G_CERT = "";
+  }
+}
+
+fn fail(msg: string) {
+  errln("release: " + msg);
+  cleanup();
+  remove_tree(G_WORK);
+  exit(1);
+}
+
+fn json_escape(s: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 34);
+    } else if c == 92 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 92);
+    } else if c == 10 {
+      append_bytes(ref out, "\\n");
+    } else if c == 13 {
+      append_bytes(ref out, "\\r");
+    } else if c == 9 {
+      append_bytes(ref out, "\\t");
+    } else if c == 60 {
+      append_bytes(ref out, "\\u003c");
+    } else if c == 62 {
+      append_bytes(ref out, "\\u003e");
+    } else if c == 38 {
+      append_bytes(ref out, "\\u0026");
+    } else if c == 39 {
+      append_bytes(ref out, "\\u0027");
+    } else if c < 32 {
+      append_bytes(ref out, "\\u00");
+      let hex = "0123456789abcdef";
+      append_u8(ref out, byte_at(hex, (c >> 4) & 15));
+      append_u8(ref out, byte_at(hex, c & 15));
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn pad2(v: int) -> string {
+  if v < 10 { return "0" + str(v); }
+  return str(v);
+}
+
+fn utc_now() -> string {
+  // yyyy-MM-ddTHH:mm:ssZ from epoch milliseconds (civil-from-days).
+  let secs = clock_epoch_ms() / 1000;
+  let days = secs / 86400;
+  let tod = secs % 86400;
+  let hh = tod / 3600;
+  let mm = (tod % 3600) / 60;
+  let ss = tod % 60;
+  let z = days + 719468;
+  let era = z / 146097;
+  let doe = z - era * 146097;
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  let y0 = yoe + era * 400;
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  let mp = (5 * doy + 2) / 153;
+  let d = doy - (153 * mp + 2) / 5 + 1;
+  let m = mp + 3;
+  let y = y0;
+  if m > 12 {
+    m = m - 12;
+    y = y0 + 1;
+  }
+  let ys = str(y);
+  while len(ys) < 4 { ys = "0" + ys; }
+  return ys + "-" + pad2(m) + "-" + pad2(d) + "T" + pad2(hh) + ":" +
+         pad2(mm) + ":" + pad2(ss) + "Z";
+}
+
+fn payload_files(payload: string) -> List[string] {
+  let out = List[string]();
+  match read_dir(payload) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        let name = l;
+        let kind = "";
+        if tab > 0 {
+          name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+        }
+        if kind != "d" && len(name) > 0 { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+  let i2 = 0;
+  while i2 < len(out) {
+    let j2 = i2 + 1;
+    while j2 < len(out) {
+      if cmp_str(get(ref out, j2), get(ref out, i2)) < 0 {
+        let t = get(ref out, i2);
+        set(ref out, i2, get(ref out, j2));
+        set(ref out, j2, t);
+      }
+      j2 = j2 + 1;
+    }
+    i2 = i2 + 1;
+  }
+  return out;
+}
+
+fn cmp_str(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    let x = lower_byte(byte_at(a, i));
+    let y = lower_byte(byte_at(b, i));
+    if x < y { return 0 - 1; }
+    if x > y { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn main() {
+  if env("OS") != "Windows_NT" {
+    errln("release: the Windows release job runs on Windows only");
+    exit(1);
+  }
+  G_PWSH = find_pwsh();
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let exe_arg = "";
+  let libs_arg = "";
+  let name = "";
+  let version = "1.0.0";
+  let out_arg = "";
+  let icon_arg = "";
+  let seedc_arg = "";
+  let iscc_arg = "";
+  let self_signed = 0;
+  let thumb_arg = "";
+  let ts_arg = "";
+  let expected = "";
+  let skip_install = 0;
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--exe" && ai + 1 < len(all) {
+      exe_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--libs" && ai + 1 < len(all) {
+      libs_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--name" && ai + 1 < len(all) {
+      name = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--version" && ai + 1 < len(all) {
+      version = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--out" && ai + 1 < len(all) {
+      out_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--icon" && ai + 1 < len(all) {
+      icon_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--seedc" && ai + 1 < len(all) {
+      seedc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--iscc" && ai + 1 < len(all) {
+      iscc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--self-signed" {
+      self_signed = 1;
+      ai = ai + 1;
+    } else if a == "--cert-thumbprint" && ai + 1 < len(all) {
+      thumb_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--timestamp-server" && ai + 1 < len(all) {
+      ts_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--expected-output" && ai + 1 < len(all) {
+      expected = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--skip-install" {
+      skip_install = 1;
+      ai = ai + 1;
+    } else {
+      errln("usage: seed_release_windows --exe APP.exe --name NAME [--libs a.dll,b.dll] [--version VER] [--out DIR] [--icon app.ico] [--seedc PATH] [--iscc PATH] [--self-signed] [--cert-thumbprint THUMB] [--timestamp-server URL] [--expected-output TEXT] [--skip-install]");
+      exit(2);
+    }
+  }
+  if len(exe_arg) == 0 || len(name) == 0 {
+    errln("usage: seed_release_windows --exe APP.exe --name NAME [--libs a.dll,b.dll] [--version VER] [--out DIR] [--icon app.ico] [--seedc PATH] [--iscc PATH] [--self-signed] [--cert-thumbprint THUMB] [--timestamp-server URL] [--expected-output TEXT] [--skip-install]");
+    exit(2);
+  }
+  let out_dir = out_arg;
+  if len(out_dir) == 0 { out_dir = cwd() + "/release"; }
+  out_dir = absolutize(out_dir);
+  let seedc = seedc_arg;
+  if len(seedc) == 0 { seedc = G_ROOT + "/.build/seedc.exe"; }
+  seedc = absolutize(seedc);
+
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = "."; }
+  G_WORK = slash(tbase) + "/seed-release-cap-" +
+           str(clock_epoch_ms()) + "-" + str(clock_monotonic_ms());
+  mkdir_p(G_WORK);
+  G_INSTALL_DIR = slash(tbase) + "/seed-release-" +
+                  str(clock_epoch_ms()) + "-" + str(clock_monotonic_ms());
+
+  if self_signed == 1 {
+    let crc = pwsh_command(
+      "(New-SelfSignedCertificate -Type CodeSigningCert " +
+      "-Subject " + ps_quote("CN=Seed Release Test " + name) + " " +
+      "-CertStoreLocation 'Cert:\\CurrentUser\\My').Thumbprint");
+    thumb_arg = trim(ps_out());
+    if crc != 0 || len(thumb_arg) == 0 {
+      fail("self-signed certificate creation failed");
+    }
+    G_CERT = thumb_arg;
+  } else if len(trim(thumb_arg)) > 0 {
+    let crc2 = pwsh_command(
+      "if (Get-Item -LiteralPath " +
+      ps_quote("Cert:\\CurrentUser\\My\\" + thumb_arg) +
+      " -ErrorAction SilentlyContinue) { 'found' } else { 'missing' }");
+    if crc2 != 0 || trim(ps_out()) != "found" {
+      fail("certificate not found: " + thumb_arg);
+    }
+    G_CERT = thumb_arg;
+  }
+
+  let pack_exe = G_ROOT + "/.build/seed_pack.exe";
+  if !file_exists(pack_exe) {
+    let ba = List[string]();
+    push(ref ba, G_ROOT + "/tools/seed/seed_pack.sd");
+    push(ref ba, pack_exe);
+    push(ref ba, "windows");
+    let brc = inv_stream(seedc, ref ba, G_ROOT);
+    if brc != 0 || !file_exists(pack_exe) {
+      fail("seed pack tool build failed");
+    }
+  }
+  let pa = List[string]();
+  push(ref pa, "--exe");
+  push(ref pa, exe_arg);
+  push(ref pa, "--name");
+  push(ref pa, name);
+  push(ref pa, "--version");
+  push(ref pa, version);
+  push(ref pa, "--out");
+  push(ref pa, out_dir);
+  push(ref pa, "--installer");
+  push(ref pa, "--sign");
+  push(ref pa, "--seedc");
+  push(ref pa, seedc);
+  if len(libs_arg) > 0 {
+    push(ref pa, "--libs");
+    push(ref pa, libs_arg);
+  }
+  if len(icon_arg) > 0 {
+    push(ref pa, "--icon");
+    push(ref pa, icon_arg);
+  }
+  if len(iscc_arg) > 0 {
+    push(ref pa, "--iscc");
+    push(ref pa, iscc_arg);
+  }
+  if len(thumb_arg) > 0 {
+    push(ref pa, "--cert-thumbprint");
+    push(ref pa, thumb_arg);
+  }
+  if len(ts_arg) > 0 {
+    push(ref pa, "--timestamp-server");
+    push(ref pa, ts_arg);
+  }
+  if run_exe_args(pack_exe, ref pa) != 0 { fail("seed pack failed"); }
+
+  let payload = out_dir + "/" + name + "-" + version + "-x86_64-windows";
+  let setup = out_dir + "/" + name + "-" + version + "-setup.exe";
+  let app = payload + "/" + name + ".exe";
+  if !file_exists(app) { fail("payload app missing: " + app); }
+  if !file_exists(setup) { fail("installer missing: " + setup); }
+
+  let signed = List[string]();
+  let pfiles = payload_files(payload);
+  let fi = 0;
+  while fi < len(pfiles) {
+    let fn2 = get(ref pfiles, fi);
+    if ends(lower(fn2), ".exe") || ends(lower(fn2), ".dll") {
+      push(ref signed, payload + "/" + fn2);
+    }
+    fi = fi + 1;
+  }
+  push(ref signed, setup);
+
+  let art_files = List[string]();
+  let art_hashes = List[string]();
+  let art_bytes = List[int]();
+  let art_signers = List[string]();
+  let art_statuses = List[string]();
+  let si2 = 0;
+  while si2 < len(signed) {
+    let sp = get(ref signed, si2);
+    pwsh_command("$s = Get-AuthenticodeSignature -LiteralPath " +
+                 ps_quote(sp) +
+                 "; @($s.SignerCertificate.Thumbprint, $s.Status.ToString()) -join '|'");
+    let sig = trim(ps_out());
+    let bar = index_of_sub(sig, "|", 0);
+    let signer = sig;
+    let status = "";
+    if bar >= 0 {
+      signer = sig[0 .. bar];
+      status = sig[bar + 1 .. len(sig)];
+    }
+    if len(signer) == 0 { fail("unsigned artifact: " + sp); }
+    if len(thumb_arg) > 0 && lower(signer) != lower(thumb_arg) {
+      fail("wrong signer on " + sp);
+    }
+    push(ref art_files, leaf(sp));
+    push(ref art_hashes, sha256_hex(read_file(sp)));
+    push(ref art_bytes, len(read_file(sp)));
+    push(ref art_signers, signer);
+    push(ref art_statuses, status);
+    si2 = si2 + 1;
+  }
+
+  let installed = 0;
+  let output = "";
+  if skip_install == 0 {
+    let ia = List[string]();
+    push(ref ia, "/VERYSILENT");
+    push(ref ia, "/SUPPRESSMSGBOXES");
+    push(ref ia, "/NORESTART");
+    push(ref ia, "/CURRENTUSER");
+    push(ref ia, "/DIR=" + G_INSTALL_DIR);
+    let irc = inv_stream(setup, ref ia, cwd());
+    if irc != 0 { fail("installer failed (exit " + str(irc) + ")"); }
+    let installed_app = G_INSTALL_DIR + "/" + name + ".exe";
+    if !file_exists(installed_app) {
+      fail("installer did not place the app");
+    }
+    let no_args = List[string]();
+    let arc = inv_cap(installed_app, ref no_args, G_INSTALL_DIR);
+    if arc != 0 { fail("installed app failed (exit " + str(arc) + ")"); }
+    output = join_lines(cap_out(), "\n");
+    if len(expected) > 0 && output != expected {
+      fail("unexpected output: [" + output + "]");
+    }
+    let uninstaller = G_INSTALL_DIR + "/unins000.exe";
+    if !file_exists(uninstaller) { fail("uninstaller missing"); }
+    let ua = List[string]();
+    push(ref ua, "/VERYSILENT");
+    push(ref ua, "/SUPPRESSMSGBOXES");
+    push(ref ua, "/NORESTART");
+    let urc = inv_stream(uninstaller, ref ua, cwd());
+    if urc != 0 { fail("uninstaller failed (exit " + str(urc) + ")"); }
+    installed = 1;
+  }
+
+  let ml = List[string]();
+  push(ref ml, "{");
+  push(ref ml, "  \"schema\": 1,");
+  push(ref ml, "  \"name\": \"" + json_escape(name) + "\",");
+  push(ref ml, "  \"version\": \"" + json_escape(version) + "\",");
+  push(ref ml, "  \"target\": \"x86_64-windows\",");
+  push(ref ml, "  \"signed\": true,");
+  push(ref ml, "  \"signer\": \"" + json_escape(thumb_arg) + "\",");
+  if installed == 1 {
+    push(ref ml, "  \"installed\": true,");
+  } else {
+    push(ref ml, "  \"installed\": false,");
+  }
+  push(ref ml, "  \"output\": \"" + json_escape(output) + "\",");
+  if len(art_files) == 0 {
+    push(ref ml, "  \"artifacts\": [],");
+  } else {
+    push(ref ml, "  \"artifacts\": [");
+    let aj = 0;
+    while aj < len(art_files) {
+      push(ref ml, "    {");
+      push(ref ml, "      \"file\": \"" +
+           json_escape(get(ref art_files, aj)) + "\",");
+      push(ref ml, "      \"sha256\": \"" +
+           json_escape(get(ref art_hashes, aj)) + "\",");
+      push(ref ml, "      \"bytes\": " + str(get(ref art_bytes, aj)) + ",");
+      push(ref ml, "      \"signer\": \"" +
+           json_escape(get(ref art_signers, aj)) + "\",");
+      push(ref ml, "      \"status\": \"" +
+           json_escape(get(ref art_statuses, aj)) + "\"");
+      if aj + 1 < len(art_files) {
+        push(ref ml, "    },");
+      } else {
+        push(ref ml, "    }");
+      }
+      aj = aj + 1;
+    }
+    push(ref ml, "  ],");
+  }
+  push(ref ml, "  \"generated\": \"" + utc_now() + "\"");
+  push(ref ml, "}");
+  let record_text = "";
+  let mj = 0;
+  while mj < len(ml) {
+    if mj > 0 { record_text = record_text + "\r\n"; }
+    record_text = record_text + get(ref ml, mj);
+    mj = mj + 1;
+  }
+  record_text = record_text + "\r\n";
+  let record_path = out_dir + "/release.json";
+  write_file(record_path, record_text);
+  print("release: artifacts in " + out_dir);
+  print("release: record " + record_path);
+  cleanup();
+  remove_tree(G_WORK);
+  print("release: ok");
+}
+
+fn run_exe_args(exe: string, ref args: List[string]) -> int {
+  let a = List[string]();
+  push(ref a, exe);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  return proc_run(a);
+}
