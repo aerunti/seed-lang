@@ -1,0 +1,436 @@
+// seed_runtime_limits.sd — runtime limits the corpus never reaches:
+// allocator growth past the 256 MiB floor (36M pushes), exhaustion under an
+// address-space limit as a defined failure (not a signal), every print path
+// checking its write result (/dev/full and closed stdout must die with the
+// I/O diagnostic), nested-slice bounds from local/computed/borrowed bases,
+// and interrupted/partial writes preserved by the retrying writer.
+//
+// Env: SEED_ROOT, SEEDC/SEEDC_BIN (prebuilt copy), COLD_CHAIN_ONLY=1, CC.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEEDC = "";
+let G_TIMEOUT_BIN = "";
+let G_FAIL = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn setup_compiler() {
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    let cp = List[string]();
+    push(ref cp, "cp");
+    push(ref cp, pre);
+    push(ref cp, G_TMP + "/seedc");
+    proc_run_shell(cp);
+    chmod_x(G_TMP + "/seedc");
+    G_SEEDC = G_TMP + "/seedc";
+    print("runtime-limits: using prebuilt compiler");
+    return;
+  }
+  print("runtime-limits: building the compiler from the cold chain");
+  let seed0 = G_TMP + "/seed0";
+  let err1 = G_TMP + "/stage0.err";
+  let cc_cmd = q(env_or_cc()) + " -std=c11 -O2 -I " +
+               q(G_ROOT + "/bootstrap") + " " + q(G_ROOT + "/bootstrap") +
+               "/*.c -o " + q(seed0) + " 2>" + q(err1);
+  if run_secs(cc_cmd, 600) != 0 {
+    errln("runtime-limits: FAIL — stage-0 build failed");
+    errln("  " + trim(read_or_empty(err1)));
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let err2 = G_TMP + "/self.err";
+  let self_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) +
+                 " compiler/seedc.sd -- compiler/seedc.sd " +
+                 q(G_TMP + "/seedc") + " 2>" + q(err2);
+  if run_secs(self_cmd, 600) != 0 {
+    errln("runtime-limits: FAIL — seedc did not compile under seed0");
+    errln("  " + trim(read_or_empty(err2)));
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_x(G_TMP + "/seedc");
+  G_SEEDC = G_TMP + "/seedc";
+}
+
+fn check_compile(name: string, src: string) {
+  let cmd = q(G_SEEDC) + " " + q(src) + " " + q(G_TMP + "/" + name + ".elf") +
+            " 2>" + q(G_TMP + "/" + name + ".err");
+  if run_secs(cmd, 120) != 0 {
+    errln("runtime-limits: FAIL — " + name + " did not compile");
+    errln("  " + trim(read_or_empty(G_TMP + "/" + name + ".err")));
+    G_FAIL = 1;
+    return;
+  }
+  chmod_x(G_TMP + "/" + name + ".elf");
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("runtime-limits: cannot create a temporary directory"); }
+  find_timeout();
+  setup_compiler();
+
+  // 1. growth: 36M pushes = 288 MiB, past the 256 MiB floor
+  write_file(G_TMP + "/grow.sd",
+    "fn main() {\n" +
+    "  let l = List[int]();\n" +
+    "  let i = 0;\n" +
+    "  while i < 36000000 {\n" +
+    "    push(ref l, i);\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  print(len(l));\n" +
+    "  print(get(ref l, 35999999));\n" +
+    "}\n");
+  check_compile("grow", G_TMP + "/grow.sd");
+  if G_FAIL == 0 {
+    let cmd = q(G_TMP + "/grow.elf") + " >" + q(G_TMP + "/grow.out") +
+              " 2>" + q(G_TMP + "/grow.err");
+    let rc = run_secs(cmd, 120);
+    let out = trim(read_or_empty(G_TMP + "/grow.out"));
+    if rc != 0 || out != "36000000\n35999999" {
+      errln("runtime-limits: FAIL — growth case: rc=" + str(rc) +
+            " out=[" + out + "]");
+      G_FAIL = 1;
+    } else {
+      print("runtime-limits: ok — arena grew past the 256 MiB floor");
+    }
+  }
+
+  // 2. exhaustion: 1.6 GB wanted under a 400 MB address space. Fail closed.
+  write_file(G_TMP + "/oom.sd",
+    "fn main() {\n" +
+    "  let l = List[int]();\n" +
+    "  let i = 0;\n" +
+    "  while i < 200000000 {\n" +
+    "    push(ref l, i);\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  print(len(l));\n" +
+    "}\n");
+  check_compile("oom", G_TMP + "/oom.sd");
+  if G_FAIL == 0 {
+    let cmd = "(ulimit -v 400000; " + q(G_TMP + "/oom.elf") + ") >" +
+              q(G_TMP + "/oom.out") + " 2>" + q(G_TMP + "/oom.err");
+    let rc = run_secs(cmd, 120);
+    let out = trim(read_or_empty(G_TMP + "/oom.out") +
+                   read_or_empty(G_TMP + "/oom.err"));
+    if rc != 1 || out != "seedc: out of memory or invalid size" {
+      errln("runtime-limits: FAIL — exhaustion case: rc=" + str(rc) +
+            " out=[" + out + "]");
+      G_FAIL = 1;
+    } else {
+      print("runtime-limits: ok — exhaustion is a defined failure, not a signal");
+    }
+  }
+
+  // 3. output: a full device and a closed descriptor are defined failures
+  write_file(G_TMP + "/out.sd",
+    "fn main() {\n" +
+    "  print(1);\n" +
+    "  print(\"two\");\n" +
+    "  print(true);\n" +
+    "  print('c');\n" +
+    "  print(2.0);\n" +
+    "  print(bytes(\"zz\"));\n" +
+    "}\n");
+  check_compile("out", G_TMP + "/out.sd");
+  if G_FAIL == 0 {
+    let ncmd = q(G_TMP + "/out.elf") + " >" + q(G_TMP + "/out.out") +
+               " 2>" + q(G_TMP + "/out.err");
+    run_secs(ncmd, 30);
+    if trim(read_or_empty(G_TMP + "/out.out")) !=
+       "1\ntwo\ntrue\nc\n2\nzz" {
+      errln("runtime-limits: FAIL — output case does not print normally");
+      G_FAIL = 1;
+    }
+    let hows = List[string]();
+    push(ref hows, "full");
+    push(ref hows, "closed");
+    let hi = 0;
+    while hi < len(hows) {
+      let how = get(ref hows, hi);
+      let fcmd = "";
+      if how == "full" {
+        fcmd = q(G_TMP + "/out.elf") + " >/dev/full 2>" +
+               q(G_TMP + "/out.run.err");
+      } else {
+        fcmd = q(G_TMP + "/out.elf") + " >&- 2>" +
+               q(G_TMP + "/out.run.err");
+      }
+      let rc = run_secs(fcmd, 30);
+      let out = trim(read_or_empty(G_TMP + "/out.run.err"));
+      if rc != 1 || out != "seedc: I/O error or file too large" {
+        errln("runtime-limits: FAIL — " + how + " stdout: rc=" +
+              str(rc) + " out=[" + out + "]");
+        G_FAIL = 1;
+      }
+      hi = hi + 1;
+    }
+    if G_FAIL == 0 {
+      print("runtime-limits: ok — a failed write is a defined failure");
+    }
+  }
+
+  // nested slices reject invalid bounds from local/computed/borrowed bases
+  write_file(G_TMP + "/slice.expected.err",
+             "seedc: index out of bounds in List\n");
+  let shapes = List[string]();
+  push(ref shapes, "local");
+  push(ref shapes, "computed");
+  push(ref shapes, "borrowed");
+  let bounds_list = List[string]();
+  push(ref bounds_list, "0..4");
+  push(ref bounds_list, "-1..1");
+  push(ref bounds_list, "2..1");
+  let si = 0;
+  while si < len(shapes) {
+    let shape = get(ref shapes, si);
+    let bi = 0;
+    while bi < len(bounds_list) {
+      let bounds = get(ref bounds_list, bi);
+      let program = "";
+      if shape == "local" {
+        program = "fn main() { let b = bytes(\"abc\"); print(str(b[0..3][" +
+                  bounds + "])); }\n";
+      } else if shape == "computed" {
+        program = "fn main() { print(str(bytes(\"abc\")[0..3][" +
+                  bounds + "])); }\n";
+      } else {
+        program = "fn probe(ref b: bytes) { print(str(b[0..3][" + bounds +
+                  "])); } fn main() { let b = bytes(\"abc\"); probe(ref b); }\n";
+      }
+      let mangled = Buf();
+      let mi = 0;
+      while mi < len(bounds) {
+        if byte_at(bounds, mi) == 46 {
+          append_u8(ref mangled, 95);
+        } else {
+          append_u8(ref mangled, byte_at(bounds, mi));
+        }
+        mi = mi + 1;
+      }
+      let name = "slice-" + shape + "-" + str(bytes(mangled));
+      write_file(G_TMP + "/" + name + ".sd", program);
+      check_compile(name, G_TMP + "/" + name + ".sd");
+      if G_FAIL == 0 {
+        let rcmd = q(G_TMP + "/" + name + ".elf") + " >" +
+                   q(G_TMP + "/" + name + ".out") + " 2>" +
+                   q(G_TMP + "/" + name + ".run.err");
+        let rc = run_secs(rcmd, 10);
+        let out_empty = len(read_or_empty(G_TMP + "/" + name + ".out")) == 0;
+        let err_ok = run_sh("cmp -s " +
+                            q(G_TMP + "/slice.expected.err") + " " +
+                            q(G_TMP + "/" + name + ".run.err")) == 0;
+        if rc != 1 || !out_empty || !err_ok {
+          errln("runtime-limits: FAIL — " + name +
+                ": expected bounds failure, got exit " + str(rc));
+          G_FAIL = 1;
+        }
+      }
+      bi = bi + 1;
+    }
+    si = si + 1;
+  }
+  if G_FAIL == 0 {
+    print("runtime-limits: ok — nested local/computed/borrowed slices reject invalid bounds");
+  }
+
+  // interrupted/partial writes preserve output (write-trace harness)
+  write_file(G_TMP + "/partial-write.sd",
+             "fn main() { print(\"partial write test\"); }\n");
+  check_compile("partial-write", G_TMP + "/partial-write.sd");
+  let trace_cmd = q(env_or_cc()) + " -std=c11 -O2 -Wall -Wextra " +
+                  q(G_ROOT + "/tests/partial_write_trace.c") + " -o " +
+                  q(G_TMP + "/write-trace");
+  if run_secs(trace_cmd, 120) != 0 {
+    errln("runtime-limits: FAIL — could not build write tracer");
+    G_FAIL = 1;
+  } else if G_FAIL == 0 {
+    let wcmd = q(G_TMP + "/write-trace") + " " +
+               q(G_TMP + "/partial-write.elf") + " >" +
+               q(G_TMP + "/write.out") + " 2>" + q(G_TMP + "/write.err");
+    let rc = run_secs(wcmd, 10);
+    if rc != 0 ||
+       trim(read_or_empty(G_TMP + "/write.out")) != "partial write test" {
+      errln("runtime-limits: FAIL — interrupted/partial write: exit " +
+            str(rc));
+      G_FAIL = 1;
+    } else {
+      print("runtime-limits: ok — interrupted and partial writes preserve output");
+    }
+  }
+
+  write_file(G_TMP + "/partial-int.sd",
+             "fn main() { print(123456789); }\n");
+  check_compile("partial-int", G_TMP + "/partial-int.sd");
+  if G_FAIL == 0 {
+    let wcmd = q(G_TMP + "/write-trace") + " " +
+               q(G_TMP + "/partial-int.elf") + " >" +
+               q(G_TMP + "/write-int.out") + " 2>" +
+               q(G_TMP + "/write-int.err");
+    let rc = run_secs(wcmd, 10);
+    if rc != 0 ||
+       trim(read_or_empty(G_TMP + "/write-int.out")) != "123456789" {
+      errln("runtime-limits: FAIL — interrupted/partial integer write: exit " +
+            str(rc));
+      G_FAIL = 1;
+    } else {
+      print("runtime-limits: ok — interrupted and partial integer writes preserve output");
+    }
+  }
+
+  if G_FAIL != 0 {
+    errln("runtime-limits: FAIL");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("runtime-limits: ok (growth, exhaustion, output)");
+  remove_tree(G_TMP);
+}

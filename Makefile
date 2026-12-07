@@ -37,6 +37,10 @@ SEED_IO_BIN := $(abspath $(BUILD_DIR)/seed_seedc_io)
 SEED_ALLOC_BIN := $(abspath $(BUILD_DIR)/seed_seedc_alloc)
 SEED_TASKS_THREADS_BIN := $(abspath $(BUILD_DIR)/seed_tasks_threads)
 SEED_ARENA_RECLAIM_BIN := $(abspath $(BUILD_DIR)/seed_arena_reclaim)
+SEED_RUNTIME_LIMITS_BIN := $(abspath $(BUILD_DIR)/seed_runtime_limits)
+SEED_PARALLEL_FOR_BIN := $(abspath $(BUILD_DIR)/seed_parallel_for)
+SEED_TASK_ARENA_BIN := $(abspath $(BUILD_DIR)/seed_task_arena)
+SEED_TASK_ALLOCATOR_BIN := $(abspath $(BUILD_DIR)/seed_task_allocator)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -266,7 +270,31 @@ $(SEED_ARENA_RECLAIM_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools
 	chmod +x $(SEED_ARENA_RECLAIM_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_ARENA_RECLAIM_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN)
+$(SEED_RUNTIME_LIMITS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_runtime_limits.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_runtime_limits.sd $(SEED_RUNTIME_LIMITS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_RUNTIME_LIMITS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_RUNTIME_LIMITS_BIN))
+
+$(SEED_PARALLEL_FOR_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_parallel_for.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_parallel_for.sd $(SEED_PARALLEL_FOR_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_PARALLEL_FOR_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_PARALLEL_FOR_BIN))
+
+$(SEED_TASK_ARENA_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_task_arena.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_task_arena.sd $(SEED_TASK_ARENA_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_TASK_ARENA_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_TASK_ARENA_BIN))
+
+$(SEED_TASK_ALLOCATOR_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_task_allocator.sd tests/task_allocator/hook.txt
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_task_allocator.sd $(SEED_TASK_ALLOCATOR_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_TASK_ALLOCATOR_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_TASK_ALLOCATOR_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN)
 	@echo "seed-tools: ready"
 
 symbols: toolchain seed-tools
@@ -275,17 +303,17 @@ symbols: toolchain seed-tools
 arena-reclaim: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_ARENA_RECLAIM_BIN)
 
-task-arena:
-	bash tests/task_arena.sh
+task-arena: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_TASK_ARENA_BIN)
 
-task-allocator:
-	bash tests/task_allocator.sh
+task-allocator: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_TASK_ALLOCATOR_BIN)
 
 tasks-threads: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_TASKS_THREADS_BIN)
 
-parallel-for:
-	bash tests/parallel_for.sh
+parallel-for: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_PARALLEL_FOR_BIN)
 
 beginner-kit:
 	bash tests/beginner_kit.sh
@@ -381,8 +409,8 @@ install-check: toolchain seed-tools
 intersections: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_INTERSECTIONS_BIN)
 
-runtime-limits:
-	bash tests/runtime_limits.sh
+runtime-limits: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_RUNTIME_LIMITS_BIN)
 
 truncation: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_TRUNCATION_BIN)

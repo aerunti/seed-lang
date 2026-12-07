@@ -1,0 +1,117 @@
+  if node.name == "allocator_probe" {
+    lower_push(ref em, REG_DIV);
+    emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);
+    lower_push(ref em, REG_ARG0);
+    let pi = 0;
+    while pi < 6 {
+      let preg = 6;
+      if pi == 1 { preg = 2; }
+      if pi >= 2 { preg = pi + 6; }
+      lower_movi(ref em, preg, 101 + pi, 1);
+      pi = pi + 1;
+    }
+    pcall(ref em, ref patches, g_rt_alloc);
+    lower_push(ref em, REG_ACC);
+    lower_movi(ref em, REG_DIV, 0, 1);
+    pi = 0;
+    let pbit = 1;
+    while pi < 6 {
+      let preg = 6;
+      if pi == 1 { preg = 2; }
+      if pi >= 2 { preg = pi + 6; }
+      let preserved = nlabel(ref labels);
+      lower_movi(ref em, REG_ACC, 101 + pi, 1);
+      let rex = 0x48;
+      if preg >= 8 { rex = 0x49; }
+      eb(ref em, rex); eb(ref em, 0x39); eb(ref em, 0xc0 + preg % 8);
+      pjcc(ref em, ref patches, 0x84, preserved);
+      eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xcb); e32(ref em, pbit);
+      bindl(ref em, ref labels, preserved);
+      pi = pi + 1;
+      pbit = pbit * 2;
+    }
+    let request_ok = nlabel(ref labels);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 8);
+    eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc7);
+    pjcc(ref em, ref patches, 0x84, request_ok);
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xcb); e32(ref em, 64);
+    bindl(ref em, ref labels, request_ok);
+    lower_pop(ref em, REG_ACC);
+    let bad_base = nlabel(ref labels);
+    let probe_done = nlabel(ref labels);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+    pjcc(ref em, ref patches, 0x8e, bad_base);
+    emit_desk_load(ref em, ref patches, 0x48, 0x0d);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x51); eb(ref em, 72);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc2); eb(ref em, 16);
+    eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xd0);
+    pjcc(ref em, ref patches, 0x82, bad_base);
+    lower_mov(ref em, REG_RDX, REG_ACC);
+    eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0x14); eb(ref em, 0x24);
+    pjcc(ref em, ref patches, 0x82, bad_base);
+    eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x51); eb(ref em, 8);
+    pjcc(ref em, ref patches, 0x87, bad_base);
+    eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x11);
+    pjcc(ref em, ref patches, 0x85, bad_base);
+    pjmp(ref em, ref patches, probe_done);
+    bindl(ref em, ref labels, bad_base);
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xcb); e32(ref em, 128);
+    bindl(ref em, ref labels, probe_done);
+    lower_pop(ref em, REG_ARG0);
+    lower_mov(ref em, REG_ACC, REG_DIV);
+    lower_pop(ref em, REG_DIV);
+    return;
+  }
+  if node.name == "free_segments" {
+    let locked = nlabel(ref labels);
+    let bad_link = nlabel(ref labels);
+    let bad_size = nlabel(ref labels);
+    let cycle = nlabel(ref labels);
+    let walk = nlabel(ref labels);
+    let finished = nlabel(ref labels);
+    emit_desk_load(ref em, ref patches, 0x4c, 0x05);
+    eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0x78); eb(ref em, 40); eb(ref em, 0);
+    pjcc(ref em, ref patches, 0x85, locked);
+    lower_movi(ref em, REG_ACC, 0, 1);
+    eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 48);
+    bindl(ref em, ref labels, walk);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+    pjcc(ref em, ref patches, 0x84, finished);
+    pjcc(ref em, ref patches, 0x88, bad_link);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 64);
+    pjcc(ref em, ref patches, 0x83, cycle);
+    lower_mov(ref em, REG_RDX, REG_IDX);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc2); eb(ref em, 16);
+    pjcc(ref em, ref patches, 0x82, bad_link);
+    eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x10);
+    pjcc(ref em, ref patches, 0x87, bad_link);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x51); eb(ref em, 8);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xd2);
+    pjcc(ref em, ref patches, 0x8e, bad_size);
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xc2); e32(ref em, 4095);
+    pjcc(ref em, ref patches, 0x85, bad_size);
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa); e32(ref em, 524288);
+    pjcc(ref em, ref patches, 0x87, bad_size);
+    eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xca);
+    pjcc(ref em, ref patches, 0x82, bad_link);
+    eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x10);
+    pjcc(ref em, ref patches, 0x87, bad_link);
+    eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc0);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x09);
+    pjmp(ref em, ref patches, walk);
+    bindl(ref em, ref labels, locked);
+    lower_movi(ref em, REG_ACC, 0 - 1, 1);
+    pjmp(ref em, ref patches, finished);
+    bindl(ref em, ref labels, bad_link);
+    lower_movi(ref em, REG_ACC, 0 - 2, 1);
+    pjmp(ref em, ref patches, finished);
+    bindl(ref em, ref labels, bad_size);
+    lower_movi(ref em, REG_ACC, 0 - 3, 1);
+    pjmp(ref em, ref patches, finished);
+    bindl(ref em, ref labels, cycle);
+    lower_movi(ref em, REG_ACC, 0 - 4, 1);
+    bindl(ref em, ref labels, finished);
+    return;
+  }

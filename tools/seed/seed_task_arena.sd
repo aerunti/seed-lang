@@ -1,0 +1,467 @@
+// seed_task_arena.sd — a task allocates from its OWN arena, and that arena
+// is a hard ceiling: the desk's growable word is 0 for a task chunk, so a
+// task outgrowing it fails closed with the memory diagnostic. Controls:
+// disabling the ceiling word (store 1) lets the 9 MiB task succeed, and a
+// task whose live counter starts at 1 fails the per-arena counter case.
+//
+// Env: SEED_ROOT, CC (default cc).
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_COUNTED = "";
+let G_QUIET = 0;
+
+fn errln(msg: string) {
+  if G_QUIET == 1 { return; }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn join_lines(ref xs: List[string], sep: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn err_lines_prefixed(path: string) {
+  let ls = lines(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn err_text_prefixed(text: string) {
+  let ls = lines(text);
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn build_compiler(src: string, out: string) -> bool {
+  let seed0 = G_TMP + "/seed0";
+  let err1 = G_TMP + "/s0.err";
+  let cc_cmd = q(env_or_cc()) + " -std=c11 -O2 -I " +
+               q(src + "/bootstrap") + " " + q(src + "/bootstrap") +
+               "/*.c -o " + q(seed0) + " 2>" + q(err1);
+  if run_secs(cc_cmd, 600) != 0 {
+    errln("task-arena: FAIL — stage-0 build");
+    err_lines_prefixed(err1);
+    return false;
+  }
+  let err2 = G_TMP + "/self.err";
+  let self_cmd = "cd " + q(src) + " && " + q(seed0) +
+                 " compiler/seedc.sd -- compiler/seedc.sd " + q(out) +
+                 " 2>" + q(err2);
+  if run_secs(self_cmd, 600) != 0 {
+    errln("task-arena: FAIL — seedc did not compile");
+    err_lines_prefixed(err2);
+    return false;
+  }
+  chmod_x(out);
+  return true;
+}
+
+fn compile_probe(srcname: string, elf: string, errf: string) -> bool {
+  let cmd = q(G_COUNTED) + " " + q(srcname) + " " + q(elf) +
+            " 2>" + q(errf);
+  if run_secs(cmd, 120) != 0 { return false; }
+  chmod_x(elf);
+  return true;
+}
+
+fn run_task(bytes: int, expect: string) -> bool {
+  let program =
+    "fn big(n: int) -> int {\n" +
+    "  let b = buffer(n);\n" +
+    "  return len(b);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  print(mem_live());\n" +
+    "  let t = spawn big(" + str(bytes) + ");\n" +
+    "  print(\"main\");\n" +
+    "  print(join(t));\n" +
+    "  print(mem_live());\n" +
+    "}\n";
+  write_file(G_TMP + "/t.sd", program);
+  if !compile_probe(G_TMP + "/t.sd", G_TMP + "/t.elf", G_TMP + "/t.cc") {
+    errln("task-arena: FAIL — the " + str(bytes) + "-byte probe did not compile");
+    err_lines_prefixed(G_TMP + "/t.cc");
+    return false;
+  }
+  let cmd = q(G_TMP + "/t.elf") + " >" + q(G_TMP + "/t.out") +
+            " 2>" + q(G_TMP + "/t.err");
+  let rc = run_secs(cmd, 10);
+  let out = read_or_empty(G_TMP + "/t.out");
+  let err = read_or_empty(G_TMP + "/t.err");
+  let combined = out + err;
+  if expect == "oom" {
+    if rc == 0 {
+      errln("task-arena: FAIL — a " + str(bytes) +
+            "-byte task was accepted (its chunk limit is target-specific)");
+      err_text_prefixed(trim(combined));
+      return false;
+    }
+    if !contains(combined, "out of memory or invalid size") {
+      errln("task-arena: FAIL — a " + str(bytes) +
+            "-byte task died with [" + trim(combined) + "]");
+      return false;
+    }
+    return true;
+  }
+  if rc != 0 {
+    errln("task-arena: FAIL — a " + str(bytes) +
+          "-byte task failed (rc=" + str(rc) + ")");
+    err_text_prefixed(trim(combined));
+    return false;
+  }
+  let want = "0\nmain\n" + str(bytes) + "\n0";
+  let got = trim(out);
+  if got != want {
+    errln("task-arena: FAIL — a " + str(bytes) + "-byte task printed [" +
+          got + "]");
+    errln("  want [" + want + "]");
+    return false;
+  }
+  return true;
+}
+
+fn run_mem_case() -> bool {
+  let program =
+    "fn big(n: int) -> int {\n" +
+    "  let b = buffer(n);\n" +
+    "  print(mem_live());\n" +
+    "  return len(b);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  print(mem_live());\n" +
+    "  let t = spawn big(400000);\n" +
+    "  print(\"main\");\n" +
+    "  print(join(t));\n" +
+    "  print(mem_live());\n" +
+    "}\n";
+  write_file(G_TMP + "/m.sd", program);
+  if !compile_probe(G_TMP + "/m.sd", G_TMP + "/m.elf", G_TMP + "/m.cc") {
+    errln("task-arena: FAIL — the counter probe did not compile");
+    err_lines_prefixed(G_TMP + "/m.cc");
+    return false;
+  }
+  let cmd = q(G_TMP + "/m.elf") + " >" + q(G_TMP + "/m.out") +
+            " 2>" + q(G_TMP + "/m.err");
+  let rc = run_secs(cmd, 10);
+  let combined = read_or_empty(G_TMP + "/m.out") +
+                 read_or_empty(G_TMP + "/m.err");
+  if rc != 0 {
+    errln("task-arena: FAIL — the counter probe failed (rc=" + str(rc) + ")");
+    err_text_prefixed(trim(combined));
+    return false;
+  }
+  let want = "0\nmain\n400000\n400000\n0";
+  let got = trim(read_or_empty(G_TMP + "/m.out"));
+  if got != want {
+    errln("task-arena: FAIL — per-arena counters: got [" + got + "]");
+    errln("  want [" + want + "]");
+    return false;
+  }
+  return true;
+}
+
+fn mutate_desk(src_path: string, dst_path: string, needle: string,
+               replacement: string, comment_tail: string) -> bool {
+  let ls = lines(read_file(src_path));
+  let out = List[string]();
+  let hits = 0;
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if contains(line, needle) && ends(trim(line), comment_tail) {
+      let at = index_of(line, needle, 0);
+      push(ref out, line[0 .. at] + replacement +
+                    line[at + len(needle) .. len(line)] + " MUTANT");
+      hits = hits + 1;
+    } else {
+      push(ref out, line);
+    }
+    i = i + 1;
+  }
+  if hits != 1 { return false; }
+  write_file(dst_path, join_lines(ref out, "\n") + "\n");
+  return true;
+}
+
+fn copy_tree(dst: string) {
+  run_sh("mkdir -p " + q(dst + "/compiler") +
+         " && cp -r " + q(G_ROOT + "/bootstrap") + " " +
+         q(dst + "/bootstrap") + " && cp " + q(G_ROOT + "/compiler") +
+         "/*.sd " + q(dst + "/compiler") + "/");
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("task-arena: cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  print("task-arena: building the compiler");
+  if !build_compiler(G_ROOT, G_TMP + "/seedc") {
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  G_COUNTED = G_TMP + "/seedc";
+
+  print("task-arena: a task under its chunk runs and gives the memory back");
+  if !run_task(400000, "ok") { remove_tree(G_TMP); exit(1); }
+  print("task-arena: a task over its chunk fails closed");
+  if !run_task(9000000, "oom") { remove_tree(G_TMP); exit(1); }
+
+  print("task-arena: a task's counters are its own");
+  if !run_mem_case() { remove_tree(G_TMP); exit(1); }
+
+  print("task-arena: control — with the ceiling disabled the 9 MiB task must succeed");
+  copy_tree(G_TMP + "/mut");
+  if !mutate_desk(G_ROOT + "/compiler/cg_io_tasks.sd",
+                  G_TMP + "/mut/compiler/cg_io_tasks.sd",
+                  "desk_st_zero(ref em, 16)",
+                  "eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 16); e32(ref em, 1)",
+                  "// growable (no mmap growth)") {
+    errln("task-arena: FAIL — could not write the mutant");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if read_file(G_ROOT + "/compiler/cg_io_tasks.sd") ==
+     read_file(G_TMP + "/mut/compiler/cg_io_tasks.sd") {
+    errln("task-arena: FAIL — the mutation did not apply (the control would prove nothing)");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if !build_compiler(G_TMP + "/mut", G_TMP + "/seedc_mut") {
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  G_COUNTED = G_TMP + "/seedc_mut";
+  if !run_task(9000000, "ok") {
+    errln("task-arena: FAIL — the control still refused the over-chunk task: the gate is not testing the ceiling");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("task-arena: control 1 passed (the mutant lets the over-chunk task through)");
+
+  print("task-arena: control 2 — a task whose live counter starts at 1 must fail the counter case");
+  copy_tree(G_TMP + "/mut2");
+  if !mutate_desk(G_ROOT + "/compiler/cg_io_tasks.sd",
+                  G_TMP + "/mut2/compiler/cg_io_tasks.sd",
+                  "desk_st_zero(ref em, 24)",
+                  "eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); e32(ref em, 1)",
+                  "// live") {
+    errln("task-arena: FAIL — could not write the second mutant");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if !build_compiler(G_TMP + "/mut2", G_TMP + "/seedc_mut2") {
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  G_COUNTED = G_TMP + "/seedc_mut2";
+  G_QUIET = 1;
+  let mem_ok = run_mem_case();
+  G_QUIET = 0;
+  if mem_ok {
+    errln("task-arena: FAIL — the counter case passed with a task whose live starts at 1: it is not testing the counter");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("task-arena: ok2 (the counters are per arena: a task starting at live=1 fails the case)");
+  remove_tree(G_TMP);
+}

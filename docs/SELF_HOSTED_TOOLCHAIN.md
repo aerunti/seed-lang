@@ -122,8 +122,12 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/seedc_alloc.sh` | `tools/seed/seed_seedc_alloc.sd` | diferencial no `evolua`: exit 0 e mesma linha final (limite 64 MiB, crescimento, `-1`/`INT64_MAX` fechados, 34×2 MiB) |
 | `tests/tasks_threads.sh` | `tools/seed/seed_tasks_threads.sd` | diferencial no `evolua`: exit 0 e mesmas linhas (timings variam por execução); speedup 2 tarefas, 4 arenas, reuse 2000, escapes, panic, pool limitado, `task_join_any`/`task_any_ready` |
 | `tests/arena_reclaim.sh` | `tools/seed/seed_arena_reclaim.sd` | diferencial no `evolua`: saída idêntica (`diff` vazio) sobre os 12 casos, 15 mutantes, release-first envenenado e probes de scan; `instrument.awk` fica como gerador externo, como os `.awk` do fuzz |
+| `tests/runtime_limits.sh` | `tools/seed/seed_runtime_limits.sd` | diferencial no `evolua`: exit 0 e mesmas linhas (growth 288 MiB, exhaustion sob `ulimit -v`, `/dev/full`/fd fechado, slices aninhados, write-trace) |
+| `tests/parallel_for.sh` | `tools/seed/seed_parallel_for.sd` | diferencial no `evolua`: exit 0 e mesmas linhas (timings variam); exatamente-uma-vez, overlap, `lock xadd`, ranges pequenos, `r13`, recusa aninhada, reduce exato |
+| `tests/task_arena.sh` | `tools/seed/seed_task_arena.sd` | diferencial no `evolua`: saída idêntica; mutantes do teto (offset 16) e do contador (offset 24) por transformação direta em `cg_io_tasks.sd` |
+| `tests/task_allocator.sh` | `tools/seed/seed_task_allocator.sd` | diferencial no `evolua`: exit 0 e mesmas linhas; hook de injeção como fixture `tests/task_allocator/hook.txt`, mutantes `first`/`r9` por transforms em Seed |
 
-O gate final hoje lista **85** scripts `.sh`/`.ps1` no `seed-lang` (110 com
+O gate final hoje lista **81** scripts `.sh`/`.ps1` no `seed-lang` (106 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
