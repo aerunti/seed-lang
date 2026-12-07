@@ -96,6 +96,7 @@ fn main() {
               }
               print(net_read(s, 64));
               close(c);
+              let waited = net_wait_readable(s, s, 2000);
               match net_try_read(s, 64) {
                 Result.Ok(chunk) => {
                   if chunk == "" { print("try eof"); }

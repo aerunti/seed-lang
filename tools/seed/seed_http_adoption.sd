@@ -525,6 +525,7 @@ fn main() {
     "      let response = \"\";\n" +
     "      let done = 0;\n" +
     "      while done == 0 {\n" +
+    "        let waited = net_wait_readable(c, c, 5000);\n" +
     "        match net_try_read(c, 4096) {\n" +
     "          Result.Ok(chunk) => {\n" +
     "            if chunk == \"\" { done = 1; }\n" +

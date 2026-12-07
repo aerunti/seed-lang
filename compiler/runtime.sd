@@ -5492,6 +5492,9 @@ pub fn emit_rt_net_try_read(ref em: Buf, ref labels: List[int],
   // construct Result.Err. Bound allocations to 1 MiB per call.
   let invalid = nlabel(ref labels);
   let retry = nlabel(ref labels);
+  let poll_retry = nlabel(ref labels);
+  let blocked = nlabel(ref labels);
+  let poll_fail = nlabel(ref labels);
   let ioerr = nlabel(ref labels);
   let done = nlabel(ref labels);
   eb(ref em, 0x53);                                              // push rbx
@@ -5503,6 +5506,25 @@ pub fn emit_rt_net_try_read(ref em: Buf, ref labels: List[int],
   pjcc(ref em, ref patches, 0x8c, invalid);                      // jl
   rx_cmpi(ref em, 12, 1048576);
   pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  // A "try" read must never block: poll with timeout 0 first and return
+  // -EAGAIN when nothing is ready. A caller that wants to wait uses
+  // net_wait_readable before this call. Without the gate read(2) blocks on
+  // a blocking socket, so a read loop stalls until the peer times out.
+  rx_subi(ref em, 4, 16);
+  bindl(ref em, ref labels, poll_retry);
+  eb(ref em, 0x89); eb(ref em, 0x1c); eb(ref em, 0x24);          // mov [rsp],ebx
+  rx_sti32(ref em, 4, 4, 1);                                     // POLLIN
+  rx_movr(ref em, 7, 4);                                         // rdi = pollfds
+  rx_movi(ref em, 6, 1);                                         // nfds = 1
+  rx_xorrr(ref em, 2, 2);                                        // timeout = 0
+  rx_movi(ref em, 0, 7);                                         // SYS_poll
+  net_os_enter(ref em, SYS_POLL);
+  rx_cmpi(ref em, 0, 0 - 4);                                     // EINTR
+  pjcc(ref em, ref patches, 0x84, poll_retry);
+  rx_addi(ref em, 4, 16);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, poll_fail);                    // js -> -errno
+  pjcc(ref em, ref patches, 0x84, blocked);                      // je -> not ready
   rx_movr(ref em, 7, 12);
   pcall(ref em, ref patches, g_rt_alloc);                        // chunk
   rx_movr(ref em, 13, 0);
@@ -5536,6 +5558,11 @@ pub fn emit_rt_net_try_read(ref em: Buf, ref labels: List[int],
   rx_movi64(ref em, 0, 0 - 1);
   rx_st(ref em, 0, 13, 0 - 8);
   rx_movr(ref em, 0, 3);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, blocked);
+  rx_movi64(ref em, 0, 0 - 11);                                   // -EAGAIN
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, poll_fail);
   bindl(ref em, ref labels, done);
   eb(ref em, 0x41); eb(ref em, 0x5d);
   eb(ref em, 0x41); eb(ref em, 0x5c);
