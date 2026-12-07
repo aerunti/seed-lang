@@ -258,14 +258,31 @@ fn main() {
 
   let build_seedc = G_ROOT + "/.build/seedc";
   if !file_exists(build_seedc) {
-    errln("macos-x86-64-corpus: .build/seedc is required");
-    exit(1);
+    // Intel hosts have no .build/seedc from the toolchain (only the cross
+    // artifact); build a native x86-64 seedc the self-host way.
+    let seed0early = G_ROOT + "/bootstrap/seed0";
+    if !file_exists(seed0early) {
+      run_sh("make -C " + q(G_ROOT + "/bootstrap") + " seed0");
+    }
+    run_sh("mkdir -p " + q(G_ROOT + "/.build"));
+    let gcmd = q(seed0early) + " " + q(G_ROOT + "/compiler/seedc.sd") +
+               " -- " + q(G_ROOT + "/compiler/seedc.sd") + " " +
+               q(build_seedc) + " macos-x86-64";
+    if run_sh(gcmd) != 0 || !file_exists(build_seedc) {
+      errln("macos-x86-64-corpus: .build/seedc is required");
+      exit(1);
+    }
+    chmod_x(build_seedc);
+    run_sh("codesign --force --sign - " + q(build_seedc) +
+           " >/dev/null 2>&1 || true");
   }
   let app = G_ROOT + "/.build/seed_native";
+  let app_target = "macos-arm64";
+  if arch != "arm64" { app_target = "macos-x86-64"; }
   if !file_exists(app) {
     let bcmd = q(build_seedc) + " " +
                q(G_ROOT + "/tools/seed/seed_native.sd") + " " +
-               q(app) + " macos-arm64";
+               q(app) + " " + app_target;
     if run_sh(bcmd) != 0 { exit(1); }
     chmod_x(app);
     run_sh("codesign --force --sign - " + q(app) +
