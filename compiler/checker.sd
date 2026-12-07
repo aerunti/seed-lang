@@ -1932,7 +1932,8 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       }
       if node.name == "net_udp_send_to6" && k == 4 {
         if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
-           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_STR ||
+           (expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_STR &&
+            expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_BYTES) ||
            expr_tag(get(ref kids, 2), ref nodes, ref slots) != TAG_BYTES ||
            expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 {
           die("seedc: check: net_udp_send_to6 expects (fd, string payload, IPv6 bytes[16], port) in '" + g_ck_fn + "'");
@@ -1946,7 +1947,8 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       }
       if node.name == "net_udp_send_to" && k == 4 {
         if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
-           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_STR ||
+           (expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_STR &&
+            expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_BYTES) ||
            expr_tag(get(ref kids, 2), ref nodes, ref slots) != TAG_BYTES ||
            expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 {
           die("seedc: check: net_udp_send_to expects (fd, string payload, IPv4 bytes, port) in '" + g_ck_fn + "'");

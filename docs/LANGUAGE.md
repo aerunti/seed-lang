@@ -1129,9 +1129,9 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_udp_bind(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on exactly four network-order IPv4 octets; `SO_REUSEADDR`; the handle is ready for `recvfrom`/`sendto` |
 | `net_udp_bind6(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on 16 network-order IPv6 octets; `SO_REUSEADDR` |
 | `net_udp_recv_from6(fd, max)` | `(int, int) -> Result[string, string]` | one datagram with an 18-byte peer prefix (16 IPv6 octets + port, network order); `max` is 1..65507 |
-| `net_udp_send_to6(fd, payload, address, port)` | `(int, string, bytes, int) -> Result[int, string]` | sends one datagram to 16 IPv6 octets and port; returns the byte count |
+| `net_udp_send_to6(fd, payload, address, port)` | `(int, string|bytes, bytes, int) -> Result[int, string]` | sends one datagram to 16 IPv6 octets and port; returns the byte count |
 | `net_udp_recv_from(fd, max)` | `(int, int) -> Result[string, string]` | one datagram as a string prefixed with 6 peer bytes (IPv4 in network order + port in network order); `max` is 1..65507 |
-| `net_udp_send_to(fd, payload, address, port)` | `(int, string, bytes, int) -> Result[int, string]` | sends one datagram to the four IPv4 octets and port; returns the byte count |
+| `net_udp_send_to(fd, payload, address, port)` | `(int, string|bytes, bytes, int) -> Result[int, string]` | sends one datagram to the four IPv4 octets and port; returns the byte count |
 | `net_listen6(address, port)` | `(bytes, int) -> Result[file, string]` | requires 16 network-order IPv6 octets; IPv6 TCP listener |
 | `net_accept(l)` | `(file) -> Result[file, string]` | blocking accept; `EINTR` retries inside the stub; the accepted socket gets `TCP_NODELAY` |
 | `net_wait_readable(a, b, ms)` | `(file, file, int) -> Result[int, string]` | Linux `poll(2)` for two listeners; returns readiness bits 1/2, 0 on timeout; timeout is 0..600000 ms |

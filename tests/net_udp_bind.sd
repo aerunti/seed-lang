@@ -19,7 +19,12 @@ fn main() {
       }
       match net_udp_bind(address, base + 1) {
         Result.Ok(send_sock) => {
-          match net_udp_send_to(send_sock, "ping", address, base) {
+          let payload = buffer(4);
+          payload[0] = 112;
+          payload[1] = 105;
+          payload[2] = 110;
+          payload[3] = 103;
+          match net_udp_send_to(send_sock, payload, address, base) {
             Result.Ok(sent) => {
               if sent != 4 { die("udp: send count " + str(sent)); }
             }

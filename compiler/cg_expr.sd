@@ -2625,10 +2625,27 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);
     lower_push(ref em, REG_ACC);
-    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
-              ref patches, ref flabels, rt, ref next_slot);
-    lower_ld(ref em, REG_ARG1, REG_ACC, 0);
-    lower_ld8(ref em, REG_RDX, REG_ACC, 8);
+    let pnode = get(ref nodes, get(ref kids, 1));
+    let ptag = expr_tag(get(ref kids, 1), ref nodes, ref slots);
+    if ptag == TAG_BYTES {
+      if pnode.kind != N_VAR || !has(ref slots, pnode.name) {
+        die("seedc: check: net_udp_send_to* requires a local bytes payload");
+      }
+      let enc = slot_of(ref slots, pnode.name);
+      if is_refslot(enc) || is_gslot(enc) {
+        die("seedc: check: net_udp_send_to* requires a local bytes payload");
+      }
+      lower_ld32(ref em, REG_ARG1, REG_FP, slot_addr(enc) - 8);
+      lower_ld32(ref em, REG_RDX, REG_FP, slot_addr(enc));
+    } else if ptag == TAG_STR {
+      emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_ld(ref em, REG_ARG1, REG_ACC, 0);
+      lower_ld8(ref em, REG_RDX, REG_ACC, 8);
+      mem_str_arg_temp(ref em, get(ref kids, 1), ref nodes, ref next_slot);
+    } else {
+      die("seedc: check: net_udp_send_to* expects a string or bytes payload");
+    }
     lower_push(ref em, REG_RDX);
     lower_push(ref em, REG_ARG1);
     emit_expr(ref em, get(ref kids, 2), ref nodes, ref slots, ref labels,
@@ -2652,10 +2669,27 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);
     lower_push(ref em, REG_ACC);                              // fd
-    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
-              ref patches, ref flabels, rt, ref next_slot);
-    lower_ld(ref em, REG_ARG1, REG_ACC, 0);                   // payload ptr
-    lower_ld8(ref em, REG_RDX, REG_ACC, 8);                   // payload length
+    let pnode = get(ref nodes, get(ref kids, 1));
+    let ptag = expr_tag(get(ref kids, 1), ref nodes, ref slots);
+    if ptag == TAG_BYTES {
+      if pnode.kind != N_VAR || !has(ref slots, pnode.name) {
+        die("seedc: check: net_udp_send_to* requires a local bytes payload");
+      }
+      let enc = slot_of(ref slots, pnode.name);
+      if is_refslot(enc) || is_gslot(enc) {
+        die("seedc: check: net_udp_send_to* requires a local bytes payload");
+      }
+      lower_ld32(ref em, REG_ARG1, REG_FP, slot_addr(enc) - 8);
+      lower_ld32(ref em, REG_RDX, REG_FP, slot_addr(enc));
+    } else if ptag == TAG_STR {
+      emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_ld(ref em, REG_ARG1, REG_ACC, 0);
+      lower_ld8(ref em, REG_RDX, REG_ACC, 8);
+      mem_str_arg_temp(ref em, get(ref kids, 1), ref nodes, ref next_slot);
+    } else {
+      die("seedc: check: net_udp_send_to* expects a string or bytes payload");
+    }
     lower_push(ref em, REG_RDX);
     lower_push(ref em, REG_ARG1);
     emit_expr(ref em, get(ref kids, 2), ref nodes, ref slots, ref labels,
