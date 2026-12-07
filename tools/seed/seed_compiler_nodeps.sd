@@ -1,0 +1,136 @@
+// seed_compiler_nodeps.sd — Milestone B gate: the required paths (build
+// the compiler, recompile the corpus, test, negative controls, cold
+// chain) run with no Python visible on PATH. The PATH sandbox links
+// every standard binary except python*/pypy*, and a tripwire refuses
+// to run if an interpreter is still reachable.
+//
+// Env: SEED_ROOT.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_SANDBOX = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_SANDBOX = trim(proc_capture_shell(mt));
+  if len(G_SANDBOX) == 0 {
+    errln("nodeps: FAIL — cannot create the sandbox directory");
+    exit(1);
+  }
+
+  let bin = G_SANDBOX + "/bin";
+  run_sh("mkdir -p " + q(bin));
+
+  let dirs = List[string]();
+  push(ref dirs, "/usr/local/bin");
+  push(ref dirs, "/usr/bin");
+  push(ref dirs, "/bin");
+  let di = 0;
+  while di < len(dirs) {
+    let d = get(ref dirs, di);
+    if file_exists(d) {
+      run_sh("find " + q(d) + " -maxdepth 1 ! -type d ! \\( -name 'python*' " +
+             "-o -name 'pypy*' -o -name '*.py' \\) -exec ln -sf {} " +
+             q(bin + "/") + " \\; 2>/dev/null");
+    }
+    di = di + 1;
+  }
+
+  if run_sh("env PATH=" + q(bin) +
+            " bash -c 'command -v python python3 pypy pypy3' " +
+            ">/dev/null 2>&1") == 0 {
+    errln("nodeps: FAIL — a Python interpreter is reachable in the sandbox");
+    remove_tree(G_SANDBOX);
+    exit(1);
+  }
+  print("nodeps: sandbox PATH has no Python interpreter");
+
+  let rc = run_sh("env PATH=" + q(bin) + " SHELL=" + q(bin + "/bash") +
+                  " make -C " + q(G_ROOT) +
+                  " compiler test-native control-native compiler-cold " +
+                  "seedbuild");
+  remove_tree(G_SANDBOX);
+  if rc == 0 {
+    print("nodeps: ok — required paths (compiler, test-native, " +
+          "control-native, compiler-cold, seedbuild) built and tested " +
+          "with no Python installed-path");
+    exit(0);
+  }
+  errln("nodeps: FAIL — a required path needed Python or broke in the sandbox");
+  exit(1);
+}
