@@ -63,7 +63,7 @@ first shared-library slice; see the
 [shared-library plan](docs/SHARED_LIBS_PLAN.md). Windows project/store
 packaging and a wider exported ABI are still ahead.
 
-For Windows end users, `pwsh tools/seed_pack.ps1 -Project DIR -Installer`
+For Windows end users, `.build\seed_pack.exe --project DIR --installer`
 produces a portable ZIP and a standard installer with a directory page, an
 all-users/current-user choice and an uninstall entry in Programs and Features;
 see [docs/TOOLS.md](docs/TOOLS.md).

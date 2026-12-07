@@ -1,6 +1,6 @@
 # Windows code signing
 
-Status: the signing pipeline is implemented (`tools/seed_pack.ps1 -Sign`,
+Status: the signing pipeline is implemented (`tools/seed/seed_pack.sd --sign`,
 `tools/release_windows.ps1`, `tests/pack.ps1`, `tests/release.ps1`); the
 production credential is the remaining external dependency. This page records
 how to obtain one, with emphasis on the free open-source route.
@@ -123,7 +123,7 @@ certificate. With SignPath the flow becomes:
    per-user install/smoke test and publishes the signed artifacts.
 
 This needs a "pack unsigned, sign externally, finalize" mode in
-`tools/seed_pack.ps1`; the local `-Sign` path stays for the self-signed gates.
+`tools/seed/seed_pack.sd`; the local `--sign` path stays for the self-signed gates.
 No private key ever enters the repository or a build artifact.
 
 ## Alternatives
@@ -191,7 +191,7 @@ Process for an OV certificate issued to Aerun:
    Signing). The private key is generated in the hardware and never exported.
 5. Install the token/cloud client on the signing machine. With a token or a
    CSP-exposed HSM the certificate appears in `Cert:\CurrentUser\My`, so the
-   current `seed_pack.ps1 -Sign -CertificateThumbprint` path works.
+   current `seed_pack --sign --cert-thumbprint` path works.
 6. Sign every `.exe`/`.dll` and the installer with SHA-256 and an RFC 3161
    timestamp (`http://timestamp.digicert.com` or the CA's server). The
    timestamp keeps existing releases valid after the certificate expires.
@@ -200,7 +200,7 @@ Process for an OV certificate issued to Aerun:
 8. Renew before the ~459-day expiry; the CA reissues (and may ship a new
    token). Signing is post-build: never sign and then modify the PE.
 
-If Aerun picks a cloud HSM, add a `signtool` backend to `tools/seed_pack.ps1`:
+If Aerun picks a cloud HSM, add a `signtool` backend to `tools/seed/seed_pack.sd`:
 the providers sign through their own client/API, not through
 `Set-AuthenticodeSignature`. The local `-Sign` path stays for the self-signed
 gates. Azure Artifact Signing uses `signtool` with its dlib and a metadata

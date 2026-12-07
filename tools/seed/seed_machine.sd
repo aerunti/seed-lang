@@ -548,30 +548,34 @@ fn main() {
   }
 
   let dist = G_WORK + "/dist";
+  let pack_exe = G_ROOT + "/.build/seed_pack.exe";
+  if !file_exists(pack_exe) {
+    let pba = List[string]();
+    push(ref pba, G_ROOT + "/tools/seed/seed_pack.sd");
+    push(ref pba, pack_exe);
+    push(ref pba, "windows");
+    inv_stream(G_SEEDC, ref pba, G_ROOT);
+  }
+  if !file_exists(pack_exe) { fail("seed pack failed"); }
   let pa = List[string]();
-  push(ref pa, G_PWSH);
-  push(ref pa, "-NoProfile");
-  push(ref pa, "-ExecutionPolicy");
-  push(ref pa, "Bypass");
-  push(ref pa, "-File");
-  push(ref pa, G_ROOT + "/tools/seed_pack.ps1");
-  push(ref pa, "-Exe");
+  push(ref pa, pack_exe);
+  push(ref pa, "--exe");
   push(ref pa, G_WORK + "/app.exe");
-  push(ref pa, "-Libs");
+  push(ref pa, "--libs");
   push(ref pa, G_WORK + "/libmath-1.dll");
-  push(ref pa, "-Name");
+  push(ref pa, "--name");
   push(ref pa, "MachineDemo");
-  push(ref pa, "-Version");
+  push(ref pa, "--version");
   push(ref pa, "1.0.0");
-  push(ref pa, "-Out");
+  push(ref pa, "--out");
   push(ref pa, dist);
-  push(ref pa, "-Installer");
-  push(ref pa, "-Iscc");
+  push(ref pa, "--installer");
+  push(ref pa, "--iscc");
   push(ref pa, G_ISCC);
-  push(ref pa, "-Seedc");
+  push(ref pa, "--seedc");
   push(ref pa, G_SEEDC);
-  push(ref pa, "-Sign");
-  push(ref pa, "-CertificateThumbprint");
+  push(ref pa, "--sign");
+  push(ref pa, "--cert-thumbprint");
   push(ref pa, G_CERT);
   if proc_run(pa) != 0 { fail("seed pack failed"); }
 

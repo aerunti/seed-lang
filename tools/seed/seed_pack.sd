@@ -1,0 +1,1199 @@
+// seed_pack.sd — build a Windows distribution for a Seed app (port
+// of tools/seed_pack.ps1).
+//
+//   seed_pack --project DIR [--out DIR] [--name NAME] [--version VER]
+//             [--publisher NAME] [--exe APP.exe] [--libs a.dll,b.dll]
+//             [--icon app.ico] [--installer] [--iscc PATH]
+//             [--seedc PATH] [--sign] [--cert-thumbprint THUMB]
+//             [--timestamp-server URL]
+//
+// Output:
+//   OUT/NAME-VERSION-x86_64-windows/          payload (app-local DLLs)
+//   OUT/NAME-VERSION-x86_64-windows.zip       portable ZIP
+//   OUT/NAME-VERSION-setup.exe                when --installer and Inno Setup exists
+//   OUT/NAME.iss                              the generated Inno Setup script
+//
+// Env: SEED_ROOT (default "."), SEEDC_BIN, LOCALAPPDATA, TEMP/TMP.
+import "vendor/process.sd";
+import "vendor/sha256.sd";
+
+let G_ROOT = ".";
+let G_OUT = "";
+let G_SEEDC = "";
+let G_PWSH = "";
+let G_CAPDIR = "";
+let G_SEQ = 0;
+let G_SIGN_THUMB = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn contains_ci(s: string, needle: string) -> bool {
+  let i = 0;
+  while i + len(needle) <= len(s) {
+    let j = 0;
+    while j < len(needle) &&
+          lower_byte(byte_at(s, i + j)) == lower_byte(byte_at(needle, j)) {
+      j = j + 1;
+    }
+    if j == len(needle) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn lower_byte(c: int) -> int {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn lower(s: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    out = out + str(rune(lower_byte(byte_at(s, i))));
+    i = i + 1;
+  }
+  return out;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn backslash(p: string) -> string {
+  return replace_all(p, "/", "\\");
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn fail(msg: string) {
+  errln("seed pack: " + msg);
+  exit(1);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + backslash(path) + "\"");
+  process_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn is_dir(path: string) -> bool {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return true; }
+      return true;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return false; }
+      return false;
+    }
+  }
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  let rooted = starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = slash(cwd()) + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = split_char(p, 47);
+  let segs = List[string]();
+  let idx = 0;
+  while idx < len(parts) {
+    let seg = get(ref parts, idx);
+    idx = idx + 1;
+    if seg == "" || seg == "." {
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+  }
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
+fn leaf(p: string) -> string {
+  let q = slash(p);
+  let i = len(q) - 1;
+  while i >= 0 && byte_at(q, i) != 47 { i = i - 1; }
+  return q[i + 1 .. len(q)];
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = split_char(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = slash(trim(get(ref dirs, i)));
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn find_pwsh() -> string {
+  let found = find_in_path("pwsh.exe");
+  if len(found) > 0 { return found; }
+  let local = env("LOCALAPPDATA");
+  if len(local) > 0 {
+    return slash(local) + "/Microsoft/WindowsApps/pwsh.exe";
+  }
+  return "pwsh";
+}
+
+fn ps_quote(s: string) -> string {
+  return "'" + replace_all(s, "'", "''") + "'";
+}
+
+// Runs pwsh -NoProfile -Command <cmd> with capture files under
+// G_CAPDIR; caller reads ps_out()/ps_err().
+fn pwsh_command(cmd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_CAPDIR + "/ps-" + str(G_SEQ) + ".out";
+  let errf = G_CAPDIR + "/ps-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + G_PWSH + "\" -NoProfile -Command \"" +
+                cmd + "\" >\"" + backslash(outf) + "\" 2>\"" +
+                backslash(errf) + "\"";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let old_cwd = cwd();
+  chdir(G_CAPDIR);
+  let rc = process_run_timeout(argv, 600000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn ps_out() -> string {
+  return read_or_empty(G_CAPDIR + "/ps-" + str(G_SEQ) + ".out");
+}
+
+fn ps_err() -> string {
+  return read_or_empty(G_CAPDIR + "/ps-" + str(G_SEQ) + ".err");
+}
+
+fn run_stream(file: string, ref args: List[string], cwd: string) -> int {
+  let a = List[string]();
+  push(ref a, file);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  let old_cwd = cwd();
+  chdir(cwd);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn copy_file(src: string, dst: string) {
+  write_file(dst, read_file(src));
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if cmp_str(get(ref xs, j), get(ref xs, i)) < 0 {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn cmp_str(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    let x = lower_byte(byte_at(a, i));
+    let y = lower_byte(byte_at(b, i));
+    if x < y { return 0 - 1; }
+    if x > y { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn payload_files(payload: string) -> List[string] {
+  let out = List[string]();
+  match read_dir(payload) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        let name = l;
+        let kind = "";
+        if tab > 0 {
+          name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+        }
+        if kind != "d" && len(name) > 0 { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+  sort_strings(ref out);
+  return out;
+}
+
+fn json_escape(s: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 34);
+    } else if c == 92 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 92);
+    } else if c == 10 {
+      append_bytes(ref out, "\\n");
+    } else if c == 13 {
+      append_bytes(ref out, "\\r");
+    } else if c == 9 {
+      append_bytes(ref out, "\\t");
+    } else if c == 60 {
+      append_bytes(ref out, "\\u003c");
+    } else if c == 62 {
+      append_bytes(ref out, "\\u003e");
+    } else if c == 38 {
+      append_bytes(ref out, "\\u0026");
+    } else if c == 39 {
+      append_bytes(ref out, "\\u0027");
+    } else if c < 32 {
+      append_bytes(ref out, "\\u00");
+      let hex = "0123456789abcdef";
+      append_u8(ref out, byte_at(hex, (c >> 4) & 15));
+      append_u8(ref out, byte_at(hex, c & 15));
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn hex2(v: int) -> string {
+  let digits = "0123456789abcdef";
+  return str(rune(byte_at(digits, (v >> 4) & 15))) +
+         str(rune(byte_at(digits, v & 15)));
+}
+
+fn hex_n(v: int, width: int) -> string {
+  let digits = "0123456789abcdef";
+  let out = "";
+  let shift = (width - 1) * 4;
+  while shift >= 0 {
+    let nib = (v >> shift) & 15;
+    out = out + str(rune(byte_at(digits, nib)));
+    shift = shift - 4;
+  }
+  return out;
+}
+
+fn app_guid(name: string) -> string {
+  let hex = sha256_hex(lower(name));
+  let bs = List[int]();
+  let i = 0;
+  while i < 16 {
+    let hi = byte_at(hex, i * 2);
+    let lo = byte_at(hex, i * 2 + 1);
+    let hv = 0;
+    if hi >= 97 { hv = hi - 87; }
+    else if hi >= 48 { hv = hi - 48; }
+    let lv = 0;
+    if lo >= 97 { lv = lo - 87; }
+    else if lo >= 48 { lv = lo - 48; }
+    push(ref bs, hv * 16 + lv);
+    i = i + 1;
+  }
+  set(ref bs, 7, (get(ref bs, 7) & 15) | 80);
+  set(ref bs, 8, (get(ref bs, 8) & 63) | 128);
+  let d1 = get(ref bs, 0) | (get(ref bs, 1) << 8) |
+           (get(ref bs, 2) << 16) | (get(ref bs, 3) << 24);
+  let d2 = get(ref bs, 4) | (get(ref bs, 5) << 8);
+  let d3 = get(ref bs, 6) | (get(ref bs, 7) << 8);
+  return hex_n(d1, 8) + "-" + hex_n(d2, 4) + "-" + hex_n(d3, 4) + "-" +
+         hex2(get(ref bs, 8)) + hex2(get(ref bs, 9)) + "-" +
+         hex2(get(ref bs, 10)) + hex2(get(ref bs, 11)) +
+         hex2(get(ref bs, 12)) + hex2(get(ref bs, 13)) +
+         hex2(get(ref bs, 14)) + hex2(get(ref bs, 15));
+}
+
+fn package_field(toml_text: string, field: string) -> string {
+  // (?ms)^\[package\].*?^[ \t]*FIELD[ \t]*=[ \t]*"([^"]+)"
+  let at = index_of_sub(toml_text, "[package]", 0);
+  if at < 0 { return ""; }
+  let rest = toml_text[at .. len(toml_text)];
+  let ls = lines_of(rest);
+  let i = 1;
+  while i < len(ls) {
+    let line = trim(get(ref ls, i));
+    if starts(line, "[") { break; }
+    let eq = index_of_sub(line, "=", 0);
+    if eq > 0 && trim(line[0 .. eq]) == field {
+      let vraw = trim(line[eq + 1 .. len(line)]);
+      if len(vraw) >= 2 && byte_at(vraw, 0) == 34 {
+        let closeq = index_of_sub(vraw, "\"", 1);
+        if closeq > 1 { return vraw[1 .. closeq]; }
+      }
+      return "";
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn get_signing_cert(thumbprint: string) -> string {
+  if len(trim(thumbprint)) > 0 {
+    let rc = pwsh_command(
+      "(Get-Item -LiteralPath " +
+      ps_quote("Cert:\\CurrentUser\\My\\" + thumbprint) +
+      " -ErrorAction SilentlyContinue).HasPrivateKey");
+    let out = trim(ps_out());
+    if rc != 0 || len(out) == 0 {
+      fail("signing certificate not found: " + thumbprint);
+    }
+    if lower(out) != "true" {
+      fail("the signing certificate has no private key");
+    }
+    return thumbprint;
+  }
+  let rc2 = pwsh_command(
+    "((Get-ChildItem Cert:\\CurrentUser\\My -CodeSigningCert " +
+    "-ErrorAction SilentlyContinue | Where-Object { $_.HasPrivateKey } | " +
+    "Select-Object -First 1).Thumbprint)");
+  let found = trim(ps_out());
+  if rc2 != 0 || len(found) == 0 {
+    fail("no code-signing certificate in Cert:\\CurrentUser\\My; pass -CertificateThumbprint");
+  }
+  return found;
+}
+
+fn sign_file(path: string, thumb: string, timestamp: string) {
+  let cmd = "(Set-AuthenticodeSignature -FilePath " + ps_quote(path) +
+            " -Certificate (Get-Item -LiteralPath " +
+            ps_quote("Cert:\\CurrentUser\\My\\" + thumb) +
+            ") -HashAlgorithm SHA256";
+  if len(trim(timestamp)) > 0 {
+    cmd = cmd + " -TimestampServer " + ps_quote(timestamp);
+  }
+  cmd = cmd + ").SignerCertificate.Thumbprint";
+  let rc = pwsh_command(cmd);
+  let signer = trim(ps_out());
+  if rc != 0 || len(signer) == 0 {
+    fail("signing failed: " + path);
+  }
+  if lower(signer) != lower(thumb) {
+    fail("unexpected signer on " + path);
+  }
+  print("seed pack: signed " + path);
+}
+
+fn valid_name(name: string) -> int {
+  if len(name) == 0 { return 0; }
+  let c0 = byte_at(name, 0);
+  let ok0 = (c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) ||
+            (c0 >= 48 && c0 <= 57);
+  if !ok0 { return 0; }
+  let i = 1;
+  while i < len(name) {
+    let c = byte_at(name, i);
+    let okc = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+              (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45;
+    if !okc { return 0; }
+    i = i + 1;
+  }
+  return 1;
+}
+
+fn dll_major(file: string) -> string {
+  // ^(.+)-(\d+)\.dll$ → major digits or "".
+  if !ends(file, ".dll") { return ""; }
+  let stem = file[0 .. len(file) - 4];
+  let dash = index_of_sub(stem, "-", 0);
+  let last = 0 - 1;
+  let i = 0;
+  while i < len(stem) {
+    if byte_at(stem, i) == 45 { last = i; }
+    i = i + 1;
+  }
+  if last < 1 { return ""; }
+  let tail = stem[last + 1 .. len(stem)];
+  if len(tail) == 0 { return ""; }
+  let j = 0;
+  while j < len(tail) {
+    let c = byte_at(tail, j);
+    if c < 48 || c > 57 { return ""; }
+    j = j + 1;
+  }
+  return tail;
+}
+
+fn iss_text(name: string, version: string, publisher: string,
+            app_leaf: string, payload: string, out_dir: string,
+            app_id: string, icon_line: string) -> string {
+  let t = "; Generated by seed pack. Do not edit; regenerate instead.\n" +
+    "[Setup]\n" +
+    "AppId={{" + app_id + "}\n" +
+    "AppName=" + name + "\n" +
+    "AppVersion=" + version + "\n" +
+    "AppVerName=" + name + " " + version + "\n" +
+    "AppPublisher=" + publisher + "\n" +
+    "DefaultDirName={autopf}\\" + name + "\n" +
+    "DefaultGroupName=" + name + "\n" +
+    "AllowNoIcons=yes\n" +
+    "DisableDirPage=no\n" +
+    "DisableProgramGroupPage=yes\n" +
+    "PrivilegesRequired=lowest\n" +
+    "PrivilegesRequiredOverridesAllowed=dialog commandline\n" +
+    "ArchitecturesAllowed=x64compatible\n" +
+    "ArchitecturesInstallIn64BitMode=x64compatible\n" +
+    "OutputDir=" + backslash(out_dir) + "\n" +
+    "OutputBaseFilename=" + name + "-" + version + "-setup\n" +
+    "Compression=lzma2/max\n" +
+    "SolidCompression=yes\n" +
+    "WizardStyle=modern\n" +
+    "CloseApplications=yes\n" +
+    "RestartApplications=no\n" +
+    "UninstallDisplayName=" + name + "\n" +
+    "UninstallDisplayIcon={app}\\" + app_leaf + "\n" +
+    "CreateUninstallRegKey=yes\n" +
+    icon_line + "\n" +
+    "\n" +
+    "[Tasks]\n" +
+    "Name: \"desktopicon\"; Description: \"Create a desktop shortcut\"; GroupDescription: \"Additional icons:\"\n" +
+    "Name: \"addtopath\"; Description: \"Add " + name + " to PATH\"; GroupDescription: \"Other:\"\n" +
+    "\n" +
+    "[Files]\n" +
+    "Source: \"" + backslash(payload) + "\\*\"; DestDir: \"{app}\"; Flags: ignoreversion recursesubdirs createallsubdirs\n" +
+    "\n" +
+    "[Icons]\n" +
+    "Name: \"{group}\\" + name + "\"; Filename: \"{app}\\" + app_leaf + "\"\n" +
+    "Name: \"{group}\\Uninstall " + name + "\"; Filename: \"{uninstallexe}\"\n" +
+    "Name: \"{autodesktop}\\" + name + "\"; Filename: \"{app}\\" + app_leaf + "\"; Tasks: desktopicon\n" +
+    "\n" +
+    "[Registry]\n" +
+    "Root: HKA; Subkey: \"Environment\"; ValueType: expandsz; ValueName: \"Path\"; ValueData: \"{olddata};{app}\"; Tasks: addtopath; Check: NeedsAddPath('{app}')\n" +
+    "\n" +
+    "[Run]\n" +
+    "Filename: \"{app}\\" + app_leaf + "\"; Description: \"Launch " + name + "\"; Flags: nowait postinstall skipifsilent\n" +
+    "\n" +
+    "[Code]\n" +
+    "function NeedsAddPath(Param: string): boolean;\n" +
+    "var\n" +
+    "  OrigPath: string;\n" +
+    "begin\n" +
+    "  if not RegQueryStringValue(HKA, 'Environment', 'Path', OrigPath) then\n" +
+    "  begin\n" +
+    "    Result := True;\n" +
+    "    exit;\n" +
+    "  end;\n" +
+    "  Result := Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0;\n" +
+    "end;\n" +
+    "\n" +
+    "function GetSetupSignatureState(): Integer;\n" +
+    "var\n" +
+    "  ResultCode: Integer;\n" +
+    "  ScriptFile: String;\n" +
+    "  Script: String;\n" +
+    "begin\n" +
+    "  Script := '$p = ' + #39 + ExpandConstant('{srcexe}') + #39 + #13#10;\n" +
+    "  Script := Script + '$env:PSModulePath = Join-Path $env:SystemRoot ' + #39 + 'system32\\WindowsPowerShell\\v1.0\\Modules' + #39 + #13#10;\n" +
+    "  Script := Script + '$state = 1' + #13#10;\n" +
+    "  Script := Script + '$i = 0' + #13#10;\n" +
+    "  Script := Script + 'while ($i -lt 3) {' + #13#10;\n" +
+    "  Script := Script + '  $s = Get-AuthenticodeSignature -LiteralPath $p -ErrorAction SilentlyContinue' + #13#10;\n" +
+    "  Script := Script + '  if ($null -ne $s) {' + #13#10;\n" +
+    "  Script := Script + '    if ($s.Status -eq ' + #39 + 'Valid' + #39 + ') { exit 0 }' + #13#10;\n" +
+    "  Script := Script + '    if ($s.Status -eq ' + #39 + 'NotSigned' + #39 + ') { exit 2 }' + #13#10;\n" +
+    "  Script := Script + '    if ($s.Status -eq ' + #39 + 'HashMismatch' + #39 + ') { $state = 1 }' + #13#10;\n" +
+    "  Script := Script + '    elseif ($s.SignerCertificate -ne $null) { exit 3 }' + #13#10;\n" +
+    "  Script := Script + '    else { $state = 1 }' + #13#10;\n" +
+    "  Script := Script + '  }' + #13#10;\n" +
+    "  Script := Script + '  Start-Sleep -Milliseconds 500' + #13#10;\n" +
+    "  Script := Script + '  $i = $i + 1' + #13#10;\n" +
+    "  Script := Script + '}' + #13#10;\n" +
+    "  Script := Script + 'exit $state' + #13#10;\n" +
+    "  ScriptFile := ExpandConstant('{%TEMP}\\seed-verify-' + ExtractFileName(ExpandConstant('{srcexe}')) + '.ps1');\n" +
+    "  if not SaveStringToFile(ScriptFile, Script, False) then\n" +
+    "  begin\n" +
+    "    Result := 1;\n" +
+    "    exit;\n" +
+    "  end;\n" +
+    "  if not Exec('powershell.exe',\n" +
+    "      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"' + ScriptFile + '\"',\n" +
+    "      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then\n" +
+    "  begin\n" +
+    "    DeleteFile(ScriptFile);\n" +
+    "    Result := 1;\n" +
+    "    exit;\n" +
+    "  end;\n" +
+    "  DeleteFile(ScriptFile);\n" +
+    "  Result := ResultCode;\n" +
+    "end;\n" +
+    "\n" +
+    "function PrepareToInstall(var NeedsRestart: Boolean): String;\n" +
+    "var\n" +
+    "  State: Integer;\n" +
+    "begin\n" +
+    "  State := GetSetupSignatureState();\n" +
+    "  if State = 1 then\n" +
+    "  begin\n" +
+    "    Result := 'The installer is damaged or its signature is invalid. Download it again.';\n" +
+    "    exit;\n" +
+    "  end;\n" +
+    "  if IsAdminInstallMode() and (State <> 0) then\n" +
+    "  begin\n" +
+    "    Result := 'A machine-wide install requires a valid, trusted signature.';\n" +
+    "    exit;\n" +
+    "  end;\n" +
+    "  Result := '';\n" +
+    "end;";
+  return t;
+}
+
+fn assembly_manifest(payload: string, file: string, asm: string,
+                       ver: string) {
+  write_file(payload + "/" + asm + ".manifest",
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n" +
+    "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n" +
+    "  <assemblyIdentity type=\"win32\" name=\"" + asm +
+    "\" version=\"" + ver +
+    "\" processorArchitecture=\"amd64\"/>\n" +
+    "  <file name=\"" + file + "\"/>\n" +
+    "</assembly>");
+}
+
+fn main() {
+  G_PWSH = find_pwsh();
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let cap_base = env("TEMP");
+  if len(cap_base) == 0 { cap_base = "."; }
+  G_CAPDIR = slash(cap_base) + "/seed-pack-cap-" +
+             str(clock_epoch_ms()) + "-" + str(clock_monotonic_ms());
+  mkdir_p(G_CAPDIR);
+
+  let all = args();
+  let project = "";
+  let out_arg = "";
+  let name = "";
+  let version = "";
+  let publisher = "Seed";
+  let exe_arg = "";
+  let libs_arg = "";
+  let icon_arg = "";
+  let installer = 0;
+  let iscc_arg = "";
+  let seedc_arg = "";
+  let sign = 0;
+  let thumb_arg = "";
+  let ts_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--project" && ai + 1 < len(all) {
+      project = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--out" && ai + 1 < len(all) {
+      out_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--name" && ai + 1 < len(all) {
+      name = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--version" && ai + 1 < len(all) {
+      version = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--publisher" && ai + 1 < len(all) {
+      publisher = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--exe" && ai + 1 < len(all) {
+      exe_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--libs" && ai + 1 < len(all) {
+      libs_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--icon" && ai + 1 < len(all) {
+      icon_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--installer" {
+      installer = 1;
+      ai = ai + 1;
+    } else if a == "--iscc" && ai + 1 < len(all) {
+      iscc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--seedc" && ai + 1 < len(all) {
+      seedc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--sign" {
+      sign = 1;
+      ai = ai + 1;
+    } else if a == "--cert-thumbprint" && ai + 1 < len(all) {
+      thumb_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--timestamp-server" && ai + 1 < len(all) {
+      ts_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_pack [--project DIR] [--out DIR] [--name NAME] [--version VER] [--publisher NAME] [--exe APP.exe] [--libs a.dll,b.dll] [--icon app.ico] [--installer] [--iscc PATH] [--seedc PATH] [--sign] [--cert-thumbprint THUMB] [--timestamp-server URL]");
+      exit(2);
+    }
+  }
+
+  if len(project) == 0 && len(exe_arg) == 0 {
+    fail("pass -Project DIR or -Exe APP.exe");
+  }
+  let project_path = "";
+  if len(project) > 0 {
+    project_path = absolutize(project);
+    let toml_path = project_path + "/seed.toml";
+    if !file_exists(toml_path) {
+      fail("no seed.toml in " + project_path);
+    }
+    let toml_text = read_file(toml_path);
+    if len(name) == 0 { name = package_field(toml_text, "name"); }
+    if len(version) == 0 { version = package_field(toml_text, "version"); }
+  }
+  if len(name) == 0 { fail("no package name (seed.toml or -Name)"); }
+  if len(version) == 0 { version = "0.0.0"; }
+  if valid_name(name) == 0 { fail("invalid package name: " + name); }
+
+  let out_dir = out_arg;
+  if len(out_dir) == 0 {
+    if len(project_path) > 0 {
+      out_dir = project_path + "/dist";
+    } else {
+      out_dir = cwd() + "/dist";
+    }
+  }
+  out_dir = absolutize(out_dir);
+  G_OUT = out_dir;
+  mkdir_p(out_dir);
+  let payload_name = name + "-" + version + "-x86_64-windows";
+  let payload = out_dir + "/" + payload_name;
+  if is_dir(payload) { remove_tree(payload); }
+  mkdir_p(payload);
+
+  if len(seedc_arg) == 0 { seedc_arg = env("SEEDC_BIN"); }
+  if len(seedc_arg) == 0 { seedc_arg = G_ROOT + "/.build/seedc.exe"; }
+  G_SEEDC = absolutize(seedc_arg);
+
+  let exe_path = exe_arg;
+  if len(exe_path) == 0 {
+    let proj_exe = G_ROOT + "/.build/seed_project.exe";
+    if !file_exists(proj_exe) && file_exists(G_SEEDC) {
+      let ba = List[string]();
+      push(ref ba, G_ROOT + "/tools/seed/seed_project.sd");
+      push(ref ba, proj_exe);
+      push(ref ba, "windows");
+      run_stream(G_SEEDC, ref ba, G_ROOT);
+    }
+    if !file_exists(proj_exe) {
+      fail("project build failed (exit 1)");
+    }
+    let pa = List[string]();
+    push(ref pa, "build");
+    push(ref pa, project_path);
+    let prc = run_stream(proj_exe, ref pa, cwd());
+    if prc != 0 { fail("project build failed (exit " + str(prc) + ")"); }
+    exe_path = project_path + "/build/" + name + ".exe";
+  }
+  exe_path = absolutize(exe_path);
+  if !file_exists(exe_path) {
+    fail("executable not found: " + exe_path);
+  }
+  let app_leaf = name + ".exe";
+  copy_file(exe_path, payload + "/" + app_leaf);
+
+  let libs = split_char(libs_arg, 44);
+  let li = 0;
+  while li < len(libs) {
+    let lib = trim(get(ref libs, li));
+    if len(lib) > 0 {
+      let resolved = absolutize(lib);
+      if !file_exists(resolved) {
+        fail("library not found: " + resolved);
+      }
+      copy_file(resolved, payload + "/" + leaf(resolved));
+    }
+    li = li + 1;
+  }
+  if len(project_path) > 0 {
+    let extras = List[string]();
+    push(ref extras, "LICENSE");
+    push(ref extras, "LICENSE.txt");
+    push(ref extras, "THIRD-PARTY-NOTICES");
+    push(ref extras, "THIRD-PARTY-NOTICES.txt");
+    push(ref extras, "README.md");
+    let ei = 0;
+    while ei < len(extras) {
+      let extra = get(ref extras, ei);
+      let p = project_path + "/" + extra;
+      if file_exists(p) { copy_file(p, payload + "/" + extra); }
+      ei = ei + 1;
+    }
+  }
+
+  let shipped = List[string]();
+  let pfiles0 = payload_files(payload);
+  let pi0 = 0;
+  while pi0 < len(pfiles0) {
+    let fn0 = get(ref pfiles0, pi0);
+    if ends(lower(fn0), ".dll") || ends(lower(fn0), ".so") ||
+       ends(lower(fn0), ".dylib") {
+      push(ref shipped, fn0);
+    }
+    pi0 = pi0 + 1;
+  }
+
+  if len(shipped) > 0 {
+    if file_exists(G_SEEDC) {
+      let lib_list = out_dir + "/.libs.txt";
+      let list_text = "";
+      let li2 = 0;
+      while li2 < len(shipped) {
+        let nm = get(ref shipped, li2);
+        list_text = list_text + backslash(payload + "/" + nm) + "\n";
+        li2 = li2 + 1;
+      }
+      write_file(lib_list, list_text);
+      let ca = List[string]();
+      push(ref ca, "--lib-check");
+      push(ref ca, payload + "/" + app_leaf);
+      push(ref ca, "@" + lib_list);
+      let crc = run_stream(G_SEEDC, ref ca, payload);
+      remove(lib_list);
+      if crc != 0 { fail("the library ABI check failed"); }
+    } else {
+      errln("seed pack: seedc not found; the library ABI check was skipped");
+    }
+  }
+
+  let si = 0;
+  while si < len(shipped) {
+    let lname = get(ref shipped, si);
+    let major = dll_major(lname);
+    if len(major) > 0 {
+      assembly_manifest(payload, lname, "Seed." + lname, major + ".0.0.0");
+    }
+    si = si + 1;
+  }
+
+  let lib_names = List[string]();
+  let lib_files = List[string]();
+  let lib_versions = List[string]();
+  let lib_abis = List[string]();
+  let lib_targets = List[string]();
+  let lib_name_has = List[int]();
+  let lib_version_has = List[int]();
+  let lib_abi_has = List[int]();
+  let lib_target_has = List[int]();
+  if len(shipped) > 0 && file_exists(G_SEEDC) {
+    let ki = 0;
+    while ki < len(shipped) {
+      let lname = get(ref shipped, ki);
+      let info_file = out_dir + "/." + lname + ".libinfo";
+      let ia = List[string]();
+      push(ref ia, "--lib-info");
+      push(ref ia, payload + "/" + lname);
+      push(ref ia, info_file);
+      let irc = run_stream(G_SEEDC, ref ia, payload);
+      if irc != 0 { fail("lib-info failed for " + lname); }
+      let kv_name = "";
+      let kv_version = "";
+      let kv_abi = "";
+      let kv_target = "";
+      let has_name = 0;
+      let has_version = 0;
+      let has_abi = 0;
+      let has_target = 0;
+      let kls = lines_of(read_or_empty(info_file));
+      let kj = 0;
+      while kj < len(kls) {
+        let line = get(ref kls, kj);
+        let eq = index_of_sub(line, "=", 0);
+        if eq > 0 {
+          let key = line[0 .. eq];
+          let val = line[eq + 1 .. len(line)];
+          if key == "name" { kv_name = val; has_name = 1; }
+          else if key == "version" { kv_version = val; has_version = 1; }
+          else if key == "abi" { kv_abi = val; has_abi = 1; }
+          else if key == "target" { kv_target = val; has_target = 1; }
+        }
+        kj = kj + 1;
+      }
+      remove(info_file);
+      push(ref lib_files, lname);
+      push(ref lib_names, kv_name);
+      push(ref lib_versions, kv_version);
+      push(ref lib_abis, kv_abi);
+      push(ref lib_targets, kv_target);
+      push(ref lib_name_has, has_name);
+      push(ref lib_version_has, has_version);
+      push(ref lib_abi_has, has_abi);
+      push(ref lib_target_has, has_target);
+      ki = ki + 1;
+    }
+  }
+
+  let icon_line = "";
+  if len(icon_arg) > 0 {
+    let resolved_icon = absolutize(icon_arg);
+    if !file_exists(resolved_icon) {
+      fail("icon not found: " + resolved_icon);
+    }
+    copy_file(resolved_icon, payload + "/" + leaf(resolved_icon));
+    icon_line = "SetupIconFile=" + resolved_icon;
+  }
+
+  if sign == 1 {
+    G_SIGN_THUMB = get_signing_cert(thumb_arg);
+    let pfiles = payload_files(payload);
+    let fi2 = 0;
+    while fi2 < len(pfiles) {
+      let fn2 = get(ref pfiles, fi2);
+      if ends(lower(fn2), ".exe") || ends(lower(fn2), ".dll") {
+        sign_file(payload + "/" + fn2, G_SIGN_THUMB, ts_arg);
+      }
+      fi2 = fi2 + 1;
+    }
+  }
+
+  let pfiles2 = payload_files(payload);
+  let file_names = List[string]();
+  let file_hashes = List[string]();
+  let hi = 0;
+  while hi < len(pfiles2) {
+    let fn3 = get(ref pfiles2, hi);
+    push(ref file_names, fn3);
+    push(ref file_hashes, "sha256:" + sha256_hex(read_file(payload + "/" + fn3)));
+    hi = hi + 1;
+  }
+  let mlines = List[string]();
+  push(ref mlines, "{");
+  push(ref mlines, "  \"schema\": 1,");
+  push(ref mlines, "  \"name\": \"" + json_escape(name) + "\",");
+  push(ref mlines, "  \"version\": \"" + json_escape(version) + "\",");
+  push(ref mlines, "  \"target\": \"x86_64-windows\",");
+  push(ref mlines, "  \"abi\": \"seed-abi-1\",");
+  if len(file_names) == 0 {
+    push(ref mlines, "  \"files\": {},");
+  } else {
+    push(ref mlines, "  \"files\": {");
+    let fj2 = 0;
+    while fj2 < len(file_names) {
+      let comma = ",";
+      if fj2 + 1 == len(file_names) { comma = ""; }
+      push(ref mlines, "    \"" + json_escape(get(ref file_names, fj2)) +
+           "\": \"" + json_escape(get(ref file_hashes, fj2)) + "\"" + comma);
+      fj2 = fj2 + 1;
+    }
+    push(ref mlines, "  },");
+  }
+  if len(lib_files) == 0 {
+    push(ref mlines, "  \"libraries\": []");
+  } else {
+    push(ref mlines, "  \"libraries\": [");
+    let lj = 0;
+    while lj < len(lib_files) {
+      push(ref mlines, "    {");
+      push(ref mlines, "      \"file\": \"" +
+           json_escape(get(ref lib_files, lj)) + "\",");
+      push(ref mlines, "      \"name\": " +
+           json_field(get(ref lib_names, lj), get(ref lib_name_has, lj)) + ",");
+      push(ref mlines, "      \"version\": " +
+           json_field(get(ref lib_versions, lj), get(ref lib_version_has, lj)) + ",");
+      push(ref mlines, "      \"abi\": " +
+           json_field(get(ref lib_abis, lj), get(ref lib_abi_has, lj)) + ",");
+      push(ref mlines, "      \"target\": " +
+           json_field(get(ref lib_targets, lj), get(ref lib_target_has, lj)));
+      if lj + 1 < len(lib_files) {
+        push(ref mlines, "    },");
+      } else {
+        push(ref mlines, "    }");
+      }
+      lj = lj + 1;
+    }
+    push(ref mlines, "  ]");
+  }
+  push(ref mlines, "}");
+  let manifest_text = "";
+  let mj = 0;
+  while mj < len(mlines) {
+    if mj > 0 { manifest_text = manifest_text + "\r\n"; }
+    manifest_text = manifest_text + get(ref mlines, mj);
+    mj = mj + 1;
+  }
+  manifest_text = manifest_text + "\r\n";
+  write_file(payload + "/manifest.json", manifest_text);
+
+  let zip_path = out_dir + "/" + payload_name + ".zip";
+  if file_exists(zip_path) { remove(zip_path); }
+  let zrc = pwsh_command(
+    "Compress-Archive -Path " + ps_quote(backslash(payload) + "\\*") +
+    " -DestinationPath " + ps_quote(zip_path) + " -Force");
+  if zrc != 0 {
+    fail("zip creation failed: " + trim(ps_err()));
+  }
+
+  let app_id = app_guid(name);
+  let iss_path = out_dir + "/" + name + ".iss";
+  let iss = iss_text(name, version, publisher, app_leaf, payload,
+                     out_dir, app_id, icon_line);
+  write_file(iss_path, iss + "\r\n");
+
+  let setup_path = "";
+  let have_setup = 0;
+  if installer == 1 {
+    let iscc = iscc_arg;
+    if len(iscc) == 0 {
+      let local = env("LOCALAPPDATA");
+      let cands = List[string]();
+      if len(local) > 0 {
+        push(ref cands, slash(local) + "/Programs/Inno Setup 6/ISCC.exe");
+      }
+      push(ref cands, "C:/Program Files (x86)/Inno Setup 6/ISCC.exe");
+      push(ref cands, "C:/Program Files/Inno Setup 6/ISCC.exe");
+      let ci2 = 0;
+      while ci2 < len(cands) {
+        if file_exists(get(ref cands, ci2)) {
+          iscc = get(ref cands, ci2);
+          break;
+        }
+        ci2 = ci2 + 1;
+      }
+    }
+    iscc = slash(iscc);
+    if len(iscc) == 0 || !file_exists(iscc) {
+      fail("Inno Setup (ISCC.exe) not found; install it or pass -Iscc PATH");
+    }
+    let ia2 = List[string]();
+    push(ref ia2, "/Qp");
+    push(ref ia2, iss_path);
+    let irc2 = run_stream(iscc, ref ia2, out_dir);
+    if irc2 != 0 { fail("ISCC failed (exit " + str(irc2) + ")"); }
+    setup_path = out_dir + "/" + name + "-" + version + "-setup.exe";
+    if !file_exists(setup_path) {
+      fail("the installer was not written: " + setup_path);
+    }
+    have_setup = 1;
+    if sign == 1 { sign_file(setup_path, G_SIGN_THUMB, ts_arg); }
+  }
+
+  print("seed pack: payload " + payload);
+  print("seed pack: zip     " + zip_path);
+  print("seed pack: script  " + iss_path);
+  if have_setup == 1 { print("seed pack: setup   " + setup_path); }
+  remove_tree(G_CAPDIR);
+}
+
+fn json_field(v: string, has: int) -> string {
+  if has == 0 { return "null"; }
+  return "\"" + json_escape(v) + "\"";
+}

@@ -80,7 +80,7 @@ still Linux-only: the Windows project tool stages dependency trees directly.
 See [SHARED_LIBS_PLAN.md](SHARED_LIBS_PLAN.md).
 ## Packaging a Windows app
 
-`pwsh tools/seed_pack.ps1 -Project DIR -Installer` builds the project and
+`.build\seed_pack.exe --project DIR --installer` builds the project and
 writes a distribution under `DIR/dist`:
 
 ```text

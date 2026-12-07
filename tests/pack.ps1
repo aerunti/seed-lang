@@ -85,11 +85,16 @@ fn main() {
     $dist = Join-Path $Work 'dist'
     $signCert = New-SelfSignedCertificate -Type CodeSigningCert `
         -Subject 'CN=Seed Pack Test' -CertStoreLocation 'Cert:\CurrentUser\My'
-    & (Join-Path $Root 'tools/seed_pack.ps1') -Exe (Join-Path $Work 'app.exe') `
-        -Libs (Join-Path $Work 'libmath-1.dll') -Name 'SeedPackDemo' -Version '1.0.0' `
-        -Publisher 'Seed' -Out $dist -Installer -Iscc $Iscc -Seedc $Seedc `
-        -Icon (Join-Path $Work 'app.ico') `
-        -Sign -CertificateThumbprint $signCert.Thumbprint
+    $PackExe = Join-Path $Root '.build/seed_pack.exe'
+    if (-not (Test-Path -LiteralPath $PackExe -PathType Leaf)) {
+        & $Seedc (Join-Path $Root 'tools/seed/seed_pack.sd') $PackExe windows
+        if ($LASTEXITCODE -ne 0) { Fail 'seed pack tool build failed' }
+    }
+    & $PackExe --exe (Join-Path $Work 'app.exe') `
+        --libs (Join-Path $Work 'libmath-1.dll') --name 'SeedPackDemo' --version '1.0.0' `
+        --publisher 'Seed' --out $dist --installer --iscc $Iscc --seedc $Seedc `
+        --icon (Join-Path $Work 'app.ico') `
+        --sign --cert-thumbprint $signCert.Thumbprint
     if ($LASTEXITCODE -ne 0) { Fail 'seed pack failed' }
 
     $setup = Join-Path $dist 'SeedPackDemo-1.0.0-setup.exe'
@@ -147,9 +152,9 @@ pub fn seed_add(a: int, b: int) -> int { return a + b; }
 '@
     & $Seedc (Join-Path $Work 'libother.sd') (Join-Path $Work 'libother.dll') windows
     if ($LASTEXITCODE -ne 0) { Fail 'the unrelated DLL did not build' }
-    & (Join-Path $Root 'tools/seed_pack.ps1') -Exe (Join-Path $Work 'app.exe') `
-        -Libs (Join-Path $Work 'libother.dll') -Name 'SeedPackWrong' -Version '1.0.0' `
-        -Out (Join-Path $Work 'dist-wrong') -Seedc $Seedc *> $null
+    & $PackExe --exe (Join-Path $Work 'app.exe') `
+        --libs (Join-Path $Work 'libother.dll') --name 'SeedPackWrong' --version '1.0.0' `
+        --out (Join-Path $Work 'dist-wrong') --seedc $Seedc *> $null
     if ($LASTEXITCODE -eq 0) { Fail 'seed pack accepted an unrelated library' }
 
     # A kind = "lib" project publishes a major-versioned DLL name.
