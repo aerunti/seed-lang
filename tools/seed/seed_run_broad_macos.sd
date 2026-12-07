@@ -1,7 +1,7 @@
 // seed_run_broad_macos.sd — the host-agnostic half of gates-broad,
 // natively on macOS arm64: the behavior gates (truncation, intersections,
 // http-adoption, diagnostics, parked, surface coverage) run through the
-// Seed tools with SEEDC pointed at the macos_seedc.sh shim over seed0, so
+// Seed tools with SEEDC pointed at the macos_seedc shim over seed0, so
 // every probe is compiled by the Seed compiler source for macos-arm64,
 // signed ad hoc and run natively. Host-tooling checks against the Linux
 // ELF have no macOS equivalent and stay with the Linux gate.
@@ -280,7 +280,21 @@ fn main() {
     "exit \"$rc\"\n");
   chmod_x(G_TMP + "/bin/timeout");
 
-  let shim = G_ROOT + "/tests/lib/macos_seedc.sh";
+  let shim = G_ROOT + "/.build/macos_seedc";
+  if !file_exists(shim) {
+    run_sh("mkdir -p " + q(G_ROOT + "/.build"));
+    let shim_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
+                   q(G_ROOT + "/compiler/seedc.sd") + " -- " +
+                   q(G_ROOT + "/tools/seed/macos_seedc.sd") + " " +
+                   q(shim) + " macos-arm64";
+    if run_secs(shim_cmd, 600) != 0 {
+      errln("broad-macos: FAIL - could not build the macos_seedc shim");
+      remove_tree(G_TMP);
+      exit(1);
+    }
+    chmod_x(shim);
+    run_sh("codesign --force --sign - " + q(shim) + " >/dev/null 2>&1");
+  }
   let old_path = env("PATH");
   G_ENV_PREFIX = "SEED_ROOT=" + q(G_ROOT) +
                  " SEED_LANG_ROOT=" + q(G_ROOT) +

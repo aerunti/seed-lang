@@ -1,0 +1,439 @@
+// seed_bootstrap_diff.sd — stage-0 differential gate: seed0 against
+// reviewed goldens (direct runs, the negative gate and the seedc corpus
+// with determinism). Exit 0 = every check matches the recorded goldens
+// in tests/bootstrap/goldens (re-record deliberately with
+// seed_bootstrap_record.sd).
+//
+// Env: SEED_ROOT, SEED0_BIN/SEED0, SEED0_SKIP_CORPUS=1 skips the corpus.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEED0 = "";
+let G_TIMEOUT_BIN = "";
+let G_FAILS = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn trim_end_nl(s: string) -> string {
+  let b = len(s);
+  while b > 0 && byte_at(s, b - 1) == 10 { b = b - 1; }
+  return s[0 .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fail(msg: string) {
+  G_FAILS = G_FAILS + 1;
+  print("FAIL: " + msg);
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if get(ref xs, j) < get(ref xs, i) {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn sd_files(dir: string) -> List[string] {
+  let out = List[string]();
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of(l, "\t", 0);
+        let name = l;
+        if tab > 0 { name = l[0 .. tab]; }
+        let n = len(name);
+        if n > 3 && name[n - 3 .. n] == ".sd" { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return out; }
+    }
+  }
+  sort_strings(ref out);
+  return out;
+}
+
+fn stem(name: string) -> string {
+  return name[0 .. len(name) - 3];
+}
+
+fn norm_equal(actual_path: string, golden_path: string) -> bool {
+  let actual = replace_all(read_or_empty(actual_path), G_TMP, "@TMP@");
+  let want = read_or_empty(golden_path);
+  return actual == want;
+}
+
+fn files_equal(a: string, b: string) -> bool {
+  return run_sh("cmp -s " + q(a) + " " + q(b)) == 0;
+}
+
+fn sha256_of(path: string) -> string {
+  let out = "";
+  if len(which("sha256sum")) > 0 {
+    out = trim(cap_sh("sha256sum " + q(path)));
+  } else {
+    out = trim(cap_sh("shasum -a 256 " + q(path)));
+  }
+  let sp = index_of(out, " ", 0);
+  if sp > 0 { return out[0 .. sp]; }
+  return out;
+}
+
+fn norm_negative(text: string, fname: string) -> string {
+  let ls = lines_of(text);
+  let out = "";
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    let at = index_of(line, fname + ":", 0);
+    if at > 0 {
+      let pre = line[0 .. at];
+      let has_space = index_of(pre, " ", 0) >= 0 ||
+                      index_of(pre, "\t", 0) >= 0;
+      if !has_space {
+        line = "FILE:" + line[at + len(fname) + 1 .. len(line)];
+      }
+    }
+    if i > 0 { out = out + "\n"; }
+    out = out + line;
+    i = i + 1;
+  }
+  return out;
+}
+
+fn env_prefix() -> string {
+  return "ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 ";
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  G_SEED0 = env("SEED0_BIN");
+  if len(G_SEED0) == 0 { G_SEED0 = env("SEED0"); }
+  if len(G_SEED0) == 0 { G_SEED0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(G_SEED0) {
+    run_sh("make -C " + q(G_ROOT + "/bootstrap") + " seed0 >/dev/null 2>&1");
+  }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("seed0 differential: cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  let gold = G_ROOT + "/tests/bootstrap/goldens";
+  let ep = env_prefix();
+
+  // ---- direct runs
+  let dirs = List[string]();
+  push(ref dirs, "tests/bootstrap/positive");
+  push(ref dirs, "tests/bootstrap/runtime");
+  let di = 0;
+  while di < len(dirs) {
+    let files = sd_files(G_ROOT + "/" + get(ref dirs, di));
+    let fi = 0;
+    while fi < len(files) {
+      let fname = get(ref files, fi);
+      let name = stem(fname);
+      let f = get(ref dirs, di) + "/" + fname;
+      run_sh("rm -f " + q(G_TMP + "/o1"));
+      let cmd = ep + "cd " + q(G_ROOT) + " && " + q(G_SEED0) + " " + q(f) + " -- " +
+                q(G_TMP + "/o1") + " >" + q(G_TMP + "/s1") +
+                " 2>" + q(G_TMP + "/e1");
+      let rc1 = run_secs(cmd, 300);
+      let want_rc = trim(read_or_empty(gold + "/" + name + ".rc"));
+      if str(rc1) != want_rc {
+        fail(f + " rc " + str(rc1) + "/want " + want_rc);
+        fi = fi + 1;
+        continue;
+      }
+      if !norm_equal(G_TMP + "/s1", gold + "/" + name + ".out") {
+        fail(f + " stdout");
+        fi = fi + 1;
+        continue;
+      }
+      if !norm_equal(G_TMP + "/e1", gold + "/" + name + ".err") {
+        fail(f + " stderr");
+        print("  seed0: " + trim(read_or_empty(G_TMP + "/e1")));
+        print("  want:  " + trim(read_or_empty(gold + "/" + name + ".err")));
+        fi = fi + 1;
+        continue;
+      }
+      if file_exists(gold + "/" + name + ".file") {
+        if !files_equal(G_TMP + "/o1", gold + "/" + name + ".file") {
+          fail(f + " output file");
+        }
+      } else if file_exists(G_TMP + "/o1") {
+        fail(f + " unexpected output file");
+      }
+      fi = fi + 1;
+    }
+    di = di + 1;
+  }
+
+  // ---- negative gate
+  let neg_dir = "tests/bootstrap/negative";
+  let negs = sd_files(G_ROOT + "/" + neg_dir);
+  let ni = 0;
+  while ni < len(negs) {
+    let fname = get(ref negs, ni);
+    let name = stem(fname);
+    let f = neg_dir + "/" + fname;
+    let out = cap_sh(ep + "cd " + q(G_ROOT) + " && " + q(G_SEED0) + " " +
+                     q(f) + " 2>&1 >/dev/null");
+    let rc = proc_status();
+    if rc == 0 {
+      fail(f + " expected rejection, got rc 0");
+      ni = ni + 1;
+      continue;
+    }
+    let got = norm_negative(trim_end_nl(out), fname);
+    let want = trim_end_nl(read_or_empty(neg_dir + "/" + name + ".err"));
+    if got != want {
+      fail(f + " rejection text");
+      print("  got:  " + got);
+      print("  want: " + want);
+    }
+    ni = ni + 1;
+  }
+
+  // ---- seedc corpus
+  if env("SEED0_SKIP_CORPUS") != "1" {
+    let exdir = "examples";
+    let exs = sd_files(G_ROOT + "/" + exdir);
+    let ei = 0;
+    while ei < len(exs) {
+      let fname = get(ref exs, ei);
+      let name = stem(fname);
+      let f = exdir + "/" + fname;
+      run_sh("rm -f " + q(G_TMP + "/a.elf") + " " + q(G_TMP + "/b.elf"));
+      let cmd = ep + "cd " + q(G_ROOT) + " && " + q(G_SEED0) + " " +
+                q("compiler/seedc.sd") + " -- " + q(f) + " " +
+                q(G_TMP + "/a.elf") + " >" + q(G_TMP + "/s1") +
+                " 2>" + q(G_TMP + "/e1");
+      let rc1 = run_secs(cmd, 600);
+      let want_rc = trim(read_or_empty(gold + "/corpus/" + name + ".rc"));
+      if str(rc1) != want_rc {
+        fail("corpus " + f + " rc " + str(rc1) + "/want " + want_rc);
+        ei = ei + 1;
+        continue;
+      }
+      if !norm_equal(G_TMP + "/e1", gold + "/corpus/" + name + ".err") {
+        fail("corpus " + f + " stderr");
+        ei = ei + 1;
+        continue;
+      }
+      if rc1 == 0 {
+        let got = sha256_of(G_TMP + "/a.elf");
+        let want = trim(read_or_empty(gold + "/corpus/" + name + ".sha"));
+        if got != want {
+          fail("corpus " + f + " ELF sha " + got);
+          ei = ei + 1;
+          continue;
+        }
+        let cmd2 = ep + "cd " + q(G_ROOT) + " && " + q(G_SEED0) + " " +
+                   q("compiler/seedc.sd") + " -- " + q(f) +
+                   " " + q(G_TMP + "/b.elf") + " >/dev/null 2>&1";
+        if run_secs(cmd2, 600) != 0 {
+          fail("corpus " + f + " second compile");
+          ei = ei + 1;
+          continue;
+        }
+        if !files_equal(G_TMP + "/a.elf", G_TMP + "/b.elf") {
+          fail("corpus " + f + " not deterministic");
+        }
+      }
+      ei = ei + 1;
+    }
+  }
+
+  print("seed0 differential: fails=" + str(G_FAILS));
+  remove_tree(G_TMP);
+  if G_FAILS != 0 { exit(1); }
+}
