@@ -298,7 +298,7 @@ fn main() {
   let udp6_port = port + 7;
   let http6_port = port + 8;
 
-  spawn_fixture("http_server.py",
+  spawn_c_fixture("http_server",
     str(http_client_port) + " " + q(G_TMP + "/http-ready") + " " +
     q(G_TMP + "/http-accepted") + " " + q(G_TMP + "/http-request") +
     " " + q(G_TMP + "/http-sent"),
@@ -316,7 +316,7 @@ fn main() {
     str(udp6_port) + " " + q(G_TMP + "/udp6-ready"),
     "udp6", G_TMP + "/udp6-ready",
     "IPv6 UDP fixture server did not start");
-  spawn_fixture("http6_server.py",
+  spawn_c_fixture("http6_server",
     str(http6_port) + " " + q(G_TMP + "/http6-ready"),
     "http6", G_TMP + "/http6-ready",
     "IPv6 HTTP fixture server did not start");
