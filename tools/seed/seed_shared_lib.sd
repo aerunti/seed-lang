@@ -231,10 +231,535 @@ fn need_contains(hay: string, needle: string, failmsg: string) {
   if !contains(hay, needle) { fatal(failmsg); }
 }
 
+// ---------------------------------------------------------------------
+// Windows branch: the tests/shared_lib.ps1 contract, native (PE DLL
+// gate). The POSIX main below is the ELF gate and stays untouched.
+
+let G_WWORK = "";
+let G_WCLEAN = 0;
+let G_WSEEDC = "";
+let G_WSEQ = 0;
+
+struct WResC {
+  exit: int;
+  out: string;
+  err: string;
+}
+
+fn w_errln_line(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn w_errln(msg: string) {
+  let ls = lines(msg);
+  let i = 0;
+  while i < len(ls) {
+    w_errln_line(get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn w_slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn w_mkdir_p(path: string) {
+  let p = w_slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn w_remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + w_slash(path) + "\"");
+  process_run(a);
+}
+
+fn w_cleanup() {
+  if G_WCLEAN == 1 { w_remove_tree(G_WWORK); }
+}
+
+fn w_fail(msg: string) {
+  w_errln("shared-lib: FAIL - " + msg);
+  w_cleanup();
+  exit(1);
+}
+
+fn w_u16(data: string, off: int) -> int {
+  return byte_at(data, off) | (byte_at(data, off + 1) << 8);
+}
+
+fn w_u32(data: string, off: int) -> int {
+  return byte_at(data, off) | (byte_at(data, off + 1) << 8) |
+         (byte_at(data, off + 2) << 16) | (byte_at(data, off + 3) << 24);
+}
+
+fn w_contains_bytes(data: string, needle: string) -> bool {
+  if len(needle) == 0 { return true; }
+  let i = 0;
+  while i + len(needle) <= len(data) {
+    let j = 0;
+    while j < len(needle) && byte_at(data, i + j) == byte_at(needle, j) {
+      j = j + 1;
+    }
+    if j == len(needle) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn w_contains_img(data: string, needle: bytes) -> bool {
+  if len(needle) == 0 { return true; }
+  let i = 0;
+  while i + len(needle) <= len(data) {
+    let j = 0;
+    while j < len(needle) && byte_at(data, i + j) == needle[j] {
+      j = j + 1;
+    }
+    if j == len(needle) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn w_b64_val(c: int) -> int {
+  let alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let i = 0;
+  while i < len(alpha) {
+    if byte_at(alpha, i) == c { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn w_decode_b64_into(s: string, ref out: Buf) {
+  let acc = 0;
+  let nbits = 0;
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 61 { break; }
+    let v = w_b64_val(c);
+    if v >= 0 {
+      acc = (acc << 6) | v;
+      nbits = nbits + 6;
+      if nbits >= 8 {
+        nbits = nbits - 8;
+        append_u8(ref out, (acc >> nbits) & 255);
+      }
+    }
+    i = i + 1;
+  }
+}
+
+fn w_resource_off(data: string) -> int {
+  if len(data) < 512 { return 0 - 1; }
+  let lfanew = w_u32(data, 60);
+  let opt = lfanew + 24;
+  let rva = w_u32(data, opt + 128);
+  if rva == 0 { return 0 - 1; }
+  let optsz = w_u16(data, lfanew + 20);
+  let nsec = w_u16(data, lfanew + 6);
+  let soff = opt + optsz;
+  let s = 0;
+  while s < nsec {
+    let o = soff + s * 40;
+    let vaddr = w_u32(data, o + 12);
+    let vsize = w_u32(data, o + 8);
+    let rawsize = w_u32(data, o + 16);
+    let rawptr = w_u32(data, o + 20);
+    let span = vsize;
+    if rawsize > span { span = rawsize; }
+    if rva >= vaddr && rva < vaddr + span {
+      return rawptr + (rva - vaddr);
+    }
+    s = s + 1;
+  }
+  return 0 - 1;
+}
+
+fn w_wide_at(data: string, off: int) -> string {
+  let out = "";
+  let i = off;
+  while i + 1 < len(data) {
+    let u = byte_at(data, i) | (byte_at(data, i + 1) << 8);
+    if u == 0 { break; }
+    if u < 32 || u >= 127 { break; }
+    out = out + str(rune(u));
+    i = i + 2;
+  }
+  return out;
+}
+
+fn w_find_key_from(data: string, key: string, from: int) -> int {
+  let k = from;
+  while k + 2 * len(key) <= len(data) {
+    let j = 0;
+    while j < len(key) && byte_at(data, k + j * 2) == byte_at(key, j) &&
+          byte_at(data, k + j * 2 + 1) == 0 {
+      j = j + 1;
+    }
+    if j == len(key) { return k; }
+    k = k + 1;
+  }
+  return 0 - 1;
+}
+
+fn w_version_field(data: string, key: string) -> string {
+  // StringFileInfo lookup: find the UTF-16LE key inside the resource,
+  // then read the aligned UTF-16LE value that follows it (the .ps1
+  // used (Get-Item).VersionInfo).
+  let res = w_resource_off(data);
+  let start = 0;
+  if res > 0 { start = res; }
+  let i = start;
+  while true {
+    let found = w_find_key_from(data, key, i);
+    if found < 0 { return ""; }
+    let vpos = found + 2 * len(key) + 2;
+    let tries = 0;
+    while tries < 4 {
+      let val = w_wide_at(data, vpos + tries * 2);
+      if len(val) > 0 { return val; }
+      tries = tries + 1;
+    }
+    i = found + 2;
+  }
+  return "";
+}
+
+fn w_inv(file: string, ref args: List[string], cwd: string) -> WResC {
+  G_WSEQ = G_WSEQ + 1;
+  let outf = G_WWORK + "/cap-" + str(G_WSEQ) + ".out";
+  let errf = G_WWORK + "/cap-" + str(G_WSEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + w_slash(outf) + "\" 2>\"" + w_slash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 120000);
+  chdir(old_cwd);
+  if rc == 124 {
+    return WResC { exit: 124, out: "", err: "timeout" };
+  }
+  return WResC {
+    exit: rc,
+    out: read_or_empty(outf),
+    err: read_or_empty(errf)
+  };
+}
+
+fn w_run_seedc(ref args: List[string]) -> int {
+  let a = List[string]();
+  push(ref a, G_WSEEDC);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  let old_cwd = cwd();
+  chdir(G_WWORK);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn w_trim_end_crlf(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn win_main() {
+  let all = args();
+  let seedc_arg = "";
+  let work_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seedc" && ai + 1 < len(all) {
+      seedc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--work" && ai + 1 < len(all) {
+      work_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      w_errln("usage: seed_shared_lib [--seedc PATH] [--work DIR]");
+      exit(2);
+    }
+  }
+  let seedc_given = seedc_arg;
+  if len(seedc_arg) == 0 {
+    seedc_arg = G_ROOT + "/.build/seedc.exe";
+    seedc_given = seedc_arg;
+  }
+  G_WSEEDC = w_slash(seedc_arg);
+  if !file_exists(G_WSEEDC) {
+    w_errln("shared-lib: seedc not found: " + seedc_given);
+    exit(1);
+  }
+
+  if len(work_arg) > 0 {
+    G_WWORK = w_slash(work_arg);
+    G_WCLEAN = 0;
+  } else {
+    let tbase = env("TEMP");
+    if len(tbase) == 0 { tbase = "."; }
+    G_WWORK = w_slash(tbase) + "/seed-shared-" + str(clock_epoch_ms()) +
+              "-" + str(clock_monotonic_ms());
+    G_WCLEAN = 1;
+  }
+  w_mkdir_p(G_WWORK);
+
+  write_file(G_WWORK + "/libmath.sd",
+    "pub fn seed_add(a: int, b: int) -> int { return a + b; }\n" +
+    "pub fn seed_mul(a: int, b: int) -> int { return a * b; }\n");
+
+  let a1 = List[string]();
+  push(ref a1, "libmath.sd");
+  push(ref a1, "libmath.dll");
+  push(ref a1, "windows");
+  let rc1 = w_run_seedc(ref a1);
+  if rc1 != 0 { w_fail("the library did not build (exit " + str(rc1) + ")"); }
+  if !file_exists(G_WWORK + "/libmath.dll") {
+    w_fail("libmath.dll was not written");
+  }
+  let dll = read_file(G_WWORK + "/libmath.dll");
+  let lfanew = w_u32(dll, 60);
+  let chars = w_u16(dll, lfanew + 22);
+  if (chars & 8192) == 0 { w_fail("the COFF header does not set IMAGE_FILE_DLL"); }
+  let opt = lfanew + 24;
+  if w_u32(dll, opt + 16) != 0 { w_fail("a DLL must not have an entry point"); }
+  if w_u32(dll, opt + 112) == 0 || w_u32(dll, opt + 116) == 0 {
+    w_fail("the export directory is empty");
+  }
+  let names = List[string]();
+  push(ref names, "libmath.dll");
+  push(ref names, "seed_add");
+  push(ref names, "seed_mul");
+  let ni = 0;
+  while ni < len(names) {
+    if !w_contains_bytes(dll, get(ref names, ni)) {
+      w_fail("the DLL does not contain '" + get(ref names, ni) + "'");
+    }
+    ni = ni + 1;
+  }
+
+  let a2 = List[string]();
+  push(ref a2, "libmath.sd");
+  push(ref a2, "libmath-1.dll");
+  push(ref a2, "windows");
+  push(ref a2, "lib=math@1.2.3");
+  let rc2 = w_run_seedc(ref a2);
+  if rc2 != 0 { w_fail("the versioned DLL did not build (exit " + str(rc2) + ")"); }
+  let ver = read_file(G_WWORK + "/libmath-1.dll");
+  let ver_opt = w_u32(ver, 60) + 24;
+  let ver_major = w_u16(ver, ver_opt + 44);
+  let ver_minor = w_u16(ver, ver_opt + 46);
+  if ver_major != 1 || ver_minor != 2 {
+    w_fail("the PE image version is " + str(ver_major) + "." +
+           str(ver_minor) + ", expected 1.2");
+  }
+  if !w_contains_bytes(ver, "seed_add") { w_fail("the versioned DLL has no exports"); }
+  let info_path = G_WWORK + "/libinfo.txt";
+  let a3 = List[string]();
+  push(ref a3, "--lib-info");
+  push(ref a3, G_WWORK + "/libmath-1.dll");
+  push(ref a3, info_path);
+  let rc3 = w_run_seedc(ref a3);
+  if rc3 != 0 { w_fail("lib-info failed on the DLL (exit " + str(rc3) + ")"); }
+  let info = read_or_empty(info_path);
+  if !contains(info, "version=1.2") {
+    w_fail("lib-info did not report version=1.2: [" + info + "]");
+  }
+  if !contains(info, "name=libmath-1.dll") {
+    w_fail("lib-info did not report the DLL name: [" + info + "]");
+  }
+  let fv = w_version_field(ver, "FileVersion");
+  if fv != "1.2.3" { w_fail("VERSIONINFO FileVersion: [" + fv + "]"); }
+  let pv = w_version_field(ver, "ProductVersion");
+  if pv != "1.2.3" { w_fail("VERSIONINFO ProductVersion: [" + pv + "]"); }
+  let pn = w_version_field(ver, "ProductName");
+  if pn != "libmath-1.dll" { w_fail("VERSIONINFO ProductName: [" + pn + "]"); }
+  let cn = w_version_field(ver, "CompanyName");
+  if cn != "Seed" { w_fail("VERSIONINFO CompanyName: [" + cn + "]"); }
+  if !w_contains_bytes(ver, "name=\"Seed.libmath-1.dll\"") {
+    w_fail("the DLL manifest has no assemblyIdentity");
+  }
+  if !w_contains_bytes(ver, "requestedExecutionLevel level=\"asInvoker\"") {
+    w_fail("the DLL manifest has no trustInfo");
+  }
+
+  let a4 = List[string]();
+  push(ref a4, "libmath.sd");
+  push(ref a4, "libmath-explicit.dll");
+  push(ref a4, "shared-windows");
+  let rc4 = w_run_seedc(ref a4);
+  if rc4 != 0 {
+    w_fail("the explicit shared-windows build failed (exit " + str(rc4) + ")");
+  }
+  let ex = read_file(G_WWORK + "/libmath-explicit.dll");
+  let ex_chars = w_u16(ex, w_u32(ex, 60) + 22);
+  if (ex_chars & 8192) == 0 { w_fail("the explicit image is not a DLL"); }
+
+  write_file(G_WWORK + "/app.sd",
+    "extern fn seed_add(a: int, b: int) -> int from \"libmath.dll\";\n" +
+    "extern fn seed_mul(a: int, b: int) -> int from \"libmath.dll\";\n\n" +
+    "fn main() {\n" +
+    "  unsafe {\n" +
+    "    print(seed_add(2, 3));\n" +
+    "    print(seed_mul(4, 5));\n" +
+    "  }\n" +
+    "}\n");
+  let ico = Buf();
+  w_decode_b64_into(
+    "AAABAAEAEBAAAAEAIACzAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAAAFzUkdCAK7OHOkAAAAEZ0FNQQAAsY8L/GEFAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAASElEQVQ4T2NgiLL5TxHGECAVYwiQijEEomz+4wPoajEMIAbgNIAUMAgNIBVgGECqIYPUAGINQdGDbgAhQ9DVYjWAJIwhQCIGAIrRnWEjGS13AAAAAElFTkSuQmCC",
+    ref ico);
+  let ico_bytes = bytes(ico);
+  let ico_file = open(G_WWORK + "/app.ico", "w");
+  write(ico_file, ico_bytes);
+  close(ico_file);
+  let a5 = List[string]();
+  push(ref a5, "app.sd");
+  push(ref a5, "app.exe");
+  push(ref a5, "windows");
+  push(ref a5, "icon=" + G_WWORK + "/app.ico");
+  let rc5 = w_run_seedc(ref a5);
+  if rc5 != 0 { w_fail("the executable did not build (exit " + str(rc5) + ")"); }
+  let app = read_file(G_WWORK + "/app.exe");
+  let img = Buf();
+  let ii = 22;
+  while ii < 54 && ii < len(ico_bytes) {
+    append_u8(ref img, ico_bytes[ii]);
+    ii = ii + 1;
+  }
+  if !w_contains_img(app, bytes(img)) {
+    w_fail("the executable has no embedded icon");
+  }
+  if !w_contains_bytes(app, "libmath.dll") {
+    w_fail("the executable does not import libmath.dll");
+  }
+  let apn = w_version_field(app, "ProductName");
+  if apn != "app.exe" {
+    w_fail("executable VERSIONINFO ProductName: [" + apn + "]");
+  }
+
+  let a6 = List[string]();
+  push(ref a6, "--lib-check");
+  push(ref a6, G_WWORK + "/app.exe");
+  push(ref a6, G_WWORK + "/libmath.dll");
+  let lc = w_inv(G_WSEEDC, ref a6, G_WWORK);
+  let lc_text = w_trim_end_crlf(lc.out);
+  if lc.exit != 0 {
+    w_fail("lib-check rejected the matching DLL: [" + lc_text + "]");
+  }
+  if !contains(lc_text, "lib-check: ok") {
+    w_fail("lib-check did not report ok: [" + lc_text + "]");
+  }
+  let a7 = List[string]();
+  push(ref a7, "--lib-check");
+  push(ref a7, G_WWORK + "/app.exe");
+  push(ref a7, G_WWORK + "/libmath-versioned.dll");
+  let lc2 = w_inv(G_WSEEDC, ref a7, G_WWORK);
+  if lc2.exit == 0 {
+    w_fail("lib-check accepted a DLL the app does not import");
+  }
+
+  let no_args = List[string]();
+  let run = w_inv(G_WWORK + "/app.exe", ref no_args, G_WWORK);
+  if run.exit != 0 {
+    w_fail("the executable did not run (exit " + str(run.exit) + ")");
+  }
+  let joined = w_trim_end_crlf(run.out);
+  if joined != "5\n20" {
+    w_fail("unexpected output: [" + joined + "]");
+  }
+
+  print("shared-lib: ok");
+  w_cleanup();
+}
+
 fn main() {
   let root = env("SEED_ROOT");
   if len(root) == 0 { root = "."; }
   G_ROOT = root;
+  if env("OS") == "Windows_NT" {
+    win_main();
+    return;
+  }
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");

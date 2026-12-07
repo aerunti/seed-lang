@@ -123,7 +123,7 @@ A `[package] kind = "lib"` project publishes `build/lib<name>.so.<version>`
 with `lib<name>.so.<major>` and `lib<name>.so` symlinks.
 `make shared-lib` is the Linux gate and `gates-fast` includes it;
 `make macos-arm64-shared` is the macOS arm64 gate (skipped elsewhere);
-`tests/shared_lib.ps1` is the Windows gate and `tests/gates.ps1` includes it.
+`tools/seed/seed_shared_lib.sd` (Windows branch) is the Windows gate and `seed_gates` includes it.
 The macOS image is built through `seed0`, which is also the existing arm64
 smoke route. The slices are limited to root-module exports and scalar
 signatures: relocated global string/Buf/List data, the Windows `seed pkg`

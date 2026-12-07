@@ -454,9 +454,40 @@ fn main() {
              ref seedc_args, ref failures);
   }
 
-  run_gate("shared library (PE DLL)",
-           G_ROOT + "/tests/shared_lib.ps1",
-           ref seedc_args, ref failures);
+  {
+    print("gates: shared library (PE DLL)");
+    let sl_exe = G_ROOT + "/.build/seed_shared_lib.exe";
+    let sl_ok = 1;
+    if !file_exists(sl_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tools/seed/seed_shared_lib.sd");
+      push(ref a, sl_exe);
+      push(ref a, "windows");
+      let old_cwd_s = cwd();
+      chdir(G_ROOT);
+      let rc_s = run_stream(ref a);
+      chdir(old_cwd_s);
+      if rc_s != 0 || !file_exists(sl_exe) { sl_ok = 0; }
+    }
+    if sl_ok == 0 {
+      push(ref failures, "shared library (PE DLL) (shared library tool build failed)");
+    } else {
+      let sa = List[string]();
+      push(ref sa, sl_exe);
+      push(ref sa, "--seedc");
+      push(ref sa, seedc);
+      let old_cwd_s2 = cwd();
+      chdir(G_ROOT);
+      let rc_s2 = run_stream(ref sa);
+      chdir(old_cwd_s2);
+      if rc_s2 != 0 {
+        push(ref failures, "shared library (PE DLL) (exit " + str(rc_s2) + ")");
+      }
+    }
+  }
 
   run_gate("Windows sxs majors",
            G_ROOT + "/tests/sxs_majors.ps1",
