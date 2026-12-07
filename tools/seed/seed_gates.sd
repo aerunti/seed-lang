@@ -337,12 +337,38 @@ fn main() {
            ref seedc_args, ref failures);
 
   if G_SKIP_DIFF == 0 {
-    let a = List[string]();
-    push(ref a, "-Seed0");
-    push(ref a, G_SEED0);
-    run_gate("stage-0 differential",
-             G_ROOT + "/tests/bootstrap/run_diff.ps1",
-             ref a, ref failures);
+    print("gates: stage-0 differential");
+    let diff_exe = G_ROOT + "/.build/seed_bootstrap_diff.exe";
+    let diff_ok = 1;
+    if !file_exists(diff_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tools/seed/seed_bootstrap_diff.sd");
+      push(ref a, diff_exe);
+      push(ref a, "windows");
+      let old_cwd_d = cwd();
+      chdir(G_ROOT);
+      let rc_d = run_stream(ref a);
+      chdir(old_cwd_d);
+      if rc_d != 0 || !file_exists(diff_exe) { diff_ok = 0; }
+    }
+    if diff_ok == 0 {
+      push(ref failures, "stage-0 differential (stage-0 differential tool build failed)");
+    } else {
+      let da = List[string]();
+      push(ref da, diff_exe);
+      push(ref da, "--seed0");
+      push(ref da, G_SEED0);
+      let old_cwd_d2 = cwd();
+      chdir(G_ROOT);
+      let rc_d2 = run_stream(ref da);
+      chdir(old_cwd_d2);
+      if rc_d2 != 0 {
+        push(ref failures, "stage-0 differential (exit " + str(rc_d2) + ")");
+      }
+    }
   }
 
   if G_SKIP_CORPUS == 0 {

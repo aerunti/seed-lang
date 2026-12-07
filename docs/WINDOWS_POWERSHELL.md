@@ -49,7 +49,7 @@ To build the compiler without installing it:
 
 `tools/seed/seed_gates.sd` (compiled `seed_gates.exe`) runs:
 
-1. `tests/bootstrap/run_diff.ps1` — the stage-0 differential gate.
+1. `tools/seed/seed_bootstrap_diff.sd` - the stage-0 differential gate.
 2. `tools/seed/seed_windows_corpus.sd` (compiled `seed_windows_corpus.exe`) — the Windows PE corpus.
 3. `tests/windows_http_signal_integration.ps1` — the HTTP signal fixture.
 
@@ -59,12 +59,12 @@ Useful options: `--skip-diff`, `--skip-corpus`, `--skip-http-signal`, `--no-inst
 The stage-0 differential gate can also be run alone:
 
 ```powershell
-.\bootstrap\tests\run_diff.ps1
+.\.build\seed_bootstrap_diff.exe --seed0 .\bootstrap\seed0.exe
 ```
 
-It reports `seed0 differential: fails=0` on success. `-SkipCorpus` runs the
-faster positive/runtime/negative subset; `-Seed0` selects another interpreter;
-`-KeepTemp` retains intermediate files.
+It reports `seed0 differential: fails=0` on success. `--skip-corpus` runs the
+faster positive/runtime/negative subset; `--seed0` selects another interpreter;
+`--keep-temp` retains intermediate files.
 
 ## Windows PE corpus
 

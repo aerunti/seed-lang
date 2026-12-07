@@ -6,6 +6,7 @@
 //
 // Env: SEED_ROOT, SEED0_BIN/SEED0, SEED0_SKIP_CORPUS=1 skips the corpus.
 import "vendor/process.sd";
+import "vendor/sha256.sd";
 
 let G_ROOT = ".";
 let G_TMP = "";
@@ -285,10 +286,398 @@ fn env_prefix() -> string {
   return "ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 ";
 }
 
+// ---------------------------------------------------------------------
+// Windows branch: the tests/bootstrap/run_diff.ps1 contract, native
+// (same failure messages and summary; the POSIX main below reports in
+// its own format and is untouched).
+
+struct WRes {
+  exit: int;
+  out: string;
+  err: string;
+}
+
+let G_WSEQ = 0;
+let G_WTIMEOUT = 60;
+
+fn w_errln_line(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn w_errln(msg: string) {
+  let ls = lines_of(msg);
+  let i = 0;
+  while i < len(ls) {
+    w_errln_line(get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn w_slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn w_mkdir_p(path: string) {
+  let p = w_slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn w_remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + w_slash(path) + "\"");
+  process_run(a);
+}
+
+fn w_trim_end_crlf(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn w_norm(text: string) -> string {
+  let t = replace_all(text, w_slash(G_TMP), "@TMP@");
+  t = replace_all(t, G_TMP, "@TMP@");
+  return t;
+}
+
+fn w_inv(file: string, ref args: List[string]) -> WRes {
+  G_WSEQ = G_WSEQ + 1;
+  let outf = G_TMP + "/cap-" + str(G_WSEQ) + ".out";
+  let errf = G_TMP + "/cap-" + str(G_WSEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + w_slash(outf) + "\" 2>\"" + w_slash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(G_ROOT);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, G_WTIMEOUT * 1000);
+  chdir(old_cwd);
+  if rc == 124 {
+    return WRes { exit: 124, out: "", err: "timeout" };
+  }
+  return WRes {
+    exit: rc,
+    out: read_or_empty(outf),
+    err: read_or_empty(errf)
+  };
+}
+
+fn w_run_seed0(ref args: List[string]) -> WRes {
+  return w_inv(G_SEED0, ref args);
+}
+
+fn w_sha256_of(path: string) -> string {
+  let a = List[string]();
+  push(ref a, "-hashfile");
+  push(ref a, path);
+  push(ref a, "SHA256");
+  let r = w_inv("certutil", ref a);
+  if r.exit == 0 {
+    let ls = lines_of(r.out);
+    let i = 0;
+    while i < len(ls) {
+      let line = trim(get(ref ls, i));
+      if len(line) == 64 {
+        let okhex = 1;
+        let k = 0;
+        while k < len(line) {
+          let c = byte_at(line, k);
+          let okc = (c >= 48 && c <= 57) || (c >= 97 && c <= 102) ||
+                    (c >= 65 && c <= 70);
+          if !okc { okhex = 0; }
+          k = k + 1;
+        }
+        if okhex == 1 {
+          let low = "";
+          let m = 0;
+          while m < len(line) {
+            let c2 = byte_at(line, m);
+            if c2 >= 65 && c2 <= 70 {
+              low = low + str(rune(c2 + 32));
+            } else {
+              low = low + line[m .. m + 1];
+            }
+            m = m + 1;
+          }
+          return low;
+        }
+      }
+      i = i + 1;
+    }
+  }
+  return sha256_hex(read_file(path));
+}
+
+fn w_norm_negative(text: string, fname: string) -> string {
+  // Equivalent of the .ps1 regex: replace the first line's prefix up to
+  // "<fname>:" with "FILE:".
+  let nl = index_of(text, "\n", 0);
+  let first_end = len(text);
+  if nl >= 0 { first_end = nl; }
+  let first = text[0 .. first_end];
+  let at = index_of(first, fname + ":", 0);
+  if at >= 0 {
+    return "FILE:" + text[at + len(fname) + 1 .. len(text)];
+  }
+  return text;
+}
+
+fn w_to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  if byte_at(t, 0) == 45 { i = 1; }
+  if i >= len(t) { return dflt; }
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  if byte_at(t, 0) == 45 { return 0 - v; }
+  return v;
+}
+
+fn win_main() {
+  G_ROOT = w_slash(G_ROOT);
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  let seed0_arg = "";
+  let skip_corpus = 0;
+  let keep_temp = 0;
+  let all = args();
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seed0" && ai + 1 < len(all) {
+      seed0_arg = w_slash(get(ref all, ai + 1));
+      ai = ai + 2;
+    } else if a == "--timeout" && ai + 1 < len(all) {
+      G_WTIMEOUT = w_to_int(get(ref all, ai + 1), 60);
+      ai = ai + 2;
+    } else if a == "--skip-corpus" {
+      skip_corpus = 1;
+      ai = ai + 1;
+    } else if a == "--keep-temp" {
+      keep_temp = 1;
+      ai = ai + 1;
+    } else {
+      w_errln("usage: seed_bootstrap_diff [--seed0 PATH] [--timeout N] [--skip-corpus] [--keep-temp]");
+      exit(2);
+    }
+  }
+  if len(seed0_arg) > 0 {
+    G_SEED0 = seed0_arg;
+  } else {
+    G_SEED0 = env("SEED0_BIN");
+    if len(G_SEED0) == 0 { G_SEED0 = env("SEED0"); }
+    G_SEED0 = w_slash(G_SEED0);
+    if len(G_SEED0) == 0 { G_SEED0 = G_ROOT + "/bootstrap/seed0.exe"; }
+  }
+  if !file_exists(G_SEED0) {
+    w_errln("seed0 differential: seed0 not found: " + G_SEED0);
+    exit(1);
+  }
+
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = env("TMP"); }
+  if len(tbase) == 0 { tbase = "."; }
+  G_TMP = w_slash(tbase) + "/seed-stage0-diff-" + str(clock_epoch_ms()) +
+          "-" + str(clock_monotonic_ms());
+  w_mkdir_p(G_TMP);
+
+  let failures = List[string]();
+  let gold = G_ROOT + "/tests/bootstrap/goldens";
+
+  // ---- direct runs (positive, runtime)
+  let dirs = List[string]();
+  push(ref dirs, "positive");
+  push(ref dirs, "runtime");
+  let di = 0;
+  while di < len(dirs) {
+    let dname = get(ref dirs, di);
+    let files = sd_files(G_ROOT + "/tests/bootstrap/" + dname);
+    let fi = 0;
+    while fi < len(files) {
+      let fname = get(ref files, fi);
+      let name = stem(fname);
+      let rel = "tests/bootstrap/" + dname + "/" + fname;
+      let gpath = gold + "/" + name;
+      remove(G_TMP + "/o1");
+      let a = List[string]();
+      push(ref a, rel);
+      push(ref a, "--");
+      push(ref a, G_TMP + "/o1");
+      let run = w_run_seed0(ref a);
+      let want_rc = trim(read_or_empty(gpath + ".rc"));
+      if str(run.exit) != want_rc {
+        push(ref failures, "direct " + dname + "/" + name + ": exit " +
+             str(run.exit) + ", expected " + want_rc);
+      } else if w_norm(run.out) != read_or_empty(gpath + ".out") {
+        push(ref failures, "direct " + dname + "/" + name + ": stdout differs");
+      } else if w_norm(run.err) != read_or_empty(gpath + ".err") {
+        push(ref failures, "direct " + dname + "/" + name + ": stderr differs");
+      } else if file_exists(gpath + ".file") {
+        if !file_exists(G_TMP + "/o1") ||
+           read_file(G_TMP + "/o1") != read_file(gpath + ".file") {
+          push(ref failures, "direct " + dname + "/" + name + ": output file differs");
+        }
+      } else if file_exists(G_TMP + "/o1") {
+        push(ref failures, "direct " + dname + "/" + name + ": unexpected output file");
+      }
+      fi = fi + 1;
+    }
+    di = di + 1;
+  }
+
+  // ---- negative gate
+  let negs = sd_files(G_ROOT + "/tests/bootstrap/negative");
+  let ni = 0;
+  while ni < len(negs) {
+    let fname = get(ref negs, ni);
+    let name = stem(fname);
+    let a = List[string]();
+    push(ref a, "tests/bootstrap/negative/" + fname);
+    let run = w_run_seed0(ref a);
+    if run.exit == 0 {
+      push(ref failures, "negative " + name + ": expected rejection, got exit 0");
+    } else {
+      let got = w_norm_negative(w_norm(run.out + run.err), fname);
+      let want = w_trim_end_crlf(read_or_empty(
+        G_ROOT + "/tests/bootstrap/negative/" + name + ".err"));
+      if w_trim_end_crlf(got) != want {
+        push(ref failures, "negative " + name + ": diagnostic differs; got [" +
+             trim(got) + "], expected [" + trim(want) + "]");
+      }
+    }
+    ni = ni + 1;
+  }
+
+  // ---- seedc corpus
+  if skip_corpus == 0 {
+    let exs = sd_files(G_ROOT + "/examples");
+    let ei = 0;
+    while ei < len(exs) {
+      let fname = get(ref exs, ei);
+      let name = stem(fname);
+      let gpath = gold + "/corpus/" + name;
+      remove(G_TMP + "/a.elf");
+      remove(G_TMP + "/b.elf");
+      let rel = "examples/" + fname;
+      let a = List[string]();
+      push(ref a, "compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, rel);
+      push(ref a, G_TMP + "/a.elf");
+      let run = w_run_seed0(ref a);
+      let want_rc = trim(read_or_empty(gpath + ".rc"));
+      if str(run.exit) != want_rc {
+        push(ref failures, "corpus " + name + ": exit " + str(run.exit) +
+             ", expected " + want_rc);
+      } else if w_norm(run.err) != read_or_empty(gpath + ".err") {
+        push(ref failures, "corpus " + name + ": diagnostic differs");
+      } else if want_rc == "0" {
+        let hash = w_sha256_of(G_TMP + "/a.elf");
+        let want_hash = trim(read_or_empty(gpath + ".sha"));
+        if hash != want_hash {
+          push(ref failures, "corpus " + name + ": SHA-256 " + hash +
+               ", expected " + want_hash);
+        } else {
+          let a2 = List[string]();
+          push(ref a2, "compiler/seedc.sd");
+          push(ref a2, "--");
+          push(ref a2, rel);
+          push(ref a2, G_TMP + "/b.elf");
+          let again = w_run_seed0(ref a2);
+          if again.exit != 0 ||
+             read_file(G_TMP + "/a.elf") != read_file(G_TMP + "/b.elf") {
+            push(ref failures, "corpus " + name + ": second compile differs or failed");
+          }
+        }
+      }
+      ei = ei + 1;
+    }
+  }
+
+  print("seed0 differential: fails=" + str(len(failures)));
+  let fi2 = 0;
+  while fi2 < len(failures) {
+    print("  FAIL: " + get(ref failures, fi2));
+    fi2 = fi2 + 1;
+  }
+  if keep_temp == 1 {
+    print("Artifacts kept at: " + G_TMP);
+  } else {
+    w_remove_tree(G_TMP);
+  }
+  if len(failures) > 0 { exit(1); }
+}
+
 fn main() {
   let root = env("SEED_ROOT");
   if len(root) == 0 { root = "."; }
   G_ROOT = root;
+  if env("OS") == "Windows_NT" {
+    win_main();
+    return;
+  }
 
   G_SEED0 = env("SEED0_BIN");
   if len(G_SEED0) == 0 { G_SEED0 = env("SEED0"); }
