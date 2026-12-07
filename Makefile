@@ -31,6 +31,9 @@ SEED_CODEGEN_SSE2_BIN := $(abspath $(BUILD_DIR)/seed_codegen_sse2)
 SEED_BOOT_BIN := $(abspath $(BUILD_DIR)/seed_boot)
 SEED_SYMBOLS_BIN := $(abspath $(BUILD_DIR)/seed_symbols)
 SEED_SURFACE_EXISTS_BIN := $(abspath $(BUILD_DIR)/seed_surface_exists)
+SEED_DIAGNOSTICS_BIN := $(abspath $(BUILD_DIR)/seed_diagnostics)
+SEED_INSTALL_TEST_BIN := $(abspath $(BUILD_DIR)/seed_install_test)
+SEED_IO_BIN := $(abspath $(BUILD_DIR)/seed_seedc_io)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -224,7 +227,25 @@ $(SEED_SURFACE_EXISTS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tool
 	chmod +x $(SEED_SURFACE_EXISTS_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_SURFACE_EXISTS_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN)
+$(SEED_DIAGNOSTICS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_diagnostics.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_diagnostics.sd $(SEED_DIAGNOSTICS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_DIAGNOSTICS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_DIAGNOSTICS_BIN))
+
+$(SEED_INSTALL_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_install_test.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_install_test.sd $(SEED_INSTALL_TEST_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_INSTALL_TEST_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_INSTALL_TEST_BIN))
+
+$(SEED_IO_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_seedc_io.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_seedc_io.sd $(SEED_IO_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_IO_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_IO_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN)
 	@echo "seed-tools: ready"
 
 symbols: toolchain seed-tools
@@ -260,8 +281,8 @@ surface-coverage: toolchain seed-tools
 surface-audit: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_LIBS="$(SEED_LIBS)" $(SEED_PROJECT_BIN) run tools/seed/surface_audit.sd -- --strict
 
-diagnostics:
-	bash tests/diagnostics.sh
+diagnostics: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_DIAGNOSTICS_BIN)
 
 # The branch-codegen control pins this load-independent instruction invariant:
 # a regression would return the same answer but emit more instructions.
@@ -333,8 +354,8 @@ install:
 	+@$(MAKE) --no-print-directory -C bootstrap seed0
 	./bootstrap/seed0 tools/seed/seed_install.sd -- $(PREFIX)
 
-install-check:
-	bash tests/install.sh
+install-check: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_INSTALL_TEST_BIN)
 
 intersections: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_INTERSECTIONS_BIN)
@@ -419,8 +440,8 @@ bench-devtime:
 bench-devtime-all:
 	bash tests/devtime/harness/run.sh c go rust seed
 
-seedc-io:
-	bash tests/seedc_io.sh
+seedc-io: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_IO_BIN)
 
 seedc-net:
 	bash tests/seedc_net.sh

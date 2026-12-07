@@ -116,8 +116,11 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/boot.sh` | `tools/seed/seed_boot.sd` | diferencial no `evolua`: shell e Seed saem 0 com as mesmas fatias bare/qemu (MBR+stage2, blobs == `boot.S`/`boot2.S`, print/int/f64, disco, panics, exit, driver); o port restaura o `timeout 5` por invocação qemu que o original aplicava |
 | `tests/symbols.sh` | `tools/seed/seed_symbols.sd` | diferencial no `evolua`: saída idêntica, exit 0; o mutante sem `.symtab` continua construindo e rodando (`42`) e o `gdb` quebra por nome só no compilador real |
 | `tests/surface_exists.sh` | `tools/seed/seed_surface_exists.sd` | diferencial no `evolua`: `pass=73 fail=0` e controle recusando nome inventado nos dois; o reverso (tabela do §7) extrai só `[a-z_0-9]+` como o `grep` original |
+| `tests/diagnostics.sh` | `tools/seed/seed_diagnostics.sd` | diferencial no `evolua`: as 11 linhas de caso, BOM e controle idênticos (só muda a linha `using prebuilt compiler` quando `SEEDC` está no ambiente) |
+| `tests/install.sh` | `tools/seed/seed_install_test.sd` | diferencial no `evolua`: exit 0 e mesma linha final; projeto demo completo (resolve/install/check/build/run/test/verify), drift e manifesto inválido |
+| `tests/seedc_io.sh` | `tools/seed/seed_seedc_io.sd` | diferencial no `evolua`: exit 0 e mesma linha final; FIFO com writer em background, `RLIMIT_FSIZE=1` capturado por pipe, seccomp `fstat`/`read`, `try_read_file_beneath` |
 
-O gate final hoje lista **91** scripts `.sh`/`.ps1` no `seed-lang` (116 com
+O gate final hoje lista **88** scripts `.sh`/`.ps1` no `seed-lang` (113 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),

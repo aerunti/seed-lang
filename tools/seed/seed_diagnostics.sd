@@ -1,0 +1,445 @@
+// seed_diagnostics.sd — beginner-facing diagnostics carry the fix, not only
+// the rule. Each case must be refused naming the construct, stating the
+// accepted form or fix, and (for the location cases) carrying line/column.
+// A refusal that only states a rule is a bug in the teaching story; this gate
+// keeps the ten measured classes fixed, plus the BOM skip and a control that
+// a fix-less message cannot satisfy.
+//
+// Env: SEED_ROOT, SEEDC (prebuilt, copied like tests/lib/prebuilt.sh),
+// COLD_CHAIN_ONLY=1 forces the cold build, CC (default cc).
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEEDC = "";
+let G_TIMEOUT_BIN = "";
+let G_STATUS = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_shell(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn die_now() {
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn setup_compiler() {
+  let pre = env("SEEDC");
+  let cold = env("COLD_CHAIN_ONLY");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    let cp = List[string]();
+    push(ref cp, "cp");
+    push(ref cp, pre);
+    push(ref cp, G_TMP + "/seedc");
+    proc_run_shell(cp);
+    chmod_x(G_TMP + "/seedc");
+    G_SEEDC = G_TMP + "/seedc";
+    print("diagnostics: using prebuilt compiler");
+    return;
+  }
+  let ccname = env("CC");
+  if len(ccname) == 0 { ccname = "cc"; }
+  let seed0 = G_TMP + "/seed0";
+  let err1 = G_TMP + "/cc.err";
+  let cc_cmd = q(ccname) + " -O2 -o " + q(seed0) + " " +
+               q(G_ROOT + "/bootstrap") + "/*.c 2>" + q(err1);
+  if run_secs(cc_cmd, 600) != 0 {
+    errln("diagnostics: FAIL — seed0 did not build");
+    let ls = lines(read_or_empty(err1));
+    let i = 0;
+    while i < len(ls) {
+      errln("  " + get(ref ls, i));
+      i = i + 1;
+    }
+    die_now();
+  }
+  let seedc = G_TMP + "/seedc";
+  let err2 = G_TMP + "/build.err";
+  let self_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
+                 q(G_ROOT + "/compiler/seedc.sd") + " -- " +
+                 q(G_ROOT + "/compiler/seedc.sd") + " " + q(seedc) +
+                 " 2>" + q(err2);
+  if run_secs(self_cmd, 1800) != 0 {
+    errln("diagnostics: FAIL — the compiler did not build");
+    let ls = lines(read_or_empty(err2));
+    let i = 0;
+    while i < len(ls) {
+      errln("  " + get(ref ls, i));
+      i = i + 1;
+    }
+    die_now();
+  }
+  chmod_x(seedc);
+  G_SEEDC = seedc;
+}
+
+fn compile_case(name: string, program: string) -> int {
+  write_file(G_TMP + "/" + name + ".sd", program);
+  let cmd = q(G_SEEDC) + " " + q(G_TMP + "/" + name + ".sd") + " " +
+            q(G_TMP + "/" + name + ".elf") + " >" +
+            q(G_TMP + "/" + name + ".out") + " 2>&1";
+  return run_secs(cmd, 120);
+}
+
+fn check_case(name: string, want1: string, want2: string,
+              program: string, loc: int) {
+  let dash = " — ";
+  if loc == 1 { dash = " - "; }
+  if compile_case(name, program) == 0 {
+    errln("diagnostics: FAIL" + dash + name +
+          " compiled; the case is meant to be refused");
+    G_STATUS = 1;
+    return;
+  }
+  let msg = read_or_empty(G_TMP + "/" + name + ".out");
+  if loc == 1 {
+    let i1 = index_of(msg, "line ", 0);
+    let i2 = -1;
+    if i1 >= 0 { i2 = index_of(msg, ", column ", i1); }
+    let i3 = -1;
+    if i2 >= 0 { i3 = index_of(msg, want1, i2); }
+    if i1 < 0 || i2 < 0 || i3 < 0 {
+      errln("diagnostics: FAIL - " + name +
+            ": message lacks a line/column and [" + want1 + "]");
+      errln("  got: " + msg);
+      G_STATUS = 1;
+      return;
+    }
+    if !contains(msg, want2) {
+      errln("diagnostics: FAIL - " + name + ": message lacks [" + want2 + "]");
+      errln("  got: " + msg);
+      G_STATUS = 1;
+      return;
+    }
+    print("diagnostics: " + name + " carries a line/column and names the rule");
+    return;
+  }
+  if !contains(msg, want1) {
+    errln("diagnostics: FAIL — " + name + ": message lacks [" + want1 + "]");
+    errln("  got: " + msg);
+    G_STATUS = 1;
+    return;
+  }
+  if !contains(msg, want2) {
+    errln("diagnostics: FAIL — " + name +
+          ": message does not name the fix [" + want2 + "]");
+    errln("  got: " + msg);
+    G_STATUS = 1;
+    return;
+  }
+  print("diagnostics: " + name + " names the rule and the fix");
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("diagnostics: FAIL — cannot create a temporary directory"); }
+  find_timeout();
+  setup_compiler();
+
+  check_case("match_pattern", "a match pattern is", "write 'Result.Ok'",
+    "fn f() -> Result[int, string] {\n" +
+    "  return Result.Ok(1);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let r = f();\n" +
+    "  match r {\n" +
+    "    Ok(n) => { print(n); }\n" +
+    "    Result.Err(e) => { print(e); }\n" +
+    "  }\n" +
+    "}\n", 0);
+
+  check_case("variant_call", "is a variant, not a function", "Result.Ok(",
+    "fn main() {\n" +
+    "  let r = Ok(1);\n" +
+    "  print(1);\n" +
+    "}\n", 0);
+
+  check_case("append_bytes",
+    "takes a string as its second argument, got 'int'",
+    "append_bytes(ref b, \"ab\")",
+    "fn main() {\n" +
+    "  let b = Buf();\n" +
+    "  append_bytes(ref b, 65);\n" +
+    "  print(1);\n" +
+    "}\n", 0);
+
+  check_case("str_f64", "str() of an f64 is not in the subset", "print",
+    "fn main() {\n" +
+    "  let x: f64 = 1.5;\n" +
+    "  print(str(x));\n" +
+    "}\n", 0);
+
+  check_case("for_over_view", "a view cannot be iterated", "byte_at",
+    "fn count(ref b: bytes) -> int {\n" +
+    "  let s = 0;\n" +
+    "  for c in b[0..3] {\n" +
+    "    s = s + 1;\n" +
+    "  }\n" +
+    "  return s;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let x = buffer(4);\n" +
+    "  print(count(ref x));\n" +
+    "}\n", 0);
+
+  check_case("view_stored", "a view cannot be stored", "clone()",
+    "fn f(ref b: bytes) {\n" +
+    "  let v = b[0..2];\n" +
+    "  print(len(v));\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let x = buffer(4);\n" +
+    "  f(ref x);\n" +
+    "}\n", 0);
+
+  check_case("f64_field", "f64 struct field", "List[f64]",
+    "struct S {\n" +
+    "  x: f64;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  print(1);\n" +
+    "}\n", 0);
+
+  check_case("undefined", "undefined variable", "n",
+    "fn main() {\n" +
+    "  print(n);\n" +
+    "}\n", 0);
+
+  check_case("bytes_concat", "bytes support only == and !=", "Buf",
+    "fn f() -> bytes {\n" +
+    "  let b = buffer(2);\n" +
+    "  return b;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let a = f();\n" +
+    "  let c = f();\n" +
+    "  print(a + c);\n" +
+    "}\n", 0);
+
+  check_case("syntax_location", "expected expression", "expected expression",
+    "fn main() {\n" +
+    "  let y = ;\n" +
+    "}\n", 1);
+
+  check_case("type_location", "let int requires int", "let int requires int",
+    "fn main() {\n" +
+    "  let x: int = \"s\";\n" +
+    "}\n", 1);
+
+  // A UTF-8 BOM is skipped, not reported as 'expected fn'.
+  let buf = Buf();
+  append_u8(ref buf, 239);
+  append_u8(ref buf, 187);
+  append_u8(ref buf, 191);
+  append_bytes(ref buf, "fn main() { print(\"bom ok\"); }\n");
+  write_file(G_TMP + "/bom.sd", bytes(buf));
+  let bom_cmd = q(G_SEEDC) + " " + q(G_TMP + "/bom.sd") + " " +
+                q(G_TMP + "/bom.elf") + " >/dev/null 2>&1";
+  if run_secs(bom_cmd, 120) != 0 {
+    errln("diagnostics: FAIL - a UTF-8 BOM was not skipped");
+    G_STATUS = 1;
+  } else {
+    chmod_x(G_TMP + "/bom.elf");
+    let ran = trim(cap_shell(q(G_TMP + "/bom.elf") + " 2>/dev/null"));
+    if ran == "bom ok" {
+      print("diagnostics: BOM is skipped and the program runs");
+    } else {
+      errln("diagnostics: FAIL - the BOM program did not print 'bom ok'");
+      G_STATUS = 1;
+    }
+  }
+
+  // Control: a message that does NOT name a fix must not satisfy the cases.
+  let nofix_cmd = q(G_SEEDC) + " " + q(G_TMP + "/nofix.sd") + " " +
+                  q(G_TMP + "/nofix.elf") + " >/dev/null 2>&1";
+  write_file(G_TMP + "/nofix.sd", "fn main() {\n  print(1);\n}\n");
+  if run_secs(nofix_cmd, 120) != 0 {
+    fatal("diagnostics: FAIL — the control program did not compile");
+  }
+  let bad = "seedc: check: something is wrong";
+  let hints = List[string]();
+  push(ref hints, "use ");
+  push(ref hints, "write ");
+  push(ref hints, "clone");
+  push(ref hints, "byte_at");
+  let hi = 0;
+  while hi < len(hints) {
+    if contains(bad, get(ref hints, hi)) {
+      fatal("diagnostics: FAIL — the control message unexpectedly passes the fix test");
+    }
+    hi = hi + 1;
+  }
+  print("diagnostics: control — a message without a fix does not satisfy the cases");
+
+  if G_STATUS != 0 {
+    fatal("diagnostics: FAIL — a refusal class lost its message, or one of the cases compiles");
+  }
+  print("diagnostics: ok (nine measured refusal classes name the rule and the fix, plus the control)");
+  remove_tree(G_TMP);
+}
