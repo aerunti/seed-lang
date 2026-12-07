@@ -141,8 +141,8 @@ Exit status: 0 all pass, 1 at least one failed, 2 usage or configuration.
 ```
 
 The package test must print **exactly** `ok` on stdout and exit 0. The runner
-is `run-tests.sd` (POSIX, a compiled Seed tool) / `run-tests.ps1` (Windows),
-driven by `tests/units.txt`.
+is `run-tests.sd` (POSIX, a compiled Seed tool) / `run-tests-windows.sd`
+(Windows, compiled with the native compiler), driven by `tests/units.txt`.
 
 To discover packages instead of using the explicit list:
 

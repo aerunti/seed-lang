@@ -175,6 +175,7 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/scripting/run.ps1` | `tools/seed/seed_scripting_win.sd` | diferencial no Windows local: **26 checks, 0 failures** idêntico à base do `.ps1` (duas execuções limpas); ambiente dos filhos via prefixo `set ...&` por invocação (a linguagem não tem `setenv`), wrapper de seedc que loga compilações gerado em runtime |
 | `tools/release_manifest.ps1` | `tools/seed/seed_release_manifest.sd` | diferencial no Windows local: `release.json` e `SHA256SUMS` **byte-idênticos** à base; casos de falha com a mesma mensagem e exit 1 nos dois lados (dist ausente, sem registros, arquivo ausente, hash divergente, versões mistas) |
 | `tools/release_toolchain.ps1` | `tools/seed/seed_release_toolchain_win.sd` (arquivo Windows dedicado; o POSIX segue interpretado pelo `seed0` no arquivo gêmeo) | diferencial no Windows local: artefacto completo idêntico em estrutura (install via `seed0`+`seed_install.sd`, share/, smoke `hello, world`, ZIP de mesmo tamanho, `release-windows-x86_64.json` com todos os campos iguais exceto `sha256` — timestamps das entradas do ZIP — e `built_at`); recusa do alvo Linux com a mesma mensagem nos dois lados. O build de stage-0 ausente usa gcc sobre os fontes C (o `.ps1` chamava o já removido `seedbuild.ps1` e depois falhava em `seed0.exe is missing`) |
+| `seed-libs/run-tests.ps1` | `seed-libs/run-tests-windows.sd` | port verificado no Windows local, com o runner compilado para PE pelo seedc nativo: lê `tests/units.txt`, filtra os pacotes Linux-only (`io`, `sync`, `channel`, `task`, `mem`) e os opt-in (`tls`, `rsa`, `ecdsa`, `log`), compila e roda cada teste com `process_run`/`process_capture`/`process_status`, confere o `ok`, e ainda compila/roda `sortfield` e o tool `net-hostname`; suítes `.sh` são contadas como skip. Sem Python, PowerShell ou shell: `chdir`/`cwd`/`mkdir`/`read_dir`/`remove` nativos do alvo Windows. Run portátil: `pass=39 fail=3` — `fs` (`file_exists` de diretório), `process` e `build` expõem gaps de runtime Windows pré-existentes |
 | `seed-libs/tls/tests/tls_interop.sh` | `seed-libs/tls/tests/run_tls_interop.sd` + `tls_interop_server.c` | diferencial no `evolua`: mesma linha (`tls-interop: ok`) e exit 0. O runner Seed gera os mesmos certificados (CA RSA/outra CA, folha RSA, folha ECDSA P-384 e cadeia de três níveis), compila o servidor C com `cc -lssl -lcrypto`, escolhe quatro portas do relógio e roda `tls_interop.sd` com os anchors em hex DER. O servidor C usa um `SSL_CTX` por peer (TLS≥1.2, TLS1.2 congelado, ECDSA P-384 1.3, cadeia profunda 1.3) e **uma thread por conexão** (o cliente abre duas sessões simultâneas). Suíte completa no `evolua` com `pass=76 fail=1` (falha pré-existente do consumer HTTPS) |
 | `seed-libs/http/tests/http_tls.sh` | `seed-libs/http/tests/run_http_tls.sd` + `http_tls_server.c` + `http_tls_client.c` | diferencial no `evolua`: mesma linha (`http-tls: ok`) e exit 0. Duas metades, ambas contra OpenSSL: (1) o fixture C serve IPv4, IPv6 com checagem de `Host` e a folha expirada para os clientes Seed `http_tls_test.sd`/`https_generic_test.sd`; (2) o cliente C+OpenSSL percorre a sequência exata do servidor Seed (`http_tls_server_test.sd`) — TLS inválido/RST, plaintext, chave trocada, três requests 1.0/1.1/1.0, chunk inválido, header/corpo lentos (408), limite de corpo, 1 MiB fragmentado (405), keep-alive ocioso (200→408), pool 6/2/2 com terceira conexão enfileirada, retomada, limite de requests e deadline — e o POST autenticado do `https_generic_server_test.sd`. O runner gera os certs (inclusive a expirada via `openssl ca`), compila os dois C e os quatro programas Seed e roda as duas metades |
 | `seed-libs/http/tests/http_ipv6_only_consumer.sh` | `seed-libs/http/tests/run_http_ipv6_only_consumer.sd` + `ipv6_only_fixture.sd` | diferencial no `evolua`: mesma linha (`http-ipv6-only: installed system resolver falls back from A to AAAA`) e exit 0. O harness monta o namespace (`unshare --user --map-root-user --net --mount`) com `resolv.conf`/`nsswitch.conf`/`hosts` bind-montados e `lo` up; o fixture Seed atende DNS em `127.0.0.1:53` (A → NXDOMAIN, AAAA → `::1`), escuta `::1` para o HTTP e roda o cliente compilado como filho, verificando o `ok` e a ordem A→AAAA. Suíte completa no `evolua` com `pass=76 fail=1` (falha pré-existente do consumer HTTPS) |
@@ -216,7 +217,7 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/gates.ps1` | `tools/seed/seed_gates.sd` | diferencial no Windows local: caminho com skips idêntico ao `.ps1` (import paths + shared lib + sxs majors, `gates: ok`); caminho do corpus com build-if-missing do tool reproduz o resumo da base (`cases=132 ok=129 breaks=2`) e registra `Windows PE corpus (exit 1)`; ramo `seed0` ausente (build via gcc) idêntico nos dois. Os sub-gates ainda em `.ps1` são invocados via `pwsh` localizado (PATH ou alias do WindowsApps, que `file_exists` não enxerga) até as fatias próprias |
 | `tools/seed_project.ps1` + `tools/seed_wrapper.ps1` | `tools/seed/seed_project.sd` (ramo `win_main`, POSIX intacto) + `tools/seed/seed_wrapper.sd` | diferencial no Windows local: bateria do projeto idêntica ao `.ps1` (new/init com árvore e `seed.lock` byte-idênticos incl. CRLF, pkg resolve/verify/install, check/build miss+hit, run, test, doc/doc-check, tamper de dependência, usos/erros) com artefactos `myproj.exe` e `build/doc` byte-idênticos; bateria do wrapper em layout instalado simulado idêntica (`--version`, usos, arquivo direto, `-o`, `cache stat`); `tests/scripting/run.ps1` 26/26 com `seed_project.exe`. Extras: TOML/lock/snapshot-cache portados (o `.sd` POSIX era subconjunto), `seed_install` constrói `seed_project.exe` e `bin/seed.exe`, launchers `.cmd` sem PowerShell, template `DOCS.md` alinhado. O wrapper `.ps1` injetava `SEEDC_BIN` nos filhos; sem `setenv` na linguagem, o `seed_run` deriva o compilador de `SEED_ROOT` no layout instalado |
 
-O gate final hoje lista **0** scripts `.sh`/`.ps1` no `seed-lang` (1 com
+O gate final hoje lista **0** scripts `.sh`/`.ps1` no `seed-lang` (0 com
 `seed-libs`) e **0** `.py` no `seed-lang` e no `seed-libs`.
 
 `seed-libs/net/tests/net_dns_wire.sh` e
@@ -226,15 +227,16 @@ decisão de adicionar primitivas de servidor UDP ao runtime
 fixtures fossem Seed, com os clientes reais exercitando a pilha. Do
 mesmo modo, os testes de interop (`tls_interop.sh`, `http_tls.sh`) agora
 usam **peers C+OpenSSL** em vez de Python, mantendo o oráculo TLS
-independente da pilha Seed sob teste. Resta apenas o runner Windows
-`run-tests.ps1` (alvo separado).
+independente da pilha Seed sob teste. O runner Windows também virou Seed
+(`run-tests-windows.sd`), então não resta nenhum `.sh`, `.ps1` ou `.py`
+nos dois repositórios.
 
 Fase 7 entregue: `make script-gate` (também dentro de `gates-fast`)
 conta `.sh`/`.ps1`/`.py` no `seed-lang` e no irmão `seed-libs` e falha
 para arquivo fora da lista de exceções. A lista é exata nos dois
 sentidos: arquivo não listado falha o gate, e exceção cujo arquivo sumiu
 falha como obsoleta (para a lista não apodrecer). Hoje: seed-lang
-0/0/0 e seed-libs 0/1/0. Irmão ausente é skip, não falha.
+0/0/0 e seed-libs 0/0/0. Irmão ausente é skip, não falha.
 
 Os seis fixtures do seedc-net são C (`tests/seedc_net_fixtures/*.c`)
 ligados ao gate via `spawn_c_fixture`, com diferencial byte a byte

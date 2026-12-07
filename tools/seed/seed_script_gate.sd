@@ -4,14 +4,9 @@
 //   seed_script_gate
 //
 // Fails when seed-lang or the sibling seed-libs carries a .sh, .ps1 or
-// .py that is not in the documented exception list:
-//
-//   seed-lang  .py  the six seedc-net fixtures (independent UDP/HTTP
-//                   oracles; the runtime has no UDP server primitive)
-//   seed-libs  .sh  net_dns_wire, http_ipv6_only_consumer (both need a
-//                   UDP server), tls_interop, http_tls (Python is the
-//                   independent TLS oracle)
-//   seed-libs  .ps1 run-tests.ps1 (the Windows runner port)
+// .py that is not in the documented exception list. The list is empty:
+// both repositories are free of shell, PowerShell and Python tooling, and
+// an unlisted file fails the gate.
 //
 // The list is exact in both directions: an unlisted file fails the gate,
 // and an exception whose file is gone fails as stale so the allowlist
@@ -162,7 +157,6 @@ fn allowed_sh_libs() -> List[string] {
 
 fn allowed_ps1_libs() -> List[string] {
   let xs = List[string]();
-  push(ref xs, "run-tests.ps1");
   return xs;
 }
 

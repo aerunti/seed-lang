@@ -37,10 +37,10 @@ platform parity.
 | Tool | Needed for | Linux | Windows |
 |---|---|---|---|
 | C11 compiler | `bootstrap/seed0` and the stage-0 chain | GCC or Clang | MinGW-w64 GCC, or a prebuilt `seed0.exe` |
-| PowerShell 7+ | Windows build, install, gates and library tests | optional | **required** |
-| Bash 4+ | Linux/macOS `tools/*.sh`, `tests/*.sh` and the bootstrap gate | yes | **not required**; the Windows path is PowerShell-only |
-| GNU make | Linux/macOS `make -C bootstrap seed0` and gates | yes | not required on Windows; the PowerShell scripts build directly |
-| `sha256sum`, `stat`, `mktemp`, `uname` | `tools/seedbuild.sh` cache keys | coreutils | not required on Windows; `tools/seedbuild.ps1` uses .NET hashes |
+| PowerShell 7+ | the installed `seed` launcher (`seed.ps1`); build, gates and library tests are Seed | optional | **required for the launcher** |
+| Bash 4+ | Linux/macOS `tools/*.sh`, `tests/*.sh` and the bootstrap gate | yes | **not required**; the Windows path is Seed tools |
+| GNU make | Linux/macOS `make -C bootstrap seed0` and gates | yes | not required on Windows; `seed0.exe` plus the Seed builder build directly |
+| `sha256sum`, `stat`, `mktemp`, `uname` | `tools/seedbuild.sh` cache keys | coreutils | not required on Windows; `tools/seed/seedbuild.sd` uses pure-Seed SHA-256 |
 | POSIX shell utilities (`sed`, `awk`, `grep`, `find`, `cmp`, `diff`) | Linux/macOS tests, gates and install helpers | yes | **not required** on Windows |
 | `jq` | `make docs`, `make budget`, spec/tooling gates | yes | optional; those gates are Linux/macOS |
 | `subst.exe` | Windows corpus absolute-path cases; built into Windows | n/a | yes |
@@ -49,7 +49,7 @@ platform parity.
 | Python 3 | a few developer checks and library-test oracles | optional | optional |
 | OpenSSL 3 (runtime/dev) | HTTPS/TLS tests and `seed-libs/crypto` integration | optional | optional; DLLs must be beside the executable or on the DLL search path |
 
-`tools/seedbuild.sh` and `tools/seedbuild.ps1` do not require Python. Python is
+`tools/seed/seedbuild.sd` does not require Python. Python is
 not on the required build path; it is used by optional analysis tools and some
 library tests.
 
@@ -89,13 +89,13 @@ records its current status in `../seed-libs/README.md`.
   `sync`/`channel`/`task` need a low `vm.mmap_min_addr`; HTTP static files need
   Linux `openat2`.
 - **Windows:** supported subset (beta), not full parity; see
-  [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). The supported path is
-  **PowerShell 7 only**: `tools/seedbuild.ps1`, `tests/gates.ps1` and
-  `seed-libs/run-tests.ps1`; the installer itself is the Seed program
-  `tools/seed/seed_install.sd`, run by `bootstrap\seed0.exe`. Git Bash, MSYS2, GNU make and
-  the POSIX shell tools are not part of the Windows contract. Windows
-  PowerShell 5.1 cannot run the runners because they use
-  `ProcessStartInfo.ArgumentList`. The corpus uses `subst` for Unix-style
+  [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). The Windows tooling is
+  Seed: `tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd` and
+  `seed-libs/run-tests-windows.sd`; the installer and the installed `seed`
+  launcher are Seed plus `bootstrap\seed0.exe` (the launcher is the generated
+  `seed.ps1`, so PowerShell 7 is required to run it). Git Bash, MSYS2, GNU make
+  and the POSIX shell tools are not part of the Windows contract. The corpus
+  uses `subst` for Unix-style
   absolute paths; restricted terminals may mark those cases skipped. `beneath`
   and `task_directory_services` also need a session that permits the
   junction/isolated-directory setup. The C fixtures need `gcc` on `PATH`. The

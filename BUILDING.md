@@ -65,7 +65,7 @@ support-level definitions are in
 ### Build and install with PowerShell
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd --out .\.build\seedc.exe
 .\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
@@ -74,7 +74,7 @@ seed .\examples\01_hello.sd -o .\hello.exe
 ```
 
 The installer builds `bootstrap\seed0.exe` when needed, then builds
-`seedc.exe` through the cached PowerShell build path. The installed launcher is
+`seedc.exe` through the cached Seed build path. The installed launcher is
 `prefix\bin\seed.cmd`, which runs `prefix\bin\seed.ps1`; it supports both the
 project commands (`new`, `init`, `check`, `build`, `run`, `test`, `pkg`) and the
 legacy single-file form.
@@ -82,7 +82,7 @@ legacy single-file form.
 To build the compiler without installing it:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd `
   --out .\.build\seedc.exe --cache .\.build\seed-cache
 .\.build\seedc.exe .\examples\01_hello.sd .\hello.exe windows
 .\hello.exe
@@ -112,13 +112,15 @@ From the sibling library checkout:
 
 ```powershell
 cd ..\seed-libs
-pwsh -NoProfile -File .\run-tests.ps1
+..\seed-lang\.build\seedc.exe run-tests-windows.sd run-tests-windows.exe windows
+.\run-tests-windows.exe
 ```
 
-`run-tests.ps1` builds `seedc.exe` with the seed-lang PowerShell builder and
-compiles the portable package tests. The Linux-only `io`, `sync`, `channel` and
-`task` packages and the shell integration suites are reported as skipped; pass
-`-IncludeLinuxOnly` to try them explicitly.
+`run-tests-windows.sd` (compiled once with the native compiler) reads
+`tests/units.txt` and compiles the portable package tests, then runs each one
+and checks for `ok`. The Linux-only `io`, `sync`, `channel`, `task` and `mem`
+packages and the shell integration suites are reported as skipped; pass
+`--include-linux-only` to try them explicitly.
 
 ## macOS and ARM64
 

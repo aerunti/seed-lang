@@ -11,8 +11,8 @@ a first port.
 
 ## Current baseline
 
-- `tools/seedbuild.ps1`, `tests/gates.ps1` and
-  `seed-libs/run-tests.ps1` are the supported path.
+- `tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd` and
+  `seed-libs/run-tests-windows.sd` are the supported path.
 - PE console and GUI executables; DLLs with export directory, VERSIONINFO and
   assembly manifest; per-user/all-users installer; `seed pack`.
 - PowerShell gate: 124 successful cases, 1 expected refusal, 0 gaps, 0

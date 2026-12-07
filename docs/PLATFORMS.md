@@ -76,7 +76,8 @@ Current validation (2026-11-29):
   content-addressed store and `kind = "lib"` project packaging remain
   Linux-only.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial
-  adapters and a PowerShell runner (`seed-libs/run-tests.ps1`). macOS arm64 has
+  adapters and a Seed runner (`seed-libs/run-tests-windows.sd`, compiled with
+  the native `seedc.exe`). macOS arm64 has
   a native gate for 11 portable packages
   (`text`, `cli`, `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`,
   `ecdsa`, `x509`, `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`,

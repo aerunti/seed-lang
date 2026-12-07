@@ -104,19 +104,22 @@ From the sibling library checkout:
 
 ```powershell
 cd ..\seed-libs
-pwsh -NoProfile -File .\run-tests.ps1
+..\seed-lang\.build\seedc.exe run-tests-windows.sd run-tests-windows.exe windows
+.\run-tests-windows.exe
 ```
 
-`run-tests.ps1` builds `seedc.exe` with the seed-lang PowerShell builder and
-compiles the portable package tests. The Linux-only `io`, `sync`, `channel` and
-`task` packages and the shell integration suites are reported as skipped; pass
-`-IncludeLinuxOnly` to try them explicitly. `-Package NAME,...` selects a
-subset.
+`run-tests-windows.sd` is a Seed program compiled once with the native
+compiler; it builds the portable package tests, runs each one and checks for
+`ok`, then builds and checks `sortfield` and the net-hostname tool. The
+Linux-only `io`, `sync`, `channel`, `task` and `mem` packages and the shell
+integration suites are reported as skipped; pass `--include-linux-only` to try
+them explicitly. `--package NAME,...` selects a subset and `--seedc PATH`
+reuses an existing compiler.
 
 ## What is not PowerShell
 
-The Linux/macOS behavior matrix (`make gates-*`, `tests/*.sh`, the dependency
-store and the shell integration suites) remains a shell path. The Windows
-contract does not invoke it. A Windows run is complete only when
-`tests/gates.ps1` is green and, when the library surface is in scope,
-`seed-libs/run-tests.ps1` is green.
+The Linux/macOS behavior matrix (`make gates-*`, the integration suites, the
+dependency store) remains a shell path. The Windows contract does not invoke
+it. A Windows run is complete only when the Seed Windows corpus gate
+(`tools/seed/seed_windows_corpus.sd`) and, when the library surface is in
+scope, `seed-libs/run-tests-windows.sd` are green.

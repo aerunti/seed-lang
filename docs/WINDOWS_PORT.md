@@ -4,10 +4,13 @@
 [WINDOWS_SUPPORT.md](WINDOWS_SUPPORT.md) for the API matrix and
 [PLATFORMS.md](PLATFORMS.md#support-levels) for the definitions.
 
-> **Windows path (2026-11-30).** The supported Windows workflow is PowerShell 7
-> only: `tools/seedbuild.ps1`, `tests/gates.ps1` and
-> `seed-libs/run-tests.ps1`. Git Bash, MSYS2, GNU make and the POSIX shell tools
-> are **not** part of the Windows contract; they remain the Linux/macOS path.
+> **Windows path (2026-12-07).** The Windows tooling is Seed:
+> `tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd` and
+> `seed-libs/run-tests-windows.sd`; the installer is `tools/seed/seed_install.sd`
+> run by `bootstrap\seed0.exe`, and the installed `seed` launcher is the
+> generated `seed.ps1` (so PowerShell 7 is required to run it). Git Bash, MSYS2,
+> GNU make and the POSIX shell tools are **not** part of the Windows contract;
+> they remain the Linux/macOS path.
 > Historical sections below may mention `windows_corpus.sh` and Git Bash
 > measurements; that runner is retired and those numbers are historical, not
 > the current support contract. Use [`WINDOWS_POWERSHELL.md`](WINDOWS_POWERSHELL.md)
@@ -231,8 +234,8 @@ Consequências diretas:
 
 - O contrato Windows é **PowerShell 7**, não Git Bash. O build, a instalação,
   os gates e os testes das bibliotecas têm runners `.ps1`
-  (`tools/seedbuild.ps1`, `tests/gates.ps1`,
-  `seed-libs/run-tests.ps1`). Os scripts POSIX continuam existindo para
+  (`tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd`,
+  `seed-libs/run-tests-windows.sd`). Os scripts POSIX continuam existindo para
   Linux/macOS, mas não são o caminho Windows.
 - Armadilha de PATH: no `cmd`/PowerShell, `timeout` é
   `C:\Windows\System32\timeout.exe` (sintaxe `timeout /t`), não o GNU. Por isso
