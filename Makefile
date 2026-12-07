@@ -45,6 +45,7 @@ SEED_LLM_REFS_BIN := $(abspath $(BUILD_DIR)/seed_llm_refs)
 SEED_FFI_BIN := $(abspath $(BUILD_DIR)/seed_ffi)
 SEED_HTTP_ADOPTION_BIN := $(abspath $(BUILD_DIR)/seed_http_adoption)
 SEED_NET_WAIT_BIN := $(abspath $(BUILD_DIR)/seed_net_wait_readable)
+SEED_NET_TRY_BIN := $(abspath $(BUILD_DIR)/seed_net_try_read)
 SEED_SHARED_LIB_BIN := $(abspath $(BUILD_DIR)/seed_shared_lib)
 SEED_BEGINNER_KIT_BIN := $(abspath $(BUILD_DIR)/seed_beginner_kit)
 SEED_TEST_RUNNER_BIN := $(abspath $(BUILD_DIR)/seed_test_runner)
@@ -377,6 +378,12 @@ $(SEED_NET_WAIT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed
 	$(SEEDC_BIN) tools/seed/seed_net_wait_readable.sd $(SEED_NET_WAIT_BIN) $(SEED_APP_TARGET)
 	chmod +x $(SEED_NET_WAIT_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_NET_WAIT_BIN))
+
+$(SEED_NET_TRY_BIN): $(SEEDC_BIN) tests/net_try_read_eagain.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tests/net_try_read_eagain.sd $(SEED_NET_TRY_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_NET_TRY_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_NET_TRY_BIN))
 
 $(SEED_SHARED_LIB_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_shared_lib.sd
 	@mkdir -p $(BUILD_DIR)
@@ -918,6 +925,9 @@ http-adoption: toolchain seed-tools
 
 net-wait-readable: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_NET_WAIT_BIN)
+
+net-try-read: toolchain $(SEED_NET_TRY_BIN)
+	timeout 10 $(SEED_NET_TRY_BIN)
 
 ffi: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_FFI_BIN)

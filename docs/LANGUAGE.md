@@ -1142,7 +1142,7 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_connect(address, port)` | `(bytes, int) -> Result[file, string]` | requires exactly four network-order IPv4 octets; 10-second connect timeout; no DNS or TLS |
 | `net_connect6(address, port)` | `(bytes, int) -> Result[file, string]` | requires 16 network-order IPv6 octets; 10-second connect timeout; no DNS or TLS |
 | `net_read(f, n)` | `(file, int) -> string` | up to `n` bytes; `""` at EOF; an I/O error is fatal, like `read_file` |
-| `net_try_read(f, n)` | `(file, int) -> Result[string, string]` | one read of up to `n` bytes; `Ok("")` at EOF; errors and sizes outside 0..1 MiB return `Err` |
+| `net_try_read(f, n)` | `(file, int) -> Result[string, string]` | one read of up to `n` bytes; `Ok("")` at EOF; blocks until data arrives or the socket receive timeout elapses, so a timeout returns `Err` (EAGAIN) without closing the handle; errors and sizes outside 0..1 MiB return `Err` |
 | `net_try_write(f, data)` | `(file, string\|bytes) -> Result[int, string]` | one write attempt, retrying `EINTR`; may write only a prefix, so callers must loop |
 | `net_set_timeout(f, ms)` | `(file, int) -> Result[int, string]` | sets receive and send timeout on a socket; accepts 1..600000 ms |
 | `net_udp_exchange(address, port, payload, max)` | `(bytes, int, bytes, int) -> Result[string, string]` | one IPv4 UDP datagram; `max` is 1..65536; two-second receive timeout; response bytes are opaque and must be read with `byte_at` |

@@ -1,0 +1,70 @@
+// Regression: a net_try_read that reports EAGAIN must not close the
+// connection. Two reads are made on the same connection, the second one
+// bounded by a short receive timeout so it returns EAGAIN, and the same
+// handle must still accept a write afterwards.
+fn main() {
+  let addr = buffer(4);
+  addr[0] = 127;
+  addr[3] = 1;
+  let port = 20000 + (clock_monotonic_ms() % 20000);
+  match net_listen(addr, port) {
+    Result.Err(e) => { die("listen: " + e); }
+    Result.Ok(listener) => {
+      match net_connect(addr, port) {
+        Result.Err(e) => { die("connect: " + e); }
+        Result.Ok(client) => {
+          match net_accept(listener) {
+            Result.Err(e) => { die("accept: " + e); }
+            Result.Ok(server) => {
+              let bounded = net_set_timeout(server, 50);
+              let one = "x";
+              match net_try_write(client, one) {
+                Result.Ok(n) => { if n != 1 { die("client write " + str(n)); } }
+                Result.Err(e) => { die("client write: " + e); }
+              }
+              sleep_ms(50);
+              match net_try_read(server, 16) {
+                Result.Ok(r) => { if r != "x" { die("first read [" + r + "]"); } }
+                Result.Err(e) => { die("first read: " + e); }
+              }
+              // The 50 ms receive timeout bounds this read: no more data is
+              // available, so it reports EAGAIN instead of hanging.
+              match net_try_read(server, 16) {
+                Result.Ok(r) => { die("second read returned data [" + r + "]"); }
+                Result.Err(e) => {
+                  let why = e;
+                  if len(why) == 0 { }
+                }
+              }
+              let two = "y";
+              match net_try_write(server, two) {
+                Result.Ok(n) => {
+                  if n != 1 { die("write after EAGAIN " + str(n)); }
+                }
+                Result.Err(e) => { die("write after EAGAIN: " + e); }
+              }
+              let got = "";
+              let tries = 0;
+              while tries < 100 && got == "" {
+                match net_try_read(client, 16) {
+                  Result.Ok(r) => { got = r; }
+                  Result.Err(e) => {
+                    let why = e;
+                    if len(why) == 0 { }
+                    sleep_ms(10);
+                  }
+                }
+                tries = tries + 1;
+              }
+              if got != "y" { die("client read [" + got + "]"); }
+              close(client);
+              close(server);
+              close(listener);
+              print("net-try-read: ok");
+            }
+          }
+        }
+      }
+    }
+  }
+}
