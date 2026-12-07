@@ -1,0 +1,437 @@
+// seed_macos_arm64_tls.sd — native arm64 OpenSSL (libssl) gate: a Seed
+// HTTPS client through the seed-libs `http_tls.sd` adapter against a local
+// Python (OpenSSL) TLS server with a private CA. Skipped (exit 0) when the
+// seed-libs checkout, python3, an OpenSSL CLI or the Homebrew OpenSSL 3
+// provider is missing; a CLI that cannot mint the test chain also skips.
+//
+// Env: SEED_ROOT, SEEDC/SEEDC_BIN (prebuilt compiler when present).
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_HOST = "";
+let G_TIMEOUT_BIN = "";
+let G_SPID = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn kill_server() {
+  if len(G_SPID) > 0 {
+    run_sh("kill " + G_SPID + " 2>/dev/null");
+    G_SPID = "";
+  }
+}
+
+fn cleanup_tmp() {
+  kill_server();
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, G_TMP);
+  proc_capture_shell(a);
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn fatal(msg: string) {
+  errln("macos-arm64-tls: " + msg);
+  cleanup_tmp();
+  exit(1);
+}
+
+fn head120(s: string) -> string {
+  if len(s) > 120 { return s[0 .. 120]; }
+  return s;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let libs = G_ROOT + "/../seed-libs";
+
+  if trim(cap_sh("uname -s")) != "Darwin" ||
+     trim(cap_sh("uname -m")) != "arm64" {
+    print("macos-arm64-tls: skipped (requires macOS arm64)");
+    return;
+  }
+  if !file_exists(libs + "/http/src/http_tls.sd") {
+    print("macos-arm64-tls: skipped (sibling seed-libs http package not found)");
+    return;
+  }
+  if len(which("python3")) == 0 {
+    print("macos-arm64-tls: skipped (python3 required to host the TLS peer)");
+    return;
+  }
+  if len(which("codesign")) == 0 {
+    errln("macos-arm64-tls: codesign required");
+    exit(1);
+  }
+
+  let ossl = "";
+  let cands = List[string]();
+  push(ref cands, "/opt/homebrew/opt/openssl@3/bin/openssl");
+  push(ref cands, "/usr/local/opt/openssl@3/bin/openssl");
+  push(ref cands, "openssl");
+  let ci = 0;
+  while ci < len(cands) {
+    let cand = get(ref cands, ci);
+    if len(ossl) == 0 && len(which(cand)) > 0 { ossl = cand; }
+    ci = ci + 1;
+  }
+  if len(ossl) == 0 {
+    print("macos-arm64-tls: skipped (openssl CLI required to mint a test CA)");
+    return;
+  }
+  if !file_exists("/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib") &&
+     !file_exists("/usr/local/opt/openssl@3/lib/libssl.3.dylib") {
+    print("macos-arm64-tls: skipped (Homebrew OpenSSL 3 provider not installed)");
+    return;
+  }
+
+  let template = "/tmp/seed-arm64-tls.XXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 { template = tmpdir + "/seed-arm64-tls.XXXXXX"; }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
+  find_timeout();
+
+  let mk_cmd = "make -C " + q(G_ROOT + "/bootstrap") + " seed0 >" +
+               q(G_TMP + "/bootstrap.log") + " 2>&1";
+  if run_sh(mk_cmd) != 0 {
+    errln("macos-arm64-tls: bootstrap failed");
+    err_prefixed(G_TMP + "/bootstrap.log");
+    cleanup_tmp();
+    exit(1);
+  }
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    G_HOST = q(pre);
+  } else {
+    G_HOST = q(seed0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+  }
+
+  let mint_ok = 1;
+  let ca_cmd = q(ossl) + " req -x509 -newkey rsa:2048 -nodes -keyout " +
+               q(G_TMP + "/ca.key") + " -out " + q(G_TMP + "/ca.pem") +
+               " -days 2 -subj \"/CN=Seed macOS test CA\"" +
+               " -addext \"basicConstraints=critical,CA:TRUE\"" +
+               " -addext \"keyUsage=critical,keyCertSign,cRLSign\"" +
+               " >/dev/null 2>&1";
+  if run_secs(ca_cmd, 120) != 0 { mint_ok = 0; }
+  if mint_ok == 1 {
+    let csr_cmd = q(ossl) + " req -newkey rsa:2048 -nodes -keyout " +
+                  q(G_TMP + "/server.key") + " -out " +
+                  q(G_TMP + "/server.csr") +
+                  " -subj \"/CN=localhost\" >/dev/null 2>&1";
+    if run_secs(csr_cmd, 120) != 0 { mint_ok = 0; }
+  }
+  if mint_ok == 1 {
+    write_file(G_TMP + "/server.ext",
+      "subjectAltName=DNS:localhost,IP:127.0.0.1\n" +
+      "extendedKeyUsage=serverAuth\n" +
+      "keyUsage=digitalSignature,keyEncipherment\n");
+    let sign_cmd = q(ossl) + " x509 -req -in " +
+                   q(G_TMP + "/server.csr") + " -CA " +
+                   q(G_TMP + "/ca.pem") + " -CAkey " +
+                   q(G_TMP + "/ca.key") +
+                   " -CAcreateserial -out " + q(G_TMP + "/server.pem") +
+                   " -days 2 -extfile " + q(G_TMP + "/server.ext") +
+                   " >/dev/null 2>&1";
+    if run_secs(sign_cmd, 120) != 0 { mint_ok = 0; }
+  }
+  if mint_ok == 0 {
+    print("macos-arm64-tls: skipped (this openssl CLI cannot mint the test chain)");
+    cleanup_tmp();
+    return;
+  }
+
+  write_file(G_TMP + "/server.py",
+    "import http.server, pathlib, socketserver, ssl, sys\n" +
+    "root = pathlib.Path(sys.argv[1])\n" +
+    "class Handler(http.server.BaseHTTPRequestHandler):\n" +
+    "    def do_GET(self):\n" +
+    "        body = b\"ok\"\n" +
+    "        self.send_response(200)\n" +
+    "        self.send_header(\"Content-Length\", str(len(body)))\n" +
+    "        self.send_header(\"Connection\", \"close\")\n" +
+    "        self.end_headers()\n" +
+    "        self.wfile.write(body)\n" +
+    "    def log_message(self, *a):\n" +
+    "        pass\n" +
+    "class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):\n" +
+    "    daemon_threads = True\n" +
+    "    def server_bind(self):\n" +
+    "        socketserver.TCPServer.server_bind(self)\n" +
+    "        self.server_name = \"localhost\"\n" +
+    "        self.server_port = self.server_address[1]\n" +
+    "    def get_request(self):\n" +
+    "        while True:\n" +
+    "            sock, addr = super().get_request()\n" +
+    "            try:\n" +
+    "                return self.ctx.wrap_socket(sock, server_side=True), addr\n" +
+    "            except ssl.SSLError:\n" +
+    "                sock.close()\n" +
+    "ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\n" +
+    "ctx.load_cert_chain(root / \"server.pem\", root / \"server.key\")\n" +
+    "srv = Server((\"127.0.0.1\", 0), Handler)\n" +
+    "srv.ctx = ctx\n" +
+    "(root / \"port\").write_text(str(srv.server_address[1]))\n" +
+    "srv.serve_forever()\n");
+
+  let pidf = G_TMP + "/server.pid";
+  run_sh("nohup python3 " + q(G_TMP + "/server.py") + " " +
+         q(G_TMP) + " >" + q(G_TMP + "/server.log") + " 2>&1 & echo $! >" +
+         q(pidf));
+  G_SPID = trim(read_or_empty(pidf));
+  let pi = 0;
+  while pi < 200 && len(read_or_empty(G_TMP + "/port")) == 0 {
+    if len(G_SPID) > 0 &&
+       run_sh("kill -0 " + G_SPID + " 2>/dev/null") != 0 {
+      break;
+    }
+    run_sh("sleep 0.05");
+    pi = pi + 1;
+  }
+  if len(read_or_empty(G_TMP + "/port")) == 0 {
+    errln("macos-arm64-tls: FAIL — TLS peer did not start");
+    err_prefixed(G_TMP + "/server.log");
+    cleanup_tmp();
+    exit(1);
+  }
+
+  run_sh("ln -sfn " + q(libs) + " " + q(G_TMP + "/libs"));
+  write_file(G_TMP + "/probe.sd",
+    "import \"libs/http/src/http_tls.sd\";\n\n" +
+    "fn main() {\n" +
+    "  let arguments = args();\n" +
+    "  let loopback = buffer(4);\n" +
+    "  loopback[0] = 127;\n" +
+    "  loopback[1] = 0;\n" +
+    "  loopback[2] = 0;\n" +
+    "  loopback[3] = 1;\n" +
+    "  let port = int(get(ref arguments, 0));\n" +
+    "  let ca_file = get(ref arguments, 1);\n" +
+    "  let response = http_tls_get_ipv4_with_ca(loopback, port, \"localhost\",\n" +
+    "                                             \"/ok\", ca_file);\n" +
+    "  if http_response_ok(response) && response.status == 200 &&\n" +
+    "     response.body == \"ok\" {\n" +
+    "    print(\"ok\");\n" +
+    "  } else {\n" +
+    "    print(\"FAIL \" + response.error);\n" +
+    "  }\n" +
+    "}\n");
+  let probe = G_TMP + "/probe";
+  let build_cmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " +
+                  q(G_TMP + "/probe.sd") + " " + q(probe) +
+                  " macos-arm64 >" + q(G_TMP + "/probe.build") + " 2>&1";
+  if run_secs(build_cmd, 300) != 0 {
+    errln("macos-arm64-tls: FAIL — adapter did not compile");
+    let ls = lines(read_or_empty(G_TMP + "/probe.build"));
+    let i = 0;
+    while i < len(ls) && i < 6 {
+      errln("  " + get(ref ls, i));
+      i = i + 1;
+    }
+    cleanup_tmp();
+    exit(1);
+  }
+  chmod_x(probe);
+  run_sh("codesign --force --sign - " + q(probe) +
+         " >/dev/null 2>&1");
+  let otool_out = cap_sh("otool -L " + q(probe));
+  if !contains(otool_out, "libssl.3.dylib") {
+    errln("macos-arm64-tls: FAIL — the binary does not link libssl");
+    let ls = lines(otool_out);
+    let i = 0;
+    while i < len(ls) {
+      errln("  " + get(ref ls, i));
+      i = i + 1;
+    }
+    cleanup_tmp();
+    exit(1);
+  }
+
+  let portstr = trim(read_or_empty(G_TMP + "/port"));
+  let run_cmd = "cd " + q(G_TMP) +
+                " && perl -e 'alarm 60; exec @ARGV' ./probe " +
+                q(portstr) + " " + q(G_TMP + "/ca.pem") + " 2>" +
+                q(G_TMP + "/probe.err");
+  let out = cap_sh(run_cmd);
+  let rc = proc_status();
+  if rc != 0 || trim(out) != "ok" {
+    fatal("handshake rc=" + str(rc) + " out=" + trim(out) + " " +
+          head120(read_or_empty(G_TMP + "/probe.err")));
+  }
+
+  print("macos-arm64-tls: ok (OpenSSL 3 handshake through http_tls against a verified CA)");
+  cleanup_tmp();
+}
