@@ -3,9 +3,10 @@
 //   seed_install DEST [--cache DIR]
 //
 // POSIX installs the compiler, the project/run tools and the stage-0
-// interpreter. Windows uses tools/seedbuild.ps1 for the compiler build and
-// installs the PowerShell wrapper, seed0.exe and seed_units.sd. The layout is
-// the one tools/seed_install.sh and tools/seed_install.ps1 produced.
+// interpreter. Windows builds the compiler through seedbuild.sd under
+// seed0.exe and installs the PowerShell wrapper, seed0.exe and
+// seed_units.sd. The layout is the one tools/seed_install.sh and
+// tools/seed_install.ps1 produced.
 let G_ROOT = ".";
 let G_CACHE = "";
 
@@ -177,12 +178,9 @@ fn build_posix(dest: string, cache: string) -> string {
 fn build_windows(dest: string, cache: string) -> string {
   let seedc = win_path(dest + "/lib/seed/seedc.exe");
   let args = List[string]();
-  push(ref args, "pwsh");
-  push(ref args, "-NoProfile");
-  push(ref args, "-ExecutionPolicy");
-  push(ref args, "Bypass");
-  push(ref args, "-File");
-  push(ref args, G_ROOT + "/tools/seedbuild.ps1");
+  push(ref args, G_ROOT + "/bootstrap/seed0.exe");
+  push(ref args, G_ROOT + "/tools/seed/seedbuild.sd");
+  push(ref args, "--");
   push(ref args, "build");
   push(ref args, G_ROOT + "/compiler/seedc.sd");
   push(ref args, "--out");
@@ -201,6 +199,8 @@ fn install_posix(dest: string, version: string, seedc: string) {
   install_file(G_ROOT + "/tools/seed_doc_markdown.sd", lib + "/seed_doc_markdown.sd", "644");
   install_file(G_ROOT + "/tools/seed/seeddeps.sd", lib + "/seeddeps.sd", "644");
   install_file(G_ROOT + "/bootstrap/seed0", lib + "/seed0", "755");
+  make_dir(lib + "/vendor");
+  install_file(G_ROOT + "/tools/seed/vendor/units.sd", lib + "/vendor/units.sd", "644");
   install_file(G_ROOT + "/tools/seed/seed_units.sd", lib + "/seed_units.sd", "644");
   let deps = List[string]();
   push(ref deps, seedc);
@@ -320,6 +320,8 @@ fn install_windows(dest: string, version: string, seedc: string) {
   install_file(G_ROOT + "/tools/seed_launcher.cmd", dest + "/bin/seed.cmd", "644");
   install_file(G_ROOT + "/tools/sdrun.cmd", dest + "/bin/sdrun.cmd", "644");
   install_file(G_ROOT + "/bootstrap/seed0.exe", lib + "/seed0.exe", "644");
+  make_dir(lib + "/vendor");
+  install_file(G_ROOT + "/tools/seed/vendor/units.sd", lib + "/vendor/units.sd", "644");
   install_file(G_ROOT + "/tools/seed/seed_units.sd", lib + "/seed_units.sd", "644");
   install_file(G_ROOT + "/VERSION", lib + "/VERSION", "644");
 }

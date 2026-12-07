@@ -24,7 +24,7 @@ seed --version
 Windows PowerShell 7:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd --out .\.build\seedc.exe
 .\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version

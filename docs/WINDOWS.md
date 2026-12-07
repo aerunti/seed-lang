@@ -70,7 +70,7 @@ gcc --version
 Build and install the toolchain into a prefix:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd --out .\.build\seedc.exe
 .\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
@@ -81,7 +81,7 @@ seed .\examples\01_hello.sd -o .\hello.exe
 If you only need the compiler binary:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd `
   --out .\.build\seedc.exe --cache .\.build\seed-cache
 .\.build\seedc.exe .\examples\01_hello.sd .\hello.exe windows
 ```

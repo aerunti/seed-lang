@@ -49,10 +49,11 @@ function Invoke-Gate {
 }
 
 if ([string]::IsNullOrWhiteSpace($Seed0)) {
-    $seedbuild = Join-Path $Root 'tools/seedbuild.ps1'
+    $seedbuild = Join-Path $Root 'bootstrap/seed0.exe'
     $seedc = Join-Path $Root '.build/seedc.exe'
-    $buildArguments = @('build', (Join-Path $Root 'compiler/seedc.sd'), '--out', $seedc)
+    $buildArguments = @((Join-Path $Root 'tools/seed/seedbuild.sd'), '--', 'build', (Join-Path $Root 'compiler/seedc.sd'), '--out', $seedc)
     if ($Cache) { $buildArguments += @('--cache', $Cache) }
+    $env:SEED_ROOT = $Root
     $buildExit = 0
     & $seedbuild @buildArguments
     if ($null -ne $LASTEXITCODE) { $buildExit = $LASTEXITCODE }

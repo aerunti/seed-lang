@@ -45,7 +45,7 @@ fn main() {
 On Windows, the same path is PowerShell 7, not Bash:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd `
   --out .\.build\seedc.exe
 .\.build\seedc.exe .\examples\01_hello.sd .\hello.exe windows
 .\hello.exe
@@ -69,7 +69,7 @@ all-users/current-user choice and an uninstall entry in Programs and Features;
 see [docs/TOOLS.md](docs/TOOLS.md).
 
 For installation, use `make install PREFIX=PREFIX` on Linux/macOS. On Windows,
-run `pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe`
+run `.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd --out .\.build\seedc.exe`
 and then `.\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- PREFIX`. For a guided
 introduction, see [docs/START_HERE.md](docs/START_HERE.md). The installed
 project commands (`seed new`, `check`, `build`, `run`, `test`, `pkg`) are

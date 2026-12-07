@@ -21,7 +21,7 @@ with a PowerShell 7 tab.
 ## Build and install
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd --out .\.build\seedc.exe
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd --out .\.build\seedc.exe
 .\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 $env:PATH = "$PWD\prefix\bin;$env:PATH"
 seed --version
@@ -30,14 +30,14 @@ seed .\examples\01_hello.sd -o .\hello.exe
 ```
 
 The installer builds `bootstrap/seed0.exe` when needed, builds `seedc.exe`
-through `tools/seedbuild.ps1`, and installs `prefix\bin\seed.cmd` plus
+through `tools/seed/seedbuild.sd` (under `seed0.exe`), and installs `prefix\bin\seed.cmd` plus
 `prefix\bin\seed.ps1`. The launcher supports the project commands (`new`,
 `init`, `check`, `build`, `run`, `test`, `pkg`) and the legacy single-file form.
 
 To build the compiler without installing it:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd `
   --out .\.build\seedc.exe --cache .\.build\seed-cache
 ```
 
