@@ -28,5 +28,5 @@
     "2026-12-04: safe builtins 26 -> 27 for file_exists(path), the host probe the C7.1 import resolver needs to prefer <base>/<target>.sd and fall back to <base>.sd without dying on a miss. It opens and closes the path with the existing file services; the bootstrap subset implements it with fopen so seed0 can still compile the compiler.",
     "2026-12-04: type forms 7 -> 8 for fn(T,...) -> R (E4.1). The form is a callback type, not a new type name; keywords and data type names are unchanged. E5.1 reuses it, so the closure literal adds no second form. The grammar type rule and docs/LANGUAGE.md section 10 carry the bump."
   ],
-  "target_abi": 40
+  "target_abi": 41
 }

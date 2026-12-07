@@ -1,0 +1,27 @@
+// net_udp_bind6 binds an IPv6 datagram socket on ::1 and refuses a
+// duplicate bind while the first handle is live.
+fn main() {
+  let address = buffer(16);
+  address[15] = 1;
+  let port = 20000 + (clock_monotonic_ms() % 20000);
+  match net_udp_bind6(address, port) {
+    Result.Ok(sock) => {
+      print("udp6: bound " + str(port));
+      sleep_ms(800);
+      match net_udp_bind6(address, port) {
+        Result.Ok(dup) => {
+          close(dup);
+          die("udp6: a second bind on the same port succeeded");
+        }
+        Result.Err(e) => {
+          print("udp6: second bind refused: " + e);
+        }
+      }
+      close(sock);
+      print("udp6: ok");
+    }
+    Result.Err(e) => {
+      die("udp6: bind failed: " + e);
+    }
+  }
+}
