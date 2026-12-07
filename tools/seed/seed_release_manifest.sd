@@ -1,0 +1,608 @@
+// seed_release_manifest.sd — assemble the per-target records into
+// one release (port of tools/release_manifest.ps1).
+//
+//   seed_release_manifest [--dist DIR]
+//
+// Outputs dist/release.json (the site/release index consumes it)
+// and dist/SHA256SUMS. Refuses missing archives, hash mismatches
+// or mixed versions/commits.
+//
+// Env: SEED_ROOT (default ".").
+import "vendor/process.sd";
+import "vendor/json.sd";
+import "vendor/sha256.sd";
+
+let G_ROOT = ".";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn lower_byte(c: int) -> int {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn lower(s: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    out = out + str(rune(lower_byte(byte_at(s, i))));
+    i = i + 1;
+  }
+  return out;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    if len(msg) == 0 {
+      push(ref a, "echo.>&2");
+      proc_run(a);
+      return;
+    }
+    let esc = Buf();
+    let i = 0;
+    while i < len(msg) {
+      let c = byte_at(msg, i);
+      if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+         c == 37 {
+        append_u8(ref esc, 94);
+      }
+      append_u8(ref esc, c);
+      i = i + 1;
+    }
+    push(ref a, "echo " + str(bytes(esc)) + ">&2");
+    proc_run(a);
+    return;
+  }
+  let a2 = List[string]();
+  push(ref a2, "printf");
+  push(ref a2, "%s\n");
+  push(ref a2, msg);
+  proc_run_redirect(a2, 2);
+}
+
+fn fail(msg: string) {
+  errln("release-manifest: " + msg);
+  exit(1);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn is_dir(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return 1; }
+      return 1;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn cmp_str(a: string, b: string) -> int {
+  let la = lower(a);
+  let lb = lower(b);
+  let i = 0;
+  while i < len(la) && i < len(lb) {
+    if byte_at(la, i) < byte_at(lb, i) { return 0 - 1; }
+    if byte_at(la, i) > byte_at(lb, i) { return 1; }
+    i = i + 1;
+  }
+  if len(la) < len(lb) { return 0 - 1; }
+  if len(la) > len(lb) { return 1; }
+  return 0;
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if cmp_str(get(ref xs, j), get(ref xs, i)) < 0 {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn unique_sorted(ref xs: List[string]) -> List[string] {
+  sort_strings(ref xs);
+  let out = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    let v = get(ref xs, i);
+    let seen = 0;
+    let j = 0;
+    while j < len(out) {
+      if cmp_str(get(ref out, j), v) == 0 { seen = 1; }
+      j = j + 1;
+    }
+    if seen == 0 { push(ref out, v); }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn join_comma(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + ", "; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  let rooted = starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = slash(cwd()) + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = split_char(p, 47);
+  let segs = List[string]();
+  let idx = 0;
+  while idx < len(parts) {
+    let seg = get(ref parts, idx);
+    idx = idx + 1;
+    if seg == "" || seg == "." {
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+  }
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn json_escape(s: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 34);
+    } else if c == 92 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 92);
+    } else if c == 10 {
+      append_bytes(ref out, "\\n");
+    } else if c == 13 {
+      append_bytes(ref out, "\\r");
+    } else if c == 9 {
+      append_bytes(ref out, "\\t");
+    } else if c == 60 {
+      append_bytes(ref out, "\\u003c");
+    } else if c == 62 {
+      append_bytes(ref out, "\\u003e");
+    } else if c == 38 {
+      append_bytes(ref out, "\\u0026");
+    } else if c == 39 {
+      append_bytes(ref out, "\\u0027");
+    } else if c < 32 {
+      append_bytes(ref out, "\\u00");
+      let hex = "0123456789abcdef";
+      append_u8(ref out, byte_at(hex, (c >> 4) & 15));
+      append_u8(ref out, byte_at(hex, c & 15));
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn jstr(ref doc: JsonDoc, idx: int, key: string) -> string {
+  let node = json_object_get(ref doc, idx, key);
+  if node >= 0 && json_kind(ref doc, node) == 4 {
+    return json_string(ref doc, node);
+  }
+  return "";
+}
+
+fn jhas(ref doc: JsonDoc, idx: int, key: string) -> int {
+  if json_object_get(ref doc, idx, key) >= 0 { return 1; }
+  return 0;
+}
+
+fn jfield(ref doc: JsonDoc, idx: int, key: string) -> string {
+  if jhas(ref doc, idx, key) == 0 { return "null"; }
+  let node = json_object_get(ref doc, idx, key);
+  if json_kind(ref doc, node) == 4 {
+    return "\"" + json_escape(json_string(ref doc, node)) + "\"";
+  }
+  return "null";
+}
+
+fn main() {
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let dist_arg = "dist";
+  if len(all) > 0 {
+    if len(all) == 2 && get(ref all, 0) == "--dist" {
+      dist_arg = get(ref all, 1);
+    } else {
+      errln("usage: seed_release_manifest [--dist DIR]");
+      exit(2);
+    }
+  }
+  let dist = dist_arg;
+  let rooted = starts(dist, "/") ||
+               (len(dist) > 2 && byte_at(dist, 1) == 58);
+  if !rooted { dist = G_ROOT + "/" + dist; }
+  dist = absolutize(dist);
+  if is_dir(dist) == 0 {
+    fail("dist directory not found: " + dist);
+  }
+
+  let record_files = List[string]();
+  match read_dir(dist) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        let name = l;
+        if tab > 0 { name = l[0 .. tab]; }
+        if starts(name, "release-") && ends(name, ".json") {
+          push(ref record_files, name);
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+  sort_strings(ref record_files);
+  if len(record_files) == 0 {
+    fail("no release-<target>.json records found");
+  }
+
+  // Parse each record; keep the fields we need in parallel lists.
+  let r_versions = List[string]();
+  let r_commits = List[string]();
+  let r_targets = List[string]();
+  let r_archives = List[string]();
+  let r_hashes = List[string]();
+  let r_sizes = List[int]();
+  let r_compilers = List[string]();
+  let r_compiler_has = List[int]();
+  let r_smokes = List[string]();
+  let r_smoke_has = List[int]();
+  let r_signings = List[string]();
+  let r_signing_has = List[int]();
+  let r_built = List[string]();
+
+  let ri = 0;
+  while ri < len(record_files) {
+    let rname = get(ref record_files, ri);
+    let doc = json_new();
+    json_parse_into(ref doc, read_file(dist + "/" + rname));
+    push(ref r_versions, jstr(ref doc, 0, "version"));
+    push(ref r_commits, jstr(ref doc, 0, "commit"));
+    push(ref r_targets, jstr(ref doc, 0, "target"));
+    push(ref r_archives, jstr(ref doc, 0, "archive"));
+    push(ref r_hashes, jstr(ref doc, 0, "sha256"));
+    let bnode = json_object_get(ref doc, 0, "bytes");
+    let bval = 0;
+    if bnode >= 0 { bval = json_int(ref doc, bnode); }
+    push(ref r_sizes, bval);
+    push(ref r_compilers, jstr(ref doc, 0, "compiler_version"));
+    push(ref r_compiler_has, jhas(ref doc, 0, "compiler_version"));
+    push(ref r_smokes, jstr(ref doc, 0, "smoke"));
+    push(ref r_smoke_has, jhas(ref doc, 0, "smoke"));
+    push(ref r_signings, jstr(ref doc, 0, "signing"));
+    push(ref r_signing_has, jhas(ref doc, 0, "signing"));
+    push(ref r_built, jstr(ref doc, 0, "built_at"));
+    ri = ri + 1;
+  }
+
+  let versions = unique_sorted(ref r_versions);
+  if len(versions) != 1 {
+    fail("mixed versions: " + join_comma(ref versions));
+  }
+  let commits = unique_sorted(ref r_commits);
+  if len(commits) != 1 {
+    fail("mixed commits: " + join_comma(ref commits));
+  }
+  let version = get(ref versions, 0);
+  let commit = get(ref commits, 0);
+
+  // Verify archives; collect artifact rows (sorted by target below).
+  let a_targets = List[string]();
+  let a_archives = List[string]();
+  let a_hashes = List[string]();
+  let a_sizes = List[int]();
+  let a_compilers = List[string]();
+  let a_compiler_has = List[int]();
+  let a_smokes = List[string]();
+  let a_smoke_has = List[int]();
+  let a_signings = List[string]();
+  let a_signing_has = List[int]();
+  let vi = 0;
+  while vi < len(r_targets) {
+    let target = get(ref r_targets, vi);
+    let archive = get(ref r_archives, vi);
+    let apath = dist + "/" + archive;
+    if !file_exists(apath) {
+      fail("missing archive for " + target + ": " + archive);
+    }
+    let hash = sha256_hex(read_file(apath));
+    if hash != get(ref r_hashes, vi) {
+      fail("hash mismatch for " + target + ": expected " +
+           get(ref r_hashes, vi) + ", got " + hash);
+    }
+    let actual_bytes = len(read_file(apath));
+    if actual_bytes != get(ref r_sizes, vi) {
+      fail("size mismatch for " + target + ": expected " +
+           str(get(ref r_sizes, vi)) + ", got " + str(actual_bytes));
+    }
+    push(ref a_targets, target);
+    push(ref a_archives, archive);
+    push(ref a_hashes, hash);
+    push(ref a_sizes, actual_bytes);
+    push(ref a_compilers, get(ref r_compilers, vi));
+    push(ref a_compiler_has, get(ref r_compiler_has, vi));
+    push(ref a_smokes, get(ref r_smokes, vi));
+    push(ref a_smoke_has, get(ref r_smoke_has, vi));
+    push(ref a_signings, get(ref r_signings, vi));
+    push(ref a_signing_has, get(ref r_signing_has, vi));
+    vi = vi + 1;
+  }
+
+  // Sort artifacts by target (stable selection over parallel lists).
+  let order = List[int]();
+  let oi = 0;
+  while oi < len(a_targets) { push(ref order, oi); oi = oi + 1; }
+  let oj = 0;
+  while oj < len(order) {
+    let ok2 = oj + 1;
+    while ok2 < len(order) {
+      if cmp_str(get(ref a_targets, get(ref order, ok2)),
+                 get(ref a_targets, get(ref order, oj))) < 0 {
+        let t = get(ref order, oj);
+        set(ref order, oj, get(ref order, ok2));
+        set(ref order, ok2, t);
+      }
+      ok2 = ok2 + 1;
+    }
+    oj = oj + 1;
+  }
+
+  let built_at = "";
+  let bi = 0;
+  while bi < len(r_built) {
+    if get(ref r_built, bi) > built_at { built_at = get(ref r_built, bi); }
+    bi = bi + 1;
+  }
+  let signing = "unsigned";
+  let si3 = 0;
+  while si3 < len(a_signings) {
+    if get(ref a_signing_has, si3) == 1 &&
+       get(ref a_signings, si3) != "unsigned" {
+      signing = "mixed";
+    }
+    si3 = si3 + 1;
+  }
+
+  let ml = List[string]();
+  push(ref ml, "{");
+  push(ref ml, "  \"schema\": 1,");
+  push(ref ml, "  \"version\": \"" + json_escape(version) + "\",");
+  push(ref ml, "  \"commit\": \"" + json_escape(commit) + "\",");
+  push(ref ml, "  \"built_at\": \"" + json_escape(built_at) + "\",");
+  push(ref ml, "  \"signing\": \"" + signing + "\",");
+  if len(a_targets) == 0 {
+    push(ref ml, "  \"artifacts\": []");
+  } else {
+    push(ref ml, "  \"artifacts\": [");
+    let aj = 0;
+    while aj < len(order) {
+      let at = get(ref order, aj);
+      push(ref ml, "    {");
+      push(ref ml, "      \"target\": \"" +
+           json_escape(get(ref a_targets, at)) + "\",");
+      push(ref ml, "      \"archive\": \"" +
+           json_escape(get(ref a_archives, at)) + "\",");
+      push(ref ml, "      \"sha256\": \"" +
+           json_escape(get(ref a_hashes, at)) + "\",");
+      push(ref ml, "      \"bytes\": " + str(get(ref a_sizes, at)) + ",");
+      push(ref ml, "      \"compiler_version\": " +
+           jfield_of(get(ref a_compilers, at),
+                     get(ref a_compiler_has, at)) + ",");
+      push(ref ml, "      \"smoke\": " +
+           jfield_of(get(ref a_smokes, at),
+                     get(ref a_smoke_has, at)) + ",");
+      push(ref ml, "      \"signing\": " +
+           jfield_of(get(ref a_signings, at),
+                     get(ref a_signing_has, at)));
+      if aj + 1 < len(order) {
+        push(ref ml, "    },");
+      } else {
+        push(ref ml, "    }");
+      }
+      aj = aj + 1;
+    }
+    push(ref ml, "  ]");
+  }
+  push(ref ml, "}");
+  let text = "";
+  let mj = 0;
+  while mj < len(ml) {
+    if mj > 0 { text = text + "\r\n"; }
+    text = text + get(ref ml, mj);
+    mj = mj + 1;
+  }
+  text = text + "\r\n";
+  let manifest_path = dist + "/release.json";
+  write_file(manifest_path, text);
+
+  let sums_path = dist + "/SHA256SUMS";
+  let sums = "";
+  let sj = 0;
+  while sj < len(order) {
+    if sj > 0 { sums = sums + "\r\n"; }
+    sums = sums + get(ref a_hashes, get(ref order, sj)) + "  " +
+           get(ref a_archives, get(ref order, sj));
+    sj = sj + 1;
+  }
+  sums = sums + "\r\n";
+  write_file(sums_path, sums);
+
+  print("release-manifest: " + version + " (" + commit + ")");
+  let pj = 0;
+  while pj < len(order) {
+    let at2 = get(ref order, pj);
+    print("  " + get(ref a_targets, at2) + ": " +
+          get(ref a_archives, at2) + " " + get(ref a_hashes, at2));
+    pj = pj + 1;
+  }
+  print("release-manifest: " + manifest_path);
+  print("release-manifest: " + sums_path);
+}
+
+fn jfield_of(v: string, has: int) -> string {
+  if has == 0 { return "null"; }
+  return "\"" + json_escape(v) + "\"";
+}
