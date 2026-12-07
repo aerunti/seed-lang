@@ -134,8 +134,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/seed_test_runner.sh` | `tools/seed/seed_test_runner.sd` | diferencial no `evolua`: `seed test runner: ok` nos dois |
 | `tests/seed_new_project.sh` | `tools/seed/seed_new_project.sd` | diferencial no `evolua`: `seed new project: ok` nos dois |
 | `tests/seed_doc_tool.sh` | `tools/seed/seed_doc_tool.sd` | diferencial no `evolua`: `seed doc tool: ok` nos dois |
+| `tests/shared_lib.sh` | `tools/seed/seed_shared_lib.sd` | diferencial no `evolua`: `shared-lib: ok` nos dois (versões/SONAME/`--lib-check`/ABI/projeto `kind="lib"`) |
 
-O gate final hoje lista **72** scripts `.sh`/`.ps1` no `seed-lang` (97 com
+O gate final hoje lista **71** scripts `.sh`/`.ps1` no `seed-lang` (96 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),

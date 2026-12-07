@@ -1,0 +1,494 @@
+// seed_shared_lib.sd — shared Seed library gate (x86-64 Linux): a source
+// with no `main` and at least one `pub fn` builds an ET_DYN shared object
+// by default (explicit `shared` mode too); an executable links it via
+// `extern fn ... from "libmath.so"`; SONAME is the output basename, a
+// versioned build pins libname/libver/abi metadata (GNU symbol versioning
+// verified through a dlvsym probe), --lib-check ties NEEDED names to the
+// provided libraries and refuses ABI mismatches, and a `kind = "lib"`
+// project publishes the versioned object through the project workflow.
+//
+// Env: SEED_ROOT, SEEDC, SEED0_BIN, SEED0, CC, STAGE0_CFLAGS.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln("shared-lib: FAIL " + msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn setup_compiler() -> string {
+  let pre = env("SEEDC");
+  if len(pre) > 0 && file_exists(pre) { return pre; }
+  let seed0 = env("SEED0_BIN");
+  if len(seed0) == 0 { seed0 = env("SEED0"); }
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(seed0) {
+    let cflags = env("STAGE0_CFLAGS");
+    if len(cflags) == 0 { cflags = "-std=c11 -O2 -Wall -Wextra"; }
+    let built = G_TMP + "/seed0";
+    let cmd = q(env_or_cc()) + " " + cflags + " -I " +
+              q(G_ROOT + "/bootstrap") + " " + q(G_ROOT + "/bootstrap") +
+              "/*.c -o " + q(built) + " 2>" + q(G_TMP + "/seed0.err");
+    if run_secs(cmd, 600) != 0 { fatal("stage-0 build failed"); }
+    seed0 = built;
+  }
+  let out = G_TMP + "/seedc";
+  let cmd2 = "cd " + q(G_ROOT) + " && " + q(seed0) +
+             " compiler/seedc.sd -- compiler/seedc.sd " + q(out) +
+             " 2>" + q(G_TMP + "/seedc.err");
+  if run_secs(cmd2, 600) != 0 { fatal("seedc did not compile under seed0"); }
+  chmod_x(out);
+  return out;
+}
+
+fn build_or_die(nat: string, src: string, out: string, mode: string,
+                failmsg: string) {
+  let cmd = "cd " + q(G_TMP) + " && " + q(nat) + " " + q(src) + " " +
+            q(out);
+  if len(mode) > 0 { cmd = cmd + " " + mode; }
+  if run_secs(cmd, 300) != 0 { fatal(failmsg); }
+}
+
+fn readelf(what: string, path: string) -> string {
+  return cap_sh("readelf " + what + " " + q(path) + " 2>/dev/null");
+}
+
+fn need_contains(hay: string, needle: string, failmsg: string) {
+  if !contains(hay, needle) { fatal(failmsg); }
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
+  find_timeout();
+  let nat = setup_compiler();
+
+  write_file(G_TMP + "/libmath.sd",
+    "pub fn seed_add(a: int, b: int) -> int {\n" +
+    "  return a + b;\n" +
+    "}\n\n" +
+    "pub fn seed_mul(a: int, b: int) -> int {\n" +
+    "  return a * b;\n" +
+    "}\n");
+
+  // No mode word: the no-main + pub-fn policy makes this a shared object.
+  build_or_die(nat, "libmath.sd", "libmath.so", "", "library build failed");
+  need_contains(readelf("-h", G_TMP + "/libmath.so"), "DYN",
+                "libmath.so is not ET_DYN");
+  let dyn_out = readelf("-d", G_TMP + "/libmath.so");
+  need_contains(dyn_out, "SONAME", "libmath.so has no SONAME");
+  need_contains(dyn_out, "libmath.so", "libmath.so has no SONAME");
+  need_contains(dyn_out, "HASH", "libmath.so has no dynamic hash");
+
+  write_file(G_TMP + "/app.sd",
+    "extern fn seed_add(a: int, b: int) -> int from \"libmath.so\";\n" +
+    "extern fn seed_mul(a: int, b: int) -> int from \"libmath.so\";\n\n" +
+    "fn main() {\n" +
+    "  unsafe {\n" +
+    "    print(seed_add(2, 3));\n" +
+    "    print(seed_mul(4, 5));\n" +
+    "  }\n" +
+    "}\n");
+  build_or_die(nat, "app.sd", "app", "", "executable build failed");
+  chmod_x(G_TMP + "/app");
+  need_contains(readelf("-d", G_TMP + "/app"), "libmath.so",
+                "the executable does not depend on libmath.so");
+  let app_out = trim(cap_sh("cd " + q(G_TMP) +
+                            " && LD_LIBRARY_PATH=. ./app"));
+  if app_out != "5\n20" {
+    fatal("unexpected output: [" + app_out + "]");
+  }
+
+  build_or_die(nat, "libmath.sd", "libmath-explicit.so", "shared",
+               "explicit shared build failed");
+  need_contains(readelf("-h", G_TMP + "/libmath-explicit.so"), "DYN",
+                "explicit shared output is not ET_DYN");
+
+  run_sh("mkdir -p " + q(G_TMP + "/build"));
+  build_or_die(nat, "libmath.sd", "build/libmath.so", "",
+               "subdirectory shared build failed");
+  let sub_dyn = readelf("-d", G_TMP + "/build/libmath.so");
+  if !contains(sub_dyn, "SONAME") ||
+     !contains(sub_dyn, "[libmath.so]") {
+    fatal("the SONAME is not the output basename");
+  }
+
+  build_or_die(nat, "libmath.sd", "libmath.so.1.2.3", "lib=math@1.2.3",
+               "versioned shared build failed");
+  let ver_dyn = readelf("-d", G_TMP + "/libmath.so.1.2.3");
+  need_contains(ver_dyn, "[libmath.so.1]",
+                "the versioned SONAME is not libmath.so.1");
+  need_contains(readelf("-S", G_TMP + "/libmath.so.1.2.3"), ".seed",
+                "the versioned library has no .seed section");
+  let info = cap_sh(q(nat) + " --lib-info " +
+                    q(G_TMP + "/libmath.so.1.2.3"));
+  if proc_status() != 0 {
+    fatal("lib-info did not read the versioned library");
+  }
+  need_contains(info, "version=1.2.3",
+                "lib-info did not report version=1.2.3: [" + info + "]");
+  need_contains(info, "soname=libmath.so.1",
+                "lib-info did not report soname=libmath.so.1: [" + info + "]");
+  need_contains(info, "abi=seed-abi-1",
+                "lib-info did not report abi=seed-abi-1: [" + info + "]");
+  need_contains(ver_dyn, "VERSYM",
+                "the versioned library has no DT_VERSYM");
+  let verdef_ok = 0;
+  let vls = lines(ver_dyn);
+  let vi = 0;
+  while vi < len(vls) {
+    let vl = get(ref vls, vi);
+    let at = index_of(vl, "VERDEFNUM", 0);
+    if at >= 0 && contains(vl[at .. len(vl)], "2") { verdef_ok = 1; }
+    vi = vi + 1;
+  }
+  if verdef_ok == 0 {
+    fatal("the versioned library has no DT_VERDEFNUM 2");
+  }
+
+  write_file(G_TMP + "/dv.c",
+    "#define _GNU_SOURCE\n" +
+    "#include <dlfcn.h>\n" +
+    "#include <stdio.h>\n" +
+    "int main(int argc, char **argv) {\n" +
+    "  void *h = dlopen(argv[1], RTLD_NOW);\n" +
+    "  if (!h) { printf(\"dlopen: %s\\n\", dlerror()); return 1; }\n" +
+    "  void *f = dlvsym(h, argv[2], argv[3]);\n" +
+    "  printf(\"%s\\n\", f ? \"found\" : \"not-found\");\n" +
+    "  return f ? 0 : 2;\n" +
+    "}\n");
+  let dv_cmd = q(env_or_cc()) + " -o " + q(G_TMP + "/dv") + " " +
+               q(G_TMP + "/dv.c") + " -ldl 2>" + q(G_TMP + "/dv.err");
+  if run_secs(dv_cmd, 120) != 0 {
+    fatal("the dlvsym probe did not compile");
+  }
+  run_sh("ln -sfn libmath.so.1.2.3 " + q(G_TMP + "/libmath.so.1"));
+  if trim(cap_sh(q(G_TMP + "/dv") + " " + q(G_TMP + "/libmath.so.1") +
+                 " seed_add seed-abi-1")) != "found" {
+    fatal("dlvsym did not find seed_add at seed-abi-1");
+  }
+  if trim(cap_sh(q(G_TMP + "/dv") + " " + q(G_TMP + "/libmath.so.1") +
+                 " seed_add seed-abi-2")) != "not-found" {
+    fatal("dlvsym found seed_add at seed-abi-2");
+  }
+
+  write_file(G_TMP + "/app-versioned.sd",
+    "extern fn seed_add(a: int, b: int) -> int from \"libmath.so.1\";\n" +
+    "extern fn seed_mul(a: int, b: int) -> int from \"libmath.so.1\";\n\n" +
+    "fn main() {\n" +
+    "  unsafe {\n" +
+    "    print(seed_add(2, 3));\n" +
+    "    print(seed_mul(4, 5));\n" +
+    "  }\n" +
+    "}\n");
+  run_sh("ln -sfn libmath.so.1.2.3 " + q(G_TMP + "/libmath.so.1"));
+  build_or_die(nat, "app-versioned.sd", "app-versioned", "",
+               "versioned executable build failed");
+  chmod_x(G_TMP + "/app-versioned");
+  need_contains(readelf("-d", G_TMP + "/app-versioned"), "libmath.so.1",
+                "the versioned executable does not depend on libmath.so.1");
+  let vout = trim(cap_sh("cd " + q(G_TMP) +
+                         " && LD_LIBRARY_PATH=. ./app-versioned"));
+  if vout != "5\n20" {
+    fatal("unexpected versioned output: [" + vout + "]");
+  }
+
+  let lc = cap_sh(q(nat) + " --lib-check " +
+                  q(G_TMP + "/app-versioned") + " " +
+                  q(G_TMP + "/libmath.so.1"));
+  if proc_status() != 0 {
+    fatal("lib-check rejected the matching library");
+  }
+  need_contains(lc, "lib-check: ok",
+                "lib-check did not report ok: [" + lc + "]");
+  write_file(G_TMP + "/libs.txt", G_TMP + "/libmath.so.1\n");
+  let lc2 = cap_sh(q(nat) + " --lib-check " +
+                   q(G_TMP + "/app-versioned") + " @" +
+                   q(G_TMP + "/libs.txt"));
+  if proc_status() != 0 {
+    fatal("lib-check rejected the @list form");
+  }
+  need_contains(lc2, "lib-check: ok",
+                "lib-check did not report ok for @list: [" + lc2 + "]");
+  need_contains(cap_sh(q(nat) + " --lib-info " +
+                       q(G_TMP + "/app-versioned")),
+                "abi=seed-abi-1",
+                "the executable does not carry the ABI tag");
+
+  build_or_die(nat, "libmath.sd", "libmath-badabi.so",
+               "lib=math@1.2.3 abi=seed-abi-2",
+               "the mismatched-ABI library did not build");
+  let abi_cmd = q(nat) + " --lib-check " + q(G_TMP + "/app-versioned") +
+                " " + q(G_TMP + "/libmath-badabi.so") + " >" +
+                q(G_TMP + "/lc-abi.log") + " 2>&1";
+  if run_sh(abi_cmd) == 0 {
+    fatal("lib-check accepted a library from another ABI");
+  }
+  need_contains(read_or_empty(G_TMP + "/lc-abi.log"), "uses seed-abi-2",
+                "lib-check did not name the ABI mismatch");
+
+  let miss_cmd = q(nat) + " --lib-check " + q(G_TMP + "/app-versioned") +
+                 " >" + q(G_TMP + "/lc-missing.log") + " 2>&1";
+  if run_sh(miss_cmd) == 0 {
+    fatal("lib-check accepted a missing provider");
+  }
+  need_contains(read_or_empty(G_TMP + "/lc-missing.log"),
+                "needs libmath.so.1",
+                "lib-check did not name the missing dependency");
+
+  write_file(G_TMP + "/app-wrongabi.sd",
+    "extern fn seed_add(a: int, b: int) -> int from \"libmath.so.2\";\n\n" +
+    "fn main() {\n" +
+    "  unsafe { print(seed_add(2, 3)); }\n" +
+    "}\n");
+  build_or_die(nat, "app-wrongabi.sd", "app-wrongabi", "",
+               "the mismatched executable did not build");
+  let wrong_cmd = q(nat) + " --lib-check " + q(G_TMP + "/app-wrongabi") +
+                  " " + q(G_TMP + "/libmath.so.1") + " >" +
+                  q(G_TMP + "/lc-wrong.log") + " 2>&1";
+  if run_sh(wrong_cmd) == 0 {
+    fatal("lib-check accepted a mismatched major");
+  }
+  need_contains(read_or_empty(G_TMP + "/lc-wrong.log"), "does not need it",
+                "lib-check did not explain the mismatch");
+
+  let bad_cmd = "cd " + q(G_TMP) + " && " + q(nat) +
+                " libmath.sd bad.so libver=1.x.3 libname=math >" +
+                q(G_TMP + "/badver.log") + " 2>&1";
+  if run_sh(bad_cmd) == 0 {
+    fatal("an invalid libver was accepted");
+  }
+  need_contains(read_or_empty(G_TMP + "/badver.log"), "invalid libver",
+                "the invalid libver diagnostic is missing");
+
+  // A `kind = "lib"` project publishes the versioned shared object.
+  let proj = G_TMP + "/proj";
+  run_sh("mkdir -p " + q(proj + "/src") + " " + q(proj + "/tests"));
+  write_file(proj + "/seed.toml",
+    "[package]\nname = \"math\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n" +
+    "[dependencies]\n");
+  write_file(proj + "/seed.lock",
+             "{\"dependencies\":{},\"package\":{\"name\":\"math\",\"version\":\"0.1.0\"}}\n");
+  write_file(proj + "/src/math.sd", read_file(G_TMP + "/libmath.sd"));
+  let seeddeps = env("SEEDDEPS");
+  if len(seeddeps) == 0 { seeddeps = G_ROOT + "/.build/seeddeps"; }
+  if !file_exists(seeddeps) {
+    let dcmd = q(nat) + " " + q(G_ROOT + "/tools/seed/seeddeps.sd") +
+               " " + q(seeddeps);
+    if run_secs(dcmd, 300) != 0 { fatal("cannot compile seeddeps"); }
+    chmod_x(seeddeps);
+  }
+  let seed_project = G_ROOT + "/.build/seed_project";
+  if !file_exists(seed_project) {
+    let pcmd2 = q(nat) + " " + q(G_ROOT + "/tools/seed/seed_project.sd") +
+                " " + q(seed_project);
+    if run_secs(pcmd2, 300) != 0 { fatal("cannot compile seed_project"); }
+    chmod_x(seed_project);
+  }
+  let proj_cmd = "cd " + q(proj) + " && SEED_ROOT=" + q(G_ROOT) +
+                 " SEEDC=" + q(nat) + " SEEDDEPS=" + q(seeddeps) +
+                 " SEED_TEST_RUNNER=" + q(G_ROOT + "/.build/seed_test") +
+                 " SEED_RUNNER=" + q(G_ROOT + "/.build/seed_run") +
+                 " SEED_DOC_TOOL=" + q(G_ROOT + "/tools/seed_doc.sd") +
+                 " " + q(seed_project) + " build . 2>" +
+                 q(G_TMP + "/project.log");
+  if run_sh(proj_cmd) != 0 { fatal("library project build failed"); }
+  need_contains(readelf("-h", proj + "/build/libmath.so"), "DYN",
+                "the library project did not produce an ET_DYN libmath.so");
+  if !file_exists(proj + "/build/libmath.so.0.1.0") {
+    fatal("the library project did not publish libmath.so.0.1.0");
+  }
+  if run_sh("test -L " + q(proj + "/build/libmath.so.0")) != 0 ||
+     run_sh("test -L " + q(proj + "/build/libmath.so")) != 0 {
+    fatal("the library project did not create the major/unversioned symlinks");
+  }
+  need_contains(readelf("-d", proj + "/build/libmath.so"),
+                "[libmath.so.0]",
+                "the project SONAME is not libmath.so.0");
+  need_contains(read_or_empty(G_TMP + "/project.log"),
+                "soname libmath.so.0",
+                "the project build did not report the soname");
+
+  print("shared-lib: ok");
+  remove_tree(G_TMP);
+}
