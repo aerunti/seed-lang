@@ -1,0 +1,553 @@
+// seed_generate_llms.sd — generate llms.txt and llms-full.txt from the
+// docs (port of site/scripts/generate_llms.ps1).
+//
+//   seed_generate_llms
+//
+// Runs after sync_docs. llms.txt is a compact index; llms-full.txt
+// concatenates the canonical documentation pages in site order.
+//
+// Env: SEED_ROOT (default ".").
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+
+struct Fm {
+  ok: int;
+  body_start: int;
+  front: string;
+}
+
+struct Doc {
+  slug: string;
+  title: string;
+  description: string;
+  weight: int;
+  body: string;
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && ws(byte_at(s, a)) { a = a + 1; }
+  let b = len(s);
+  while b > a && ws(byte_at(s, b - 1)) { b = b - 1; }
+  return s[a .. b];
+}
+
+fn ws(c: int) -> bool {
+  return c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12;
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    if len(msg) == 0 {
+      push(ref a, "echo.>&2");
+      proc_run(a);
+      return;
+    }
+    let esc = Buf();
+    let i = 0;
+    while i < len(msg) {
+      let c = byte_at(msg, i);
+      if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+         c == 37 {
+        append_u8(ref esc, 94);
+      }
+      append_u8(ref esc, c);
+      i = i + 1;
+    }
+    push(ref a, "echo " + str(bytes(esc)) + ">&2");
+    proc_run(a);
+    return;
+  }
+  let a2 = List[string]();
+  push(ref a2, "printf");
+  push(ref a2, "%s\n");
+  push(ref a2, msg);
+  proc_run_redirect(a2, 2);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn is_dir(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return 1; }
+      return 1;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn pad2(v: int) -> string {
+  if v < 10 { return "0" + str(v); }
+  return str(v);
+}
+
+// Front matter: (?s)^---\s*\r?\n(.*?)\r?\n---\s*\r?\n
+fn front_matter(text: string) -> Fm {
+  if !starts(text, "---") { return Fm { ok: 0, body_start: 0, front: "" }; }
+  let j = 3;
+  while j < len(text) && (byte_at(text, j) == 32 || byte_at(text, j) == 9 ||
+                          byte_at(text, j) == 13 || byte_at(text, j) == 11 ||
+                          byte_at(text, j) == 12) {
+    j = j + 1;
+  }
+  if j >= len(text) || byte_at(text, j) != 10 {
+    return Fm { ok: 0, body_start: 0, front: "" };
+  }
+  let content_start = j + 1;
+  // Scan for a line that is "---" plus optional trailing whitespace,
+  // terminated by a newline (the regex needs the final \r?\n).
+  let line_start = content_start;
+  while line_start <= len(text) {
+    let line_end = index_of_sub(text, "\n", line_start);
+    if line_end < 0 { break; }
+    let line = text[line_start .. line_end];
+    if line_end > line_start && byte_at(line, len(line) - 1) == 13 {
+      line = line[0 .. len(line) - 1];
+    }
+    if all_ws_after_dashes(line) {
+      // Captured lines before this one form the front matter.
+      let front_end = line_start;
+      if front_end > content_start &&
+         byte_at(text, front_end - 1) == 10 {
+        front_end = front_end - 1;
+        if front_end > content_start && byte_at(text, front_end - 1) == 13 {
+          front_end = front_end - 1;
+        }
+      }
+      return Fm {
+        ok: 1,
+        body_start: line_end + 1,
+        front: text[content_start .. front_end]
+      };
+    }
+    line_start = line_end + 1;
+  }
+  return Fm { ok: 0, body_start: 0, front: "" };
+}
+
+fn all_ws_after_dashes(line: string) -> bool {
+  if !starts(line, "---") { return false; }
+  let i = 3;
+  while i < len(line) {
+    if !ws(byte_at(line, i)) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// (?m)^<key>:\s*"(.*)"\s*$ over the front matter lines.
+fn quoted_field(front: string, key: string) -> string {
+  let ls = lines_of(front);
+  let prefix = key + ":";
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if starts(line, prefix) {
+      let rest = line[len(prefix) .. len(line)];
+      let j = 0;
+      while j < len(rest) && (byte_at(rest, j) == 32 || byte_at(rest, j) == 9) {
+        j = j + 1;
+      }
+      if j < len(rest) && byte_at(rest, j) == 34 {
+        // Greedy capture to the last quote that leaves only whitespace.
+        let k = len(rest) - 1;
+        while k > j {
+          if byte_at(rest, k) == 34 {
+            let trailing_ok = 1;
+            let m = k + 1;
+            while m < len(rest) {
+              if !ws(byte_at(rest, m)) { trailing_ok = 0; }
+              m = m + 1;
+            }
+            let lead_ok = 1;
+            let q = j + 1;
+            while q < k {
+              if byte_at(rest, q) == 10 || byte_at(rest, q) == 13 {
+                lead_ok = 0;
+              }
+              q = q + 1;
+            }
+            if trailing_ok == 1 && lead_ok == 1 {
+              return rest[j + 1 .. k];
+            }
+          }
+          k = k - 1;
+        }
+      }
+      return "";
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+// (?m)^weight:\s*(\d+) over the full text.
+fn weight_of(text: string) -> int {
+  let ls = lines_of(text);
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if starts(line, "weight:") {
+      let rest = line[7 .. len(line)];
+      let j = 0;
+      while j < len(rest) && (byte_at(rest, j) == 32 || byte_at(rest, j) == 9) {
+        j = j + 1;
+      }
+      let v = 0;
+      let digits = 0;
+      while j < len(rest) {
+        let c = byte_at(rest, j);
+        if c < 48 || c > 57 { break; }
+        v = v * 10 + (c - 48);
+        digits = digits + 1;
+        j = j + 1;
+      }
+      if digits > 0 { return v; }
+      return 1000;
+    }
+    i = i + 1;
+  }
+  return 1000;
+}
+
+// Removes lines matching (?m)^> Canonical source:.*\r?\n.
+fn strip_canonical(body: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(body) {
+    let nl = index_of_sub(body, "\n", pos);
+    if nl < 0 {
+      out = out + body[pos .. len(body)];
+      break;
+    }
+    let line = body[pos .. nl];
+    let keep = 1;
+    if starts(line, "> Canonical source:") { keep = 0; }
+    if keep == 1 { out = out + line + "\n"; }
+    pos = nl + 1;
+  }
+  return out;
+}
+
+fn base_name(name: string) -> string {
+  if ends(name, ".md") { return name[0 .. len(name) - 3]; }
+  return name;
+}
+
+fn cmp_slug(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    if byte_at(a, i) < byte_at(b, i) { return 0 - 1; }
+    if byte_at(a, i) > byte_at(b, i) { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn skipped(name: string) -> bool {
+  if starts(name, "_index") { return true; }
+  if ends(name, ".pt-br.md") { return true; }
+  return false;
+}
+
+fn doc_files(dir: string) -> List[string] {
+  let out = List[string]();
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        let name = l;
+        let kind = "";
+        if tab > 0 {
+          name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+        }
+        if kind != "d" && ends(name, ".md") && !skipped(name) {
+          push(ref out, name);
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+  return out;
+}
+
+fn join_lines_ln(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + "\n"; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let docs_dir = G_ROOT + "/site/content/docs";
+  let static_dir = G_ROOT + "/site/static";
+  if is_dir(docs_dir) == 0 {
+    errln("generate-llms: docs directory not found: " + docs_dir);
+    exit(1);
+  }
+  mkdir_p(static_dir);
+
+  let files = doc_files(docs_dir);
+  let docs = List[Doc]();
+  let fi = 0;
+  while fi < len(files) {
+    let file = get(ref files, fi);
+    let text = read_file(docs_dir + "/" + file);
+    let fm = front_matter(text);
+    let title = base_name(file);
+    let description = "";
+    let body = text;
+    if fm.ok == 1 {
+      title = quoted_field(fm.front, "title");
+      if len(title) == 0 { title = base_name(file); }
+      description = quoted_field(fm.front, "description");
+      body = text[fm.body_start .. len(text)];
+    } else {
+      title = base_name(file);
+      description = "";
+      body = text;
+    }
+    body = trim(strip_canonical(body));
+    let weight = weight_of(text);
+    push(ref docs, Doc {
+      slug: base_name(file),
+      title: title,
+      description: description,
+      weight: weight,
+      body: body
+    });
+    fi = fi + 1;
+  }
+
+  // Sort by Weight, then Slug.
+  let i = 0;
+  while i < len(docs) {
+    let j = i + 1;
+    while j < len(docs) {
+      let a = get(ref docs, i);
+      let b = get(ref docs, j);
+      let swap = 0;
+      if b.weight < a.weight {
+        swap = 1;
+      } else if b.weight == a.weight && cmp_slug(b.slug, a.slug) < 0 {
+        swap = 1;
+      }
+      if swap == 1 {
+        set(ref docs, i, b);
+        set(ref docs, j, a);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+
+  let version = trim(read_or_empty(G_ROOT + "/VERSION"));
+
+  let index = List[string]();
+  push(ref index, "# Seed");
+  push(ref index, "");
+  push(ref index, "> Seed is a small systems language (alpha, MIT). Current release: " +
+       version + ".");
+  push(ref index, "> The pages below are generated from the canonical repository Markdown.");
+  push(ref index, "");
+  push(ref index, "## Documentation");
+  let di = 0;
+  while di < len(docs) {
+    let d = get(ref docs, di);
+    let line = "- [" + d.title + "](https://seed-lang.com/docs/" + d.slug + "/)";
+    if len(d.description) > 0 { line = line + ": " + d.description; }
+    push(ref index, line);
+    di = di + 1;
+  }
+  push(ref index, "");
+  push(ref index, "## Install and releases");
+  push(ref index, "- [Install](https://seed-lang.com/install/)");
+  push(ref index, "- [Releases](https://seed-lang.com/releases/)");
+  push(ref index, "- [Downloads](https://seed-lang.com/downloads/latest/)");
+  push(ref index, "");
+  push(ref index, "## Libraries");
+  push(ref index, "- [seed-libs catalog](https://seed-lang.com/libs/)");
+  push(ref index, "- [seed-libs source](https://github.com/aerunti/seed-libs)");
+  push(ref index, "");
+  push(ref index, "## Source and policy");
+  push(ref index, "- [Compiler and documentation](https://github.com/aerunti/seed-lang)");
+  push(ref index, "- [Privacy](https://seed-lang.com/privacy/)");
+  push(ref index, "- [Code signing](https://seed-lang.com/signing/)");
+  push(ref index, "- License: MIT");
+  push(ref index, "");
+  let index_text = join_lines_ln(ref index);
+  write_file(static_dir + "/llms.txt", index_text);
+
+  let full = List[string]();
+  push(ref full, "# Seed documentation");
+  push(ref full, "");
+  push(ref full, "> Generated from the canonical repository Markdown. Version " +
+       version + ".");
+  push(ref full, "");
+  push(ref full, "## Contents");
+  let ci = 0;
+  while ci < len(docs) {
+    let cd = get(ref docs, ci);
+    push(ref full, "- " + cd.title);
+    ci = ci + 1;
+  }
+  push(ref full, "");
+  let bi = 0;
+  while bi < len(docs) {
+    let d = get(ref docs, bi);
+    push(ref full, "---");
+    push(ref full, "");
+    push(ref full, "# " + d.title);
+    push(ref full, "");
+    if len(d.description) > 0 {
+      push(ref full, d.description);
+      push(ref full, "");
+    }
+    push(ref full, d.body);
+    push(ref full, "");
+    bi = bi + 1;
+  }
+  let full_text = join_lines_ln(ref full);
+  write_file(static_dir + "/llms-full.txt", full_text);
+
+  let index_bytes = len(read_file(static_dir + "/llms.txt"));
+  let full_bytes = len(read_file(static_dir + "/llms-full.txt"));
+  print("generate-llms: " + str(len(docs)) + " docs, llms.txt " +
+        str(index_bytes) + " bytes, llms-full.txt " + str(full_bytes) +
+        " bytes");
+}

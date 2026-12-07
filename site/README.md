@@ -51,7 +51,7 @@ The build runs, in order:
 - `site/scripts/sync_docs.ps1` — canonical Markdown → `/docs/`;
 - `site/scripts/generate_libs.ps1 -SeedLibs <checkout>` — catalog and
   compatibility matrix from `seed-libs/catalog.json` + `*/seed.toml`;
-- `site/scripts/generate_llms.ps1` — `llms.txt` and `llms-full.txt`;
+- `tools/seed/seed_generate_llms.sd` — `llms.txt` and `llms-full.txt`;
 - `tools/seed/seed_check_links.sd` — internal link gate.
 
 `data/libs.json`, the generated docs and the llms files are ignored by git; the

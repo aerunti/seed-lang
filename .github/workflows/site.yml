@@ -34,8 +34,10 @@ jobs:
         run: pwsh -NoProfile -File site/scripts/sync_docs.ps1
       - name: Generate libraries catalog
         run: pwsh -NoProfile -File site/scripts/generate_libs.ps1 -SeedLibs seed-libs-src
+      - name: Build the Seed site tools
+        run: make .build/seed_generate_llms
       - name: Generate llms.txt
-        run: pwsh -NoProfile -File site/scripts/generate_llms.ps1
+        run: SEED_ROOT="$PWD" .build/seed_generate_llms
       - name: Fetch release manifest
         run: |
           version=$(cat VERSION)
