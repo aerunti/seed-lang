@@ -4,6 +4,9 @@
 
 tests/bootstrap/goldens/** -text
 
+# devtime acceptance inputs are byte-exact fixtures too (one case is CRLF).
+tests/devtime/spec/cases/** -text
+
 # Binary artifacts and outputs.
 *.elf binary
 *.img binary

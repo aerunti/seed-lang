@@ -19,7 +19,7 @@ no ciclo, mas são medidas separadamente para explicar o resultado.
    estado entregue.
 6. **Sem rede.** Sem bibliotecas de terceiros. Não altere `spec/` nem o
    harness.
-7. Ao final, rode `bash harness/measure.sh <LANG>` e registre os números.
+7. Ao final, rode `.build/seed_devtime measure <LANG>` e registre os números.
 8. Preencha uma seção nova em `RESULTS.md`.
 
 ## Prompt
@@ -40,8 +40,8 @@ Entregue o que a seção 8 da SPEC.md exige: código, build.sh, testes próprios
 README.md de no máximo uma página. O binário deve se chamar logstats.
 
 Verifique com:
-  bash tests/devtime/harness/run_all.sh tests/devtime/impl/<LANG>/logstats
-  bash tests/devtime/harness/perf.sh tests/devtime/impl/<LANG>/logstats
+  .build/seed_devtime run-all tests/devtime/impl/<LANG>/logstats
+  .build/seed_devtime perf tests/devtime/impl/<LANG>/logstats
 
 Trabalhe até os dois comandos passarem ou até 120 minutos de sessão.
 Ao terminar, escreva em impl/<LANG>/SELFREPORT.md: número de tentativas de
@@ -54,7 +54,7 @@ O tempo é medido **externamente** à sessão:
 
 1. Anote o início imediatamente antes de enviar o prompt.
 2. Anote o fim quando o executor declarar concluído ou o timebox expirar.
-3. Registre os tempos de `measure.sh`: build frio, build quente, suíte e perf.
+3. Registre os tempos do `seed_devtime measure`: build frio, build quente, suíte e perf.
 4. Registre o número de tentativas de build e de falhas de teste.
 
 ## Aceitação

@@ -385,7 +385,7 @@ cases on the canonical `4c16f1e`.
 
 A new record requires a fresh session per language, the same prompt and
 timebox, and an external wall clock; a session only counts after the 22 cases
-and the 100k-line check pass. `harness/measure.sh <lang>` records cold/warm
+and the 100k-line check pass. `seed_devtime measure <lang>` records cold/warm
 build, suite time, runtime and LOC. The seed entry is built from the repository
 compiler and the sibling `../seed-libs`; see
 [`tests/devtime/README.md`](../tests/devtime/README.md).

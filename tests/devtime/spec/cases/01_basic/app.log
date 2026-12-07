@@ -1,0 +1,10 @@
+2026-01-01 10:00:00 INFO starting service
+2026-01-01 10:00:01 DEBUG cache warm
+2026-01-01 10:00:02 INFO request received
+2026-01-01 10:00:03 WARN slow response
+2026-01-01 10:00:04 ERROR connection refused
+2026-01-01 10:00:05 INFO request received
+2026-01-01 10:00:06 DEBUG cache warm
+2026-01-01 10:00:07 INFO request received
+2026-01-01 10:00:08 ERROR connection refused
+2026-01-01 10:00:09 INFO shutting down

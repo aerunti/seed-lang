@@ -168,8 +168,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/compiler/coldchain.sh` | `tools/seed/seed_compiler_coldchain.sd` | diferencial no `evolua`: ponto fixo S2==S3, 75+95 casos, provenance idêntica exceto timestamp/timings |
 | `tests/compiler/selfhost.sh` | `tools/seed/seed_compiler_selfhost.sd` | diferencial no `evolua`: linhas de etapa idênticas (passos 6/7 via tools Seed compilados) |
 | `tests/compiler/run.sh` (+`timeout.sh`) | `tools/seed/seed_compiler_run.sd` | diferencial no `evolua`: linhas `compiler:` idênticas (75 targets, 95 negativos, LIR parity 166 linhas, contrato opt) |
+| `tests/devtime/harness/*` + `impl/*/build.sh` + self-tests + `friction/run.sh` (13 `.sh`) | `tools/seed/seed_devtime.sd` | diferencial no `evolua`: `run` (seed/c/go/rust, 22 casos + perf), `friction`, `test-seed` (19), `test-rust` (21), `status` e `measure` idênticos ao original (medidas normalizadas). Os inputs `*.log` dos casos estavam fora do git (`.gitignore: *.log`); foram versionados com exceção no `.gitignore` — sem eles o bench já falhava 13 casos num clone fresco |
 
-O gate final hoje lista **37** scripts `.sh`/`.ps1` no `seed-lang` (63 com
+O gate final hoje lista **24** scripts `.sh`/`.ps1` no `seed-lang` (50 com
 `seed-libs`) e **6** `.py` no `seed-lang` (6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 
@@ -342,7 +343,7 @@ runners.
 
 ### Fase 6 — Experimentos, site e restos
 
-- `tests/devtime/harness/*`, `site/scripts/*`.
+- `site/scripts/*`.
 - Substituir Makefile por `seed build` (opcional, Fase 7).
 
 ### Fase 7 — Makefile e CI (opcional, mas coerente)

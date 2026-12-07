@@ -17,7 +17,7 @@ spec/SPEC.md        frozen contract (logstats CLI, output, exit codes)
 spec/ENVIRONMENT.md toolchains, build contract, per-language notes
 spec/cases/         22 acceptance cases (inputs + expected bytes)
 spec/perf.expected  expected output for the 100k-line performance case
-harness/            acceptance, performance, measurement and status scripts
+tools/seed/seed_devtime.sd  acceptance, performance, measurement and status harness (Seed tool)
 impl/c|go|rust|seed four reference implementations of the same spec
 friction/           minimal repros for the language gaps found by the bench
 PROTOCOL.md         how to run a new development-time session
@@ -36,19 +36,18 @@ make bench-devtime-all      # C, Go, Rust and Seed (all toolchains required)
 Or directly:
 
 ```sh
-bash tests/devtime/harness/run.sh seed
-bash tests/devtime/harness/run.sh c go rust seed
-bash tests/devtime/harness/status.sh
+.build/seed_devtime run seed
+.build/seed_devtime run c go rust seed
+.build/seed_devtime status
 ```
 
 ## Requirements
 
-- A Linux host (the Seed `build.sh` creates temporary symlinks).
+- A Linux host (the Seed build creates temporary symlinks).
 - The repository's `.build/seedc` (`make toolchain`) and the sibling
   `../seed-libs` checkout for the Seed entry.
-- `gcc`, `go`, `rustc` and `python3` for the other entries and for the
-  performance oracle input. The harness does not use a Python oracle: the
-  expected outputs are committed in `spec/`.
+- `gcc`, `go` and `rustc` for the other entries. The harness does not use a
+  Python oracle: the expected outputs are committed in `spec/`.
 
 ## What it does and does not measure
 

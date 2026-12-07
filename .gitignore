@@ -14,6 +14,8 @@ tmp_*
 # run (examples/37-39 and tests/negative/match_branch_moved open these names)
 *.tmp
 *.log
+# devtime acceptance inputs are versioned fixtures despite the *.log rule
+!tests/devtime/spec/cases/**/*.log
 
 # seed-libs fs tests write these into the compiler worktree when run from here
 /seed_lib_*.txt

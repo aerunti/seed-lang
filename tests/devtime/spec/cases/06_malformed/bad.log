@@ -1,0 +1,10 @@
+
+not a log line
+2019-13-99 99:99:99 INFO shape only
+2026-01-01 10:00:00 info lowercase level
+2026-01-01 10:00:00 TRACE bad level
+2026-01-01 10:00:00  INFO double space
+2026-01-01 10:00:00 INFO valid one
+ 2026-01-01 10:00:00 INFO leading space
+2026-01-01 10:00:00 INFO valid two
+2026-01-01 10:00:00 INFO	tab is part of the message
