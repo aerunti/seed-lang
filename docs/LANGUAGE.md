@@ -1128,6 +1128,8 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_listen(address, port)` | `(bytes, int) -> Result[file, string]` | requires exactly four network-order IPv4 octets; `0.0.0.0` accepts on all local interfaces; `SO_REUSEADDR`, backlog 128 |
 | `net_udp_bind(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on exactly four network-order IPv4 octets; `SO_REUSEADDR`; the handle is ready for `recvfrom`/`sendto` |
 | `net_udp_bind6(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on 16 network-order IPv6 octets; `SO_REUSEADDR` |
+| `net_udp_recv_from6(fd, max)` | `(int, int) -> Result[string, string]` | one datagram with an 18-byte peer prefix (16 IPv6 octets + port, network order); `max` is 1..65507 |
+| `net_udp_send_to6(fd, payload, address, port)` | `(int, string, bytes, int) -> Result[int, string]` | sends one datagram to 16 IPv6 octets and port; returns the byte count |
 | `net_udp_recv_from(fd, max)` | `(int, int) -> Result[string, string]` | one datagram as a string prefixed with 6 peer bytes (IPv4 in network order + port in network order); `max` is 1..65507 |
 | `net_udp_send_to(fd, payload, address, port)` | `(int, string, bytes, int) -> Result[int, string]` | sends one datagram to the four IPv4 octets and port; returns the byte count |
 | `net_listen6(address, port)` | `(bytes, int) -> Result[file, string]` | requires 16 network-order IPv6 octets; IPv6 TCP listener |
@@ -1336,7 +1338,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
 | Safe builtins | = 27 | 27 |
-| Target ABI names | ≤ 41 | 41 (`spec/target-abi.txt`) |
+| Target ABI names | ≤ 43 | 43 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
 | Type forms | ≤ 8 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std), `fn(T,...) -> R` (E4) |

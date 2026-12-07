@@ -256,6 +256,8 @@ fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
        n.name == "net_udp_recv_from" ||
        n.name == "net_udp_send_to" ||
        n.name == "net_udp_bind6" ||
+       n.name == "net_udp_recv_from6" ||
+       n.name == "net_udp_send_to6" ||
        n.name == "net_connect6" || n.name == "net_dup" ||
        n.name == "net_accept_wait" || n.name == "net_accept_wait_signal" ||
        n.name == "net_read" ||
@@ -499,6 +501,8 @@ fn is_ck_builtin(n: string) -> bool {
     n == "net_udp_recv_from" ||
     n == "net_udp_send_to" ||
     n == "net_udp_bind6" ||
+    n == "net_udp_recv_from6" ||
+    n == "net_udp_send_to6" ||
     n == "net_accept" || n == "net_connect" || n == "net_connect6" ||
     n == "net_dup" || n == "net_accept_wait" ||
     n == "net_accept_wait_signal" ||
@@ -722,6 +726,10 @@ fn ck_builtin_arity(name: string, k: int) {
   } else if name == "net_udp_recv_from" {
     want = 2;
   } else if name == "net_udp_send_to" {
+    want = 4;
+  } else if name == "net_udp_recv_from6" {
+    want = 2;
+  } else if name == "net_udp_send_to6" {
     want = 4;
   } else if name == "process_run_timeout" {
     want = 2;
@@ -1916,6 +1924,20 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
               g_ck_fn + "'");
         }
       }
+      if node.name == "net_udp_recv_from6" && k == 2 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
+          die("seedc: check: net_udp_recv_from6 expects (fd, max) in '" + g_ck_fn + "'");
+        }
+      }
+      if node.name == "net_udp_send_to6" && k == 4 {
+        if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
+           expr_tag(get(ref kids, 1), ref nodes, ref slots) != TAG_STR ||
+           expr_tag(get(ref kids, 2), ref nodes, ref slots) != TAG_BYTES ||
+           expr_tag(get(ref kids, 3), ref nodes, ref slots) != 0 {
+          die("seedc: check: net_udp_send_to6 expects (fd, string payload, IPv6 bytes[16], port) in '" + g_ck_fn + "'");
+        }
+      }
       if node.name == "net_udp_recv_from" && k == 2 {
         if expr_tag(get(ref kids, 0), ref nodes, ref slots) != TAG_FILE ||
            expr_tag(get(ref kids, 1), ref nodes, ref slots) != 0 {
@@ -2072,6 +2094,8 @@ fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           node.name == "net_udp_recv_from" ||
           node.name == "net_udp_send_to" ||
           node.name == "net_udp_bind6" ||
+          node.name == "net_udp_recv_from6" ||
+          node.name == "net_udp_send_to6" ||
           node.name == "net_listen6" || node.name == "net_connect" ||
           node.name == "net_connect6" || node.name == "net_read" ||
           node.name == "net_dup" ||
@@ -5171,6 +5195,8 @@ pub fn compile(src: string, out_path: string) {
            n.name == "net_udp_recv_from" ||
            n.name == "net_udp_send_to" ||
            n.name == "net_udp_bind6" ||
+           n.name == "net_udp_recv_from6" ||
+           n.name == "net_udp_send_to6" ||
            n.name == "net_accept" || n.name == "net_read" ||
            n.name == "net_try_write" || n.name == "net_listen6" ||
            n.name == "net_connect6" || n.name == "net_wait_readable" ||
@@ -5453,6 +5479,8 @@ pub fn compile(src: string, out_path: string) {
       g_rt_net_udp_recv_from = nlabel(ref labels);
       g_rt_net_udp_send_to = nlabel(ref labels);
       g_rt_net_udp_bind6 = nlabel(ref labels);
+      g_rt_net_udp_recv_from6 = nlabel(ref labels);
+      g_rt_net_udp_send_to6 = nlabel(ref labels);
       g_rt_net_connect_addr = nlabel(ref labels);
       g_rt_net_listen6 = nlabel(ref labels);
       g_rt_net_connect6 = nlabel(ref labels);
@@ -5481,6 +5509,8 @@ pub fn compile(src: string, out_path: string) {
       if program_calls("net_udp_recv_from", ref nodes) == 1 { g_rt_net_udp_recv_from = nlabel(ref labels); }
       if program_calls("net_udp_send_to", ref nodes) == 1 { g_rt_net_udp_send_to = nlabel(ref labels); }
       if program_calls("net_udp_bind6", ref nodes) == 1 { g_rt_net_udp_bind6 = nlabel(ref labels); }
+      if program_calls("net_udp_recv_from6", ref nodes) == 1 { g_rt_net_udp_recv_from6 = nlabel(ref labels); }
+      if program_calls("net_udp_send_to6", ref nodes) == 1 { g_rt_net_udp_send_to6 = nlabel(ref labels); }
       if program_calls("net_connect", ref nodes) == 1 {
         g_rt_net_connect = nlabel(ref labels);
         g_rt_net_connect_addr = nlabel(ref labels);
@@ -5778,6 +5808,14 @@ pub fn compile(src: string, out_path: string) {
         bindl(ref em, ref labels, g_rt_net_udp_bind6);
         emit_rt_net_udp_bind6(ref em, ref labels, ref patches);
       }
+      if program_calls("net_udp_recv_from6", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_udp_recv_from6);
+        emit_rt_net_udp_recv_from6(ref em, ref labels, ref patches);
+      }
+      if program_calls("net_udp_send_to6", ref nodes) == 1 {
+        bindl(ref em, ref labels, g_rt_net_udp_send_to6);
+        emit_rt_net_udp_send_to6(ref em, ref labels, ref patches);
+      }
       if program_calls("net_connect", ref nodes) == 1 {
         bindl(ref em, ref labels, g_rt_net_connect);
         emit_rt_net_connect(ref em, ref labels, ref patches);
@@ -5863,6 +5901,10 @@ pub fn compile(src: string, out_path: string) {
     emit_rt_net_udp_send_to(ref em, ref labels, ref patches);
     bindl(ref em, ref labels, g_rt_net_udp_bind6);
     emit_rt_net_udp_bind6(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_udp_recv_from6);
+    emit_rt_net_udp_recv_from6(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_net_udp_send_to6);
+    emit_rt_net_udp_send_to6(ref em, ref labels, ref patches);
     bindl(ref em, ref labels, g_rt_net_connect_addr);
     emit_rt_net_connect_addr(ref em, ref labels, ref patches);
     bindl(ref em, ref labels, g_rt_net_listen6);

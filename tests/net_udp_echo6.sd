@@ -1,0 +1,39 @@
+// net_udp_echo6: two IPv6 datagram sockets on ::1; send_to6 then
+// recv_from6, validating the 18-byte peer prefix and the payload.
+fn main() {
+  let address = buffer(16);
+  address[15] = 1;
+  let base = 20000 + (clock_monotonic_ms() % 20000);
+  match net_udp_bind6(address, base) {
+    Result.Ok(recv_sock) => {
+      print("udp6: bound " + str(base));
+      match net_udp_bind6(address, base + 1) {
+        Result.Ok(send_sock) => {
+          match net_udp_send_to6(send_sock, "ping", address, base) {
+            Result.Ok(sent) => {
+              if sent != 4 { die("udp6: send count " + str(sent)); }
+            }
+            Result.Err(e) => { die("udp6: send failed: " + e); }
+          }
+          match net_udp_recv_from6(recv_sock, 64) {
+            Result.Ok(packet) => {
+              if len(packet) != 22 { die("udp6: recv length " + str(len(packet))); }
+              if byte_at(packet, 15) != 1 { die("udp6: peer address mismatch"); }
+              let peer_port = byte_at(packet, 16) * 256 + byte_at(packet, 17);
+              if peer_port != base + 1 { die("udp6: peer port mismatch"); }
+              let body = packet[18 .. len(packet)];
+              if body != "ping" { die("udp6: body " + body); }
+              print("udp6: loopback ok");
+            }
+            Result.Err(e) => { die("udp6: recv failed: " + e); }
+          }
+          close(send_sock);
+        }
+        Result.Err(e) => { die("udp6: send bind failed: " + e); }
+      }
+      close(recv_sock);
+      print("udp6: ok");
+    }
+    Result.Err(e) => { die("udp6: bind failed: " + e); }
+  }
+}

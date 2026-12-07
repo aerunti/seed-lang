@@ -34,6 +34,8 @@ std.os net_listen
 std.os net_listen6
 std.os net_udp_bind
 std.os net_udp_bind6
+std.os net_udp_recv_from6
+std.os net_udp_send_to6
 std.os net_udp_recv_from
 std.os net_udp_send_to
 std.os net_accept
