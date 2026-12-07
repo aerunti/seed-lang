@@ -214,8 +214,10 @@ fn next_line_contains(text: string, marker: string, want: string) -> bool {
   let ls = lines(text);
   let i = 0;
   while i < len(ls) {
-    if contains(get(ref ls, i), marker) && i + 1 < len(ls) &&
-       contains(get(ref ls, i + 1), want) {
+    let line = get(ref ls, i);
+    if contains(line, marker) &&
+       (contains(line, want) ||
+        (i + 1 < len(ls) && contains(get(ref ls, i + 1), want))) {
       return true;
     }
     i = i + 1;

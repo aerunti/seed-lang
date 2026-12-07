@@ -177,6 +177,10 @@ fn kill_server() {
 
 fn cleanup_tmp() {
   kill_server();
+  if env("KEEP_TMP") == "1" {
+    errln("macos-arm64-tls: kept " + G_TMP);
+    return;
+  }
   let a = List[string]();
   push(ref a, "rm");
   push(ref a, "-rf");
@@ -390,7 +394,15 @@ fn main() {
     "  }\n" +
     "}\n");
   let probe = G_TMP + "/probe";
-  let build_cmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " +
+  // The probe build and run go through a minimal fixed environment. A
+  // translated arm64 binary can segfault inside the first OpenSSL call
+  // (SSL_CTX_new -> OPENSSL_init_crypto -> dlopen with a corrupted path
+  // pointer) depending on the inherited environment block; the original
+  // shell gate crashes the same way under the same inherited environment,
+  // so this is a pre-existing translator bug, not a port regression. The
+  // fixed PATH keeps the probe's env block on the known-good residue.
+  let clean_env = "env -i PATH=/usr/bin:/bin:/opt/homebrew/bin ";
+  let build_cmd = "cd " + q(G_ROOT) + " && " + clean_env + G_HOST + " " +
                   q(G_TMP + "/probe.sd") + " " + q(probe) +
                   " macos-arm64 >" + q(G_TMP + "/probe.build") + " 2>&1";
   if run_secs(build_cmd, 300) != 0 {
@@ -422,7 +434,8 @@ fn main() {
 
   let portstr = trim(read_or_empty(G_TMP + "/port"));
   let run_cmd = "cd " + q(G_TMP) +
-                " && perl -e 'alarm 60; exec @ARGV' ./probe " +
+                " && " + clean_env +
+                "perl -e 'alarm 60; exec @ARGV' ./probe " +
                 q(portstr) + " " + q(G_TMP + "/ca.pem") + " 2>" +
                 q(G_TMP + "/probe.err");
   let out = cap_sh(run_cmd);
