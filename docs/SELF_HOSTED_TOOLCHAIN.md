@@ -113,8 +113,9 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/codegen_division.sh` | `tools/seed/seed_codegen_division.sd` | tabela §6.1 (26 pares, inclui INT_MIN/-1), pins nomeados e bytes (sem idiv em potência de 2, controle %251) |
 | `tests/codegen_stori.sh` | `tools/seed/seed_codegen_stori.sd` | 9 formas de byte store: fold literal vs round-trip, incluindo controles (var/call/0-1), edge 255/0/128, param, loop/loopv e arr |
 | `tests/codegen_sse2.sh` | `tools/seed/seed_codegen_sse2.sd` + `tests/callgrind_cost.awk` | 24 formas: fills vetorizados (entry/back edge/tail), recusas com byte loop, ranges vazios e 2 DIES; reachability do `fill` via callgrind/objdump (62 vs 8) |
+| `tests/boot.sh` | `tools/seed/seed_boot.sd` | diferencial no `evolua`: shell e Seed saem 0 com as mesmas fatias bare/qemu (MBR+stage2, blobs == `boot.S`/`boot2.S`, print/int/f64, disco, panics, exit, driver); o port restaura o `timeout 5` por invocação qemu que o original aplicava |
 
-O gate final hoje lista **94** scripts `.sh`/`.ps1` no `seed-lang` (119 com
+O gate final hoje lista **93** scripts `.sh`/`.ps1` no `seed-lang` (118 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
@@ -340,6 +341,18 @@ Aceitação global:
 5. ~~Portar `seedbuild` e remover `seedbuild.sh`.~~ Feito: `seed0` interpreta
    `tools/seed/seedbuild.sd` no frio e `seedc` no quente, com o mesmo cache.
 6. Seguir a tabela da seção 3.
+7. **Consolidação com `EXPRESSIVENESS.md` (2026-12-06):** a branch
+   `feat/expressiveness` foi incorporada à `main` (cherry-pick `d6b657c` do
+   commit único restante, idiom de rebuild de `Map`); a worktree de composição
+   está arquivada como fonte e o diff não-commitado em `cg_expr.sd` (remover as
+   guardas macOS de fn-values/closures) só entra com gates arm64/x86-64 verdes.
+   Ordem conjunta: fechar a Fase 2 (suítes restantes de `tests/*.sh`) →
+   Fase 3 macOS nos dois hosts Apple → ports Python da Fase 5.1 → milestone de
+   decisão E4/E5 (fold do `flat_tree` / chave do `sortfield`) → Fase 4 Windows
+   (gêmeos `seed_run`/`seedbuild`, depois `windows_corpus`, por último
+   `seed_project`/`seed_pack`) → Fase 5 `seed-libs` → Fase 6/7. Uma fatia de
+   linguagem OU uma migração de suite por vez no mesmo subsistema, com o
+   diferencial desta seção e a checklist do `EXPRESSIVENESS.md` §13.
 
 ## 10. Não objetivos
 
