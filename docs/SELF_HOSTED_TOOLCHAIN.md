@@ -119,8 +119,11 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/diagnostics.sh` | `tools/seed/seed_diagnostics.sd` | diferencial no `evolua`: as 11 linhas de caso, BOM e controle idênticos (só muda a linha `using prebuilt compiler` quando `SEEDC` está no ambiente) |
 | `tests/install.sh` | `tools/seed/seed_install_test.sd` | diferencial no `evolua`: exit 0 e mesma linha final; projeto demo completo (resolve/install/check/build/run/test/verify), drift e manifesto inválido |
 | `tests/seedc_io.sh` | `tools/seed/seed_seedc_io.sd` | diferencial no `evolua`: exit 0 e mesma linha final; FIFO com writer em background, `RLIMIT_FSIZE=1` capturado por pipe, seccomp `fstat`/`read`, `try_read_file_beneath` |
+| `tests/seedc_alloc.sh` | `tools/seed/seed_seedc_alloc.sd` | diferencial no `evolua`: exit 0 e mesma linha final (limite 64 MiB, crescimento, `-1`/`INT64_MAX` fechados, 34×2 MiB) |
+| `tests/tasks_threads.sh` | `tools/seed/seed_tasks_threads.sd` | diferencial no `evolua`: exit 0 e mesmas linhas (timings variam por execução); speedup 2 tarefas, 4 arenas, reuse 2000, escapes, panic, pool limitado, `task_join_any`/`task_any_ready` |
+| `tests/arena_reclaim.sh` | `tools/seed/seed_arena_reclaim.sd` | diferencial no `evolua`: saída idêntica (`diff` vazio) sobre os 12 casos, 15 mutantes, release-first envenenado e probes de scan; `instrument.awk` fica como gerador externo, como os `.awk` do fuzz |
 
-O gate final hoje lista **88** scripts `.sh`/`.ps1` no `seed-lang` (113 com
+O gate final hoje lista **85** scripts `.sh`/`.ps1` no `seed-lang` (110 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),

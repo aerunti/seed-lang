@@ -34,6 +34,9 @@ SEED_SURFACE_EXISTS_BIN := $(abspath $(BUILD_DIR)/seed_surface_exists)
 SEED_DIAGNOSTICS_BIN := $(abspath $(BUILD_DIR)/seed_diagnostics)
 SEED_INSTALL_TEST_BIN := $(abspath $(BUILD_DIR)/seed_install_test)
 SEED_IO_BIN := $(abspath $(BUILD_DIR)/seed_seedc_io)
+SEED_ALLOC_BIN := $(abspath $(BUILD_DIR)/seed_seedc_alloc)
+SEED_TASKS_THREADS_BIN := $(abspath $(BUILD_DIR)/seed_tasks_threads)
+SEED_ARENA_RECLAIM_BIN := $(abspath $(BUILD_DIR)/seed_arena_reclaim)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -245,14 +248,32 @@ $(SEED_IO_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_
 	chmod +x $(SEED_IO_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_IO_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN)
+$(SEED_ALLOC_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_seedc_alloc.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_seedc_alloc.sd $(SEED_ALLOC_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_ALLOC_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_ALLOC_BIN))
+
+$(SEED_TASKS_THREADS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_tasks_threads.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_tasks_threads.sd $(SEED_TASKS_THREADS_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_TASKS_THREADS_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_TASKS_THREADS_BIN))
+
+$(SEED_ARENA_RECLAIM_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_arena_reclaim.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_arena_reclaim.sd $(SEED_ARENA_RECLAIM_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_ARENA_RECLAIM_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_ARENA_RECLAIM_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN)
 	@echo "seed-tools: ready"
 
 symbols: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_SYMBOLS_BIN)
 
-arena-reclaim:
-	bash tests/arena_reclaim.sh
+arena-reclaim: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_ARENA_RECLAIM_BIN)
 
 task-arena:
 	bash tests/task_arena.sh
@@ -260,8 +281,8 @@ task-arena:
 task-allocator:
 	bash tests/task_allocator.sh
 
-tasks-threads:
-	bash tests/tasks_threads.sh
+tasks-threads: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_TASKS_THREADS_BIN)
 
 parallel-for:
 	bash tests/parallel_for.sh
@@ -458,8 +479,8 @@ codegen-division: toolchain seed-tools
 codegen-native: codegen-division
 	@echo "codegen-native: ok"
 
-seedc-alloc:
-	bash tests/seedc_alloc.sh
+seedc-alloc: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_ALLOC_BIN)
 
 # N0.3 — store/cache integrity of tools/seed/seedbuild.sd (shell twins of the
 # Python-era regressions retired in N9 P7). Cold-chain cost: ~1 min.
