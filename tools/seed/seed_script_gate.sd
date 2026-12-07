@@ -1,0 +1,284 @@
+#!/usr/bin/env seed
+// seed_script_gate.sd — the zero-script repository gate.
+//
+//   seed_script_gate
+//
+// Fails when seed-lang or the sibling seed-libs carries a .sh, .ps1 or
+// .py that is not in the documented exception list:
+//
+//   seed-lang  .py  the six seedc-net fixtures (independent UDP/HTTP
+//                   oracles; the runtime has no UDP server primitive)
+//   seed-libs  .sh  net_dns_wire, http_ipv6_only_consumer (both need a
+//                   UDP server), tls_interop, http_tls (Python is the
+//                   independent TLS oracle)
+//   seed-libs  .ps1 run-tests.ps1 (the Windows runner port)
+//
+// The list is exact in both directions: an unlisted file fails the gate,
+// and an exception whose file is gone fails as stale so the allowlist
+// cannot rot.
+//
+// Env: SEED_ROOT (seed-lang root, default "."), SEED_LIBS (default
+// ../seed-libs). A missing sibling is a skip, not a failure.
+
+let G_ROOT = ".";
+let G_LIBS = "";
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn skipped_dir(name: string) -> bool {
+  if name == ".git" { return true; }
+  if name == ".build" { return true; }
+  if name == "build" { return true; }
+  if name == "node_modules" { return true; }
+  if name == "target" { return true; }
+  return false;
+}
+
+fn walk(dir: string, prefix: string, ref sh: List[string],
+         ref ps1: List[string], ref py: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let line = get(ref ls, i);
+        let tab = index_of(line, "\t", 0);
+        let name = line;
+        let kind = "";
+        if tab > 0 {
+          name = line[0 .. tab];
+          let rest = line[tab + 1 .. len(line)];
+          let tab2 = index_of(rest, "\t", 0);
+          kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+        }
+        if kind == "d" {
+          if !skipped_dir(name) {
+            walk(dir + "/" + name, prefix + name + "/", ref sh, ref ps1, ref py);
+          }
+        } else if kind == "f" && len(name) > 0 {
+          let rel = prefix + name;
+          if ends(name, ".sh") {
+            push(ref sh, rel);
+          } else if ends(name, ".ps1") {
+            push(ref ps1, rel);
+          } else if ends(name, ".py") {
+            push(ref py, rel);
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+}
+
+fn dir_exists(path: string) -> bool {
+  match read_dir(path) {
+    Result.Ok(text) => {
+      let t = text;
+      if len(t) >= 0 { return true; }
+      return true;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+      return false;
+    }
+  }
+}
+
+fn in_list(ref xs: List[string], v: string) -> bool {
+  let i = 0;
+  while i < len(xs) {
+    if get(ref xs, i) == v { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn allowed_py_lang() -> List[string] {
+  let xs = List[string]();
+  push(ref xs, "tests/seedc_net_fixtures/dns_server.py");
+  push(ref xs, "tests/seedc_net_fixtures/http6_server.py");
+  push(ref xs, "tests/seedc_net_fixtures/http_server.py");
+  push(ref xs, "tests/seedc_net_fixtures/silent_udp_server.py");
+  push(ref xs, "tests/seedc_net_fixtures/udp6_server.py");
+  push(ref xs, "tests/seedc_net_fixtures/udp_server.py");
+  return xs;
+}
+
+fn allowed_sh_libs() -> List[string] {
+  let xs = List[string]();
+  push(ref xs, "net/tests/net_dns_wire.sh");
+  push(ref xs, "http/tests/http_ipv6_only_consumer.sh");
+  push(ref xs, "tls/tests/tls_interop.sh");
+  push(ref xs, "http/tests/http_tls.sh");
+  return xs;
+}
+
+fn allowed_ps1_libs() -> List[string] {
+  let xs = List[string]();
+  push(ref xs, "run-tests.ps1");
+  return xs;
+}
+
+fn check_ok(ref found: List[string], ref allowed: List[string],
+            repo: string, kind: string, ref bad: int) {
+  let i = 0;
+  while i < len(found) {
+    let rel = get(ref found, i);
+    if !in_list(ref allowed, rel) {
+      print("script-gate: unlisted " + kind + ": " + repo + "/" + rel);
+      bad = bad + 1;
+    }
+    i = i + 1;
+  }
+  let j = 0;
+  while j < len(allowed) {
+    let rel2 = get(ref allowed, j);
+    if !file_exists(G_ROOT + "/" + rel2) && repo == "seed-lang" &&
+       kind == ".py" {
+      print("script-gate: stale exception: " + repo + "/" + rel2);
+      bad = bad + 1;
+    }
+    j = j + 1;
+  }
+}
+
+fn check_libs_ok(ref found: List[string], ref allowed: List[string],
+                 kind: string, ref bad: int) {
+  let i = 0;
+  while i < len(found) {
+    let rel = get(ref found, i);
+    if !in_list(ref allowed, rel) {
+      print("script-gate: unlisted " + kind + ": seed-libs/" + rel);
+      bad = bad + 1;
+    }
+    i = i + 1;
+  }
+  let j = 0;
+  while j < len(allowed) {
+    let rel2 = get(ref allowed, j);
+    if !file_exists(G_LIBS + "/" + rel2) {
+      print("script-gate: stale exception: seed-libs/" + rel2);
+      bad = bad + 1;
+    }
+    j = j + 1;
+  }
+}
+
+fn main() {
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = root_env; }
+  if len(G_ROOT) == 0 { G_ROOT = "."; }
+  let libs_env = env("SEED_LIBS");
+  if len(libs_env) > 0 {
+    G_LIBS = libs_env;
+  } else {
+    G_LIBS = G_ROOT + "/../seed-libs";
+  }
+
+  let sh_lang = List[string]();
+  let ps1_lang = List[string]();
+  let py_lang = List[string]();
+  walk(G_ROOT, "", ref sh_lang, ref ps1_lang, ref py_lang);
+  let bad = 0;
+  let si = 0;
+  while si < len(sh_lang) {
+    print("script-gate: unlisted .sh: seed-lang/" + get(ref sh_lang, si));
+    bad = bad + 1;
+    si = si + 1;
+  }
+  let pi = 0;
+  while pi < len(ps1_lang) {
+    print("script-gate: unlisted .ps1: seed-lang/" + get(ref ps1_lang, pi));
+    bad = bad + 1;
+    pi = pi + 1;
+  }
+  let allowed_py = allowed_py_lang();
+  check_ok(ref py_lang, ref allowed_py, "seed-lang", ".py", ref bad);
+  print("script-gate: seed-lang .sh=0 .ps1=0 .py=" + str(len(py_lang)) +
+        " (" + str(len(allowed_py)) + " documented fixtures)");
+
+  if !dir_exists(G_LIBS) {
+    print("script-gate: skipped (sibling seed-libs not found at " + G_LIBS + ")");
+    if bad != 0 { exit(1); }
+    print("script-gate: ok");
+    exit(0);
+  }
+  let sh_libs = List[string]();
+  let ps1_libs = List[string]();
+  let py_libs = List[string]();
+  walk(G_LIBS, "", ref sh_libs, ref ps1_libs, ref py_libs);
+  let allowed_sh = allowed_sh_libs();
+  let allowed_ps1 = allowed_ps1_libs();
+  check_libs_ok(ref sh_libs, ref allowed_sh, ".sh", ref bad);
+  check_libs_ok(ref ps1_libs, ref allowed_ps1, ".ps1", ref bad);
+  if len(py_libs) > 0 {
+    print("script-gate: unlisted .py: seed-libs has " + str(len(py_libs)));
+    bad = bad + 1;
+  }
+  print("script-gate: seed-libs .sh=" + str(len(sh_libs)) + " .ps1=" +
+        str(len(ps1_libs)) + " .py=0 (" + str(len(allowed_sh)) + " blocked + " +
+        str(len(allowed_ps1)) + " Windows runner documented)");
+
+  if bad != 0 {
+    print("script-gate: " + str(bad) + " problem(s)");
+    exit(1);
+  }
+  print("script-gate: ok");
+}

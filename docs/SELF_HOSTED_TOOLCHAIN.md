@@ -228,6 +228,21 @@ atual). Os testes de interop (`tls_interop.sh`, `http_tls.sh`) mantêm
 peers Python como oráculo TLS independente, pela mesma razão do
 seedc-net: um servidor Seed testaria a própria pilha sob teste.
 
+Fase 7 entregue: `make script-gate` (também dentro de `gates-fast`)
+conta `.sh`/`.ps1`/`.py` no `seed-lang` e no irmão `seed-libs` e falha
+para arquivo fora da lista de exceções. A lista é exata nos dois
+sentidos: arquivo não listado falha o gate, e exceção cujo arquivo sumiu
+falha como obsoleta (para a lista não apodrecer). Hoje: seed-lang
+0/0/6 (os seis fixtures do seedc-net) e seed-libs 4/1/0. Irmão ausente é
+skip, não falha.
+
+Os fixtures do seedc-net começaram a migrar de Python para C, para
+deixar apenas C e Seed como linguagens de teste: `udp_server.c` e
+`silent_udp_server.c` já reproduzem os `.py` byte a byte (`0x12 0x34` +
+payload, marcador e `.request`; silêncio de 2 s). A religação do gate
+para os binários C vem na próxima fatia, junto de `dns_server.c`,
+`udp6_server.c`, `http_server.c` e `http6_server.c`.
+
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),
 `sed` (225), `grep` (210), `rm` (186), `cmp` (142), `head` (120), `mktemp`
 (109), `cc` (105), `openssl` (89), `cp` (82), `codesign` (60), `awk` (57),
