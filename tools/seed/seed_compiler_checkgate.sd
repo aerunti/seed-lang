@@ -1,0 +1,480 @@
+// seed_compiler_checkgate.sd — semantic-checker corpus gate (Seed
+// checker, no Python): seed0 compiles seedc.sd (S1). S1 --check must
+// accept every positive (no false rejection), refuse every negative
+// with a 'seedc:' diagnostic, and check seedc.sd itself. Then a
+// negative control rebuilds S1 from a mutated seedc.sd whose checker
+// call can never fire and requires the probes to be ACCEPTED.
+//
+// Env: SEED_ROOT, CC, STAGE0_CFLAGS, COMPILER_CORPUS, timeouts.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_COMPILE_TIMEOUT = 120;
+let G_SELF_TIMEOUT = 900;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn words_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0 - 1;
+  let i = 0;
+  while i <= len(s) {
+    let at_end = i == len(s);
+    let sep = at_end || byte_at(s, i) == 32 || byte_at(s, i) == 9 ||
+              byte_at(s, i) == 10 || byte_at(s, i) == 13;
+    if sep {
+      if start >= 0 { push(ref out, s[start .. i]); }
+      start = 0 - 1;
+    } else if start < 0 {
+      start = i;
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_xp(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines_of(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn fail(msg: string) {
+  errln("checkgate: FAIL — " + msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn env_int(name: string, dflt: int) -> int {
+  let v = env(name);
+  if len(v) == 0 { return dflt; }
+  return to_int(v, dflt);
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if get(ref xs, j) < get(ref xs, i) {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn dir_sd_files(dir: string) -> List[string] {
+  let out = List[string]();
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of(l, "\t", 0);
+        let name = l;
+        if tab > 0 { name = l[0 .. tab]; }
+        let n = len(name);
+        if n > 3 && name[n - 3 .. n] == ".sd" { push(ref out, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return out; }
+    }
+  }
+  sort_strings(ref out);
+  return out;
+}
+
+fn replace_line_exact(text: string, old_line: string, new_line: string) -> string {
+  let ls = lines_of(text);
+  let out = "";
+  let i = 0;
+  while i < len(ls) {
+    let l = get(ref ls, i);
+    if l == old_line { l = new_line; }
+    out = out + l + "\n";
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_COMPILE_TIMEOUT = env_int("SEED_TEST_COMPILE_TIMEOUT", 120);
+  if G_COMPILE_TIMEOUT <= 0 { G_COMPILE_TIMEOUT = 120; }
+  G_SELF_TIMEOUT = env_int("SEED_TEST_SELF_TIMEOUT", 900);
+  if G_SELF_TIMEOUT <= 0 { G_SELF_TIMEOUT = 900; }
+
+  let cflags_env = env("STAGE0_CFLAGS");
+  let cflags = "-std=c11 -O2 -Wall -Wextra";
+  if len(cflags_env) > 0 { cflags = cflags_env; }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("checkgate: failed to create temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  let seedc = G_ROOT + "/compiler/seedc.sd";
+  let corpus_env = env("COMPILER_CORPUS");
+  let corpus_str = "hello arith control recursion struct structfields globals globallist globalcont byteswrite readfile escapes logica lacos bits paramcont paramstruct retstruct appendbytes buf buf_big bytesview list list_big liststr liststruct str map conv refparam refnested refextra pushcall mapbig map256 manylocal shortcircuit bytes_slice bytes_slice_min listparam_lit rune rune8 f64 f64print mapcopy map400 mapref mapsix mapdobre bool_values bool_string token_compare bool_struct ref_struct_fields ref_struct_assign ref_struct_extra bool_conditions global_string_reassign global_string_ref global_int_ref return_local_struct return_local_struct_list return_local_two_lists struct_nested_calls buf_over bytes_value_copy call_list_element_ok call_order_extra container_value_args global_container_args list_over liststruct_over map_extra_arg f64_store bytes_arg_computed";
+  if len(corpus_env) > 0 { corpus_str = corpus_env; }
+  let corpus = words_of(corpus_str);
+
+  print("checkgate: building seed0 and S1 (no Python in this gate)");
+  let cc_cmd = q(env_or_cc()) + " " + cflags + " -I " +
+               q(G_ROOT + "/bootstrap") + " " +
+               q(G_ROOT + "/bootstrap") + "/*.c -o " +
+               q(G_TMP + "/seed0") + " 2>" + q(G_TMP + "/stage0.err");
+  if run_secs(cc_cmd, 600) != 0 {
+    err_prefixed(G_TMP + "/stage0.err");
+    fail("stage-0 build failed");
+  }
+  chmod_xp(G_TMP + "/seed0");
+  let s1_cmd = q(G_TMP + "/seed0") + " " + q(seedc) + " -- " + q(seedc) +
+               " " + q(G_TMP + "/S1") + " 2>" + q(G_TMP + "/s1.err");
+  if run_secs(s1_cmd, G_SELF_TIMEOUT) != 0 {
+    err_prefixed(G_TMP + "/s1.err");
+    fail("seed0 did not produce S1");
+  }
+  chmod_xp(G_TMP + "/S1");
+
+  print("checkgate: positives must pass --check (no false rejections)");
+  let pos = 0;
+  let pi = 0;
+  while pi < len(corpus) {
+    let name = get(ref corpus, pi);
+    let cmd = q(G_TMP + "/S1") + " --check " +
+              q(G_ROOT + "/tests/compiler/" + name + ".sd") +
+              " >/dev/null 2>" + q(G_TMP + "/pos.err");
+    let rc = run_secs(cmd, G_COMPILE_TIMEOUT);
+    if rc != 0 {
+      if rc == 124 { fail("timeout checking " + name); }
+      err_prefixed(G_TMP + "/pos.err");
+      fail("positive " + name + " was rejected (rc=" + str(rc) + ")");
+    }
+    pos = pos + 1;
+    pi = pi + 1;
+  }
+
+  print("checkgate: negatives must be refused with a diagnostic");
+  let neg_files = List[string]();
+  push(ref neg_files, "negative_cases.txt");
+  push(ref neg_files, "negative_check_cases.txt");
+  let neg = 0;
+  let nfi = 0;
+  while nfi < len(neg_files) {
+    let nf_path = G_ROOT + "/tests/compiler/" + get(ref neg_files, nfi);
+    if !file_exists(nf_path) || len(read_file(nf_path)) == 0 {
+      fail("empty negative corpus");
+    }
+    let names = lines_of(read_file(nf_path));
+    let ni = 0;
+    while ni < len(names) {
+      let name = trim(get(ref names, ni));
+      if len(name) > 0 {
+        run_sh("rm -f " + q(G_TMP + "/negative.elf"));
+        let cmd = q(G_TMP + "/S1") + " --check " +
+                  q(G_ROOT + "/tests/compiler/" + name + ".sd") +
+                  " >/dev/null 2>" + q(G_TMP + "/neg.err");
+        let rc = run_secs(cmd, G_COMPILE_TIMEOUT);
+        let err_text = read_or_empty(G_TMP + "/neg.err");
+        if rc == 0 || rc == 124 || rc > 128 || !contains(err_text, "seedc:") {
+          err_prefixed(G_TMP + "/neg.err");
+          fail("negative " + name + " was not refused cleanly (rc=" +
+               str(rc) + ")");
+        }
+        neg = neg + 1;
+      }
+      ni = ni + 1;
+    }
+    nfi = nfi + 1;
+  }
+
+  print("checkgate: seedc.sd must pass its own checker");
+  let self_cmd = q(G_TMP + "/S1") + " --check " + q(seedc) +
+                 " >/dev/null 2>" + q(G_TMP + "/self.err");
+  if run_secs(self_cmd, G_SELF_TIMEOUT) != 0 {
+    err_prefixed(G_TMP + "/self.err");
+    fail("the checker rejects its own compiler");
+  }
+
+  print("checkgate: negative control — check_all call removed");
+  let modules = dir_sd_files(G_ROOT + "/compiler");
+  let hit = "";
+  let hits = 0;
+  let hi = 0;
+  while hi < len(modules) {
+    let mname = get(ref modules, hi);
+    let text = read_file(G_ROOT + "/compiler/" + mname);
+    let ls = lines_of(text);
+    let j = 0;
+    while j < len(ls) {
+      if get(ref ls, j) == "  check_all(ref nodes, ref fns);" {
+        hits = hits + 1;
+        hit = mname;
+      }
+      j = j + 1;
+    }
+    hi = hi + 1;
+  }
+  if hits != 1 {
+    fail("the checker call site is not exactly one line across the seedc modules");
+  }
+  run_sh("mkdir -p " + q(G_TMP + "/compiler"));
+  run_sh("cp " + q(G_ROOT + "/compiler") + "/*.sd " +
+         q(G_TMP + "/compiler") + "/");
+  let hit_path = G_TMP + "/compiler/" + hit;
+  write_file(hit_path,
+             replace_line_exact(read_file(hit_path),
+                                "  check_all(ref nodes, ref fns);",
+                                "  len(g_ck_fn);"));
+  let ctrl_cmd = q(G_TMP + "/seed0") + " " +
+                 q(G_TMP + "/compiler/seedc.sd") + " -- " +
+                 q(G_TMP + "/compiler/seedc.sd") + " " +
+                 q(G_TMP + "/S1c") + " 2>" + q(G_TMP + "/s1c.err");
+  if run_secs(ctrl_cmd, G_SELF_TIMEOUT) != 0 {
+    err_prefixed(G_TMP + "/s1c.err");
+    fail("control compiler build failed");
+  }
+  chmod_xp(G_TMP + "/S1c");
+
+  let probes = words_of("builtin_push_missing_ref_bad if_int_bad struct_unknown map_key_type_bad join_twice task_copy spawn_global par_shared_write neg_ptr_unsafe ptr_outside_with_flag unsafe_outside unsafe_fn_call_without_block par_unsafe par_unsafe_direct par_unsafe_function par_unsafe_indirect par_recursive_unsafe_effect par_spawn_unsafe par_ptr_index_indirect par_ref_call");
+  let pri = 0;
+  while pri < len(probes) {
+    let name = get(ref probes, pri);
+    let cmd = q(G_TMP + "/S1c") + " --check " +
+              q(G_ROOT + "/tests/compiler/" + name + ".sd") +
+              " >/dev/null 2>" + q(G_TMP + "/ctrl.err");
+    let rc = run_secs(cmd, G_COMPILE_TIMEOUT);
+    if rc != 0 {
+      err_prefixed(G_TMP + "/ctrl.err");
+      fail("control (checker disabled) still refuses " + name +
+           " — the gate proves nothing");
+    }
+    pri = pri + 1;
+  }
+
+  let units_out = cap_sh(q(G_TMP + "/seed0") + " " +
+                         q(G_ROOT + "/tools/seed/seed_units.sd") + " -- " +
+                         q(G_ROOT + "/compiler") + " seedc.sd");
+  let unit_names = words_of(units_out);
+  let cat_cmd = "cat";
+  let ui = 0;
+  while ui < len(unit_names) {
+    cat_cmd = cat_cmd + " " + q(G_ROOT + "/compiler/" +
+                                get(ref unit_names, ui));
+    ui = ui + 1;
+  }
+  let sha_out = trim(cap_sh(cat_cmd + " | sha256sum"));
+  let sp = index_of(sha_out, " ", 0);
+  let units_sha = sha_out;
+  if sp > 0 { units_sha = sha_out[0 .. sp]; }
+  print("provenance: seedc modules sha256=" + units_sha);
+  print("provenance: cc=" + env_or_cc() + " flags=" + cflags +
+        " platform=" + trim(cap_sh("uname -srm")));
+  print("checkgate: ok (" + str(pos) + " positives accepted, " +
+        str(neg) + " negatives refused, self-check, negative control)");
+  remove_tree(G_TMP);
+}
