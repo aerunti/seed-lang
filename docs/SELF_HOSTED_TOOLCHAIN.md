@@ -162,8 +162,14 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/scripting/run.sh` | `tools/seed/seed_scripting_test.sd` | diferencial no `evolua`: 39 checks, 0 failures nos dois (shebang/argv/stdin/env/cache/TTL/sinais/seed_compile CLI) |
 | `tests/pilots/run_pilots.sh` | `tools/seed/seed_pilots_test.sd` | diferencial no `evolua`: saída idêntica (6 casos, contagens de produção iguais) |
 | `tests/pilots/real/run_real_pilots.sh` | `tools/seed/seed_real_pilots_test.sd` | diferencial no `evolua`: saída idêntica (8 casos; E3 53→32 linhas, redução 40%) |
+| `tests/compiler/repro.sh` | `tools/seed/seed_compiler_repro.sd` | diferencial no `evolua`: saída idêntica (AST do parse-only vs golden) |
+| `tests/compiler/nodeps.sh` | `tools/seed/seed_compiler_nodeps.sd` | diferencial no `evolua`: paths exigidos completam em sandbox sem Python, exit 0 nos dois |
+| `tests/compiler/checkgate.sh` | `tools/seed/seed_compiler_checkgate.sd` | diferencial no `evolua`: saída byte-idêntica (75 positivos, 133 negativos, controle negativo) |
+| `tests/compiler/coldchain.sh` | `tools/seed/seed_compiler_coldchain.sd` | diferencial no `evolua`: ponto fixo S2==S3, 75+95 casos, provenance idêntica exceto timestamp/timings |
+| `tests/compiler/selfhost.sh` | `tools/seed/seed_compiler_selfhost.sd` | diferencial no `evolua`: linhas de etapa idênticas (passos 6/7 via tools Seed compilados) |
+| `tests/compiler/run.sh` (+`timeout.sh`) | `tools/seed/seed_compiler_run.sd` | diferencial no `evolua`: linhas `compiler:` idênticas (75 targets, 95 negativos, LIR parity 166 linhas, contrato opt) |
 
-O gate final hoje lista **44** scripts `.sh`/`.ps1` no `seed-lang` (70 com
+O gate final hoje lista **37** scripts `.sh`/`.ps1` no `seed-lang` (63 com
 `seed-libs`) e **6** `.py` no `seed-lang` (6 fixtures de
 oráculo do seedc-net) mais 1 no `seed-libs`.
 
