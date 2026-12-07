@@ -49,7 +49,7 @@ A preview can be served from `/var/www/seed-lang-preview` on
 The build runs, in order:
 
 - `site/scripts/sync_docs.ps1` — canonical Markdown → `/docs/`;
-- `site/scripts/generate_libs.ps1 -SeedLibs <checkout>` — catalog and
+- `tools/seed/seed_generate_libs.sd --seed-libs <checkout>` — catalog and
   compatibility matrix from `seed-libs/catalog.json` + `*/seed.toml`;
 - `tools/seed/seed_generate_llms.sd` — `llms.txt` and `llms-full.txt`;
 - `tools/seed/seed_check_links.sd` — internal link gate.

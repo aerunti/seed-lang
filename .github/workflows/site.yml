@@ -32,10 +32,10 @@ jobs:
           extended: true
       - name: Sync docs
         run: pwsh -NoProfile -File site/scripts/sync_docs.ps1
-      - name: Generate libraries catalog
-        run: pwsh -NoProfile -File site/scripts/generate_libs.ps1 -SeedLibs seed-libs-src
       - name: Build the Seed site tools
-        run: make .build/seed_generate_llms
+        run: make .build/seed_generate_llms .build/seed_generate_libs
+      - name: Generate libraries catalog
+        run: SEED_ROOT="$PWD" .build/seed_generate_libs --seed-libs seed-libs-src
       - name: Generate llms.txt
         run: SEED_ROOT="$PWD" .build/seed_generate_llms
       - name: Fetch release manifest

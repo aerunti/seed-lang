@@ -1,0 +1,859 @@
+// seed_generate_libs.sd — build the seed-libs catalog and
+// compatibility matrix (port of site/scripts/generate_libs.ps1).
+//
+//   seed_generate_libs [--seed-libs DIR] [--out FILE]
+//
+// Metadata comes from seed-libs/catalog.json (summary/status/platforms)
+// plus each package's seed.toml (name/version/dependencies). The
+// compiler version is the seed-lang VERSION. The output is
+// site/data/libs.json, consumed by the libs-catalog shortcode.
+//
+// Note: platforms and dependencies are kept as '|'-joined strings
+// because the checker rejects pushing a List into a List inside a
+// loop (a linear-value move); the output is unaffected.
+//
+// Env: SEED_ROOT (default ".").
+import "vendor/process.sd";
+import "vendor/json.sd";
+
+let G_ROOT = ".";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    if len(msg) == 0 {
+      push(ref a, "echo.>&2");
+      proc_run(a);
+      return;
+    }
+    let esc = Buf();
+    let i = 0;
+    while i < len(msg) {
+      let c = byte_at(msg, i);
+      if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+         c == 37 {
+        append_u8(ref esc, 94);
+      }
+      append_u8(ref esc, c);
+      i = i + 1;
+    }
+    push(ref a, "echo " + str(bytes(esc)) + ">&2");
+    proc_run(a);
+    return;
+  }
+  let a2 = List[string]();
+  push(ref a2, "printf");
+  push(ref a2, "%s\n");
+  push(ref a2, msg);
+  proc_run_redirect(a2, 2);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn is_dir(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return 1; }
+      return 1;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn dirname_of(p: string) -> string {
+  let q = slash(p);
+  let i = len(q) - 1;
+  while i >= 0 && byte_at(q, i) != 47 { i = i - 1; }
+  if i < 0 { return "."; }
+  if i == 0 { return "/"; }
+  return q[0 .. i];
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  let rooted = starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = slash(cwd()) + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = split_char(p, 47);
+  let segs = List[string]();
+  let idx = 0;
+  while idx < len(parts) {
+    let seg = get(ref parts, idx);
+    idx = idx + 1;
+    if seg == "" || seg == "." {
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+  }
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn cmp_str(a: string, b: string) -> int {
+  let i = 0;
+  while i < len(a) && i < len(b) {
+    if byte_at(a, i) < byte_at(b, i) { return 0 - 1; }
+    if byte_at(a, i) > byte_at(b, i) { return 1; }
+    i = i + 1;
+  }
+  if len(a) < len(b) { return 0 - 1; }
+  if len(a) > len(b) { return 1; }
+  return 0;
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if cmp_str(get(ref xs, j), get(ref xs, i)) < 0 {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn unique_sorted(ref xs: List[string]) -> List[string] {
+  sort_strings(ref xs);
+  let out = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    let v = get(ref xs, i);
+    let seen = 0;
+    let j = 0;
+    while j < len(out) {
+      if get(ref out, j) == v { seen = 1; }
+      j = j + 1;
+    }
+    if seen == 0 { push(ref out, v); }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn join_comma(ref xs: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + ", "; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+// List -> "|a|b|" so it can cross loop boundaries as a string.
+fn join_pipe(ref xs: List[string]) -> string {
+  let out = "|";
+  let i = 0;
+  while i < len(xs) {
+    out = out + get(ref xs, i) + "|";
+    i = i + 1;
+  }
+  return out;
+}
+
+fn pipe_has(joined: string, v: string) -> int {
+  if index_of_sub(joined, "|" + v + "|", 0) >= 0 { return 1; }
+  return 0;
+}
+
+fn pipe_count(joined: string) -> int {
+  let n = 0;
+  let i = 0;
+  while i < len(joined) {
+    if byte_at(joined, i) == 124 { n = n + 1; }
+    i = i + 1;
+  }
+  return n - 1;
+}
+
+fn pipe_at(joined: string, at: int) -> string {
+  let parts = split_char(joined, 124);
+  return get(ref parts, at + 1);
+}
+
+// (?m)^<key>\s*=\s*"([^"]+)" — first match wins.
+fn toml_quoted(text: string, key: string) -> string {
+  let ls = lines_of(text);
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if starts(line, key) {
+      let rest = line[len(key) .. len(line)];
+      let j = 0;
+      while j < len(rest) && (byte_at(rest, j) == 32 || byte_at(rest, j) == 9) {
+        j = j + 1;
+      }
+      if j < len(rest) && byte_at(rest, j) == 61 {
+        j = j + 1;
+        while j < len(rest) && (byte_at(rest, j) == 32 ||
+                                byte_at(rest, j) == 9) {
+          j = j + 1;
+        }
+        if j < len(rest) && byte_at(rest, j) == 34 {
+          let closeq = index_of_sub(rest, "\"", j + 1);
+          if closeq > j + 1 { return rest[j + 1 .. closeq]; }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn read_version(toml: string) -> string {
+  let v = toml_quoted(toml, "version");
+  if len(v) == 0 { return "0.0.0"; }
+  return v;
+}
+
+fn key_ok(c: int) -> bool {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+         (c >= 48 && c <= 57) || c == 95;
+}
+
+// [dependencies] lines ^([A-Za-z0-9_]+)\s*=\s*"([^"]*)"
+fn read_dependencies(toml: string) -> List[string] {
+  let deps = List[string]();
+  let in_deps = 0;
+  let ls = lines_of(toml);
+  let i = 0;
+  while i < len(ls) {
+    let line = trim(get(ref ls, i));
+    if line == "[dependencies]" {
+      in_deps = 1;
+      i = i + 1;
+      continue;
+    }
+    if in_deps == 1 && starts(line, "[") { in_deps = 0; }
+    if in_deps == 1 {
+      let j = 0;
+      while j < len(line) && key_ok(byte_at(line, j)) { j = j + 1; }
+      if j > 0 {
+        let key = line[0 .. j];
+        let k = j;
+        while k < len(line) && (byte_at(line, k) == 32 ||
+                                byte_at(line, k) == 9) {
+          k = k + 1;
+        }
+        if k < len(line) && byte_at(line, k) == 61 {
+          k = k + 1;
+          while k < len(line) && (byte_at(line, k) == 32 ||
+                                  byte_at(line, k) == 9) {
+            k = k + 1;
+          }
+          if k < len(line) && byte_at(line, k) == 34 {
+            let closeq = index_of_sub(line, "\"", k + 1);
+            if closeq > k + 1 { push(ref deps, key); }
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return unique_sorted(ref deps);
+}
+
+// ConvertTo-Json (pwsh 7) escaping: quote and backslash escaped,
+// \b \f \n \r \t named, other controls \u00XX, everything else raw
+// (<, >, &, ' and non-ASCII stay literal).
+fn json_escape(s: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 34 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 34);
+    } else if c == 92 {
+      append_u8(ref out, 92);
+      append_u8(ref out, 92);
+    } else if c == 8 {
+      append_bytes(ref out, "\\b");
+    } else if c == 12 {
+      append_bytes(ref out, "\\f");
+    } else if c == 10 {
+      append_bytes(ref out, "\\n");
+    } else if c == 13 {
+      append_bytes(ref out, "\\r");
+    } else if c == 9 {
+      append_bytes(ref out, "\\t");
+    } else if c < 32 {
+      append_bytes(ref out, "\\u00");
+      let hex = "0123456789ABCDEF";
+      append_u8(ref out, byte_at(hex, (c >> 4) & 15));
+      append_u8(ref out, byte_at(hex, c & 15));
+    } else {
+      append_u8(ref out, c);
+    }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn qstr(v: string) -> string {
+  return "\"" + json_escape(v) + "\"";
+}
+
+fn qor_null(v: string, has: int) -> string {
+  if has == 0 { return "null"; }
+  return qstr(v);
+}
+
+fn main() {
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let seedlibs_arg = "";
+  let out_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seed-libs" && ai + 1 < len(all) {
+      seedlibs_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--out" && ai + 1 < len(all) {
+      out_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_generate_libs [--seed-libs DIR] [--out FILE]");
+      exit(2);
+    }
+  }
+  let repo_root = G_ROOT;
+  let seedlibs = seedlibs_arg;
+  if len(seedlibs) == 0 {
+    let parent = dirname_of(absolutize(repo_root));
+    seedlibs = parent + "/seed-libs";
+  }
+  seedlibs = absolutize(seedlibs);
+  let catalog_path = seedlibs + "/catalog.json";
+  if !file_exists(catalog_path) {
+    errln("generate-libs: catalog not found: " + catalog_path);
+    exit(1);
+  }
+  let out = out_arg;
+  if len(out) == 0 { out = repo_root + "/site/data/libs.json"; }
+  out = absolutize(out);
+
+  let catalog = json_new();
+  json_parse_into(ref catalog, read_file(catalog_path));
+  let pkgs_node = json_object_get(ref catalog, 0, "packages");
+  if pkgs_node < 0 || json_kind(ref catalog, pkgs_node) != 6 {
+    errln("generate-libs: catalog has no packages object");
+    exit(1);
+  }
+  let cat_count = json_object_len(ref catalog, pkgs_node);
+  let cat_names = List[string]();
+  let cat_summary = List[string]();
+  let cat_summary_has = List[int]();
+  let cat_status = List[string]();
+  let cat_status_has = List[int]();
+  let cat_notes = List[string]();
+  let cat_notes_has = List[int]();
+  let cat_platforms = List[string]();
+  let ci = 0;
+  while ci < cat_count {
+    let name = json_object_key(ref catalog, pkgs_node, ci);
+    push(ref cat_names, name);
+    let entry = json_object_at(ref catalog, pkgs_node, ci);
+    let snode = json_object_get(ref catalog, entry, "summary");
+    let sval = "";
+    let shas = 0;
+    if snode >= 0 && json_kind(ref catalog, snode) == 4 {
+      sval = json_string(ref catalog, snode);
+      shas = 1;
+    }
+    push(ref cat_summary, sval);
+    push(ref cat_summary_has, shas);
+    let stnode = json_object_get(ref catalog, entry, "status");
+    let stval = "";
+    let sthas = 0;
+    if stnode >= 0 && json_kind(ref catalog, stnode) == 4 {
+      stval = json_string(ref catalog, stnode);
+      sthas = 1;
+    }
+    push(ref cat_status, stval);
+    push(ref cat_status_has, sthas);
+    let nnode = json_object_get(ref catalog, entry, "notes");
+    let nval = "";
+    let nhas = 0;
+    if nnode >= 0 && json_kind(ref catalog, nnode) == 4 {
+      nval = json_string(ref catalog, nnode);
+      nhas = 1;
+    }
+    push(ref cat_notes, nval);
+    push(ref cat_notes_has, nhas);
+    let plats = List[string]();
+    let pnode = json_object_get(ref catalog, entry, "platforms");
+    if pnode >= 0 && json_kind(ref catalog, pnode) == 5 {
+      let pn = json_array_len(ref catalog, pnode);
+      let pi = 0;
+      while pi < pn {
+        push(ref plats, json_string(ref catalog,
+                                    json_array_at(ref catalog, pnode, pi)));
+        pi = pi + 1;
+      }
+    }
+    push(ref cat_platforms, join_pipe(ref plats));
+    ci = ci + 1;
+  }
+
+  let root_toml = read_or_empty(seedlibs + "/seed.toml");
+  let library_version = read_version(root_toml);
+  let compiler_version = trim(read_or_empty(repo_root + "/VERSION"));
+
+  // Package directories, sorted by name.
+  let dirs = List[string]();
+  match read_dir(seedlibs) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        let name = l;
+        let kind = "";
+        if tab > 0 {
+          name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+        }
+        if kind == "d" && len(name) > 0 { push(ref dirs, name); }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+  sort_strings(ref dirs);
+
+  let p_names = List[string]();
+  let p_versions = List[string]();
+  let p_status = List[string]();
+  let p_status_has = List[int]();
+  let p_summary = List[string]();
+  let p_summary_has = List[int]();
+  let p_notes = List[string]();
+  let p_notes_has = List[int]();
+  let p_platforms = List[string]();
+  let p_deps = List[string]();
+  let p_tests = List[int]();
+  let seen = List[string]();
+
+  let di = 0;
+  while di < len(dirs) {
+    let dir = get(ref dirs, di);
+    let toml_path = seedlibs + "/" + dir + "/seed.toml";
+    if file_exists(toml_path) {
+      let toml = read_file(toml_path);
+      let name = toml_quoted(toml, "name");
+      if len(name) > 0 {
+        let idx = 0 - 1;
+        let k = 0;
+        while k < len(cat_names) {
+          if get(ref cat_names, k) == name { idx = k; }
+          k = k + 1;
+        }
+        if idx < 0 {
+          errln("generate-libs: " + name + " has no entry in catalog.json");
+          exit(1);
+        }
+        let plats = get(ref cat_platforms, idx);
+        if pipe_count(plats) == 0 {
+          errln("generate-libs: " + name +
+                " has no platforms in catalog.json");
+          exit(1);
+        }
+        push(ref seen, name);
+        push(ref p_names, name);
+        push(ref p_versions, read_version(toml));
+        push(ref p_status, get(ref cat_status, idx));
+        push(ref p_status_has, get(ref cat_status_has, idx));
+        push(ref p_summary, get(ref cat_summary, idx));
+        push(ref p_summary_has, get(ref cat_summary_has, idx));
+        push(ref p_notes, get(ref cat_notes, idx));
+        push(ref p_notes_has, get(ref cat_notes_has, idx));
+        push(ref p_platforms, plats);
+        let deps = read_dependencies(toml);
+        push(ref p_deps, join_pipe(ref deps));
+        push(ref p_tests, is_dir(seedlibs + "/" + dir + "/tests"));
+      }
+    }
+    di = di + 1;
+  }
+
+  let missing = List[string]();
+  let mi = 0;
+  while mi < len(cat_names) {
+    let cn = get(ref cat_names, mi);
+    let found = 0;
+    let sj = 0;
+    while sj < len(seen) {
+      if get(ref seen, sj) == cn { found = 1; }
+      sj = sj + 1;
+    }
+    if found == 0 { push(ref missing, cn); }
+    mi = mi + 1;
+  }
+  if len(missing) > 0 {
+    errln("generate-libs: catalog entries without a package: " +
+          join_comma(ref missing));
+    exit(1);
+  }
+
+  // Sort the parallel package rows by name (index permutation).
+  let order = List[int]();
+  let oi = 0;
+  while oi < len(p_names) { push(ref order, oi); oi = oi + 1; }
+  let oj = 0;
+  while oj < len(order) {
+    let ok2 = oj + 1;
+    while ok2 < len(order) {
+      let a = get(ref order, ok2);
+      let b = get(ref order, oj);
+      if cmp_str(get(ref p_names, a), get(ref p_names, b)) < 0 {
+        set(ref order, ok2, b);
+        set(ref order, oj, a);
+      }
+      ok2 = ok2 + 1;
+    }
+    oj = oj + 1;
+  }
+
+  let matrix_platforms = List[string]();
+  push(ref matrix_platforms, "linux-x86_64");
+  push(ref matrix_platforms, "macos-arm64");
+  push(ref matrix_platforms, "windows-x86_64");
+
+  let lines = List[string]();
+  push(ref lines, "{");
+  push(ref lines, "  \"schema\": 1,");
+  push(ref lines, "  \"library_version\": " + qstr(library_version) + ",");
+  push(ref lines, "  \"compiler_version\": " + qstr(compiler_version) + ",");
+  push(ref lines, "  \"generated_from\": " +
+       qstr("seed-libs/catalog.json + */seed.toml") + ",");
+  push(ref lines, "  \"platform_labels\": {");
+  push(ref lines, "    \"linux-x86_64\": \"Linux x86-64\",");
+  push(ref lines, "    \"macos-arm64\": \"macOS arm64\",");
+  push(ref lines, "    \"windows-x86_64\": \"Windows x86-64\"");
+  push(ref lines, "  },");
+  push(ref lines, "  \"status_counts\": {");
+  let statuses = List[string]();
+  push(ref statuses, "starter");
+  push(ref statuses, "specialized");
+  push(ref statuses, "experimental");
+  let sxi = 0;
+  while sxi < len(statuses) {
+    let st = get(ref statuses, sxi);
+    let count = 0;
+    let pk = 0;
+    while pk < len(order) {
+      let pi2 = get(ref order, pk);
+      if get(ref p_status_has, pi2) == 1 &&
+         get(ref p_status, pi2) == st {
+        count = count + 1;
+      }
+      pk = pk + 1;
+    }
+    let comma = ",";
+    if sxi + 1 == len(statuses) { comma = ""; }
+    push(ref lines, "    " + qstr(st) + ": " + str(count) + comma);
+    sxi = sxi + 1;
+  }
+  push(ref lines, "  },");
+  if len(order) == 0 {
+    push(ref lines, "  \"packages\": [],");
+  } else {
+    push(ref lines, "  \"packages\": [");
+    let pk2 = 0;
+    while pk2 < len(order) {
+      let p = get(ref order, pk2);
+      let name = get(ref p_names, p);
+      let plats = get(ref p_platforms, p);
+      let deps = get(ref p_deps, p);
+      push(ref lines, "    {");
+      push(ref lines, "      \"name\": " + qstr(name) + ",");
+      push(ref lines, "      \"version\": " +
+           qstr(get(ref p_versions, p)) + ",");
+      push(ref lines, "      \"kind\": \"lib\",");
+      push(ref lines, "      \"status\": " +
+           qor_null(get(ref p_status, p), get(ref p_status_has, p)) + ",");
+      push(ref lines, "      \"summary\": " +
+           qor_null(get(ref p_summary, p), get(ref p_summary_has, p)) + ",");
+      push(ref lines, "      \"notes\": " +
+           qor_null(get(ref p_notes, p), get(ref p_notes_has, p)) + ",");
+      let pn = pipe_count(plats);
+      if pn == 0 {
+        push(ref lines, "      \"platforms\": [],");
+      } else {
+        push(ref lines, "      \"platforms\": [");
+        let q = 0;
+        while q < pn {
+          let comma = ",";
+          if q + 1 == pn { comma = ""; }
+          push(ref lines, "        " + qstr(pipe_at(plats, q)) + comma);
+          q = q + 1;
+        }
+        push(ref lines, "      ],");
+      }
+      let dn = pipe_count(deps);
+      if dn == 0 {
+        push(ref lines, "      \"dependencies\": [],");
+      } else {
+        push(ref lines, "      \"dependencies\": [");
+        let q2 = 0;
+        while q2 < dn {
+          let comma = ",";
+          if q2 + 1 == dn { comma = ""; }
+          push(ref lines, "        " + qstr(pipe_at(deps, q2)) + comma);
+          q2 = q2 + 1;
+        }
+        push(ref lines, "      ],");
+      }
+      if get(ref p_tests, p) == 1 {
+        push(ref lines, "      \"tests\": true,");
+      } else {
+        push(ref lines, "      \"tests\": false,");
+      }
+      push(ref lines, "      \"source\": " + qstr("src/" + name + ".sd") + ",");
+      push(ref lines, "      \"url\": " +
+           qstr("https://github.com/aerunti/seed-libs/tree/main/" + name));
+      if pk2 + 1 < len(order) {
+        push(ref lines, "    },");
+      } else {
+        push(ref lines, "    }");
+      }
+      pk2 = pk2 + 1;
+    }
+    push(ref lines, "  ],");
+  }
+  push(ref lines, "  \"matrix\": {");
+  let mpi = 0;
+  while mpi < len(matrix_platforms) {
+    let platform = get(ref matrix_platforms, mpi);
+    let members = List[string]();
+    let pk3 = 0;
+    while pk3 < len(order) {
+      let p = get(ref order, pk3);
+      if pipe_has(get(ref p_platforms, p), platform) == 1 {
+        push(ref members, get(ref p_names, p));
+      }
+      pk3 = pk3 + 1;
+    }
+    let comma = ",";
+    if mpi + 1 == len(matrix_platforms) { comma = ""; }
+    if len(members) == 0 {
+      push(ref lines, "    " + qstr(platform) + ": []" + comma);
+    } else {
+      push(ref lines, "    " + qstr(platform) + ": [");
+      let q4 = 0;
+      while q4 < len(members) {
+        let comma2 = ",";
+        if q4 + 1 == len(members) { comma2 = ""; }
+        push(ref lines, "      " + qstr(get(ref members, q4)) + comma2);
+        q4 = q4 + 1;
+      }
+      push(ref lines, "    ]" + comma);
+    }
+    mpi = mpi + 1;
+  }
+  push(ref lines, "  }");
+  push(ref lines, "}");
+
+  let text = "";
+  let li = 0;
+  while li < len(lines) {
+    if li > 0 { text = text + "\r\n"; }
+    text = text + get(ref lines, li);
+    li = li + 1;
+  }
+  text = text + "\r\n";
+  let out_dir = dirname_of(out);
+  if len(out_dir) > 0 { mkdir_p(out_dir); }
+  write_file(out, text);
+
+  print("generate-libs: " + str(len(order)) + " packages, seed-libs " +
+        library_version + ", compiler " + compiler_version);
+  let pl = 0;
+  while pl < len(matrix_platforms) {
+    let platform = get(ref matrix_platforms, pl);
+    let count = 0;
+    let pk4 = 0;
+    while pk4 < len(order) {
+      let p = get(ref order, pk4);
+      if pipe_has(get(ref p_platforms, p), platform) == 1 {
+        count = count + 1;
+      }
+      pk4 = pk4 + 1;
+    }
+    print("  " + platform + ": " + str(count));
+    pl = pl + 1;
+  }
+  print("generate-libs: " + out);
+}
