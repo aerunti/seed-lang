@@ -45,6 +45,11 @@ SEED_LLM_REFS_BIN := $(abspath $(BUILD_DIR)/seed_llm_refs)
 SEED_FFI_BIN := $(abspath $(BUILD_DIR)/seed_ffi)
 SEED_HTTP_ADOPTION_BIN := $(abspath $(BUILD_DIR)/seed_http_adoption)
 SEED_NET_WAIT_BIN := $(abspath $(BUILD_DIR)/seed_net_wait_readable)
+SEED_SHARED_LIB_BIN := $(abspath $(BUILD_DIR)/seed_shared_lib)
+SEED_BEGINNER_KIT_BIN := $(abspath $(BUILD_DIR)/seed_beginner_kit)
+SEED_TEST_RUNNER_BIN := $(abspath $(BUILD_DIR)/seed_test_runner)
+SEED_NEW_PROJECT_BIN := $(abspath $(BUILD_DIR)/seed_new_project)
+SEED_DOC_TOOL_BIN := $(abspath $(BUILD_DIR)/seed_doc_tool_test)
 SEED_TOOL_ENV = SEED_ROOT=$(abspath .) SEED0=$(SEED0_BIN) SEEDC=$(SEEDC_BIN) SEEDC_BIN=$(SEEDC_BIN) SEEDC_SELF=$(SEEDC_SELF) SEEDDEPS=$(SEEDDEPS_BIN) \
 	SEED_TEST_RUNNER=$(SEED_TEST_BIN) SEED_RUNNER=$(SEED_RUN_BIN) \
 	SEED_DOC_TOOL=$(abspath tools/seed_doc.sd)
@@ -322,7 +327,37 @@ $(SEED_NET_WAIT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed
 	chmod +x $(SEED_NET_WAIT_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_NET_WAIT_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN)
+$(SEED_SHARED_LIB_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_shared_lib.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_shared_lib.sd $(SEED_SHARED_LIB_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_SHARED_LIB_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_SHARED_LIB_BIN))
+
+$(SEED_BEGINNER_KIT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_beginner_kit.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_beginner_kit.sd $(SEED_BEGINNER_KIT_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_BEGINNER_KIT_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_BEGINNER_KIT_BIN))
+
+$(SEED_TEST_RUNNER_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_test_runner.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_test_runner.sd $(SEED_TEST_RUNNER_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_TEST_RUNNER_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_TEST_RUNNER_BIN))
+
+$(SEED_NEW_PROJECT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_new_project.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_new_project.sd $(SEED_NEW_PROJECT_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_NEW_PROJECT_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_NEW_PROJECT_BIN))
+
+$(SEED_DOC_TOOL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_doc_tool.sd
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) tools/seed/seed_doc_tool.sd $(SEED_DOC_TOOL_BIN) $(SEED_APP_TARGET)
+	chmod +x $(SEED_DOC_TOOL_BIN)
+	@$(call SIGN_SEED_APP,$(SEED_DOC_TOOL_BIN))
+
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN) $(SEED_SHARED_LIB_BIN) $(SEED_BEGINNER_KIT_BIN) $(SEED_TEST_RUNNER_BIN) $(SEED_NEW_PROJECT_BIN) $(SEED_DOC_TOOL_BIN)
 	@echo "seed-tools: ready"
 
 symbols: toolchain seed-tools
@@ -343,8 +378,8 @@ tasks-threads: toolchain seed-tools
 parallel-for: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_PARALLEL_FOR_BIN)
 
-beginner-kit:
-	bash tests/beginner_kit.sh
+beginner-kit: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_BEGINNER_KIT_BIN)
 
 parked: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_PARKED_BIN)
@@ -394,14 +429,14 @@ llm-baseline:
 test-native: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_NATIVE_BIN)
 
-test-runner:
-	bash tests/seed_test_runner.sh
+test-runner: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_TEST_RUNNER_BIN)
 
-test-new-project:
-	bash tests/seed_new_project.sh
+test-new-project: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_NEW_PROJECT_BIN)
 
-test-doc:
-	bash tests/seed_doc_tool.sh
+test-doc: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_DOC_TOOL_BIN)
 
 test-native-macos: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_TEST_TARGET=macos-arm64 $(SEED_NATIVE_BIN)
@@ -424,8 +459,8 @@ macos-x86-64-gates: macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost
 surface-exists: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_SURFACE_EXISTS_BIN)
 
-shared-lib:
-	bash tests/shared_lib.sh
+shared-lib: toolchain seed-tools
+	$(SEED_TOOL_ENV) $(SEED_SHARED_LIB_BIN)
 
 install:
 	+@$(MAKE) --no-print-directory -C bootstrap seed0

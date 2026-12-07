@@ -1,0 +1,314 @@
+// seed_doc_tool.sd — regression test for tools/seed_doc.sd: extraction,
+// --check, HTML output and the failure paths.
+//
+// Env: SEED_ROOT, SEEDC.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn replace_all(s: string, old: string, new: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln("seed_doc_tool: " + msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn err_lines(path: string) {
+  let ls = lines(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln(get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn write_conf(check: string, strict: string) {
+  write_file(G_TMP + "/doc.conf",
+             "project=.\nout=build/doc\ncheck=" + check +
+             "\nstrict=" + strict + "\nprivate=0\n");
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let seedc = env("SEEDC");
+  if len(seedc) == 0 { seedc = G_ROOT + "/.build/seedc"; }
+  if !file_exists(seedc) {
+    print("seed doc tool: skip (compiler not found: " + seedc + ")");
+    return;
+  }
+
+  let template = "/tmp/seed-doc-tool.XXXXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 {
+    template = tmpdir + "/seed-doc-tool.XXXXXXXX";
+  }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
+
+  let proj = G_TMP + "/docproj";
+  let tool = G_TMP + "/seed_doc";
+  run_sh("mkdir -p " + q(proj + "/src") + " " + q(proj + "/docs"));
+
+  let build_cmd = q(seedc) + " " + q(G_ROOT + "/tools/seed_doc.sd") +
+                  " " + q(tool);
+  if run_sh(build_cmd) != 0 { fatal("tool compile failed"); }
+  chmod_x(tool);
+
+  write_file(proj + "/seed.toml",
+    "[package]\nname = \"docproj\"\nversion = \"0.1.0\"\n\n[dependencies]\n");
+  write_file(proj + "/README.md",
+    "# docproj\n\nA documentation fixture. See [the PRD](docs/PRD.md).\n\n" +
+    "```sh\nseed test\n```\n");
+  write_file(proj + "/docs/PRD.md",
+    "# PRD\n\n## Goals\n\n- Demonstrate `seed doc`.\n\n" +
+    "| Item | Value |\n|---|---|\n| status | draft |\n");
+  write_file(proj + "/src/lib.sd",
+    "//! Math helpers for the fixture.\n\n" +
+    "/// Adds two integers.\n///\n" +
+    "/// # Arguments\n/// - `a`: left operand.\n/// - `b`: right operand.\n///\n" +
+    "/// # Returns\n/// The sum.\n///\n" +
+    "/// # Examples\n/// ```sd\n/// print(add(1, 2));\n/// ```\n" +
+    "pub fn add(a: int, b: int) -> int {\n" +
+    "  return a + b;\n" +
+    "}\n\n" +
+    "/// A copyable point.\n///\n" +
+    "/// # Ownership\n/// Copyable; no cleanup.\n" +
+    "pub struct Point {\n" +
+    "  /// Horizontal coordinate.\n" +
+    "  x: int;\n" +
+    "  /// Vertical coordinate.\n" +
+    "  y: int;\n" +
+    "}\n");
+  write_file(proj + "/src/main.sd",
+    "//! Fixture entry point.\nfn main() {\n  print(\"docproj\");\n}\n");
+
+  write_conf("1", "1");
+  let check_cmd = "cd " + q(proj) + " && " + q(tool) + " " +
+                  q(G_TMP + "/doc.conf") + " >" +
+                  q(G_TMP + "/check.out") + " 2>" +
+                  q(G_TMP + "/check.err");
+  if run_sh(check_cmd) != 0 {
+    err_lines(G_TMP + "/check.err");
+    fatal("check --strict failed");
+  }
+  if !contains(read_or_empty(G_TMP + "/check.out"), "0 errors") {
+    fatal("check summary missing");
+  }
+
+  run_sh("mkdir -p " + q(proj + "/build/doc/api") + " " +
+         q(proj + "/build/doc/guide") + " " +
+         q(proj + "/build/doc/static"));
+  write_conf("0", "0");
+  let gen_cmd = "cd " + q(proj) + " && " + q(tool) + " " +
+                q(G_TMP + "/doc.conf") + " >" + q(G_TMP + "/gen.out") +
+                " 2>" + q(G_TMP + "/gen.err");
+  if run_sh(gen_cmd) != 0 {
+    err_lines(G_TMP + "/gen.err");
+    fatal("generation failed");
+  }
+  let generated = List[string]();
+  push(ref generated, "index.html");
+  push(ref generated, "api/lib.html");
+  push(ref generated, "api/main.html");
+  push(ref generated, "guide/PRD.html");
+  push(ref generated, "guide/README.html");
+  push(ref generated, "search-index.json");
+  push(ref generated, "static/doc.css");
+  push(ref generated, "static/doc.js");
+  let gi = 0;
+  while gi < len(generated) {
+    let f = get(ref generated, gi);
+    if !file_exists(proj + "/build/doc/" + f) {
+      fatal("missing generated " + f);
+    }
+    gi = gi + 1;
+  }
+  if !contains(read_or_empty(proj + "/build/doc/api/lib.html"),
+               "id=\"fn-add\"") {
+    fatal("missing fn anchor");
+  }
+  if !contains(read_or_empty(proj + "/build/doc/api/lib.html"),
+               "id=\"struct-Point\"") {
+    fatal("missing struct anchor");
+  }
+  if !contains(read_or_empty(proj + "/build/doc/guide/PRD.html"),
+               "<table>") {
+    fatal("markdown table missing");
+  }
+  if !contains(read_or_empty(proj + "/build/doc/index.html"),
+               "api/lib.html#fn-add") {
+    fatal("index API link missing");
+  }
+  if !contains(read_or_empty(proj + "/build/doc/index.html"),
+               "guide/PRD.html") {
+    fatal("index guide link missing");
+  }
+
+  write_file(proj + "/src/lib.sd",
+    read_file(proj + "/src/lib.sd") +
+    "\npub fn undocumented(x: int) -> int {\n  return x;\n}\n");
+  write_conf("1", "1");
+  let bad_cmd = "cd " + q(proj) + " && " + q(tool) + " " +
+                q(G_TMP + "/doc.conf") + " >" +
+                q(G_TMP + "/bad.out") + " 2>&1";
+  if run_sh(bad_cmd) != 1 {
+    fatal("undocumented pub item did not fail");
+  }
+  if !contains(read_or_empty(G_TMP + "/bad.out"),
+               "public fn 'undocumented' has no") {
+    fatal("missing undocumented diagnostic");
+  }
+
+  write_file(proj + "/README.md",
+             replace_all(read_file(proj + "/README.md"),
+                         "docs/PRD.md", "docs/MISSING.md"));
+  write_conf("1", "0");
+  let link_cmd = "cd " + q(proj) + " && " + q(tool) + " " +
+                 q(G_TMP + "/doc.conf") + " >" +
+                 q(G_TMP + "/link.out") + " 2>&1";
+  if run_sh(link_cmd) != 1 {
+    fatal("broken guide link did not fail");
+  }
+  if !contains(read_or_empty(G_TMP + "/link.out"),
+               "broken documentation link") {
+    fatal("missing link diagnostic");
+  }
+
+  print("seed doc tool: ok");
+  remove_tree(G_TMP);
+}

@@ -130,8 +130,12 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/ffi.sh` | `tools/seed/seed_ffi.sd` | diferencial no `evolua`: `ffi: ok` nos dois |
 | `tests/http_adoption.sh` | `tools/seed/seed_http_adoption.sd` | diferencial no `evolua`: `ok (200, {"sum":13})` nos dois; retry de conexão num cliente-fixture Seed (o servidor aceita uma única conexão) |
 | `tests/net_wait_readable.sh` | `tools/seed/seed_net_wait_readable.sd` | diferencial no `evolua`: mesma linha final; o driver Python vira orquestração em Seed com cliente-fixture de conexão |
+| `tools/beginner_session.sh` + `tests/beginner_kit.sh` | `tools/seed/seed_beginner_session.sd` + `seed_beginner_kit.sd` | diferencial no `evolua`: exit 0 e mesmas linhas (setup, dez prompts, hello, sem overwrite, medianas, folha vazia recusada); o report reimplementa o awk de medianas em Seed |
+| `tests/seed_test_runner.sh` | `tools/seed/seed_test_runner.sd` | diferencial no `evolua`: `seed test runner: ok` nos dois |
+| `tests/seed_new_project.sh` | `tools/seed/seed_new_project.sd` | diferencial no `evolua`: `seed new project: ok` nos dois |
+| `tests/seed_doc_tool.sh` | `tools/seed/seed_doc_tool.sd` | diferencial no `evolua`: `seed doc tool: ok` nos dois |
 
-O gate final hoje lista **77** scripts `.sh`/`.ps1` no `seed-lang` (102 com
+O gate final hoje lista **72** scripts `.sh`/`.ps1` no `seed-lang` (97 com
 `seed-libs`) e **2** `.py` (um em cada repositório).
 
 Dependências externas mais frequentes: `timeout` (375), `chmod` (234),

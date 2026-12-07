@@ -1,0 +1,311 @@
+// seed_new_project.sd — regression test for the `seed new` scaffold: the
+// mandatory documents exist, AGENTS.md carries the commit/tag rules, and
+// the generated smoke test and doc check pass through the installed tools.
+//
+// Env: SEED_ROOT, SEEDC, SEEDDEPS, SEED_APP, SEED_TEST_BIN, SEED_TEST_TARGET.
+import "vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TARGET = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn err_lines(path: string) {
+  let ls = lines(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln(get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn sign_bin(path: string) {
+  if len(G_TARGET) > 0 {
+    run_sh("codesign --force --sign - " + q(path) +
+           " >/dev/null 2>&1 || true");
+  }
+}
+
+fn ensure_bin(seedc: string, tool: string, out: string, label: string) {
+  if file_exists(out) { return; }
+  let suffix = "";
+  if len(G_TARGET) > 0 { suffix = " " + q(G_TARGET); }
+  let cmd = q(seedc) + " " + q(tool) + " " + q(out) + suffix;
+  if run_sh(cmd) != 0 {
+    fatal("seed_new_project: cannot compile " + label);
+  }
+  chmod_x(out);
+  sign_bin(out);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let seedc = env("SEEDC");
+  if len(seedc) == 0 { seedc = G_ROOT + "/.build/seedc"; }
+  let seeddeps = env("SEEDDEPS");
+  if len(seeddeps) == 0 { seeddeps = G_ROOT + "/.build/seeddeps"; }
+  let seed_app = env("SEED_APP");
+  if len(seed_app) == 0 { seed_app = G_ROOT + "/.build/seed_project"; }
+  let seed_test_bin = env("SEED_TEST_BIN");
+  if len(seed_test_bin) == 0 { seed_test_bin = G_ROOT + "/.build/seed_test"; }
+  G_TARGET = env("SEED_TEST_TARGET");
+  if len(G_TARGET) == 0 && trim(cap_sh("uname -s")) == "Darwin" {
+    G_TARGET = "macos-arm64";
+  }
+  if !file_exists(seedc) {
+    errln("seed_new_project: compiler not found: " + seedc);
+    exit(1);
+  }
+  ensure_bin(seedc, G_ROOT + "/tools/seed/seeddeps.sd", seeddeps,
+             "seeddeps");
+  ensure_bin(seedc, G_ROOT + "/tools/seed/seed_project.sd", seed_app,
+             "seed_project");
+  ensure_bin(seedc, G_ROOT + "/tools/seed/seed_test.sd", seed_test_bin,
+             "seed_test");
+
+  let env_prefix = "SEED_ROOT=" + q(G_ROOT) + " SEEDC=" + q(seedc) +
+                   " SEEDDEPS=" + q(seeddeps) +
+                   " SEED_TEST_RUNNER=" + q(seed_test_bin) +
+                   " SEED_RUNNER=" + q(G_ROOT + "/.build/seed_run") +
+                   " SEED_DOC_TOOL=" + q(G_ROOT + "/tools/seed_doc.sd") +
+                   " ";
+
+  let template = "/tmp/seed-new-project.XXXXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 {
+    template = tmpdir + "/seed-new-project.XXXXXXXX";
+  }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("seed_new_project: cannot create a temporary directory");
+    exit(1);
+  }
+  let proj = G_TMP + "/docsproj";
+
+  let new_cmd = q(seed_app) + " new docsproj " + q(proj);
+  if run_sh(new_cmd + " >" + q(G_TMP + "/new.out") + " 2>" +
+            q(G_TMP + "/new.err")) != 0 {
+    errln("seed_new_project: seed new failed");
+    err_lines(G_TMP + "/new.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  let files = List[string]();
+  push(ref files, "AGENTS.md");
+  push(ref files, "README.md");
+  push(ref files, "docs/PRD.md");
+  push(ref files, "docs/SPECS.md");
+  push(ref files, "docs/ROADMAP.md");
+  push(ref files, "docs/CHANGELOG.md");
+  push(ref files, "docs/DECISIONS.md");
+  push(ref files, "docs/RELEASE.md");
+  push(ref files, "docs/DOCS.md");
+  push(ref files, "seed.toml");
+  push(ref files, "seed.lock");
+  let fi = 0;
+  while fi < len(files) {
+    let f = get(ref files, fi);
+    if !file_exists(proj + "/" + f) {
+      fatal("seed_new_project: missing " + f);
+    }
+    fi = fi + 1;
+  }
+
+  let agents = read_or_empty(proj + "/AGENTS.md");
+  if !contains(agents, "seed-lang") {
+    fatal("seed_new_project: AGENTS lacks seed-lang link");
+  }
+  if !contains(agents, "seed-libs") {
+    fatal("seed_new_project: AGENTS lacks seed-libs link");
+  }
+  if !contains(agents, "docs/CHANGELOG.md") {
+    fatal("seed_new_project: AGENTS lacks changelog");
+  }
+  if !contains(agents, "Never create a tag") {
+    fatal("seed_new_project: AGENTS lacks tag rule");
+  }
+  if !contains(agents, "seed test") {
+    fatal("seed_new_project: AGENTS lacks test rule");
+  }
+  if !contains(agents, "e2e") {
+    fatal("seed_new_project: AGENTS lacks e2e rule");
+  }
+  if !contains(read_or_empty(proj + "/docs/PRD.md"), "DRAFT") {
+    fatal("seed_new_project: PRD lacks draft rule");
+  }
+  if !contains(read_or_empty(proj + "/docs/CHANGELOG.md"), "Unreleased") {
+    fatal("seed_new_project: CHANGELOG lacks Unreleased");
+  }
+  if !contains(agents, "seed doc --check") {
+    fatal("seed_new_project: AGENTS lacks doc check");
+  }
+  if !contains(agents, "docs/DOCS.md") {
+    fatal("seed_new_project: AGENTS lacks DOCS.md");
+  }
+
+  if run_sh(env_prefix + q(seed_app) + " test " + q(proj) + " >" +
+            q(G_TMP + "/test.out") + " 2>" +
+            q(G_TMP + "/test.err")) != 0 {
+    errln("seed_new_project: seed test failed");
+    err_lines(G_TMP + "/test.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if !contains(read_or_empty(G_TMP + "/test.out"), "tests passed (1)") {
+    errln("seed_new_project: unexpected test summary");
+    errln(read_or_empty(G_TMP + "/test.out"));
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  if run_sh(env_prefix + q(seed_app) + " doc " + q(proj) +
+            " --check --strict >" + q(G_TMP + "/doc.out") + " 2>" +
+            q(G_TMP + "/doc.err")) != 0 {
+    errln("seed_new_project: seed doc --check failed");
+    err_lines(G_TMP + "/doc.err");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if !contains(read_or_empty(G_TMP + "/doc.out"), "seed doc:") {
+    errln("seed_new_project: missing doc summary");
+    errln(read_or_empty(G_TMP + "/doc.out"));
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  print("seed new project: ok");
+  remove_tree(G_TMP);
+}
