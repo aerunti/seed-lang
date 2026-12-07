@@ -151,6 +151,7 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/macos_arm64_libs.sh` | `tools/seed/seed_macos_arm64_libs.sd` | diferencial no `macmini`: paridade exata — 28 ok e a mesma falha pré-existente `sqlite (run rc=139)` nos dois lados (`run_units` reimplementado em Seed; overlay `io_macos` mantido) |
 | `tests/run_broad_macos.sh` | `tools/seed/seed_run_broad_macos.sd` | o driver original estava quebrado (referenciava `.sh` já removidos: pass=0 fail=6); o port roda os seis behavior gates via tools Seed: pass=6 fail=0 no `macmini` |
 | `tests/macos_x86_64_intel_evidence.sh` | `tools/seed/seed_macos_x86_64_intel_evidence.sd` | diferencial no `macbook-intel`: cabeçalho idêntico (`diff` vazio) e mesma falha pré-existente do smoke (`stack overflow`) nos dois lados |
+| `tests/seeddeps.sh` | `tools/seed/seed_seeddeps_test.sd` | diferencial no `evolua`: `pass=9 fail=0` e linha final idênticos nos dois |
 
 O gate final hoje lista **60** scripts `.sh`/`.ps1` no `seed-lang` (86 com
 `seed-libs`) e **7** `.py` no `seed-lang` (`win64_dis.py` + 6 fixtures de
