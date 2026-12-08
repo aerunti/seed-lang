@@ -1200,10 +1200,12 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);     // mov [rsp+112],rax (floor)
   eb(ref em, 0x24); eb(ref em, 0x70);
   }
-  // and its own desk slot, so neither thread can see the other's arena
+  // and its own desk slot, so neither thread can see the other's arena. The
+  // pair at desk+104 is {desk, floor}: desk_get hands it out, the floor guard
+  // reads its second word and an allocation loads its first word.
   if g_macos_x64 == 1 {
-    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xeb);   // mov r11,rbp
-    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x5d); eb(ref em, 0x68);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x6d); eb(ref em, 0x68);
+    eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x5d); eb(ref em, 0x68); // lea r11,[rbp+104]
   } else {
   eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x1c);     // lea r11,[rsp]
   eb(ref em, 0x24);
@@ -1214,8 +1216,9 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
     eb(ref em, 0x65); eb(ref em, 0x4c); eb(ref em, 0x89); // gs:[0x28]=r11 (this desk)
     eb(ref em, 0x1c); eb(ref em, 0x25); e32(ref em, 40);
   } else if g_macos_x64 == 1 {
-    // pthread_setspecific(key, this desk). desk_get reads it back for every
-    // allocation and counter in this thread.
+    // pthread_setspecific(key, this thread's {desk, floor} pair). desk_get
+    // reads it back for every allocation, counter and floor guard in this
+    // thread.
     eb(ref em, 0x8b); eb(ref em, 0x3d);                   // mov edi,[rip+key]
     let kd = len(em); e32(ref em, 0);
     add_patch(ref patches, kd, 2, g_macos_key_off);

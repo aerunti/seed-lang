@@ -3746,15 +3746,17 @@ pub fn emit_desk_load(ref em: Buf, ref patches: List[int], rex: int, modrm: int)
   }
   if g_macos_x64 == 1 {
     // Darwin has no user gs base, so the desk is per-thread through a pthread
-    // key. desk_get returns the desk in rax and falls back to the static desk
-    // when the thread has none (the main thread). A non-rax target must not
-    // clobber rax, because call sites (the arena grow and the task carve) keep
-    // the freshly mapped/carved base there, exactly as the Linux gs load does.
+    // key. desk_get returns this thread's {desk, floor} pair in rax (the static
+    // pair on the main thread), so load the desk from the pair. A non-rax target
+    // must not clobber rax, because call sites (the arena grow and the task
+    // carve) keep the freshly mapped/carved base there, exactly as the Linux gs
+    // load does.
     let reg = (modrm >> 3) % 8;
     if (rex % 8) >= 4 { reg = reg + 8; }
     if reg != 0 { eb(ref em, 0x50); }                        // push rax
     eb(ref em, 0xe8);                                        // call desk_get
     e32(ref em, g_macos_desk_get_off - (len(em) + 4));
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x00);    // mov rax,[rax] (pair -> desk)
     if reg != 0 {
       let r2 = 0x48;
       if reg >= 8 { r2 = 0x4c; }
@@ -3780,12 +3782,26 @@ pub fn emit_floor_guard(ref em: Buf, reg: int, ref patches: List[int]) {
     return;
   }
   if g_macos_x64 == 1 {
-    let rex = 0x48;
-    if reg >= 8 { rex = 0x4c; }
-    let modrm = 0x05 | ((reg % 8) * 8);
-    eb(ref em, rex); eb(ref em, 0x3b); eb(ref em, modrm);   // cmp reg,[rip+floor]
-    let d = len(em); e32(ref em, 0);
-    add_patch(ref patches, d, 2, g_desk_ptr_off + 8);
+    // Each thread has a pair {desk, floor}. desk_get returns this thread's
+    // pair: the static slot on the main thread, or the task desk's own pair
+    // (desk+104) for a pthread. Reading the pair keeps the floor per thread;
+    // using the static floor made every task panic because its stack is far
+    // below the main stack. rax may carry an argument at function entry, so
+    // save it in r11 (desk_get preserves r11) and restore it after the compare.
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc3);   // mov r11,rax
+    eb(ref em, 0xe8);                                        // call desk_get
+    e32(ref em, g_macos_desk_get_off - (len(em) + 4));
+    if reg == 0 {
+      eb(ref em, 0x4c); eb(ref em, 0x3b); eb(ref em, 0x98);  // cmp r11,[rax+8]
+    } else if reg == 15 {
+      eb(ref em, 0x4c); eb(ref em, 0x3b); eb(ref em, 0xb8);  // cmp r15,[rax+8]
+    } else {
+      let rex = 0x48;
+      if reg >= 8 { rex = 0x4c; }
+      eb(ref em, rex); eb(ref em, 0x3b); eb(ref em, 0x80 + (reg % 8) * 8);
+    }
+    e32(ref em, 8);
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd8);    // mov rax,r11
     return;
   }
   if reg == 15 {

@@ -89,6 +89,9 @@ All notable changes to Seed are recorded here. The project is alpha; the
 - The arm64 backend translates the `ud2` trap, so the named function-value
   dispatch (E4.1) and the inline closure expansion (E5.1) now run on macOS
   arm64; the intersections gate no longer skips `function_value`.
+- macOS x86-64 tasks use a per-thread stack floor: `desk_get` returns the
+  thread's `{desk, floor}` pair, so `spawn` and `parallel for` no longer panic
+  at their first call. The x86-64 smoke gate is green including its tasks arm.
 - `args()` carries up to 64 elements on every target (was 4): a loop in the
   POSIX entry stub and a raised cap in the Windows decoder; the task pool offset
   moves to 4096 to make room for the argv descriptors.
