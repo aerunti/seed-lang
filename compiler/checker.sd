@@ -5253,7 +5253,8 @@ pub fn compile(src: string, out_path: string) {
     if program_calls("rename", ref nodes) == 1 {
       ensure_ffi_import("rename", "libc.so.6");
     }
-    if program_calls("stat", ref nodes) == 1 {
+    if program_calls("stat", ref nodes) == 1 ||
+       program_calls("file_exists", ref nodes) == 1 {
       ensure_ffi_import("stat", "libc.so.6");
     }
     if program_calls("process_run", ref nodes) == 1 ||
