@@ -3177,9 +3177,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   if node.name == "process_run_timeout" && n == 2 {
-    if g_bare == 1 || g_macos_x64 == 1 {
+    if g_bare == 1 {
       die("seedc: check: process_run_timeout is not available on this target yet in '" +
-          g_ck_fn + "' (Linux, macOS arm64 and Windows only)");
+          g_ck_fn + "' (Linux, macOS and Windows only)");
     }
     // Evaluate the timeout first and keep it across argv evaluation.
     emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,

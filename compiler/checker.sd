@@ -5263,6 +5263,10 @@ pub fn compile(src: string, out_path: string) {
       ensure_ffi_import("posix_spawn", "libc.so.6");
       ensure_ffi_import("waitpid", "libc.so.6");
     }
+    if program_calls("process_run_timeout", ref nodes) == 1 {
+      ensure_ffi_import("usleep", "libc.so.6");
+      ensure_ffi_import("kill", "libc.so.6");
+    }
     if program_calls("process_capture", ref nodes) == 1 {
       ensure_ffi_import("pipe", "libc.so.6");
       ensure_ffi_import("dup", "libc.so.6");
