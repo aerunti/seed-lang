@@ -159,11 +159,12 @@ codesign --force --sign - /tmp/fib
 /tmp/fib
 ```
 
-The host toolchain also builds `.build/seedc-cross`, an x86-64 ELF, and skips
-self-host because arm64 macOS cannot execute it:
+On macOS the host toolchain builds a native Mach-O `seedc` with the platform
+writer (`macos-arm64` on Apple Silicon, `macos-x86-64` on Intel) and runs the
+self-host step, so the same commands work on both Macs:
 
 ```sh
-make toolchain          # seed0 + x86-64 cross seedc; skips self-host on Darwin
+make toolchain          # seed0 + native seedc + self-host on Darwin
 ```
 
 The release path is a compiler-owned dynamic Mach-O writer, not `osxcross` or a

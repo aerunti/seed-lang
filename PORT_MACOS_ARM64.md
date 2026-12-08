@@ -251,7 +251,7 @@ make macos-x86-64-corpus # shared 293-case corpus through the x86-64 Mach-O
 make macos-x86-64-selfhost # seed0 -> gen1 -> gen2 -> gen3 fixed point
 make macos-x86-64-gates  # smoke + corpus + self-host
 make macos-x86-64-intel  # same gate plus host arch/CPU/commit (run on Intel)
-make toolchain          # builds seed0 + .build/seedc-cross; skips self-host
+make toolchain          # native Mach-O seed0 + seedc + self-host on this host
 ```
 
 ### M5: the x86-64 sibling

@@ -8,7 +8,6 @@ UNAME_S := $(shell uname -s)
 SEED0_BIN := $(abspath $(BUILD_DIR)/seed0)
 SEEDC_BIN := $(abspath $(BUILD_DIR)/seedc)
 SEEDC_SELF := $(abspath $(BUILD_DIR)/seedc-self)
-SEEDC_CROSS := $(abspath $(BUILD_DIR)/seedc-cross)
 SEEDBUILD_SD := $(abspath tools/seed/seedbuild.sd)
 SEED_PROJECT_BIN := $(abspath $(BUILD_DIR)/seed_project)
 SEEDDEPS_BIN := $(abspath $(BUILD_DIR)/seeddeps)
@@ -114,9 +113,10 @@ $(SEED0_BIN): bootstrap/Makefile $(wildcard bootstrap/*.c) $(wildcard bootstrap/
 	cp bootstrap/seed0 $(SEED0_BIN)
 
 UNAME_M := $(shell uname -m)
-# Seed apps emitted on arm64 macOS need the Mach-O mode word and a signature.
-SEED_APP_TARGET := $(if $(and $(filter Darwin,$(UNAME_S)),$(filter arm64,$(UNAME_M))),macos-arm64)
-ifeq ($(SEED_APP_TARGET),macos-arm64)
+# Seed apps emitted on macOS need the Mach-O mode word and a signature: arm64
+# uses the native arm64 writer, Intel uses the macOS x86-64 writer.
+SEED_APP_TARGET := $(if $(and $(filter Darwin,$(UNAME_S)),$(filter arm64,$(UNAME_M))),macos-arm64,$(if $(and $(filter Darwin,$(UNAME_S)),$(filter x86_64,$(UNAME_M))),macos-x86-64))
+ifeq ($(UNAME_S),Darwin)
 SIGN_SEED_APP = codesign --force --sign - $(1) 2>/dev/null || true
 else
 SIGN_SEED_APP = :
@@ -125,7 +125,8 @@ endif
 # macOS arm64 can build the stage-0 interpreter and a cross x86-64 seedc, but it
 # cannot execute the generated x86-64 seedc for the self-host step. On arm64 the
 # native Mach-O backend emits a seedc that runs on this host, so the toolchain
-# (and the script runner) work locally. Intel macOS keeps the cross artifact.
+# (and the script runner) work locally. Intel macOS mirrors that with the
+# macos-x86-64 writer, so `make toolchain` also yields a runnable compiler there.
 ifeq ($(UNAME_S),Darwin)
 ifeq ($(UNAME_M),arm64)
 $(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) $(SEEDBUILD_SD)
@@ -144,11 +145,21 @@ $(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
 TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
 TOOLCHAIN_READY := $(SEEDC_BIN)
 else
-$(SEEDC_CROSS): $(SEED0_BIN) $(wildcard compiler/*.sd)
+$(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) $(SEEDBUILD_SD)
 	@mkdir -p $(BUILD_DIR)
-	$(SEED0_BIN) compiler/seedc.sd -- compiler/seedc.sd $(SEEDC_CROSS)
-TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_CROSS)
-TOOLCHAIN_READY := $(SEEDC_CROSS)
+	@mkdir -p -m 700 $(SEED_BUILD_CACHE)
+	@chmod 700 $(SEED_BUILD_CACHE)
+	$(SEED0_BIN) $(SEEDBUILD_SD) -- build compiler/seedc.sd --out $(SEEDC_BIN) --cache $(SEED_BUILD_CACHE) --target macos-x86-64
+	chmod +x $(SEEDC_BIN)
+	codesign --force --sign - $(SEEDC_BIN) 2>/dev/null || true
+
+$(SEEDC_SELF): $(SEEDC_BIN) $(wildcard compiler/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	cd compiler && $(SEEDC_BIN) seedc.sd $(SEEDC_SELF) macos-x86-64
+	chmod +x $(SEEDC_SELF)
+	codesign --force --sign - $(SEEDC_SELF) 2>/dev/null || true
+TOOLCHAIN_DEPS := $(SEED0_BIN) $(SEEDC_BIN) $(SEEDC_SELF)
+TOOLCHAIN_READY := $(SEEDC_BIN)
 endif
 else
 $(SEEDC_BIN): $(SEED0_BIN) $(wildcard compiler/*.sd) $(SEEDBUILD_SD)
