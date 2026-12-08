@@ -236,12 +236,6 @@ fn main() {
   while i < len(names) {
     let file = names[i];
     let name = stem(file);
-    if G_TARGET == "macos-arm64" && name == "function_value" {
-      print("SKIP " + name + " (function values are refused on macos-arm64: the translator lacks the emitted 0f 11 form; closures run)");
-      G_SKIP = G_SKIP + 1;
-      i = i + 1;
-      continue;
-    }
     let src = G_ROOT + "/tests/intersections/" + file;
     let golden = G_ROOT + "/tests/intersections/" + name + ".out";
     let wd = G_TMP + "/" + name;

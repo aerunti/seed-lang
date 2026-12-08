@@ -39,8 +39,9 @@ of superseded proposals and dated experiments live in Git history.
 - E4.1 adds named function values with the `fn(T,...) -> R` type for the scalar
   `int`/`bool`/`string` subset on x86-64. Dispatch compares the stored function
   id against same-signature named functions, so no indirect-call ABI is needed.
-  A local function value needs an explicit annotation. `macos-arm64` refuses
-  function values until its backend implements dispatch. Closures (E5), `ref`
+  A local function value needs an explicit annotation. The arm64 backend runs
+  the same dispatch through its x86-64 translator (the closing `ud2` trap maps
+  to `brk`), so `macos-arm64` accepts function values too. Closures (E5), `ref`
   parameters, multi-word returns and anonymous function literals stay out.
 - The `fn(T,...) -> R` type form raises the documented Type forms budget from 7
   to 8. `docs/LANGUAGE.md` §10, `spec/grammar.ebnf` and the budget notes were
@@ -50,8 +51,8 @@ of superseded proposals and dated experiments live in Git history.
   literal is only a `let` initializer; its body is expanded at each direct call
   site with captured and parameter slots bound, so it reuses the inline frame
   and the private epilogue label instead of a new ABI. Closures cannot be
-  reassigned, passed, returned, stored, nested or recursive, and `macos-arm64`
-  rejects them fail-closed.
+  reassigned, passed, returned, stored, nested or recursive. The expansion is
+  target-independent, so `macos-arm64` runs them like x86-64.
 - C3.1 completes the first indexing extensions: `m[k]`/`m[k] = v` canonicalize
   to `get`/`set` after the checker knows the container type, and a scalar List
   element can be borrowed for a call with `ref l[i]`. The borrow is only for the

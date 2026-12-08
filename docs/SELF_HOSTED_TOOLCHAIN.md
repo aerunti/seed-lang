@@ -104,7 +104,7 @@ Distribuição atual no `seed-lang` (`.sh`/`.ps1`): 79 em `tests/` (inclui
 | `tests/mutation.sh` | `tools/seed/seed_mutation.sd` | 376 mutantes determinísticos em `examples/`; os dois compiladores concordam (ELF byte-idêntico ou mesma recusa com diagnóstico `seedc:`); `MUTATION_B` preservado |
 | `tests/fuzz_native.sh` | `tools/seed/seed_fuzz.sd` + `tests/fuzz_*.awk` | 4000 entradas determinísticas contra `seedc` e `seed0`: só recusa limpa ou aceitação, sem crash/timeout; gerador awk versionado |
 | `tests/limits.sh` | `tools/seed/seed_limits.sd` | gera os mesmos casos (1000 parênteses, 4000 termos, 800 índices; 1200/5000 recusados com `seedc: stack overflow`); controle de saída errada incluído |
-| `tests/intersections.sh` | `tools/seed/seed_intersections.sd` | 66 casos pairwise com goldens; skip de function values no macOS arm64 |
+| `tests/intersections.sh` | `tools/seed/seed_intersections.sd` | 67 casos pairwise com goldens, incluindo function values e closures no macOS arm64 |
 | `tests/truncation.sh` | `tools/seed/seed_truncation.sd` | 752 fontes truncadas em offsets determinísticos: só recusa (rc 1) ou aceitação; controle com SIGSEGV |
 | `tests/parked.sh` | `tools/seed/seed_parked.sd` | bytes+bytes, `str(f64)` e file builtin em bare continuam recusados com as mensagens gravadas |
 | `tests/codegen_branch.sh` | `tools/seed/seed_codegen_branch.sd` | ~30 asserções de bytes (cmp vs setcc, arithi, rotação, máscara, promoção e suas recusas, bounds fact, OR compartilhado, range unsigned) + saída |

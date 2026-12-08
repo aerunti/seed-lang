@@ -4096,9 +4096,6 @@ fn emit_fn_dispatch(ref em: Buf, node: Node, ref nodes: List[Node],
                      ref slots: Map[string, int], ref labels: List[int],
                      ref patches: List[int], ref flabels: Map[string, int],
                      rt: int, ref next_slot: int) {
-  if g_macos_arm64 == 1 {
-    die("seedc: function values are not supported on macos-arm64 yet");
-  }
   let key = g_current_fn + ":" + node.name;
   let sidx = get(ref g_fn_local_sig, key);
   let sig = get(ref g_sig_names, sidx);

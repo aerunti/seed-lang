@@ -81,6 +81,14 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Changed
 
+- The full `process_*` family now works on macOS x86-64: `process_run`,
+  `process_status`, `process_capture` (redirects fd 1 with `dup`/`dup2` around
+  `posix_spawn`) and `process_run_timeout` (polls `waitpid`, sleeps with
+  `usleep`, kills through libSystem). `file_exists` registers the `stat` FFI
+  import on macOS, which unblocks the arm64 cold toolchain.
+- The arm64 backend translates the `ud2` trap, so the named function-value
+  dispatch (E4.1) and the inline closure expansion (E5.1) now run on macOS
+  arm64; the intersections gate no longer skips `function_value`.
 - `args()` carries up to 64 elements on every target (was 4): a loop in the
   POSIX entry stub and a raised cap in the Windows decoder; the task pool offset
   moves to 4096 to make room for the argv descriptors.

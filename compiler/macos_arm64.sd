@@ -724,6 +724,8 @@ fn ma_decode_one() -> MIns {
     if op2 >= 0x80 && op2 <= 0x8f {
       x.cc = op2 - 0x80; x.rel = ma_s32();
     } else if op2 == 0x05 {
+    } else if op2 == 0x0b {
+      // ud2: trap used for unreachable guards (e.g. no matching function value).
     } else if op2 == 0x1f {
       ma_modrm(0); ma_take(ref x);
     } else if op2 == 0xb6 || op2 == 0xb7 || op2 == 0xbe || op2 == 0xbf {
@@ -2707,6 +2709,10 @@ fn ma_tr_0f(x: MIns) {
   }
   if op2 == 0xa2 {
     ma_mov_u64(0, 0, 8);
+    return;
+  }
+  if op2 == 0x0b {
+    ma_e(0xd4200000);            // brk #0: unreachable trap
     return;
   }
   ma_die("macos-arm64: unsupported 0f opcode " + str(op2) + " at " + str(x.addr));
