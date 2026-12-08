@@ -565,9 +565,9 @@ fn emit_proc_argv(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x74);  // mov r14,[r12-8] data
   eb(ref em, 0x24); eb(ref em, 0xf8);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);  // mov rdi,r13
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7); eb(ref em, 0x01);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7); eb(ref em, 0x02);
   eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe7); eb(ref em, 0x03);
-  pcall(ref em, ref patches, g_rt_alloc);                // (len+1)*8
+  pcall(ref em, ref patches, g_rt_alloc);                // (len+2)*8
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);  // mov rbx,rax
   eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xff);  // xor r15d,r15d
   bindl(ref em, ref labels, loop);
@@ -604,6 +604,8 @@ fn emit_proc_argv(ref em: Buf, ref labels: List[int],
   bindl(ref em, ref labels, done);
   eb(ref em, 0x4a); eb(ref em, 0xc7); eb(ref em, 0x04);  // mov qword [rbx+r13*8],0
   eb(ref em, 0xeb); e32(ref em, 0);
+  eb(ref em, 0x4a); eb(ref em, 0xc7); eb(ref em, 0x44);  // mov qword [rbx+r13*8+8],0
+  eb(ref em, 0xeb); eb(ref em, 0x08); e32(ref em, 0);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd8);  // mov rax,rbx
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xea);  // mov rdx,r13 (count)
   eb(ref em, 0x41); eb(ref em, 0x5f);                    // pop r15
@@ -1028,39 +1030,50 @@ pub fn emit_rt_process_capture_macos(ref em: Buf, ref labels: List[int],
   let fail = nlabel(ref labels);
   let read_loop = nlabel(ref labels);
   let read_done = nlabel(ref labels);
+  let restore = nlabel(ref labels);
   eb(ref em, 0x53);                                      // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                    // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                    // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                    // push r14
+  eb(ref em, 0x41); eb(ref em, 0x57);                    // push r15
   emit_proc_argv(ref em, ref labels, ref patches);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);  // mov rbx,rax
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x40);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);  // mov dword
+  eb(ref em, 0x28); e32(ref em, 0 - 1);                  //   [rsp+0x28],-1
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);  // rdi=rsp (fds)
   eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got] pipe
   let pp = len(em); e32(ref em, 0);
   add_patch(ref patches, pp, 2, get(ref g_ext_got, "pipe"));
   eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
   pjcc(ref em, ref patches, 0x85, fail);
-  // file actions: init, dup2(write,1), close(read), close(write)
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x7c); eb(ref em, 0x24);
-  eb(ref em, 0x18);                                      // &actions
-  eb(ref em, 0xff); eb(ref em, 0x15);
-  let f0 = len(em); e32(ref em, 0);
-  add_patch(ref patches, f0, 2, get(ref g_ext_got, "posix_spawn_file_actions_init"));
-  eb(ref em, 0x85); eb(ref em, 0xc0);
-  pjcc(ref em, ref patches, 0x85, fail);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x7c); eb(ref em, 0x24);
-  eb(ref em, 0x18);                                      // &actions
-  eb(ref em, 0x8b); eb(ref em, 0x74); eb(ref em, 0x24); eb(ref em, 0x04);
-  eb(ref em, 0xba); e32(ref em, 1);                      // edx=1
-  eb(ref em, 0xff); eb(ref em, 0x15);
-  let f1 = len(em); e32(ref em, 0);
-  add_patch(ref patches, f1, 2, get(ref g_ext_got, "posix_spawn_file_actions_adddup2"));
-  eb(ref em, 0x85); eb(ref em, 0xc0);
-  pjcc(ref em, ref patches, 0x85, fail);
-  // posix_spawn(&pid, path, &actions, NULL, argv, envp)
+  // macOS posix_spawn faults when handed a file_actions object on this
+  // target, so redirect fd 1 around the spawn with dup/dup2 instead.
+  eb(ref em, 0xbf); e32(ref em, 1);                      // edi=1
+  eb(ref em, 0xff); eb(ref em, 0x15);                    // call dup(1)
+  let d1 = len(em); e32(ref em, 0);
+  add_patch(ref patches, d1, 2, get(ref g_ext_got, "dup"));
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);  // mov [rsp+0x18],rax
+  eb(ref em, 0x24); eb(ref em, 0x18);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+  pjcc(ref em, ref patches, 0x88, fail);                 // js fail
+  eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x04);                                      // edi=write
+  eb(ref em, 0xbe); e32(ref em, 1);                      // esi=1
+  eb(ref em, 0xff); eb(ref em, 0x15);                    // dup2(write,1)
+  let d2 = len(em); e32(ref em, 0);
+  add_patch(ref patches, d2, 2, get(ref g_ext_got, "dup2"));
+  eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+  pjcc(ref em, ref patches, 0x88, restore);              // js restore
+  eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x04);
+  os_num(ref em, SYS_CLOSE);                             // close parent write
+  os_enter(ref em);
+  // posix_spawn(&pid, path, NULL, NULL, argv, envp)
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x7c); eb(ref em, 0x24);
   eb(ref em, 0x08);                                      // &pid
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x33);  // path
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x54); eb(ref em, 0x24);
-  eb(ref em, 0x18);                                      // &actions
+  eb(ref em, 0x31); eb(ref em, 0xd2);                    // file actions NULL
   eb(ref em, 0x31); eb(ref em, 0xc9);                    // attr NULL
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd8);  // r8=argv
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x15);
@@ -1072,17 +1085,23 @@ pub fn emit_rt_process_capture_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xff); eb(ref em, 0x15);
   let p0 = len(em); e32(ref em, 0);
   add_patch(ref patches, p0, 2, get(ref g_ext_got, "posix_spawn"));
-  eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
-  pjcc(ref em, ref patches, 0x85, fail);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x7c); eb(ref em, 0x24);
-  eb(ref em, 0x18);                                      // &actions
-  eb(ref em, 0xff); eb(ref em, 0x15);                    // destroy
-  let d0 = len(em); e32(ref em, 0);
-  add_patch(ref patches, d0, 2, get(ref g_ext_got, "posix_spawn_file_actions_destroy"));
-  // parent: close write, read the pipe
-  eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, 0x04);
+  eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);  // mov [rsp+0x28],eax
+  eb(ref em, 0x28);
+  bindl(ref em, ref labels, restore);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x18);                                      // rdi=save
+  eb(ref em, 0xbe); e32(ref em, 1);                      // esi=1
+  eb(ref em, 0xff); eb(ref em, 0x15);                    // dup2(save,1)
+  let d3 = len(em); e32(ref em, 0);
+  add_patch(ref patches, d3, 2, get(ref g_ext_got, "dup2"));
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x18);                                      // save
   os_num(ref em, SYS_CLOSE);
   os_enter(ref em);
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);  // eax=[rsp+0x28]
+  eb(ref em, 0x28);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+  pjcc(ref em, ref patches, 0x85, fail);                 // jne fail
   eb(ref em, 0x8b); eb(ref em, 0x3c); eb(ref em, 0x24);  // read fd
   eb(ref em, 0xbf); e32(ref em, 262144);
   pcall(ref em, ref patches, g_rt_alloc);
@@ -1123,6 +1142,10 @@ pub fn emit_rt_process_capture_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xf4);  // r12=buf
   eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xfd);  // r13=total
   emit_env_result(ref em, ref labels, ref patches);
+  eb(ref em, 0x41); eb(ref em, 0x5f);                    // pop r15
+  eb(ref em, 0x41); eb(ref em, 0x5e);                    // pop r14
+  eb(ref em, 0x41); eb(ref em, 0x5d);                    // pop r13
+  eb(ref em, 0x41); eb(ref em, 0x5c);                    // pop r12
   eb(ref em, 0x5b);
   eb(ref em, 0xc3);
   bindl(ref em, ref labels, fail);
@@ -1132,6 +1155,10 @@ pub fn emit_rt_process_capture_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xe4);
   eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);
   emit_env_result(ref em, ref labels, ref patches);
+  eb(ref em, 0x41); eb(ref em, 0x5f);                    // pop r15
+  eb(ref em, 0x41); eb(ref em, 0x5e);                    // pop r14
+  eb(ref em, 0x41); eb(ref em, 0x5d);                    // pop r13
+  eb(ref em, 0x41); eb(ref em, 0x5c);                    // pop r12
   eb(ref em, 0x5b);
   eb(ref em, 0xc3);
 }
