@@ -750,26 +750,19 @@ pub fn emit_rt_mem_release(ref em: Buf, ref labels: List[int],
 // interpreter's open/write/close and the live_files counter.
 pub fn emit_rt_file_exists(ref em: Buf, ref labels: List[int],
                            ref patches: List[int]) {
-  // rdi = path descriptor -> rax = 1 when the host can open it for reading.
-  // Opening and closing is the portable probe: it uses the same open/close
-  // services as every file builtin, so Windows and macOS need no new mapping.
+  // rdi = path descriptor -> rax = 1 when stat finds any entry (file,
+  // directory or other), 0 when it is missing. stat uses fstatat on Linux and
+  // macOS and GetFileAttributes on Windows, so a directory counts as existing;
+  // open(O_RDONLY) cannot open one on Windows.
   lower_call(ref em, ref patches, g_rt_pathz);            // rax = C path
   lower_mov(ref em, REG_ARG0, REG_ACC);                   // rdi = path
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x47);   // mov qword
   eb(ref em, 0xf8); e32(ref em, 0 - 1);                   //   [rdi-8],-1 (dead)
-  eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (O_RDONLY)
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, 420);
-  lower_movi(ref em, REG_ACC, SYS_OPEN, 0);
-  os_service(SYS_OPEN);
-  os_enter(ref em);
+  lower_call(ref em, ref patches, g_rt_stat);             // rax = kind or -1
   let fail = nlabel(ref labels);
   let done = nlabel(ref labels);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);   // test rax,rax
   lower_jcond(ref em, ref patches, CC_S, fail);           // js fail
-  lower_mov(ref em, REG_ARG0, REG_ACC);                   // rdi = fd
-  lower_movi(ref em, REG_ACC, SYS_CLOSE, 0);
-  os_service(SYS_CLOSE);
-  os_enter(ref em);
   lower_movi(ref em, REG_ACC, 1, 0);
   pjmp(ref em, ref patches, done);
   bindl(ref em, ref labels, fail);

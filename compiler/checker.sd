@@ -5605,7 +5605,8 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("rename", ref nodes) == 1 {
     g_rt_rename = nlabel(ref labels);
   }
-  if program_calls("stat", ref nodes) == 1 {
+  if program_calls("stat", ref nodes) == 1 ||
+     program_calls("file_exists", ref nodes) == 1 {
     g_rt_stat = nlabel(ref labels);
   }
   if program_calls("process_run", ref nodes) == 1 {
@@ -5758,7 +5759,8 @@ pub fn compile(src: string, out_path: string) {
     bindl(ref em, ref labels, g_rt_rename);
     emit_rt_rename(ref em, ref labels, ref patches);
   }
-  if program_calls("stat", ref nodes) == 1 {
+  if program_calls("stat", ref nodes) == 1 ||
+     program_calls("file_exists", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_stat);
     emit_rt_stat(ref em, ref labels, ref patches);
   }

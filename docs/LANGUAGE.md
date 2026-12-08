@@ -898,7 +898,7 @@ the language and must have a portable fallback in the library that uses it.
 | `write(f, data)` | `(file, string\|bytes) -> int` | returns bytes written |
 | `close(f)` | `(file) -> void` | idempotent? **no**: second `close` is a defined error |
 | `is_open(f)` | `(file) -> bool` | observes the state |
-| `file_exists(path)` | `(string) -> bool` | host probe used by the import resolver; opens and closes the path |
+| `file_exists(path)` | `(string) -> bool` | host probe used by the import resolver; `stat` decides whether the path exists, so files, directories and other entries all count (including on Windows) |
 | `exit(code)` | `(int) -> void` | terminates the process |
 | `die(msg)` | `(string) -> void` | fatal error with message |
 | `join(t)` | `(task T) -> T` | waits for the task and moves the result; consumes the handle |
