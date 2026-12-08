@@ -219,11 +219,12 @@ The first run compiles into the seed binary cache and the following runs exec
 the cached binary. Scripts also get `read_line()`, `env(name)`, `eprintln()`,
 `cwd()`, `chdir(path)`, and the mutable filesystem calls `mkdir(path)`,
 `remove(path)`, `rename(old, new)` and `stat(path)` (-1 missing, 0 file,
-1 directory, 2 other). On Linux, macOS arm64 and Windows, `process_run(argv)`
-runs a command with inherited stdio and returns its exit code,
-`process_capture(argv)` returns stdout, and `process_status()` reports the last
-status. `process_run_timeout(argv, ms)` kills a child that outlives the
-deadline and returns 124. The cache is
+1 directory, 2 other). On Linux, macOS (arm64 and x86-64) and Windows,
+`process_run(argv)` runs a command with inherited stdio and returns its exit
+code, and `process_status()` reports the last status. On Linux, macOS arm64 and
+Windows, `process_capture(argv)` returns stdout and
+`process_run_timeout(argv, ms)` kills a child that outlives the deadline and
+returns 124 (both still need a fix on macOS x86-64). The cache is
 `<cache>/seed/bin/scripts`, with `SEED_BIN` overriding the root
 (`${XDG_CACHE_HOME:-$HOME/.cache}/seed` on POSIX, `%LOCALAPPDATA%\Seed` on
 Windows). Entries are content-addressed over the source, its relative imports,
