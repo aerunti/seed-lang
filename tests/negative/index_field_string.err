@@ -1,1 +1,1 @@
-seedc: check: assignment to a field of a List element is limited to int/bool in 'main'
+seedc: check: assignment to a field of a List element is limited to int/bool/f64 in 'main'
