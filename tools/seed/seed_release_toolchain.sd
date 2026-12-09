@@ -210,6 +210,11 @@ fn main() {
       }
     }
     run_sh("chmod +x " + q(hello_out) + " 2>/dev/null");
+    // arm64 macOS refuses an unsigned Mach-O (killed before main), so the
+    // smoke binary gets the same ad-hoc signature the Makefile gives its apps.
+    if target == "macos-arm64" {
+      run_sh("codesign --force --sign - " + q(hello_out) + " 2>/dev/null");
+    }
     smoke_output = trim(cap_sh(q(hello_out)));
     if smoke_output != "hello, world" {
       fail("unexpected hello output: [" + smoke_output + "]");
