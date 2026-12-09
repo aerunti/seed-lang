@@ -24,7 +24,8 @@ much as by what it adds.
 
 - Safe code has automatic scope cleanup. There is no GC and no manual `free`.
 - `ref` borrows only for a call. Raw memory, MMIO and FFI require `unsafe`.
-- The core has no traits, generics, closures or inheritance.
+- The core has no traits or inheritance. Generics are monomorphized and
+  closures capture by value without escaping (`docs/LANGUAGE.md` §4.1).
 - A new language feature needs a real consumer, a concept-budget cost, semantic
   tests and a decision record. "It would be nice" is not a consumer.
 - Measure before growing. Performance claims need the command, host, toolchain,

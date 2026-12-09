@@ -10,7 +10,7 @@ Website: <https://seed-lang.com> · Releases:
 <https://github.com/aerunti/seed-libs>
 
 The language and the target ABI are counted separately. The language surface is
-[`spec/surface.txt`](spec/surface.txt) (23 keywords, 12 type names, 25 safe
+[`spec/surface.txt`](spec/surface.txt) (23 keywords, 12 type names, 27 safe
 builtins); the names the compiler implements for one target or instruction set
 are [`spec/target-abi.txt`](spec/target-abi.txt) and do not enter the concept
 budget. See [`std/README.md`](std/README.md) for the boundary.
@@ -102,7 +102,8 @@ with the language reference.
 - Safe code has automatic scope cleanup; it has no manual `free` or garbage
   collector.
 - `ref` borrows only for a call. Raw memory, MMIO and FFI require `unsafe`.
-- The core has no traits, generics, closures or inheritance.
+- The core has no traits or inheritance. Generics are monomorphized and
+  closures capture by value without escaping (`docs/LANGUAGE.md` §4.1).
 - New language features need a real consumer, a small concept cost and
   evidence that the implementation can support them.
 

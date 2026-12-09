@@ -1,3 +1,4 @@
+import "std.os";
 // doc_consistency.sd — consistency gate for the normative documentation.
 //
 // Port of tools/doc_consistency.sh: docs/LANGUAGE.md §10, the grammar, the
@@ -442,6 +443,10 @@ fn dc_run(language: string, validation: string, grammar: string,
   if dc_contains(language, "texto[i]") {
     dc_err("LANGUAGE.md: example uses string indexing, forbidden in §3.3");
   }
+  if dc_contains(language, "no classes, traits, generics") ||
+     dc_contains(language, "traits nor generics") {
+    dc_err("LANGUAGE.md: prose denies generics/closures implemented in §4.1");
+  }
   if !dc_contains(validation, "live bytes + open files") {
     dc_err("DEVELOPMENT.md: mem_live is still described as an object count");
   }
@@ -681,6 +686,19 @@ fn main() {
     fails = fails + 1;
   } else {
     print("docs: ok");
+  }
+
+  let readme = dc_input("SEED_README", "README.md");
+  if file_exists(readme) {
+    let budget_text = read_file(budget);
+    let want = "(" + str(dc_json_int(budget_text, "keywords")) + " keywords, " +
+      str(dc_json_int(budget_text, "types")) + " type names, " +
+      str(dc_json_int(budget_text, "safe_builtins")) + " safe";
+    if !dc_contains(read_file(readme), want) {
+      eprintln("docs: FAIL");
+      eprintln("  - README.md: surface counts diverge from spec/budget.json");
+      fails = fails + 1;
+    }
   }
 
   let tmp = dc_temp_dir();

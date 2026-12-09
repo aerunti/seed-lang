@@ -19,8 +19,10 @@ fn main() {
 }
 ```
 
-There are no classes, traits, generics, closures, exceptions, GC nor manual `free` in the
-core. There are functions, structs, arrays, strings, buffers, files, `ref` for
+There are no classes, traits, exceptions, GC nor manual `free` in the
+core. Generics are monomorphized (§4.1.1–§4.1.4) and local closures capture
+by value without escaping (§4.1.6), both in the implemented subset.
+There are functions, structs, arrays, strings, buffers, files, `ref` for
 borrowing during a call and `unsafe` for raw memory.
 
 ## 2. Lexical
@@ -154,7 +156,8 @@ print(p.x);
 p.y = 3;
 ```
 
-- Structs are nominal; there is no inheritance, methods, traits nor generics.
+- Structs are nominal; there is no inheritance, methods or traits. Generic
+  structs are in §4.1.2.
 - Fields are accessed by `.`; the order and the layout are deterministic.
 - A plain struct cannot carry a `file` field; declare a `resource` (§3.6)
   instead.

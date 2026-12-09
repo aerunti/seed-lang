@@ -38,7 +38,7 @@ Seed is implemented in itself. `compiler/` is a compiler written in Seed;
 backends and `spec/` define what a program can rely on.
 
 - **Targets:** static x86-64 Linux ELF, macOS arm64 and Windows x86-64.
-- **Surface:** 23 keywords, 12 type names and 25 safe builtins
+- **Surface:** 23 keywords, 12 type names and 27 safe builtins
   ([`spec/surface.txt`](spec/surface.txt)); target names are tracked separately
   in [`spec/target-abi.txt`](spec/target-abi.txt) and do not enter the budget.
 - **Deterministic costs:** no hidden allocation, explicit resources (`file`,

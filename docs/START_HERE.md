@@ -104,7 +104,7 @@ Three notes a beginner needs and the grammar does not say loudly enough:
   separator is not — write `struct Point { x: int; }`.
 
 The concept budget is deliberately small, and it is a measured table rather than
-a feeling: **23 keywords, 12 type names, 25 safe builtins and 7 unsafe ones in
+a feeling: **23 keywords, 12 type names, 27 safe builtins and 7 unsafe ones in
 use today** ([`spec/budget.json`](../spec/budget.json), section 10 of
 [LANGUAGE.md](LANGUAGE.md), and `make budget` prints both columns). The
 number is a contract, and raising a limit requires a named consumer and a
