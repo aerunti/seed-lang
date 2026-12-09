@@ -2261,7 +2261,13 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0x1000); // cmp rax, 0x1000
     let mmio_ok = nlabel(ref labels);
     pjcc(ref em, ref patches, 0x84, mmio_ok);              // je mmio_ok
-    emit_panic(ref em, ref labels, ref patches, g_msg_mmio_off, g_msg_mmio_len);
+    // Hosted kernels may refuse the fixed low mapping (mmap_min_addr);
+    // the window is a convenience for low-address peek/poke, while absolute
+    // accesses (a program's own mappings) never depended on it. Bare metal
+    // keeps the hard failure: there the window is the contract.
+    if g_bare == 1 {
+      emit_panic(ref em, ref labels, ref patches, g_msg_mmio_off, g_msg_mmio_len);
+    }
     bindl(ref em, ref labels, mmio_ok);
   }
   pcall(ref em, ref patches, main_label);                    // call main
