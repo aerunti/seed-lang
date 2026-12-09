@@ -1,3 +1,4 @@
+import "std.os";
 // seed_tasks_threads.sd — a task is a real thread, and the gate can go red.
 //   * "runs WHILE the spawner continues" is shown by the wall clock: twice
 //     the work on two threads takes about half the time (a deferred pool
@@ -277,7 +278,8 @@ fn setup_compiler() {
 }
 
 fn build_prog(name: string, body: string, fail_prefix: string) {
-  write_file(G_TMP + "/" + name + ".sd", body);
+  // Generated programs use clock_monotonic_ms: std.os gate applies.
+  write_file(G_TMP + "/" + name + ".sd", "import \"std.os\";\n" + body);
   let cmd = q(G_SEEDC) + " " + q(G_TMP + "/" + name + ".sd") + " " +
             q(G_TMP + "/" + name + ".elf") + " 2>" +
             q(G_TMP + "/" + name + ".err");

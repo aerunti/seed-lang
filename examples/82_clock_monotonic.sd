@@ -1,3 +1,4 @@
+import "std.os";
 fn task_time() -> int {
   return clock_monotonic_ms();
 }

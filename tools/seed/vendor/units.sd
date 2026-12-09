@@ -215,6 +215,11 @@ pub fn units(dir: string, main: string) -> List[string] {
       let k = 0;
       while k < len(imps) {
         let rel = get(ref imps, k);
+        // Virtual target-ABI modules are not files and carry no units.
+        if rel == "std.os" || rel == "std.isa" || rel == "std.bare" {
+          k = k + 1;
+          continue;
+        }
         if starts(rel, "/") { die("seed_units: absolute import: " + rel); }
         let combined = path_join(dirname(f), rel);
         let norm = norm_path(combined);

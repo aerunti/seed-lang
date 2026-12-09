@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   let arguments = args();
   if len(arguments) != 1 { die("expected a regular file path"); }

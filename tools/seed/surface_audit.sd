@@ -1,3 +1,4 @@
+import "std.os";
 // surface_audit.sd — who consumes each target ABI name, in Seed.
 //
 // The language budget is concept_budget.sd. This gate looks at the other half:

@@ -1,3 +1,4 @@
+import "std.os";
 // HTTP adoption: a one-request route server whose body is built from the new
 // containers (List[List[int]] and Map[string,List[int]]) and whose http module
 // is reached through an import alias.

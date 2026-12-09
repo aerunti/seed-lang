@@ -1,3 +1,4 @@
+import "std.bare";
 // seed_boot.sd — first output that is not an ELF for this host's kernel.
 //
 // `seedc --boot img` emits a 2560-byte image (512-byte MBR plus 4 stage-2
@@ -349,7 +350,7 @@ fn main() {
 
   // ---- panics and exit
   if G_FAIL == 0 {
-    write_file(G_TMP + "/oob.sd", "fn main() { print(disk_byte(0, 512)); }\n");
+    write_file(G_TMP + "/oob.sd", "import \"std.bare\";\nfn main() { print(disk_byte(0, 512)); }\n");
     if run_secs(q(G_SEEDC) + " " + q(G_TMP + "/oob.sd") + " " + q(G_TMP + "/oob.img") +
                 " bare 2>/dev/null", 600) != 0 {
       fail("the out-of-range probe did not build");
@@ -377,7 +378,7 @@ fn main() {
     }
   }
   if G_FAIL == 0 {
-    write_file(G_TMP + "/past.sd", "fn main() {\n  print(disk_byte(999999, 0));\n}\n");
+    write_file(G_TMP + "/past.sd", "import \"std.bare\";\nfn main() {\n  print(disk_byte(999999, 0));\n}\n");
     if run_secs(q(G_SEEDC) + " " + q(G_TMP + "/past.sd") + " " + q(G_TMP + "/past.img") +
                 " bare 2>/dev/null", 600) != 0 {
       fail("the past-the-image probe did not build");
@@ -435,7 +436,7 @@ fn main() {
     }
   }
   if G_FAIL == 0 {
-    write_file(G_TMP + "/hostdisk.sd", "fn main() { print(disk_byte(0, 0)); }\n");
+    write_file(G_TMP + "/hostdisk.sd", "import \"std.bare\";\nfn main() { print(disk_byte(0, 0)); }\n");
     if run_secs(q(G_SEEDC) + " " + q(G_TMP + "/hostdisk.sd") + " " + q(G_TMP + "/hostdisk.elf") +
                 " 2>" + q(G_TMP + "/hostdisk.err"), 600) == 0 {
       fail("disk_byte was accepted on the host (ELF) target");

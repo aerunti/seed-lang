@@ -1,3 +1,4 @@
+import "std.os";
 // seed_run.sd — Seed script mode: compile a script into the binary cache and run it.
 //
 //   seed_run FILE.sd [--] [ARG...]
@@ -598,6 +599,11 @@ fn closure(src: string) -> List[string] {
       let i = 0;
       while i < len(imps) {
         let imp = imps[i];
+        // Virtual target-ABI modules are resolved by the compiler itself.
+        if imp == "std.os" || imp == "std.isa" || imp == "std.bare" {
+          i = i + 1;
+          continue;
+        }
         let dep = imp;
         if !starts(imp, "/") { dep = dir + "/" + imp; }
         if !file_exists(dep) { die("import not found: " + imp + " (from " + real + ")"); }

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_seedc_net.sd - read_dir and the TCP/UDP/HTTP/DNS builtins through
 // the emitted runtime, against independent fixture servers
 // (tests/seedc_net_fixtures/, built from C into TMP at run time with cc).

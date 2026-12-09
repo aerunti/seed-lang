@@ -1,3 +1,4 @@
+import "std.os";
 // seed_mutation.sd — differential mutation gate for the two compilers.
 //
 // For every example, four deterministic mutations (drop a line, duplicate a

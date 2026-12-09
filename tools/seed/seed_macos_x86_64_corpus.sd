@@ -1,3 +1,4 @@
+import "std.os";
 // seed_macos_x86_64_corpus.sd — the shared 293-case corpus on the x86-64
 // Mach-O (via the shared seed_native runner), plus the surfaces the shared
 // corpus does not exercise: args(), raw syscall(), read_dir(),
@@ -327,7 +328,7 @@ fn main() {
 
   // args()
   write_file(G_TMP + "/args.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let a = args();\n" +
     "  print(len(a));\n" +
     "  print(get(ref a, 0));\n" +
@@ -342,7 +343,7 @@ fn main() {
 
   // raw syscall() through the BSD trampoline
   write_file(G_TMP + "/syscall.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let b = buffer(64);\n" +
     "  let s = \"examples/01_hello.sd\";\n" +
     "  let i = 0;\n" +
@@ -370,7 +371,7 @@ fn main() {
   write_file(G_TMP + "/rd/a.txt", "abc");
   write_file(G_TMP + "/rd/b.txt", "");
   write_file(G_TMP + "/readdir.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match read_dir(\"" + G_TMP + "/rd\") {\n" +
     "    Result.Ok(s) => { print(s); }\n" +
     "    Result.Err(e) => { print(\"err\"); }\n" +
@@ -435,7 +436,7 @@ fn main() {
   let port = to_int(trim(cap_sh("echo $((43000 + $(date +%s) % 500))")),
                     43000);
   write_file(G_TMP + "/udp.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let a = buffer(4);\n" +
     "  a[0] = 127;\n" +
     "  a[3] = 1;\n" +
@@ -485,7 +486,7 @@ fn main() {
 
   // net_accept_wait: accept4 through the shutdown-fd poll
   write_file(G_TMP + "/awserver.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match net_listen(" + str(port) + ") {\n" +
     "    Result.Ok(l) => {\n" +
     "      match net_listen(" + str(port + 1) + ") {\n" +
@@ -508,7 +509,7 @@ fn main() {
     "  }\n" +
     "}\n");
   write_file(G_TMP + "/awclient.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match net_connect(" + str(port) + ") {\n" +
     "    Result.Ok(f) => {\n" +
     "      match net_try_write(f, \"ping\") {\n" +
@@ -555,7 +556,7 @@ fn main() {
   // net_accept_wait_signal: listener, control fd and signal fd arms
   let sigp = port + 20;
   write_file(G_TMP + "/sigwait.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match net_listen(" + str(sigp) + ") {\n" +
     "    Result.Ok(l) => {\n" +
     "      match net_listen(" + str(sigp + 1) + ") {\n" +

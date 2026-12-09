@@ -1,3 +1,4 @@
+import "std.bare";
 // driver.sd — N7b's first step: a bare program that does real work on the medium
 // and REACTS to what it reads.
 //

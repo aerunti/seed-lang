@@ -1,3 +1,4 @@
+import "std.os";
 // seed_http_adoption.sd — a Seed server built from the http library and the
 // container surface serves one loopback response; a Seed client checks
 // status and body. The client retries its single connection until the
@@ -505,7 +506,7 @@ fn main() {
   sign_if_macos(server);
 
   write_file(G_TMP + "/client.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let arguments = args();\n" +
     "  let port = int(get(ref arguments, 0));\n" +
     "  let address = buffer(4);\n" +

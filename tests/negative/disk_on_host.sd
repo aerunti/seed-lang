@@ -1,1 +1,2 @@
+import "std.bare";
 fn main() { print(disk_byte(0, 0)); }

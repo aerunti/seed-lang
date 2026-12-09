@@ -1,3 +1,4 @@
+import "std.os";
 fn accept_one(listener: file, shutdown: file) -> int {
   match net_accept_wait(listener, shutdown) {
     Result.Ok(client) => {

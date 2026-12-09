@@ -1,3 +1,4 @@
+import "std.os";
 // seed_devtime.sd — development-time bench harness for the logstats
 // implementations (C, Go, Rust, Seed): build each implementation, run
 // the 22-case acceptance suite from spec/cases, time the 100k-line perf

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_truncation.sd — truncation robustness.
 //
 // A source cut at any byte must be refused with a message or accepted as a

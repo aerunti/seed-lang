@@ -1,3 +1,4 @@
+import "std.os";
 // seed_check_links.sd — fail the site build on broken internal
 // links (port of site/scripts/check_links.ps1).
 //

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_generate_llms.sd — generate llms.txt and llms-full.txt from the
 // docs (port of site/scripts/generate_llms.ps1).
 //

@@ -1,3 +1,4 @@
+import "std.os";
 // Regression: a net_try_read that reports EAGAIN must not close the
 // connection. Two reads are made on the same connection, the second one
 // bounded by a short receive timeout so it returns EAGAIN, and the same

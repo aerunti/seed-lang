@@ -1,3 +1,4 @@
+import "std.os";
 import "web/src/web.sd";
 
 fn contains(t: string, w: string) -> bool {

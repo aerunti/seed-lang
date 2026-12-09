@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   let arguments = args();
   if len(arguments) != 2 { die("expected port and marker path"); }

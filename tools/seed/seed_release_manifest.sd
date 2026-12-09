@@ -1,3 +1,4 @@
+import "std.os";
 // seed_release_manifest.sd — assemble the per-target records into
 // one release (port of tools/release_manifest.ps1).
 //

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_pack_test_win.sd — Windows distribution gate (port of
 // tests/pack.ps1). Builds a toy app + Seed DLL, runs seed pack to
 // produce the portable ZIP and the Inno Setup installer, installs

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_generate_libs.sd — build the seed-libs catalog and
 // compatibility matrix (port of site/scripts/generate_libs.ps1).
 //

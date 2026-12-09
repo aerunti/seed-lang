@@ -1,3 +1,4 @@
+import "std.os";
 // seed_parallel_for.sd — `parallel for` runs its blocks on real threads:
 // every iteration runs exactly once, the blocks overlap in wall-clock time
 // (plain-loop control must not speed up), the corpus cases print their

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_bootstrap_diff.sd — stage-0 differential gate: seed0 against
 // reviewed goldens (direct runs, the negative gate and the seedc corpus
 // with determinism). Exit 0 = every check matches the recorded goldens

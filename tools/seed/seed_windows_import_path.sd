@@ -1,3 +1,4 @@
+import "std.os";
 // seed_windows_import_path.sd — Windows import-path regression gate
 // (port of tests/windows_import_path.ps1). A source invoked through a
 // Windows backslash path must resolve its imports relative to that

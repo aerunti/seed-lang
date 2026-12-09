@@ -1,3 +1,4 @@
+import "std.isa";
 // Check carryless multiplication at both ends of the 128-bit result and the
 // no-mutation contract for a short destination.
 fn main() {

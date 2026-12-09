@@ -1,3 +1,4 @@
+import "std.os";
 // seed_llm_baseline.sd — LLM baseline: the ten N7a beginner tasks
 // attempted by small models through OpenCode Go. The same protocol shape
 // as the human session — a prompt, then the compiler's verbatim message

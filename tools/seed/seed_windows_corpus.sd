@@ -1,3 +1,4 @@
+import "std.os";
 // seed_windows_corpus.sd — Windows PE corpus gate (port of
 // tests/windows_corpus.ps1). Compiles the examples corpus and the
 // focused tests/windows cases for the windows target through seed0,

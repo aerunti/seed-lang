@@ -1,3 +1,4 @@
+import "std.os";
 // seed_bootstrap_record.sd — re-record the goldens consumed by
 // seed_bootstrap_diff.sd and seed_bootstrap_mem.sd from the current
 // seed0. Review the resulting git diff before committing: a golden

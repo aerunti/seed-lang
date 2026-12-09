@@ -1,3 +1,4 @@
+import "std.os";
 // seed_intersections.sd — pairwise feature intersections.
 //
 // Each case under tests/intersections is a program plus its exact `.out`

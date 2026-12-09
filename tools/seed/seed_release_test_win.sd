@@ -1,3 +1,4 @@
+import "std.os";
 // seed_release_test_win.sd — Windows release-job gate (port of
 // tests/release.ps1). Builds a toy app + versioned DLL, runs the
 // compiled release job with a self-signed certificate (pack, sign,

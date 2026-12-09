@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   let address = buffer(4);
   address[0] = 127;

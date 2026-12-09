@@ -1,3 +1,4 @@
+import "std.os";
 // seed_seedc_io.sd — I/O runtime of a seedc-generated binary: exact read
 // cap and oversized reads, missing-input failure, short reads from a FIFO,
 // /dev/full write errors, a 1-byte RLIMIT_FSIZE short write, recoverable
@@ -473,7 +474,7 @@ fn main() {
   run_sh("dd if=/dev/zero of=" + q(G_TMP + "/root/large.txt") +
          " bs=1048577 count=1 status=none");
   write_file(G_TMP + "/beneath.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "    let a = args();\n" +
     "    match try_read_file_beneath(get(ref a, 0), get(ref a, 1)) {\n" +
     "        Result.Ok(text) => { print(\"OK:\" + text); }\n" +

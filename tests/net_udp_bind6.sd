@@ -1,3 +1,4 @@
+import "std.os";
 // net_udp_bind6 binds an IPv6 datagram socket on ::1 and refuses a
 // duplicate bind while the first handle is live.
 fn main() {

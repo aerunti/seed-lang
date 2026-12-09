@@ -1,3 +1,4 @@
+import "std.os";
 // net_udp_bind: bind, refuse a duplicate bind, send_to a second socket and
 // receive the datagram with the 6-byte peer prefix.
 fn main() {

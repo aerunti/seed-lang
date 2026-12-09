@@ -1,3 +1,4 @@
+import "std.os";
 // surface_coverage.sd — every language name the manual promises is exercised
 // by a program that runs.
 //

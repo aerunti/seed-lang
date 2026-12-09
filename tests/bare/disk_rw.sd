@@ -1,3 +1,4 @@
+import "std.bare";
 // disk_rw.sd — N6: the block device, and the only storage a kernel-less machine
 // has. There is no filesystem here, so there are no files: sector 0 of the image
 // is the MBR, so bytes 510/511 are the 0x55 0xaa signature. Reading them back

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_scripting_win.sd — script-mode acceptance for Windows (port
 // of tests/scripting/run.ps1): argv, stdin, stderr/exit, imports,
 // the compiled-binary cache (hit/touch/edit/concurrency/TTL),

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_compiler_coldchain.sd — cold bootstrap chain, Milestone A:
 // cc -> seed0 -> S1 -> S2 -> S3 with no Python anywhere; S2 and S3 must
 // be byte-identical. Then the compiler corpus is compiled through the

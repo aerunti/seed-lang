@@ -1,3 +1,4 @@
+import "std.os";
 // net_udp_echo6: two IPv6 datagram sockets on ::1; send_to6 then
 // recv_from6, validating the 18-byte peer prefix and the payload.
 fn main() {

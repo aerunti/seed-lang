@@ -1,3 +1,4 @@
+import "std.os";
 // seed_test_runner.sd — regression test for tools/seed/seed_test.sd:
 // simple tests, case tests, TAP output, filtering, symlink refusal,
 // timeout reporting and the failure path.
@@ -252,7 +253,7 @@ fn main() {
   if len(trim(cap_sh("command -v timeout"))) > 0 {
     run_sh("mkdir -p " + q(pass + "/tests/slow"));
     write_file(pass + "/tests/slow/test.sd",
-               "fn main() { sleep_ms(2000); print(\"late\"); }\n");
+               "import \"std.os\";\nfn main() { sleep_ms(2000); print(\"late\"); }\n");
     write_file(pass + "/tests/slow/expected.stdout", "late\n");
     let sout = cap_sh(q(runner) + base_args +
                       " --format tap --filter '^slow$' --timeout 1" +

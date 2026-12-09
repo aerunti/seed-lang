@@ -1,3 +1,4 @@
+import "std.os";
 // seed_seeddeps_test.sd — dependency/store integrity of seeddeps.sd:
 // canonical resolve lock, install/verify of a good store, a symlinked
 // ancestor of a dependency (not only a symlink inside it), a lock that

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_doc.sd — generate and check project documentation without Python.
 //
 // Source: /// item docs, //! module docs, and the Markdown guides (README.md

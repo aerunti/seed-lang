@@ -1,3 +1,4 @@
+import "std.os";
 // seed_llm_refs.sd — the LLM baseline task corpus stays honest: every
 // reference program in tests/llm/tasks/*/ref.sd compiles and runs, and the
 // ones that write a file have to write it. No network, no key.

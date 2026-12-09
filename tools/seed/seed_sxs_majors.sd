@@ -1,3 +1,4 @@
+import "std.os";
 // seed_sxs_majors.sd — Windows side-by-side gate (port of
 // tests/sxs_majors.ps1): libmath-1.dll and libmath-2.dll are distinct
 // assemblies (identity Seed.libmath-MAJOR.dll); two applications,

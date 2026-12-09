@@ -1,3 +1,4 @@
+import "std.os";
 // seed_machine.sd — installer preflight and per-machine layout gate
 // (port of tests/machine.ps1). The generated installer verifies its
 // own Authenticode signature before copying anything: a tampered

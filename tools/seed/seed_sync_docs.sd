@@ -1,3 +1,4 @@
+import "std.os";
 // seed_sync_docs.sd — render the canonical repository Markdown into
 // the Hugo site (port of site/scripts/sync_docs.ps1).
 //

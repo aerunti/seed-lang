@@ -1,3 +1,4 @@
+import "std.isa";
 // ghash_table_rows_xor_window: the fold it promises is the XOR of the 32
 // nibble-table rows selected by the accumulator, applied after each window
 // block is XORed in, and one fold alone when the block count is zero. The

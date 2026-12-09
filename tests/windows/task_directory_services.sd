@@ -1,3 +1,4 @@
+import "std.os";
 fn list_directory(path: string, output: string) -> int {
   let iteration = 0;
   while iteration < 8 {

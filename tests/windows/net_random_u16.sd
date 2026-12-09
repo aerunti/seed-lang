@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   match net_random_u16() {
     Result.Ok(value) => {

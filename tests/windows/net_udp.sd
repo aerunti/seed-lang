@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   let addr = Buf();
   append_u8(ref addr, 127);

@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   let a = args();
   match try_read_file_beneath(get(ref a, 0), get(ref a, 1)) {

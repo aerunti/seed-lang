@@ -1,3 +1,4 @@
+import "std.os";
 // sleep_ms is the portable host sleep: nanosleep on Linux/macOS and Sleep on
 // Windows. It is an operation-style builtin that returns 0 on completion.
 fn main() {

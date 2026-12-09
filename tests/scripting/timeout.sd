@@ -1,4 +1,5 @@
 #!/usr/bin/env seed
+import "std.os";
 fn main() {
   let a = List[string]();
   push(ref a, "/bin/sh");

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_net_wait_readable.sd — driver for tests/net_wait_readable.sd:
 // the probe writes "control" after its initial readiness check, then
 // "main" after accepting the control connection; this driver connects to
@@ -252,7 +253,7 @@ fn main() {
   sign_if_macos(probe);
 
   write_file(G_TMP + "/connect_once.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let arguments = args();\n" +
     "  let port = int(get(ref arguments, 0));\n" +
     "  let address = buffer(4);\n" +

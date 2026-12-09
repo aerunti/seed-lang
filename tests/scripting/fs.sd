@@ -1,4 +1,5 @@
 #!/usr/bin/env seed
+import "std.os";
 fn main() {
   let base = env("TMPDIR");
   if len(base) == 0 { base = env("TEMP"); }

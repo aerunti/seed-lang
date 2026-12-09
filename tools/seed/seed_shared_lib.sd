@@ -1,3 +1,4 @@
+import "std.os";
 // seed_shared_lib.sd — shared Seed library gate (x86-64 Linux): a source
 // with no `main` and at least one `pub fn` builds an ET_DYN shared object
 // by default (explicit `shared` mode too); an executable links it via

@@ -1,3 +1,4 @@
+import "std.os";
 // seed_release_toolchain_win.sd â€” Windows toolchain artifact build
 // (port of tools/release_toolchain.ps1; the POSIX twin is
 // seed_release_toolchain.sd, interpreted by seed0 there).

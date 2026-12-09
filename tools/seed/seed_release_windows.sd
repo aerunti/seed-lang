@@ -1,3 +1,4 @@
+import "std.os";
 // seed_release_windows.sd — the Windows release job (port of
 // tools/release_windows.ps1).
 //

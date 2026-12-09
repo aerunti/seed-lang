@@ -1,3 +1,4 @@
+import "std.os";
 // seed_macos_arm64_fs.sd — native arm64 filesystem gate: open/write/close,
 // read_file/write_file, fstat size, getdents (read_dir) and fstatat
 // (entry size/kind) through the BSD syscall translations.
@@ -248,7 +249,7 @@ fn main() {
     "  }\n" +
     "  return false;\n" +
     "}\n\n" +
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  write_file(\"" + dir + "/c.txt\", \"charlie\");\n" +
     "  let round = read_file(\"" + dir + "/c.txt\");\n" +
     "  if round != \"charlie\" { die(\"write_file/read_file roundtrip\"); }\n" +

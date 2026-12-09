@@ -1,3 +1,4 @@
+import "std.os";
 // seed_macos_arm64_net.sd — native arm64 socket gate: a small loopback
 // client/server through the compiler-owned Mach-O backend, checking that
 // Darwin socket/sockaddr translation works end to end.
@@ -240,7 +241,7 @@ fn main() {
   let port = to_int(trim(cap_sh("echo $((46000 + $(date +%s) % 1000))")),
                     46000);
   write_file(G_TMP + "/net.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let address = buffer(4);\n" +
     "  address[0] = 127;\n" +
     "  address[3] = 1;\n" +

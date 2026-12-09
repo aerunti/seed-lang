@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   match read_dir(".") {
     Result.Ok(entries) => { print(entries); }

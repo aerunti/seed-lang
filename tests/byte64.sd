@@ -1,3 +1,4 @@
+import "std.isa";
 fn main() {
   let product_lo = 0; let product_hi = 0;
   if !umul128(ref product_lo, ref product_hi, -1, -1) { die("umul128 rejected valid outputs"); }

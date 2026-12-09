@@ -1,3 +1,4 @@
+import "std.os";
 // seed_macos_x86_64_smoke.sd — M5 gate for the compiler-owned Darwin
 // x86-64 image: hello/ints/control/calls/structs/arrays/buffers/strings,
 // file I/O, TCP loopback, accept_wait_signal, libSystem FFI through the
@@ -417,7 +418,7 @@ fn main() {
     "fn neg(n: int) -> int {\n" +
     "  unsafe { return abs(0 - n); }\n" +
     "}\n" +
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let a = spawn soma(100);\n" +
     "  let b = spawn neg(5);\n" +
     "  print(join(a));\n" +
@@ -432,7 +433,7 @@ fn main() {
 
   run_sh("mkdir -p " + q(G_TMP + "/io"));
   write_file(G_TMP + "/files.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  write_file(\"m5_files.txt\", \"seed x64 files\\n\");\n" +
     "  let s = read_file(\"m5_files.txt\");\n" +
     "  print(len(s));\n" +
@@ -457,7 +458,7 @@ fn main() {
 
   write_file(G_TMP + "/ffi.sd",
     "extern fn abs(x: int) -> int from \"libc.so.6\";\n" +
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  unsafe { print(abs(0 - 7)); }\n" +
     "}\n");
   compile_signed(G_TMP + "/ffi.sd", G_TMP + "/m5_ffi");
@@ -471,7 +472,7 @@ fn main() {
 
   write_file(G_TMP + "/ffi_refuse.sd",
     "extern fn OpenSSL_version_num() -> int from \"libcrypto.so.3\";\n" +
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  unsafe { print(OpenSSL_version_num()); }\n" +
     "}\n");
   let refuse_cmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " +
@@ -487,7 +488,7 @@ fn main() {
   }
 
   write_file(G_TMP + "/syscall.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let b = buffer(64);\n" +
     "  let s = \"examples/01_hello.sd\";\n" +
     "  let i = 0;\n" +
@@ -514,7 +515,7 @@ fn main() {
   write_file(G_TMP + "/rd/a.txt", "abc");
   write_file(G_TMP + "/rd/b.txt", "");
   write_file(G_TMP + "/readdir.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match read_dir(\"" + G_TMP + "/rd\") {\n" +
     "    Result.Ok(s) => { print(s); }\n" +
     "    Result.Err(e) => { print(\"err\"); }\n" +
@@ -528,7 +529,7 @@ fn main() {
              "read_dir output differs");
 
   write_file(G_TMP + "/grow.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let b = buffer(100000000);\n" +
     "  b[0] = 65;\n" +
     "  b[99999999] = 66;\n" +
@@ -546,7 +547,7 @@ fn main() {
   let port = to_int(trim(cap_sh("echo $((41000 + $(date +%s) % 8000))")),
                     41000);
   write_file(G_TMP + "/server.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match net_listen(" + str(port) + ") {\n" +
     "    Result.Ok(l) => {\n" +
     "      match net_accept(l) {\n" +
@@ -564,7 +565,7 @@ fn main() {
     "  }\n" +
     "}\n");
   write_file(G_TMP + "/client.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match net_connect(" + str(port) + ") {\n" +
     "    Result.Ok(f) => {\n" +
     "      match net_try_write(f, \"ping\") {\n" +
@@ -608,7 +609,7 @@ fn main() {
   // net_accept_wait_signal on listener, control fd and signal fd
   let sigp = port + 20;
   write_file(G_TMP + "/sigwait.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  match net_listen(" + str(sigp) + ") {\n" +
     "    Result.Ok(l) => {\n" +
     "      match net_listen(" + str(sigp + 1) + ") {\n" +
@@ -703,7 +704,7 @@ fn main() {
                "universal bytes-task output differs");
 
     write_file(G_TMP + "/ufile.sd",
-      "fn main() {\n" +
+      "import \"std.os\";\nfn main() {\n" +
       "  write_file(\"uni.txt\", \"universal file\\n\");\n" +
       "  let s = read_file(\"uni.txt\");\n" +
       "  print(len(s));\n" +
@@ -724,7 +725,7 @@ fn main() {
 
     let port2 = port + 1;
     write_file(G_TMP + "/uloop.sd",
-      "fn main() {\n" +
+      "import \"std.os\";\nfn main() {\n" +
       "  let address = buffer(4);\n" +
       "  address[0] = 127;\n" +
       "  address[3] = 1;\n" +
@@ -824,7 +825,7 @@ fn main() {
   }
 
   write_file(G_TMP + "/args.sd",
-    "fn main() {\n" +
+    "import \"std.os\";\nfn main() {\n" +
     "  let a = args();\n" +
     "  print(len(a));\n" +
     "  print(get(ref a, 0));\n" +

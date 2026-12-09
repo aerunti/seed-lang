@@ -1,3 +1,4 @@
+import "std.os";
 fn main() {
   let before = clock_monotonic_ms();
   let after = clock_monotonic_ms();
