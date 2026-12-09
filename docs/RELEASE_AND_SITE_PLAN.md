@@ -1,5 +1,12 @@
 # Release and site plan
 
+> **Superseded (2026-12-09):** the Hugo tree that lived in `seed-lang/site/`
+> and its `site.yml` workflow were removed by decision of the maintainer.
+> The canonical site is now the Seed server in the workspace-level `site/`
+> (outside this repository). The `seed_*` site tools under `tools/seed/`
+> remain for generating content for that server (they take `SEED_ROOT`).
+> Everything below is the historical plan as implemented on 2026-12-01.
+
 Status: implemented, 2026-12-01. The `v0.1.4-alpha` GitHub Release is public, `seed-lang.com` serves the new static site over HTTPS, the 17 docs pages are generated from canonical Markdown, downloads and SHA-256 match the release, and the old URLs redirect. The compiler now maps the SQLite and libpq FFI libraries per target, and `seed-libs` includes the native and FFI database clients. Remaining external work: GitHub description/topics and the production Authenticode certificate. Scope: public release distribution, the
 onboarding fixes from the first-contact review, the `seed-lang.com` rebuild and
 the cross-links between the repositories and the site.

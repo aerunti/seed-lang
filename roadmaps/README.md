@@ -17,11 +17,16 @@ assumes a feature the current language does not have, the gate is rewritten
 around the actual surface in [`../spec/surface.txt`](../spec/surface.txt) and
 [`../spec/target-abi.txt`](../spec/target-abi.txt).
 
+> **2026-12-09:** the conditional/experimental tracks (TUI, SSH, desktop,
+> GUI, game, mobile, iOS, Wasm, ML/LLM and dependents) were moved to
+> `archive/` — no consumer, no gate. They stay as reference material;
+> revive one by moving it back with a named consumer.
+
 ## What "reimplemented" means here
 
 1. **Start from the current contract.** Every plan is written against the 23
-   keywords, 12 type names, 25 safe builtins, 7 unsafe builtins and the
-   separately counted target ABI (37 names). A gate that needs a new language
+   keywords, 12 type names, 27 safe builtins, 7 unsafe builtins and the
+   separately counted target ABI (43 names). A gate that needs a new language
    name must first pass the core feature process in `ROADMAP.md` and
    `docs/DECISIONS.md`.
 2. **No resurrection of old code.** The old compiler, Grove packages and
@@ -70,33 +75,16 @@ around the actual surface in [`../spec/surface.txt`](../spec/surface.txt) and
 | Roadmap | Purpose | Status |
 |---|---|---|
 | [`roadmap-cli.md`](roadmap-cli.md) | `seed-libs/cli` schema, help, completion, config, process execution. | Planned |
-| [`roadmap-tui.md`](roadmap-tui.md) | Terminal session, input, surface, layout, widgets and PTY tests. | Conditional |
-| [`roadmap-sc.md`](roadmap-sc.md) | `seed-commander` file manager built on the TUI stack. | Conditional app |
-| [`roadmap-ssh.md`](roadmap-ssh.md) | Native SSHv2 client and `wsh`, crypto in Seed. | Conditional |
-| [`roadmap-web-automation.md`](roadmap-web-automation.md) | Native HTTP, crawler and headless-browser driving. | Conditional |
 
 ### UI, media and platforms (conditional product tracks)
 
 | Roadmap | Purpose | Status |
 |---|---|---|
-| [`roadmap-desktop.md`](roadmap-desktop.md) | WebView-first desktop applications. | Conditional |
-| [`roadmap-gui-native.md`](roadmap-gui-native.md) | Seed-owned adaptive UI framework and renderer backends. | Experimental |
-| [`roadmap-game.md`](roadmap-game.md) | SDL3-based game stack, 2D first, audio and assets. | Conditional |
-| [`roadmap-mobile.md`](roadmap-mobile.md) | Android/iOS platform slice and portable mobile services. | Planned |
-| [`roadmap-ios.md`](roadmap-ios.md) | Apple-only iOS vertical slice after desktop macOS. | Planned |
-| [`roadmap-wasm.md`](roadmap-wasm.md) | WebAssembly targets and capability gating. | Planned |
 
 ### AI and research (optional, isolated from release claims)
 
 | Roadmap | Purpose | Status |
 |---|---|---|
-| [`roadmap-ml.md`](roadmap-ml.md) | CPU-first tensor/ML base and optional accelerators. | Conditional |
-| [`roadmap-llm.md`](roadmap-llm.md) | Small seed-native decoder, training and inference. | Conditional |
-| [`roadmap-llm-25m.md`](roadmap-llm-25m.md) | 25M-parameter three-level model, from scratch. | Conditional |
-| [`roadmap-distill-llm.md`](roadmap-distill-llm.md) | Corpus, distillation, students for Seed coding. | Conditional |
-| [`roadmap-inference.md`](roadmap-inference.md) | `seed-infer` engine and OpenAI-compatible serving. | Conditional |
-| [`roadmap-seed-harness.md`](roadmap-seed-harness.md) | Minimal local agent harness (N1–N4 loops). | Conditional |
-| [`roadmap-critical-path.md`](roadmap-critical-path.md) | Contracts and dependency order across the AI tracks. | Coordination |
 
 ## Source mapping
 
@@ -109,23 +97,6 @@ around the actual surface in [`../spec/surface.txt`](../spec/surface.txt) and
 | `roadmap-self-hosted-adjustment.md` | [`roadmap-self-hosted-adjustment.md`](roadmap-self-hosted-adjustment.md) (retired) |
 | `roadmap-windows.md` | [`roadmap-windows.md`](roadmap-windows.md) |
 | `roadmap-cli.md` | [`roadmap-cli.md`](roadmap-cli.md) |
-| `roadmap-tui.md` | [`roadmap-tui.md`](roadmap-tui.md) |
-| `roadmap-sc.md` | [`roadmap-sc.md`](roadmap-sc.md) |
-| `roadmap-ssh.md` | [`roadmap-ssh.md`](roadmap-ssh.md) |
-| `roadmap-web-automation.md` | [`roadmap-web-automation.md`](roadmap-web-automation.md) |
-| `roadmap-desktop.md` | [`roadmap-desktop.md`](roadmap-desktop.md) |
-| `roadmap-gui-native.md` | [`roadmap-gui-native.md`](roadmap-gui-native.md) |
-| `roadmap-game.md` | [`roadmap-game.md`](roadmap-game.md) |
-| `roadmap-mobile.md` | [`roadmap-mobile.md`](roadmap-mobile.md) |
-| `roadmap-ios.md` | [`roadmap-ios.md`](roadmap-ios.md) |
-| `roadmap-wasm.md` | [`roadmap-wasm.md`](roadmap-wasm.md) |
-| `roadmap-ml.md` | [`roadmap-ml.md`](roadmap-ml.md) |
-| `roadmap-llm.md` | [`roadmap-llm.md`](roadmap-llm.md) |
-| `roadmap-llm-25m.md` | [`roadmap-llm-25m.md`](roadmap-llm-25m.md) |
-| `roadmap-distill-llm.md` | [`roadmap-distill-llm.md`](roadmap-distill-llm.md) |
-| `roadmap-inference.md` | [`roadmap-inference.md`](roadmap-inference.md) |
-| `roadmap-seed-harness.md` | [`roadmap-seed-harness.md`](roadmap-seed-harness.md) |
-| `roadmap-critical-path.md` | [`roadmap-critical-path.md`](roadmap-critical-path.md) |
 
 ## Shared gate vocabulary
 

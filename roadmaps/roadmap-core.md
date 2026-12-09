@@ -23,8 +23,8 @@ still missing. It does not re-plan the reconstruction.
 
 - Self-hosted compiler in `compiler/`; C11 stage-0 in `bootstrap/`; static
   x86-64 Linux ELF by default, PE/COFF and Mach-O slices available.
-- Surface frozen by `spec/surface.txt` (23 keywords, 12 types, 25 safe
-  builtins, 7 unsafe builtins) and `spec/target-abi.txt` (37 target names).
+- Surface frozen by `spec/surface.txt` (23 keywords, 12 types, 27 safe
+  builtins, 7 unsafe builtins) and `spec/target-abi.txt` (43 target names).
 - `seed` project workflow, local path dependencies, source store on
   Linux/macOS, lock file, install scripts and release artifacts.
 - `seed-libs` starter set (`text`, `cli`, `fs`) exercised by `sortfield`;

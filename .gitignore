@@ -59,3 +59,14 @@ bootstrap/seed0.exe
 *.lib
 *.exp
 *.dSYM/
+
+# operator secrets; never commit
+**/.env.local
+.env*
+
+# comparative bench build + evidence scratch
+experiments/comparative/scratch/
+
+# Hugo site tree removed 2026-12-09; canonical site is the workspace Seed server.
+# Generator tools may recreate this locally — never track it.
+/site/

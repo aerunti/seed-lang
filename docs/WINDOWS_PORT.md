@@ -4,6 +4,11 @@
 [WINDOWS_SUPPORT.md](WINDOWS_SUPPORT.md) for the API matrix and
 [PLATFORMS.md](PLATFORMS.md#support-levels) for the definitions.
 
+> File/line references to `checker.sd` and `runtime.sd` below predate the
+> 2026-12-09 split: those files are now `ck_*.sd` / `compile_driver.sd`
+> and `rt_*.sd`. The audits remain valid as history of the state they
+> measured.
+
 > **Windows path (2026-12-07).** The Windows tooling is Seed:
 > `tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd` and
 > `seed-libs/run-tests-windows.sd`; the installer is `tools/seed/seed_install.sd`

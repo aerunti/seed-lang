@@ -17,10 +17,11 @@ would be a regression. This roadmap owns only changes made after that surface.
 | Safe builtins | 25 |
 | Unsafe builtins | 7 (`bytes_ptr`, `file_fd`, `peek64`, `peek8`, `poke64`, `poke8`, `syscall`) |
 | Diagnostic builtins | `mem_live`, `mem_peak` |
-| Target ABI | 37 names in `spec/target-abi.txt`, counted separately |
+| Target ABI | 43 names in `spec/target-abi.txt`, counted separately |
 
-The language has no traits, generics, closures, inheritance, GC, general borrow
-checker or async/await. `ref` borrows for one call. Resources move; copyable
+The language has no traits, inheritance, GC, general borrow
+checker or async/await. Generics are monomorphized and closures capture by
+value without escaping (§4.1 of LANGUAGE.md). `ref` borrows for one call. Resources move; copyable
 values copy; scope exit cleans up.
 
 ## Why a new track
