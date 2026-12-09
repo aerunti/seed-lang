@@ -1,0 +1,17 @@
+// Float literals: long mantissas with many leading fractional zeros used
+// to overflow the int64 10^k denominator in the emitter and come out
+// wildly wrong (0.00095479193842432661 read as ~0.0123). Exponent forms
+// are part of the documented grammar. Values are scaled before printing
+// because the f64 display keeps only three decimals.
+fn main() {
+  print(0.00095479193842432661 * 1000000.0);
+  print(0.00095479193842432661 * 1000.0);
+  print(1e9);
+  print(1.5e-3 * 1000.0);
+  print(2.5e2);
+  print(1.66007664274403694e-03 * 1000000.0);
+  print(123456789.123456789 * 1000.0);
+  print(0.1 + 0.2);
+  print(1e-300 * 1e300);
+  print(4.8414314424647209);
+}

@@ -386,22 +386,53 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
     return;
   }
   if node.kind == N_FLOAT {
-    // (double)m / (double)10^k, with the hardware doing the rounding
-    let kk = node.op;
-    let p10 = 1;
-    let t10 = 0;
-    while t10 < kk {
-      p10 = p10 * 10;
-      t10 = t10 + 1;
-    }
+    // Normalized (mantissa, exp10): value = mantissa * 10^exp10. Scale by
+    // exact 10^18 chunks ((10^9)^2 in xmm1) plus a final int64 10^r
+    // (r < 18) conversion, so no int64 power can overflow.
     lower_movi(ref em, REG_ACC, node.ival, 1);
-    eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);    // cvtsi2sd xmm0,rax
+    eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
     eb(ref em, 0x2a); eb(ref em, 0xc0);
-    lower_movi(ref em, REG_ACC, p10, 1);
-    eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);    // cvtsi2sd xmm1,rax
-    eb(ref em, 0x2a); eb(ref em, 0xc8);
-    eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x5e);    // divsd xmm0,xmm1
-    eb(ref em, 0xc1);
+    let fe = node.op;
+    while fe >= 18 {
+      lower_movi(ref em, REG_ACC, 1000000000, 1);
+      eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x2a); eb(ref em, 0xc8);
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x59);
+      eb(ref em, 0xc9);
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x59);
+      eb(ref em, 0xc1);
+      fe = fe - 18;
+    }
+    while fe <= 0 - 18 {
+      lower_movi(ref em, REG_ACC, 1000000000, 1);
+      eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x2a); eb(ref em, 0xc8);
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x59);
+      eb(ref em, 0xc9);
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x5e);
+      eb(ref em, 0xc1);
+      fe = fe + 18;
+    }
+    if fe != 0 {
+      let p10 = 1;
+      let ae = fe;
+      if ae < 0 { ae = 0 - ae; }
+      let t10 = 0;
+      while t10 < ae {
+        p10 = p10 * 10;
+        t10 = t10 + 1;
+      }
+      lower_movi(ref em, REG_ACC, p10, 1);
+      eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x2a); eb(ref em, 0xc8);
+      if fe > 0 {
+        eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x59);
+        eb(ref em, 0xc1);
+      } else {
+        eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x5e);
+        eb(ref em, 0xc1);
+      }
+    }
     return;
   }
   if node.kind == N_FNVAL {
