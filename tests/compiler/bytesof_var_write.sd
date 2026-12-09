@@ -1,0 +1,46 @@
+// bytes(x) where x is already bytes (variable, global or field) must
+// materialize a usable descriptor in write()/slice/pass positions.
+// Regression: write(out, bytes(row)) read the ptr from the next slot
+// word and segfaulted when row was filled inside loops.
+
+struct Holder {
+  data: bytes;
+}
+
+let G = buffer(2);
+
+fn emit(ref out: file, data: bytes) {
+  let n = write(out, data);
+  if n != len(data) { die("short write"); }
+}
+
+fn pass_bytes(b: bytes) -> int {
+  return b[0] + b[1];
+}
+
+fn main() {
+  G[0] = 71;
+  G[1] = 72;
+  let row = buffer(3);
+  row[0] = 65;
+  row[1] = 66;
+  row[2] = 67;
+  let h = Holder { data: row };
+  match try_open("bytesof_var_write.bin", "w") {
+    Result.Ok(out) => {
+      emit(ref out, bytes(row));
+      emit(ref out, bytes("\n"));
+      emit(ref out, bytes(G));
+      emit(ref out, bytes("\n"));
+      emit(ref out, bytes(h.data));
+      emit(ref out, bytes("\n"));
+    }
+    Result.Err(e) => { die(e); }
+  }
+  print(str(read_file("bytesof_var_write.bin")));
+  print(str(bytes(row)[1..3]));
+  print(pass_bytes(bytes(row)));
+  row[0] = 90;
+  let alias = bytes(row);
+  print(alias[0]);
+}
