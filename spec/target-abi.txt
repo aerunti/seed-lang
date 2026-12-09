@@ -1,15 +1,15 @@
-# Target ABI names Ã¢â‚¬â€ the compiler knows them, but they are NOT the language.
+# Target ABI names — the compiler knows them, but they are NOT the language.
 #
 # These names exist for one target (Linux/Windows) or one instruction set
 # (AES-NI, PCLMULQDQ, SSE2). They are counted separately from the language
 # surface in spec/surface.txt and do not enter the concept budget of
-# docs/LANGUAGE.md Ã‚Â§10.
+# docs/LANGUAGE.md §10.
 #
-# Provisional shape: the compiler still accepts these names globally. The
-# end state is seed-lang/std/ modules imported by name (std.isa, std.os,
-# std.bare), so a program cannot call a target name without asking for that
-# target module. Until the import-path resolver lands, this file is the
-# reviewed list that keeps the language budget honest.
+# Shape: `import "std.isa";` / `import "std.os";` / `import "std.bare";`
+# enables that module's names for the program (virtual modules resolved by
+# the compiler, no file). Calling a target name without its import is a
+# check error naming the module to import. This file is the reviewed list
+# behind that gate (checker: ck_target_module).
 #
 # One "<module> <name>" per line.
 #

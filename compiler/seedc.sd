@@ -573,6 +573,12 @@ let g_needs_mmio = 0;      // program references peek/poke: map the window
 let g_fnmod = Map[string, int]();   // function name -> owner module id
 let g_fnpub = Map[string, int]();   // function name -> exported by its module
 let g_modseen = Map[string, int](); // resolved import path -> marker
+// Target-ABI modules (spec/target-abi.txt): names in these modules are
+// gated by an explicit import ("std.os" / "std.isa" / "std.bare") — see
+// ck_target_module in checker.sd. Program-wide for this slice.
+let g_std_os = 0;
+let g_std_isa = 0;
+let g_std_bare = 0;
 // C7.1: logical module (<base>.sd) -> file chosen by target resolution.
 let g_modres_names = List[string]();
 let g_modres_vals = List[string]();
@@ -710,7 +716,15 @@ import "parsing.sd";
 import "parser.sd";
 
 // ------------------------------------------------------------------ runtime
-import "runtime.sd";
+// Split by job from the former runtime.sd (2026-12-09); order matters only
+// for consts: rt_net's consts sit in the last file by the old layout.
+import "rt_file.sd";
+import "rt_process.sd";
+import "rt_fs.sd";
+import "rt_containers.sd";
+import "rt_alloc.sd";
+import "rt_image.sd";
+import "rt_net.sd";
 
 // ------------------------------------------------ macOS arm64 Mach-O target
 import "target_macos_arm64.sd";
@@ -724,7 +738,19 @@ import "lower.sd";
 import "codegen.sd";
 
 // ------------------------------------------------- semantic checker (N9 P5)
-import "checker.sd";
+// Split by job from the former checker.sd (2026-12-09): move tracking,
+// parallel analysis, builtin tables, call/expr/stmt checks, program driver,
+// then boot/FFI image writing and the compile() driver itself.
+import "ck_moves.sd";
+import "ck_parallel.sd";
+import "ck_builtins.sd";
+import "ck_calls.sd";
+import "ck_expr.sd";
+import "ck_stmts.sd";
+import "ck_program.sd";
+import "emit_boot_image.sd";
+import "ffi_image.sd";
+import "compile_driver.sd";
 
 // ---- library versioning helpers -----------------------------------------
 fn lib_prefix(s: string, p: string) -> int {

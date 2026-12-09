@@ -1,0 +1,554 @@
+// rt_file.sd — file read/write-foundations, env, mkdir/remove runtime stubs
+// Split from runtime.sd by job (2026-12-09); import order in seedc.sd.
+// runtime.sd ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â runtime service stubs, relocation patching and the ELF64
+// header writer for seedc (module split M2e). Flattened via import at the
+// tail of the emitter; the byte encoder primitives (eb/e32/pcall/...) live
+// in seedc.sd next to the code generator.
+
+pub fn emit_rt_append_bytes(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  // rdi = Buf descriptor, rsi = string descriptor
+  let loop = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x41); eb(ref em, 0x54);                       // push r12 (callee-saved)
+  eb(ref em, 0x41); eb(ref em, 0x55);                       // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                       // push r14
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xfc);     // mov r12,rdi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf5);     // mov r13,rsi
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xf6);     // xor r14,r14
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x4d); eb(ref em, 0x3b); eb(ref em, 0x75);     // cmp r14,[r13+8]
+  eb(ref em, 0x08);
+  pjcc(ref em, ref patches, 0x83, done);                    // jae done
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x45);     // mov rax,[r13]
+  eb(ref em, 0x00);
+  eb(ref em, 0x42); eb(ref em, 0x0f); eb(ref em, 0xb6);     // movzx edx,[rax+r14]
+  eb(ref em, 0x14); eb(ref em, 0x30);
+  eb(ref em, 0x52);                                         // push rdx
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe7);     // mov rdi,r12
+  eb(ref em, 0xbe); e32(ref em, 1);                         // mov esi,1
+  pcall(ref em, ref patches, g_rt_list_reserve);
+  eb(ref em, 0x5a);                                         // pop rdx
+  eb(ref em, 0x88); eb(ref em, 0x10);                       // mov [rax],dl
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc6);     // inc r14
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x41); eb(ref em, 0x5e);                       // pop r14
+  eb(ref em, 0x41); eb(ref em, 0x5d);                       // pop r13
+  eb(ref em, 0x41); eb(ref em, 0x5c);                       // pop r12
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_die(ref em: Buf) {
+  // rdi = string descriptor: writes to stderr and exits 1
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf8);     // mov r8,rdi
+  os_num(ref em, SYS_WRITE);             // mov eax,1
+  eb(ref em, 0xbf); e32(ref em, FD_STDERR);           // mov edi,2 (stderr)
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x30);     // mov rsi,[r8]
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x50);     // mov rdx,[r8+8]
+  eb(ref em, 0x08);
+  os_enter(ref em);
+  os_num(ref em, SYS_EXIT);              // mov eax,60
+  eb(ref em, 0xbf); e32(ref em, 1);                         // mov edi,1
+  os_enter(ref em);
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_pathz(ref em: Buf, ref patches: List[int]) {
+  // rdi = string descriptor -> rax = NUL-terminated copy on the heap
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf8);     // mov r8,rdi
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x38);     // mov rdi,[r8]
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x48);     // mov rcx,[r8+8]
+  eb(ref em, 0x08);
+  eb(ref em, 0x57);                                         // push rdi (src)
+  eb(ref em, 0x51);                                         // push rcx (len)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,rcx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7);     // add rdi,1
+  eb(ref em, 0x01);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov r9,rax
+  eb(ref em, 0x59);                                         // pop rcx (len)
+  eb(ref em, 0x5e);                                         // pop rsi (src)
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xca);     // mov r10,rcx
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,r9
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  eb(ref em, 0x43); eb(ref em, 0xc6); eb(ref em, 0x04);     // mov byte [r9+r10],0
+  eb(ref em, 0x11); eb(ref em, 0x00);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc8);     // mov rax,r9
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_read_file_body(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int], soft: int) {
+  // rdi = path descriptor -> rax = string descriptor.
+  // Dynamic sizing (decision 2026-11-10, retire the 512 KiB read cap):
+  // fstat sizes one allocation and the read loop runs to EOF. The bump
+  // arena grows through its own mmap path, so any file size is honest and
+  // the io diagnostic stays reserved for real I/O failures.
+  pcall(ref em, ref patches, g_rt_pathz);                   // rdi = path
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);     // mov rdi,rax
+  // The NUL copy pathz built dies as soon as the descriptor pointer is in
+  // rdi: the open syscall still reads the payload chars (not the header),
+  // and the dead header lets the scope scan reclaim the round.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x47);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rdi-8],-1 (dead)
+  eb(ref em, 0x31); eb(ref em, 0xf6);                       // xor esi,esi
+  eb(ref em, 0x31); eb(ref em, 0xd2);                       // xor edx,edx
+  // Linux carries the syscall number in eax; the Windows funnel records it
+  // separately so eax remains available for the CreateFileW result/path data.
+  if g_windows == 1 { os_service(SYS_OPEN); }
+  else { os_num(ref em, SYS_OPEN); }     // mov eax,2 (open)
+  os_enter(ref em);
+  let fail = nlabel(ref labels);
+  let stat_fail = nlabel(ref labels);
+  let close_fail = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x88, fail);                    // js fail
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov r9,rax (fd)
+  // fstat(fd, rsp): struct stat is 144 bytes, st_size at offset 48
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);     // sub rsp,144
+  e32(ref em, STAT_BYTES);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,r9
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);     // mov rsi,rsp
+  if g_windows == 1 { os_service(SYS_FSTAT); }
+  else { os_num(ref em, SYS_FSTAT); }    // mov eax,5 (fstat)
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x88, stat_fail);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x76);     // mov r14,[rsi+48]
+  eb(ref em, STAT_SIZE_OFFSET);                        //   = st_size
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);     // add rsp,144
+  e32(ref em, STAT_BYTES);
+  // st_size == 0 means the fd has no recorded size (pipe, FIFO, /proc):
+  // switch to grow-to-EOF mode ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â capacity PAGE, doubled when full, r10=1.
+  // For sized files r10 stays 0 and the loop ends at total == size.
+  let lzero = nlabel(ref labels);
+  let lsz = nlabel(ref labels);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xf6);     // test r14,r14
+  pjcc(ref em, ref patches, 0x84, lzero);                   // jz zero-sized
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov r10,0
+  e32(ref em, 0);
+  pjmp(ref em, ref patches, lsz);
+  bindl(ref em, ref labels, lzero);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc6);     // mov r14,PAGE
+  e32(ref em, PAGE);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov r10,1
+  e32(ref em, 1);
+  bindl(ref em, ref labels, lsz);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xf7);     // mov rdi,r14
+  pcall(ref em, ref patches, g_rt_alloc);                   // rax = buffer
+  // P4: the char rc lives in the allocation's header state word below the
+  // first character, so owner-8 addressing works unchanged.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 1);                         //   [rax-8],1 (char rc)
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);     // mov r12,rax (chars)
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);     // xor r13,r13 (total)
+  let rl = nlabel(ref labels);
+  let rd = nlabel(ref labels);
+  let lfull = nlabel(ref labels);
+  bindl(ref em, ref labels, rl);
+  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xf5);     // cmp r13,r14
+  pjcc(ref em, ref patches, 0x84, lfull);                   // je capacity-full
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,r9 (fd)
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe6);     // mov rsi,r12
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xee);     // add rsi,r13
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xf2);     // mov rdx,r14
+  eb(ref em, 0x4c); eb(ref em, 0x29); eb(ref em, 0xea);     // sub rdx,r13
+  if g_windows == 1 { os_service(SYS_READ); }
+  else { os_num(ref em, SYS_READ); }      // xor eax,eax (read)
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x88, close_fail);
+  pjcc(ref em, ref patches, 0x84, rd);                      // jz EOF (shrink)
+  eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0xc5);     // add r13,rax
+  pjmp(ref em, ref patches, rl);
+  // capacity reached: a sized file is complete; a grow-mode stream doubles
+  // the buffer (bump arena, old copy becomes garbage, never freed) and
+  // continues reading to EOF.
+  bindl(ref em, ref labels, lfull);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);     // test r10,r10
+  pjcc(ref em, ref patches, 0x84, rd);                      // jz done (sized)
+  eb(ref em, 0x4d); eb(ref em, 0x01); eb(ref em, 0xf6);     // add r14,r14
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xf7);     // mov rdi,r14
+  pcall(ref em, ref patches, g_rt_alloc);                   // rax = new buf
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 1);                         //   [rax-8],1 (char rc)
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe6);     // mov rsi,r12
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);     // mov rdi,rax
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);     // mov rcx,r13 (copy count)
+  eb(ref em, 0xfc);                                         // cld
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);     // mov r12,rax
+  pjmp(ref em, ref patches, rl);
+  bindl(ref em, ref labels, rd);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,r9
+  if g_windows == 1 { os_service(SYS_CLOSE); }
+  else { os_num(ref em, SYS_CLOSE); }    // mov eax,3 (close)
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x20);     // mov [rax],r12 (ptr)
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);     // mov [rax+8],r13 (len)
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, stat_fail);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
+  e32(ref em, STAT_BYTES);
+  bindl(ref em, ref labels, close_fail);
+  eb(ref em, 0x50);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xcf);
+  if g_windows == 1 { os_service(SYS_CLOSE); }
+  else { os_num(ref em, SYS_CLOSE); }
+  os_enter(ref em);
+  eb(ref em, 0x58);
+  bindl(ref em, ref labels, fail);
+  if soft == 1 {
+    eb(ref em, 0xc3);                                       // ret with -errno
+  } else {
+    emit_panic(ref em, ref labels, ref patches, g_msg_io_off, g_msg_io_len);
+  }
+}
+
+pub fn emit_rt_read_file(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  emit_rt_read_file_body(ref em, ref labels, ref patches, 0);
+}
+
+pub fn emit_rt_read_file_soft(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  emit_rt_read_file_body(ref em, ref labels, ref patches, 1);
+}
+
+// read_line(): read one line from stdin (fd 0) into a fresh string. The
+// newline is not part of the result and a CRLF ending is reduced to LF. EOF
+// returns the empty string, which is also a blank line - callers that need to
+// tell them apart can check the process input contract instead.
+pub fn emit_rt_read_line(ref em: Buf, ref labels: List[int],
+                         ref patches: List[int]) {
+  let loop = nlabel(ref labels);
+  let strip = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  let have = nlabel(ref labels);
+  let no_cr = nlabel(ref labels);
+  let line_cap = 4095;
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);    // sub rsp,4096
+  e32(ref em, 4096);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe4);    // mov r12,rsp (buffer)
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13 (len)
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfd);    // cmp r13,4095
+  e32(ref em, line_cap);
+  pjcc(ref em, ref patches, 0x83, done);                   // jae done
+  eb(ref em, 0x31); eb(ref em, 0xff);                      // xor edi,edi (fd 0)
+  eb(ref em, 0x4b); eb(ref em, 0x8d); eb(ref em, 0x34);    // lea rsi,[r12+r13]
+  eb(ref em, 0x2c);
+  eb(ref em, 0xba); e32(ref em, 1);                        // mov edx,1
+  if g_windows == 1 { os_service(SYS_READ); }
+  else { os_num(ref em, SYS_READ); }
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x8e, done);                   // jle done (EOF/error)
+  eb(ref em, 0x43); eb(ref em, 0x80); eb(ref em, 0x3c);    // cmp byte [r12+r13],10
+  eb(ref em, 0x2c); eb(ref em, 0x0a);
+  pjcc(ref em, ref patches, 0x84, strip);                  // je strip
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc5);    // inc r13
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, strip);
+  bindl(ref em, ref labels, done);
+  // A CR before the LF is part of a CRLF ending, not of the line.
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe8);    // mov rax,r13
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x84, no_cr);                  // jz no_cr
+  eb(ref em, 0x41); eb(ref em, 0x80); eb(ref em, 0x7c);    // cmp byte [r12+rax-1],13
+  eb(ref em, 0x04); eb(ref em, 0xff); eb(ref em, 0x0d);
+  pjcc(ref em, ref patches, 0x85, no_cr);                  // jne no_cr
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xcd);    // dec r13
+  bindl(ref em, ref labels, no_cr);
+  // Allocate at least one char so the owner header write is always in range.
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);    // mov rdi,r13
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xff);    // cmp rdi,1
+  eb(ref em, 0x01);
+  pjcc(ref em, ref patches, 0x83, have);                   // jae have
+  eb(ref em, 0xbf); e32(ref em, 1);                        // mov edi,1
+  bindl(ref em, ref labels, have);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);    // mov qword [rax-8],1
+  eb(ref em, 0xf8); e32(ref em, 1);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);    // mov r12,rax (chars)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);    // mov rdi,rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);    // mov rsi,rsp
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov rcx,r13
+  eb(ref em, 0xfc);                                        // cld
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                      // rep movsb
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,STR_DESC_BYTES
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x20);    // mov [rax],r12
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);    // mov [rax+8],r13
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);    // add rsp,4096
+  e32(ref em, 4096);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// env(name): copy the environment value into the arena. POSIX walks envp,
+// which follows the argv array: envp = argv + 8*(argc+1). A missing variable
+// returns the empty string; callers that need presence use file_exists-style
+// patterns or a future Option-returning variant.
+pub fn emit_rt_env(ref em: Buf, ref labels: List[int],
+                   ref patches: List[int]) {
+  if g_windows == 1 {
+    emit_rt_env_windows(ref em, ref labels, ref patches);
+    return;
+  }
+  emit_rt_env_posix(ref em, ref labels, ref patches);
+}
+
+fn emit_rt_env_posix(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  let loop = nlabel(ref labels);
+  let next = nlabel(ref labels);
+  let cloop = nlabel(ref labels);
+  let cdone = nlabel(ref labels);
+  let sloop = nlabel(ref labels);
+  let found = nlabel(ref labels);
+  let missing = nlabel(ref labels);
+  let build = nlabel(ref labels);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x27);    // mov r12,[rdi] (name)
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x6f);    // mov r13,[rdi+8] (len)
+  eb(ref em, 0x08);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x35);    // mov r14,[rip+argv]
+  let e0 = len(em); e32(ref em, 0); add_patch(ref patches, e0, 2, g_argv_off);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x05);    // mov rax,[rip+argc]
+  let e1 = len(em); e32(ref em, 0); add_patch(ref patches, e1, 2, g_argc_off);
+  eb(ref em, 0x4d); eb(ref em, 0x8d); eb(ref em, 0x74);    // lea r14,[r14+rax*8+8]
+  eb(ref em, 0xc6); eb(ref em, 0x08);
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x06);    // mov rax,[r14]
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  // Compare the name byte by byte. `repe cmpsb` is not in the arm64
+  // translator's instruction set, and this loop is small enough to stay in it.
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xd2);    // xor r10,r10
+  bindl(ref em, ref labels, cloop);
+  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xea);    // cmp r10,r13
+  pjcc(ref em, ref patches, 0x83, cdone);                  // jae cdone
+  eb(ref em, 0x42); eb(ref em, 0x8a); eb(ref em, 0x14);    // mov dl,[rax+r10]
+  eb(ref em, 0x10);
+  eb(ref em, 0x43); eb(ref em, 0x3a); eb(ref em, 0x14);    // cmp dl,[r12+r10]
+  eb(ref em, 0x14);
+  pjcc(ref em, ref patches, 0x85, next);                   // jne next
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc2);    // inc r10
+  pjmp(ref em, ref patches, cloop);
+  bindl(ref em, ref labels, cdone);
+  eb(ref em, 0x42); eb(ref em, 0x80); eb(ref em, 0x3c);    // cmp byte [rax+r13],'='
+  eb(ref em, 0x28); eb(ref em, 0x3d);
+  pjcc(ref em, ref patches, 0x85, next);                   // jne next
+  eb(ref em, 0x4e); eb(ref em, 0x8d); eb(ref em, 0x64);    // lea r12,[rax+r13+1]
+  eb(ref em, 0x28); eb(ref em, 0x01);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13
+  bindl(ref em, ref labels, sloop);
+  eb(ref em, 0x43); eb(ref em, 0x80); eb(ref em, 0x3c);    // cmp byte [r12+r13],0
+  eb(ref em, 0x2c); eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, found);                  // je found
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc5);    // inc r13
+  pjmp(ref em, ref patches, sloop);
+  bindl(ref em, ref labels, found);
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, next);
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xc6);    // add r14,8
+  eb(ref em, 0x08);
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, missing);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13
+  bindl(ref em, ref labels, build);
+  emit_env_result(ref em, ref labels, ref patches);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// r12 = value bytes, r13 = length; copy into the arena and build the string
+// descriptor. Shared by the envp (POSIX) and Win32 paths.
+pub fn emit_env_result(ref em: Buf, ref labels: List[int],
+                   ref patches: List[int]) {
+  let have = nlabel(ref labels);
+  let nounull = nlabel(ref labels);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);    // mov rdi,r13
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xff);    // cmp rdi,1
+  eb(ref em, 0x01);
+  pjcc(ref em, ref patches, 0x83, have);                   // jae have
+  eb(ref em, 0xbf); e32(ref em, 1);                        // mov edi,1
+  bindl(ref em, ref labels, have);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);    // mov qword [rax-8],1
+  eb(ref em, 0xf8); e32(ref em, 1);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc6);    // mov r14,rax (chars)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);    // mov rdi,rax
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe6);    // mov rsi,r12
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov rcx,r13
+  eb(ref em, 0xfc);                                        // cld
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                      // rep movsb
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xed);    // test r13,r13
+  pjcc(ref em, ref patches, 0x85, nounull);                // jnz nounull
+  eb(ref em, 0x41); eb(ref em, 0xc6); eb(ref em, 0x06);    // mov byte [r14],0
+  eb(ref em, 0x00);
+  bindl(ref em, ref labels, nounull);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,STR_DESC_BYTES
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30);    // mov [rax],r14
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);    // mov [rax+8],r13
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_POOL_B);
+  emit_str_rc_init(ref em);
+}
+
+// Windows: GetEnvironmentVariableW(utf16 name, utf16 value, cap), then
+// WideCharToMultiByte into UTF-8. The name descriptor data is not
+// NUL-terminated, so it is converted as a counted string. Buffers live on the
+// stack: [0,2048) name, [2048,6144) value, [6144,10240) UTF-8.
+fn emit_rt_env_windows(ref em: Buf, ref labels: List[int],
+                       ref patches: List[int]) {
+  let missing = nlabel(ref labels);
+  let build = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);    // sub rsp,12288
+  e32(ref em, 12288);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x27);    // mov r12,[rdi]
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x6f);    // mov r13,[rdi+8]
+  eb(ref em, 0x08);
+  // MultiByteToWideChar(CP_UTF8, 0, name, len, nameW, 1024)
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                      // xor edx,edx
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe0);    // mov r8,r12
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe9);    // mov r9,r13
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);    // sub rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x44);    // lea rax,[rsp+72]
+  eb(ref em, 0x24); eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);    // mov [rsp+0x20],rax
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x28],1024
+  eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 1024);
+  w_call(ref em, SVC_MBTWC);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                      // test eax,eax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  eb(ref em, 0x89); eb(ref em, 0xc0);                      // mov eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0c);    // lea rcx,[rsp]
+  eb(ref em, 0x24);
+  eb(ref em, 0x66); eb(ref em, 0xc7); eb(ref em, 0x04);    // mov word [rcx+rax*2],0
+  eb(ref em, 0x41); eb(ref em, 0x00); eb(ref em, 0x00);
+  // GetEnvironmentVariableW(nameW, valueW, 2048)
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);    // sub rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4c);    // lea rcx,[rsp+72]
+  eb(ref em, 0x24); eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94);    // lea rdx,[rsp+2120]
+  eb(ref em, 0x24); e32(ref em, 2120);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 2048);   // mov r8d,2048
+  w_call(ref em, SVC_GETENV);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x85); eb(ref em, 0xc0);                      // test eax,eax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  eb(ref em, 0x89); eb(ref em, 0xc0);                      // mov eax,eax
+  eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 2048);   // cmp rax,2048
+  pjcc(ref em, ref patches, 0x83, missing);                // jae missing
+  eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xc1);    // mov r9d,eax (chars)
+  // WideCharToMultiByte(CP_UTF8, 0, valueW, chars, utf8, 4096, 0, 0)
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);
+  eb(ref em, 0x31); eb(ref em, 0xd2);                      // xor edx,edx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);    // sub rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x84);    // lea r8,[rsp+2120]
+  eb(ref em, 0x24); e32(ref em, 2120);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84);    // lea rax,[rsp+6216]
+  eb(ref em, 0x24); e32(ref em, 6216);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44);    // mov [rsp+0x20],rax
+  eb(ref em, 0x24); eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x28],4096
+  eb(ref em, 0x24); eb(ref em, 0x28); e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x30],0
+  eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44);    // mov qword [rsp+0x38],0
+  eb(ref em, 0x24); eb(ref em, 0x38); e32(ref em, 0);
+  w_call(ref em, 1005);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,72
+  eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);    // test rax,rax
+  pjcc(ref em, ref patches, 0x84, missing);                // jz missing
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0xa4);    // lea r12,[rsp+6144]
+  eb(ref em, 0x24); e32(ref em, 6144);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc5);    // mov r13,rax
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, missing);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0xa4);    // lea r12,[rsp+6144]
+  eb(ref em, 0x24); e32(ref em, 6144);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);    // xor r13,r13
+  bindl(ref em, ref labels, build);
+  emit_env_result(ref em, ref labels, ref patches);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);    // add rsp,12288
+  e32(ref em, 12288);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// mkdir(path): 0755 on POSIX, CreateDirectoryW on Windows. 0 or -1.
+pub fn emit_rt_mkdir(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0xbe); e32(ref em, 0x1ed);                  // mov esi,0755
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got]
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "mkdir"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    let ok = nlabel(ref labels);
+    pjcc(ref em, ref patches, 0x84, ok);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0 - 1);
+    bindl(ref em, ref labels, ok);
+  } else {
+    eb(ref em, 0xbe); e32(ref em, 0x1ed);                  // mov esi,0755
+    os_num(ref em, SYS_MKDIR);
+    os_enter(ref em);
+  }
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// remove(path): unlink first, then rmdir (DeleteFileW then RemoveDirectoryW on
+// Windows), so one name removes files and empty directories.
+pub fn emit_rt_remove(ref em: Buf, ref labels: List[int],
+                      ref patches: List[int]) {
+  let done = nlabel(ref labels);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got] unlink
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "unlink"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    pjcc(ref em, ref patches, 0x84, done);
+    eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got] rmdir
+    let cg2 = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg2, 2, get(ref g_ext_got, "rmdir"));
+    eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
+    pjcc(ref em, ref patches, 0x84, done);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0 - 1);
+  } else {
+    os_num(ref em, SYS_UNLINK);
+    os_enter(ref em);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+    pjcc(ref em, ref patches, 0x89, done);                 // jns done
+    os_num(ref em, SYS_RMDIR);
+    os_enter(ref em);
+  }
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0xc3);                                        // ret
+}
+
+// Build a NUL-terminated char** from a List[string] in rdi. Returns the array
+// in rax. Each string descriptor is copied because its chars are not
+// guaranteed to be NUL-terminated. Callee-saved registers are restored.

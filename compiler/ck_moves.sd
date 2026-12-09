@@ -1,0 +1,176 @@
+// ck_moves.sd — move/scope tracking state and rules
+// Split from checker.sd by job (2026-12-09); import order in seedc.sd.
+// checker.sd â€” semantic checker (N9 P5) for seedc (module split M2d).
+// Flattened via import. Exposes `compile`, which runs this pass before every
+// emission (`--check` runs it alone and stops); every other rule is private
+// to this module.
+
+// `seedc FILE OUT` and `seedc --check FILE` both run the front end and this
+// pass: fail-closed, every form not covered here is rejected. Type parity and
+// ownership/move rules live in the slices recorded in docs/DEVELOPMENT.md; the
+// pass never emits.
+
+let g_check_mode = 0;
+let g_ck_fn = "";
+let g_ck_line = 0;
+let g_ck_col = 0;
+let g_ck_loops = 0;
+let g_par_depth = 0;
+let g_par_var = "";
+let g_par_decl = Map[string, int]();
+let g_par_marks = List[string]();
+let g_par_written = Map[string, int]();
+let g_par_wlist = List[string]();
+let g_ck_arr_names = List[string]();  // fixed [N]T locals; scoped per function
+let g_ck_arr_types = List[string]();
+let g_ck_arr_start = 0;
+let g_ck_moved = Map[string, int]();  // "<fn>#<scope>#<var>": definitely moved/closed
+let g_ck_maybe = Map[string, int]();  // "<fn>#<scope>#<var>": moved on some path
+let g_ck_rec_names = List[string]();  // moves recorded for the enclosing join
+let g_ck_dead = 0;                    // 1 = branch/operand cannot execute
+let g_ck_scope = 0;                   // current branch/loop scope id
+let g_ck_scope_next = 1;              // next fresh scope id
+let g_ck_scope_stack = List[int]();   // enclosing scope ids
+let g_ck_refparam = Map[string, int]();  // "<fn>#<param>": ref parameter
+
+fn ck_move_key(name: string) -> string {
+  return g_ck_fn + "#" + str(g_ck_scope) + "#" + name;
+}
+
+fn ck_moved_at(scope: int, name: string) -> bool {
+  let k = g_ck_fn + "#" + str(scope) + "#" + name;
+  if has(ref g_ck_moved, k) && get(ref g_ck_moved, k) == 1 {
+    return true;
+  }
+  return has(ref g_ck_maybe, k) && get(ref g_ck_maybe, k) == 1;
+}
+
+// A variable is unusable if it was moved in the current scope or in any
+// enclosing one. Sibling branch scopes are not in the stack, so one branch
+// never sees the other's moves.
+pub fn ck_var_moved(name: string) -> bool {
+  if ck_moved_at(g_ck_scope, name) {
+    return true;
+  }
+  let i = len(g_ck_scope_stack);
+  while i > 0 {
+    i = i - 1;
+    if ck_moved_at(get(ref g_ck_scope_stack, i), name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+pub fn ck_scope_enter() -> int {
+  let old = g_ck_scope;
+  push(ref g_ck_scope_stack, old);
+  g_ck_scope = g_ck_scope_next;
+  g_ck_scope_next = g_ck_scope_next + 1;
+  return old;
+}
+
+pub fn ck_scope_leave(old: int) {
+  g_ck_scope = old;
+  pop(ref g_ck_scope_stack);
+}
+
+pub fn ck_is_refparam(name: string) -> bool {
+  return has(ref g_ck_refparam, g_ck_fn + "#" + name);
+}
+
+// Every move marks the current scope (so a use later in the same branch is
+// caught) and records the name for the enclosing join. Dead code records
+// nothing.
+pub fn ck_rec_move(name: string) {
+  if g_ck_dead != 0 {
+    return;
+  }
+  set(ref g_ck_moved, ck_move_key(name), 1);
+  push(ref g_ck_rec_names, name);
+}
+
+// Called after leaving a construct scope: the moves recorded by its branches
+// become "maybe" in the parent scope and stay in the list for the next join up.
+pub fn ck_maybe_from(start: int) {
+  let i = start;
+  while i < len(g_ck_rec_names) {
+    set(ref g_ck_maybe, ck_move_key(get(ref g_ck_rec_names, i)), 1);
+    i = i + 1;
+  }
+}
+
+pub fn ck_trunc_names(start: int) {
+  while len(g_ck_rec_names) > start {
+    pop(ref g_ck_rec_names);
+  }
+}
+
+// Assigning a fresh value to a moved variable reinitializes it: the ledger
+// entry is cleared in the current scope and the move is dropped from the join
+// record, so a loop that moves a row and then rebinds it is accepted while a
+// loop that moves without rebinding still fails.
+pub fn ck_clear_move(name: string) {
+  set(ref g_ck_moved, ck_move_key(name), 0);
+  let kept = List[string]();
+  let i = 0;
+  while i < len(g_ck_rec_names) {
+    if get(ref g_ck_rec_names, i) != name {
+      push(ref kept, get(ref g_ck_rec_names, i));
+    }
+    i = i + 1;
+  }
+  g_ck_rec_names = kept;
+}
+
+// True while any move recorded at or after `start` is still live (the variable
+// was not rebound since). Used by the loop join instead of a raw list length.
+pub fn ck_active_moves(start: int) -> bool {
+  let i = start;
+  while i < len(g_ck_rec_names) {
+    let k = ck_move_key(get(ref g_ck_rec_names, i));
+    if has(ref g_ck_moved, k) && get(ref g_ck_moved, k) == 1 {
+      return true;
+    }
+    if has(ref g_ck_maybe, k) && get(ref g_ck_maybe, k) == 1 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Moves of an arm-local binding must not reach the match join: the binding
+// dies with the arm, and a later variable may reuse the name.
+pub fn ck_drop_set(start: int, ref names: List[string]) {
+  let kept = List[string]();
+  let i = 0;
+  while i < len(g_ck_rec_names) {
+    let nm = get(ref g_ck_rec_names, i);
+    let drop = false;
+    if i >= start {
+      let j = 0;
+      while j < len(names) {
+        if get(ref names, j) == nm {
+          drop = true;
+        }
+        j = j + 1;
+      }
+    }
+    if !drop {
+      push(ref kept, nm);
+    }
+    i = i + 1;
+  }
+  while len(g_ck_rec_names) > 0 {
+    pop(ref g_ck_rec_names);
+  }
+  i = 0;
+  while i < len(kept) {
+    push(ref g_ck_rec_names, get(ref kept, i));
+    i = i + 1;
+  }
+}
+// g_fn_effect is declared in seedc.sd: codegen.sd is imported before this
+// module and reads it, and the stage-0 binds globals at parse time.
+

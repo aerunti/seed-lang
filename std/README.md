@@ -14,10 +14,10 @@ a target module is the part a program opts into.
 
 | Module | Contents | Status |
 |---|---|---|
-| `std.isa` | AES-NI, PCLMULQDQ, carryless multiply, signed shift, unaligned 64-bit loads/stores | provisional: global builtins |
+| `std.isa` | AES-NI, PCLMULQDQ, carryless multiply, signed shift, unaligned 64-bit loads/stores | implemented: `import "std.isa";` |
 | `std.mem` | bulk copy/fill/XOR/compare and big-endian load/store, lowered to SSE2/AVX2 | planned: currently part of `std.isa` names |
-| `std.os` | sockets, UDP, DNS primitives, directory listing, monotonic clock, `openat2` | provisional: global builtins |
-| `std.bare` | ATA sector read/write for the bare-metal target | provisional: global builtins |
+| `std.os` | sockets, UDP, DNS primitives, directory listing, clocks, sleep | implemented: `import "std.os";` |
+| `std.bare` | ATA sector read/write for the bare-metal target | implemented: `import "std.bare";` |
 
 ## Rules
 
@@ -33,19 +33,16 @@ a target module is the part a program opts into.
    module may wrap them in a safe API, but it must document the contract and
    the fallback.
 
-## Provisional shape
+## Import shape (implemented)
 
-The compiler still accepts the names globally. The end state is:
-
-```seed
-import "std/isa";        // resolves seed-lang/std/isa.sd
-unsafe { isa.aes_encrypt_blocks(ref states, ref keys); }
-```
-
-When the import-path resolver lands, the global names are removed from the
-checker in the same slice that moves the last consumer. Until then, this file
-and `spec/target-abi.txt` are the reviewed contract that keeps the language
-small.
+`import "std.os";` (likewise `std.isa`, `std.bare`) is a virtual module
+resolved by the compiler — there is no `std/os.sd` file. The import enables
+that module's names for the whole program; calling one without the import
+is a check error that names the module to add. Names stay unqualified in
+this slice (`net_listen(...)`, not `os.net_listen(...)`); namespaced calls
+remain a possible future tightening, as does per-file scoping of the
+enable (today any file's import enables the module program-wide, so
+library files carry their own import to stay honest standalone).
 
 ## SIMD position
 

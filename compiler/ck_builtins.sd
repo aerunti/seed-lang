@@ -1,0 +1,344 @@
+// ck_builtins.sd — target-module gate, builtin identity/arity tables
+// Split from checker.sd by job (2026-12-09); import order in seedc.sd.
+pub fn ck_target_module(n: string) -> string {
+  if n == "aesni_encrypt_blocks" || n == "clmul64" || n == "clmul64x3" ||
+     n == "ghash_table_rows_xor_window" || n == "gcm_counter_blocks" ||
+     n == "xor_bytes3" || n == "xor_bytes16_at" || n == "umul128" ||
+     n == "sar64" || n == "load64le" || n == "load64be" ||
+     n == "store64be" {
+    return "std.isa";
+  }
+  if n == "net_listen" || n == "net_listen6" || n == "net_udp_bind" ||
+     n == "net_udp_bind6" || n == "net_udp_recv_from6" ||
+     n == "net_udp_send_to6" || n == "net_udp_recv_from" ||
+     n == "net_udp_send_to" || n == "net_accept" ||
+     n == "net_wait_readable" || n == "net_dup" ||
+     n == "net_accept_wait" || n == "net_accept_wait_signal" ||
+     n == "net_connect" || n == "net_connect6" || n == "net_read" ||
+     n == "net_try_read" || n == "net_try_write" ||
+     n == "net_set_timeout" || n == "net_udp_exchange" ||
+     n == "net_udp_exchange6" || n == "net_udp_exchange_timeout" ||
+     n == "net_udp_exchange6_timeout" || n == "net_random_u16" ||
+     n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
+     n == "sleep_ms" || n == "read_dir" || n == "try_read_file_beneath" {
+    return "std.os";
+  }
+  if n == "disk_byte" || n == "disk_set_byte" { return "std.bare"; }
+  return "";
+}
+
+pub fn ck_std_enabled(mod: string) -> bool {
+  if mod == "std.os" { return g_std_os == 1; }
+  if mod == "std.isa" { return g_std_isa == 1; }
+  return g_std_bare == 1;
+}
+
+pub fn is_ck_builtin(n: string) -> bool {
+  return n == "aesni_encrypt_blocks" || n == "xor_bytes16_at" ||
+    n == "ghash_table_rows_xor_window" || n == "clmul64" || n == "clmul64x3" || n == "sar64" ||
+    n == "load64le" || n == "load64be" || n == "store64be" || n == "xor_bytes3" ||
+    n == "gcm_counter_blocks" || n == "umul128" ||
+    n == "die" || n == "exit" || n == "read_file" || n == "write_file" ||
+    n == "len" || n == "byte_at" || n == "str" || n == "rune" ||
+    n == "int" || n == "u8" || n == "bytes" || n == "buffer" ||
+    n == "open" || n == "try_open" || n == "try_close" ||
+    n == "try_read_file" || n == "write" || n == "close" || n == "is_open" ||
+    n == "file_exists" || n == "read_line" ||
+    n == "env" || n == "cwd" || n == "chdir" ||
+    n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
+    n == "process_run" || n == "process_capture" ||
+    n == "process_run_timeout" || n == "process_status" ||
+    n == "try_read_file_beneath" ||
+    n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
+    n == "get" || n == "set" || n == "has" || n == "key_at" ||
+    n == "value_at" || n == "append_u8" || n == "append_bytes" ||
+    n == "args" || n == "print" || n == "mem_live" || n == "mem_peak" ||
+    n == "disk_byte" || n == "disk_set_byte" ||
+    n == "read_dir" || n == "net_listen" || n == "net_listen6" ||
+    n == "net_udp_bind" ||
+    n == "net_udp_recv_from" ||
+    n == "net_udp_send_to" ||
+    n == "net_udp_bind6" ||
+    n == "net_udp_recv_from6" ||
+    n == "net_udp_send_to6" ||
+    n == "net_accept" || n == "net_connect" || n == "net_connect6" ||
+    n == "net_dup" || n == "net_accept_wait" ||
+    n == "net_accept_wait_signal" ||
+    n == "net_read" || n == "net_try_read" ||
+    n == "net_try_write" ||
+    n == "net_set_timeout" || n == "net_wait_readable" ||
+    n == "net_udp_exchange" || n == "net_udp_exchange6" ||
+    n == "net_udp_exchange_timeout" || n == "net_udp_exchange6_timeout" ||
+    n == "net_random_u16" || n == "clock_monotonic_ms" ||
+    n == "clock_epoch_ms" || n == "sleep_ms" ||
+    n == "task_mark" || n == "task_pending" || n == "task_join_last" ||
+    n == "task_join_any" || n == "task_any_ready" ||
+    n == "bytes_ptr" || n == "file_fd" ||
+    n == "string_from_bytes" ||
+    n == "clone";
+}
+
+pub fn ck_defined(name: string, ref slots: Map[string, int]) -> bool {
+  return has(ref slots, name) || has(ref g_gtag, name) ||
+    has(ref g_const, name);
+}
+
+pub fn ck_node_line(id: int, ref nodes: List[Node]) -> int {
+  if id < 0 || id >= len(nodes) {
+    return 0;
+  }
+  let n = get(ref nodes, id);
+  if n.line > 0 {
+    return n.line;
+  }
+  let kids = n.kids;
+  if len(kids) > 0 {
+    return ck_node_line(get(ref kids, 0), ref nodes);
+  }
+  return 0;
+}
+
+pub fn ck_node_col(id: int, ref nodes: List[Node]) -> int {
+  if id < 0 || id >= len(nodes) {
+    return 0;
+  }
+  let n = get(ref nodes, id);
+  if n.line > 0 {
+    return n.col;
+  }
+  let kids = n.kids;
+  if len(kids) > 0 {
+    return ck_node_col(get(ref kids, 0), ref nodes);
+  }
+  return 0;
+}
+
+pub fn ck_loc() -> string {
+  if g_ck_line > 0 {
+    return " line " + str(g_ck_line) + ", column " + str(g_ck_col) + ":";
+  }
+  return "";
+}
+
+pub fn ck_undef(name: string) {
+  die("seedc: check:" + ck_loc() + " undefined variable '" + name +
+      "' in '" + g_ck_fn + "'");
+}
+
+pub fn par_outer(name: string) -> bool {
+  if g_par_depth == 0 {
+    return false;
+  }
+  if !has(ref g_par_decl, name) {
+    return false;
+  }
+  return get(ref g_par_decl, name) < g_par_depth;
+}
+
+pub fn par_root(id: int, ref nodes: List[Node]) -> string {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    return n.name;
+  }
+  if n.kind == N_INDEX || n.kind == N_FIELD {
+    let ks = n.kids;
+    return par_root(get(ref ks, 0), ref nodes);
+  }
+  return "";
+}
+
+// C4: the iterable of `for-in` must not be mutated by its own body. A call to a
+// mutating builtin, an indexed assignment or an assignment to the whole
+// container is refused. Mutation through a user function that takes the
+// container by `ref` is not detected here (documented limit).
+fn ck_for_root(id: int, rootv: string, rootf: string,
+               ref nodes: List[Node]) -> bool {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    return rootf == "" && n.name == rootv;
+  }
+  if n.kind == N_FIELD {
+    if rootf == "" { return false; }
+    let fk = n.kids;
+    let fb = get(ref nodes, get(ref fk, 0));
+    return fb.kind == N_VAR && fb.name == rootv && n.name == rootf;
+  }
+  if n.kind == N_INDEX || n.kind == N_SLICE {
+    let ik = n.kids;
+    return ck_for_root(get(ref ik, 0), rootv, rootf, ref nodes);
+  }
+  return false;
+}
+
+pub fn ck_for_scan(id: int, rootv: string, rootf: string,
+               ref nodes: List[Node]) {
+  let n = get(ref nodes, id);
+  let label = rootv;
+  if rootf != "" { label = rootv + "." + rootf; }
+  if n.kind == N_CALL && len(n.kids) > 0 &&
+     (n.name == "push" || n.name == "pop" || n.name == "remove_at" ||
+      n.name == "set") {
+    let ak = n.kids;
+    if ck_for_root(get(ref ak, 0), rootv, rootf, ref nodes) {
+      die("seedc: check: '" + n.name + "' mutates '" + label +
+          "' inside its own for loop in '" + g_ck_fn + "'");
+    }
+  }
+  if n.kind == N_INDEXSET && rootf == "" && n.name == rootv {
+    die("seedc: check: assignment mutates '" + label +
+        "' inside its own for loop in '" + g_ck_fn + "'");
+  }
+  if n.kind == N_ASSIGN && len(n.kids) > 0 {
+    let ak = n.kids;
+    if ck_for_root(get(ref ak, 0), rootv, rootf, ref nodes) {
+      die("seedc: check: assignment mutates '" + label +
+          "' inside its own for loop in '" + g_ck_fn + "'");
+    }
+  }
+  let nk = n.kids;
+  let i = 0;
+  while i < len(nk) {
+    ck_for_scan(get(ref nk, i), rootv, rootf, ref nodes);
+    i = i + 1;
+  }
+}
+
+pub fn par_first_idx(id: int, ref nodes: List[Node]) -> string {
+  let n = get(ref nodes, id);
+  if n.kind != N_INDEX {
+    return "";
+  }
+  let ks = n.kids;
+  let b = get(ref nodes, get(ref ks, 0));
+  if b.kind == N_VAR {
+    let iv = get(ref nodes, get(ref ks, 1));
+    if iv.kind == N_VAR {
+      return iv.name;
+    }
+    return "";
+  }
+  return par_first_idx(get(ref ks, 0), ref nodes);
+}
+
+pub fn ck_ref_builtin(n: string) -> bool {
+  return n == "push" || n == "pop" || n == "remove_at" || n == "get" || n == "set" ||
+    n == "has" || n == "key_at" || n == "value_at" ||
+    n == "append_u8" || n == "append_bytes";
+}
+
+// Builtins are not in g_farity; this table is their arity, so a missing or
+// extra argument is refused by the checker instead of reaching the emitter.
+pub fn ck_builtin_arity(name: string, k: int) {
+  let want = -1;
+  if name == "aesni_encrypt_blocks" {
+    want = 2;
+  } else if name == "xor_bytes16_at" || name == "clmul64" {
+    want = 3;
+  } else if name == "clmul64x3" {
+    want = 7;
+  } else if name == "sar64" {
+    want = 2;
+  } else if name == "load64le" || name == "load64be" {
+    want = 2;
+  } else if name == "store64be" {
+    want = 3;
+  } else if name == "xor_bytes3" {
+    want = 4;
+  } else if name == "gcm_counter_blocks" {
+    want = 3;
+  } else if name == "umul128" {
+    want = 4;
+  } else if name == "ghash_table_rows_xor_window" {
+    want = 7;
+  } else if name == "die" || name == "exit" || name == "read_file" || name == "len" ||
+     name == "str" || name == "rune" || name == "int" || name == "u8" ||
+     name == "bytes" || name == "buffer" || name == "close" ||
+     name == "try_close" || name == "try_read_file" ||
+     name == "is_open" || name == "pop" || name == "print" ||
+     name == "file_exists" ||
+     name == "env" || name == "chdir" ||
+     name == "mkdir" || name == "remove" || name == "stat" ||
+     name == "process_run" || name == "process_capture" ||
+     name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
+     name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
+     name == "net_dup" ||
+     name == "clone" {
+    want = 1;
+  } else if name == "write_file" || name == "open" || name == "try_open" ||
+            name == "rename" ||
+            name == "try_read_file_beneath" ||
+            name == "write" || name == "byte_at" || name == "poke" ||
+            name == "outb" ||
+            name == "push" || name == "remove_at" || name == "get" || name == "has" ||
+            name == "key_at" || name == "value_at" ||
+            name == "append_u8" || name == "append_bytes" ||
+            name == "net_read" || name == "net_try_read" ||
+            name == "net_try_write" || name == "net_set_timeout" {
+    want = 2;
+  } else if name == "net_wait_readable" {
+    want = 3;
+  } else if name == "net_udp_bind" {
+    want = 2;
+  } else if name == "net_udp_bind6" {
+    want = 2;
+  } else if name == "net_udp_recv_from" {
+    want = 2;
+  } else if name == "net_udp_send_to" {
+    want = 4;
+  } else if name == "net_udp_recv_from6" {
+    want = 2;
+  } else if name == "net_udp_send_to6" {
+    want = 4;
+  } else if name == "process_run_timeout" {
+    want = 2;
+  } else if name == "net_accept_wait" {
+    want = 2;
+  } else if name == "net_accept_wait_signal" {
+    want = 3;
+  } else if name == "set" || name == "disk_set_byte" {
+    want = 3;
+  } else if name == "disk_byte" {
+    want = 2;
+  } else if name == "net_udp_exchange" || name == "net_udp_exchange6" {
+    want = 4;
+  } else if name == "net_udp_exchange_timeout" ||
+            name == "net_udp_exchange6_timeout" {
+    want = 5;
+  } else if name == "net_random_u16" || name == "args" ||
+            name == "mem_live" || name == "mem_peak" ||
+            name == "read_line" || name == "cwd" || name == "process_status" ||
+     name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
+     name == "task_mark" {
+    want = 0;
+  } else if name == "task_pending" || name == "task_join_last" ||
+            name == "task_join_any" || name == "task_any_ready" ||
+            name == "sleep_ms" {
+    want = 1;
+  }
+  if (name == "net_listen" || name == "net_listen6" ||
+      name == "net_connect" || name == "net_connect6") && k == 2 {
+    want = 2;
+  }
+  if want >= 0 && k != want {
+    die("seedc: check: '" + name + "' expects " + str(want) +
+        " argument(s) in '" + g_ck_fn + "'");
+  }
+}
+
+pub fn is_raw_builtin(n: string) -> bool {
+  return n == "peek8" || n == "peek64" || n == "poke8" || n == "poke64" ||
+    n == "bytes_ptr" || n == "file_fd" || n == "syscall";
+}
+
+pub fn ck_ptr_index() {
+  if g_par_depth > 0 {
+    die("seedc: check: pointer indexing is not allowed inside a parallel loop");
+  }
+  die("seedc: check: pointer indexing is not supported; use explicit dereference");
+}
+
+pub fn spawn_param_ok(t: string) -> bool {
+  return t == "" || t == "int" || t == "bool" || t == "string" ||
+         t == "rune" || t == "file";
+}
+

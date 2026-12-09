@@ -1,0 +1,476 @@
+// rt_alloc.sd — arena allocation and scope-scan stubs
+// Split from runtime.sd by job (2026-12-09); import order in seedc.sd.
+pub fn emit_arena_lock(ref em: Buf, ref labels: List[int],
+                       ref patches: List[int], base: int) {
+  let retry = nlabel(ref labels);
+  let invalid = nlabel(ref labels);
+  let acquired = nlabel(ref labels);
+  bindl(ref em, ref labels, retry);
+  eb(ref em, 0xb9); e32(ref em, 1);
+  eb(ref em, 0x48 + base / 8); eb(ref em, 0x87);
+  eb(ref em, 0x48 + base % 8); eb(ref em, 40);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+  pjcc(ref em, ref patches, 0x84, acquired);
+  eb(ref em, 0xf3); eb(ref em, 0x90);
+  pjmp(ref em, ref patches, retry);
+  bindl(ref em, ref labels, acquired);
+}
+
+pub fn emit_arena_unlock(ref em: Buf, base: int) {
+  eb(ref em, 0x48 + base / 8); eb(ref em, 0xc7);
+  eb(ref em, 0x40 + base % 8); eb(ref em, 40); e32(ref em, 0);
+}
+
+pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
+                 cursor_off: int) {
+  // Linux worker tasks need room for bounded protocol buffers and their
+  // transient copies. Keep the tighter static budget for bare-metal images.
+  let task_chunk_max = 524288;
+  if g_bare != 1 { task_chunk_max = 8388608; }
+  let retry = nlabel(ref labels);
+  let grow = nlabel(ref labels);
+  let size_ok = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  bindl(ref em, ref labels, retry);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xff);     // test rdi,rdi
+  pjcc(ref em, ref patches, 0x88, fail);                    // js negative size
+  // P4: every allocation carries a 16-byte header {size_total, state} and the
+  // returned pointer is the payload. size_total = round16(request)+16, so a
+  // zero request is a bare header and headers never overlap.
+  eb(ref em, 0x57);                                         // push rdi (ABI keeps it)
+  eb(ref em, 0x52);                                         // push rdx
+  emit_desk_load(ref em, ref patches, 0x48, 0x15);                // mov rdx,[desk]
+  emit_arena_lock(ref em, ref labels, ref patches, REG_RDX);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf9);     // mov rcx,rdi
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc1);     // add rcx,16
+  eb(ref em, 0x10);
+  pjcc(ref em, ref patches, 0x82, fail);                    // jc overflow
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc1);     // add rcx,15
+  eb(ref em, 0x0f);
+  pjcc(ref em, ref patches, 0x82, fail);                    // jc overflow
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xe1);     // and rcx,-16
+  e32(ref em, 0 - 16);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x02);     // mov rax,[rdx] (cursor)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);     // mov rdi,rax
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xcf);     // add rdi,rcx (payload end)
+  pjcc(ref em, ref patches, 0x82, fail);                    // jc overflow
+  eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x7a);     // cmp rdi,[rdx+8] (end)
+  eb(ref em, 0x08);
+  pjcc(ref em, ref patches, 0x87, grow);                    // ja arena exhausted: grow
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x3a);     // mov [rdx],rdi (new cursor)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08);     // mov [rax],rcx (size_total)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
+  eb(ref em, 0x08); e32(ref em, 0);                         //   [rax+8],0 (state)
+  emit_arena_unlock(ref em, REG_RDX);
+  eb(ref em, 0x5a);                                         // pop rdx
+  eb(ref em, 0x5f);                                         // pop rdi
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0);     // add rax,16 (payload)
+  eb(ref em, 0x10);
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, grow);
+  // The fast path pushed rdi and rdx; the retry re-enters it, so undo both
+  // here or the stack drifts by 8 bytes on every grow (found by the 3000-term
+  // chain in make limits: the retry popped the wrong word and the program
+  // crashed).
+  eb(ref em, 0x5a);                                         // pop rdx
+  eb(ref em, 0x5f);                                         // pop rdi
+  // B3: a task whose CURRENT segment holds nothing live reuses it instead of
+  // carving another. Without this the segment-sized allocation inside a loop
+  // body is fatal to its own scope mark: the carve bumps the desk region word,
+  // the scan at the scope exit then refuses (region != mark region, S2), the
+  // cursor never rewinds, and every turn of the loop carves a fresh segment
+  // until the cumulative `used` cap panics -- about 110 turns of a 70 KiB
+  // buffer, which is the MeshProxies worker's death after ~41 minutes. The
+  // proof here is the same one the scan uses, header by header, so it needs no
+  // mark and no region: every allocation between the segment's usable start
+  // and the cursor must carry state -1 and a sane in-segment size. The rewind
+  // stays inside one mapped range, so no region bump is needed and older marks
+  // keep the behaviour they already had.
+  let reuse = nlabel(ref labels);
+  let no_reuse = nlabel(ref labels);
+  let no_reuse_pop = nlabel(ref labels);
+  let rewind = nlabel(ref labels);
+  // rdx was just popped back to the CALLER's value, so the desk comes from TLS:
+  // rcx = segment, rax = desk, r8 = segment end, r9 = header cursor, r11 = next.
+  emit_desk_load(ref em, ref patches, 0x48, 0x05);           // mov rax,[desk]
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x48);      // mov rcx,[rax+72] (segment)
+  eb(ref em, 0x48);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);      // test rcx,rcx
+  pjcc(ref em, ref patches, 0x84, no_reuse);                 // je: the main desk
+  eb(ref em, 0x41); eb(ref em, 0x50);                       // push r8
+  eb(ref em, 0x41); eb(ref em, 0x51);                       // push r9
+  eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10
+  eb(ref em, 0x41); eb(ref em, 0x53);                       // push r11
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x41);     // mov r8,[rcx+8] (segment size)
+  eb(ref em, 0x08);
+  eb(ref em, 0x4c); eb(ref em, 0x03); eb(ref em, 0xc1);     // add r8,rcx (segment end)
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x49);     // lea r9,[rcx+16] (p)
+  eb(ref em, 0x10);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov r10,8192 (walk cap)
+  e32(ref em, 8192);
+  bindl(ref em, ref labels, reuse);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xca);     // dec r10
+  pjcc(ref em, ref patches, 0x84, no_reuse_pop);             // jz: give up, carve
+  eb(ref em, 0x4c); eb(ref em, 0x3b); eb(ref em, 0x08);     // cmp r9,[rax] (p, cursor)
+  pjcc(ref em, ref patches, 0x83, rewind);                  // jae rewind (p >= cursor)
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0x79);     // cmp qword
+  eb(ref em, 0x08); eb(ref em, 0xff);                       //   [r9+8],-1 (state)
+  pjcc(ref em, ref patches, 0x85, no_reuse_pop);             // jne: something is alive
+  eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x19);     // mov r11,[r9] (size_total)
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xfb);     // cmp r11,16
+  eb(ref em, 0x10);
+  pjcc(ref em, ref patches, 0x82, no_reuse_pop);             // jb malformed
+  eb(ref em, 0x49); eb(ref em, 0xf7); eb(ref em, 0xc3);     // test r11,15
+  e32(ref em, 15);
+  pjcc(ref em, ref patches, 0x85, no_reuse_pop);             // jnz unaligned
+  eb(ref em, 0x4d); eb(ref em, 0x01); eb(ref em, 0xcb);     // add r11,r9 (next header)
+  eb(ref em, 0x4d); eb(ref em, 0x3b); eb(ref em, 0xd8);     // cmp r11,r8
+  pjcc(ref em, ref patches, 0x87, no_reuse_pop);             // ja past this segment
+  eb(ref em, 0x4c); eb(ref em, 0x3b); eb(ref em, 0x18);     // cmp r11,[rax]
+  pjcc(ref em, ref patches, 0x87, no_reuse_pop);             // ja past the cursor
+  eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0xcb);     // mov r9,r11
+  pjmp(ref em, ref patches, reuse);
+  bindl(ref em, ref labels, rewind);
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x59);     // lea r11,[rcx+16]
+  eb(ref em, 0x10);
+  eb(ref em, 0x4c); eb(ref em, 0x3b); eb(ref em, 0x18);     // cmp r11,[rax]
+  pjcc(ref em, ref patches, 0x83, no_reuse_pop);             // jae: already rewound, no loop
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x18);     // mov [rax],r11 (cursor = usable start)
+  eb(ref em, 0x41); eb(ref em, 0x5b);                       // pop r11
+  eb(ref em, 0x41); eb(ref em, 0x5a);                       // pop r10
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9
+  eb(ref em, 0x41); eb(ref em, 0x58);                       // pop r8
+  emit_arena_unlock(ref em, REG_ACC);
+  pjmp(ref em, ref patches, retry);
+  bindl(ref em, ref labels, no_reuse_pop);
+  eb(ref em, 0x41); eb(ref em, 0x5b);                       // pop r11
+  eb(ref em, 0x41); eb(ref em, 0x5a);                       // pop r10
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9
+  eb(ref em, 0x41); eb(ref em, 0x58);                       // pop r8
+  bindl(ref em, ref labels, no_reuse);
+  if g_windows == 1 {
+    let no_commit = nlabel(ref labels);
+    let commit_failed = nlabel(ref labels);
+    // A main desk may already own a reserved VirtualAlloc range whose next
+    // 64 KiB is not committed yet. Extend its writable frontier before asking
+    // Windows for another reservation. Tasks have growable=0 and skip here.
+    eb(ref em, 0x57); eb(ref em, 0x56); eb(ref em, 0x52);
+    eb(ref em, 0x41); eb(ref em, 0x50); eb(ref em, 0x41); eb(ref em, 0x51);
+    eb(ref em, 0x41); eb(ref em, 0x52); eb(ref em, 0x41); eb(ref em, 0x53);
+    eb(ref em, 0x53);                                         // preserve rbx
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfe);   // rsi=request size
+    emit_desk_load(ref em, ref patches, 0x48, 0x05);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc3);   // rbx=desk
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x7b); eb(ref em, 16); eb(ref em, 0);
+    pjcc(ref em, ref patches, 0x84, no_commit);              // task desk
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x7b); eb(ref em, 8); // rdi=committed end
+    w_lea(ref em, 0x48, 0x05, w_reserved_end_off);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x08);   // rcx=reserved end
+    eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xf9);   // cmp rcx,rdi
+    pjcc(ref em, ref patches, 0x86, no_commit);              // no uncommitted range
+    // Commit only the aligned range needed for this allocation. Small bumps
+    // still commit at least one 64 KiB granule; a single large buffer does not
+    // require thousands of one-granule VirtualAlloc calls.
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf1); // rcx=request bytes
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc1); eb(ref em, 16);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc1); eb(ref em, 15);
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xe1); e32(ref em, 0 - 16);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x03); // rax=cursor
+    eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc8); // rax+=size_total
+    eb(ref em, 0x48); eb(ref em, 0x2b); eb(ref em, 0x43); eb(ref em, 8); // rax-=committed end
+    eb(ref em, 0x48); eb(ref em, 0x05); e32(ref em, VA_COMMIT_CHUNK - 1);
+    eb(ref em, 0x48); eb(ref em, 0x25); e32(ref em, 0 - VA_COMMIT_CHUNK);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc6); // rsi=needed aligned bytes
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, MMAP_PROT_RW);
+    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2); e32(ref em, MMAP_FLAGS_PRIV_ANON);
+    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1);
+    eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);
+    os_service(SYS_MMAP); os_enter(ref em);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+    pjcc(ref em, ref patches, 0x88, commit_failed);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x43); eb(ref em, 8); // desk.end=new frontier
+    emit_arena_unlock(ref em, REG_DIV);                        // the bump path owns this lock (rbx)
+    eb(ref em, 0x5b);
+    eb(ref em, 0x41); eb(ref em, 0x5b); eb(ref em, 0x41); eb(ref em, 0x5a);
+    eb(ref em, 0x41); eb(ref em, 0x59); eb(ref em, 0x41); eb(ref em, 0x58);
+    eb(ref em, 0x5a); eb(ref em, 0x5e); eb(ref em, 0x5f);
+    pjmp(ref em, ref patches, retry);
+    bindl(ref em, ref labels, commit_failed);
+    eb(ref em, 0x5b);
+    eb(ref em, 0x41); eb(ref em, 0x5b); eb(ref em, 0x41); eb(ref em, 0x5a);
+    eb(ref em, 0x41); eb(ref em, 0x59); eb(ref em, 0x41); eb(ref em, 0x58);
+    eb(ref em, 0x5a); eb(ref em, 0x5e); eb(ref em, 0x5f);
+    pjmp(ref em, ref patches, fail);
+    bindl(ref em, ref labels, no_commit);
+    eb(ref em, 0x5b);
+    eb(ref em, 0x41); eb(ref em, 0x5b); eb(ref em, 0x41); eb(ref em, 0x5a);
+    eb(ref em, 0x41); eb(ref em, 0x59); eb(ref em, 0x41); eb(ref em, 0x58);
+    eb(ref em, 0x5a); eb(ref em, 0x5e); eb(ref em, 0x5f);
+  }
+  // Only the main desk may mmap; tasks reserve bounded segments from their parent.
+  emit_desk_load(ref em, ref patches, 0x48, 0x05);                // mov rax,[desk]
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x78);     // cmp qword [rax+16],0
+  eb(ref em, 0x10); eb(ref em, 0x00);
+  let gok = nlabel(ref labels);
+  pjcc(ref em, ref patches, 0x85, gok);                     // jnz gok (may grow)
+  eb(ref em, 0x52);
+  eb(ref em, 0x41); eb(ref em, 0x50);
+  eb(ref em, 0x41); eb(ref em, 0x51);
+  // N5.2 S11: a task's arena is a chain of SIZED segments. The size is
+  // max(TASK_CHUNK, round_up(request + 16)), so a 400-byte task takes 64 KiB and a
+  // single buffer(200000) gets a segment that actually holds it (the fixed-size
+  // attempt looped to the cap here). The header is {previous segment, size}; the
+  // free list is head-only first-fit, which is enough because segments go back only
+  // to the arena that carved them.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 0x40);
+  // mov rcx,[rax+64] (used)
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);     // cmp rcx,TASK_CHUNK_MAX
+  e32(ref em, task_chunk_max);
+  pjcc(ref em, ref patches, 0x83, fail);                    // jae fail (cap reached)
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x40);     // mov r8,[rax+56] (parent desk)
+  eb(ref em, 0x38);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);     // test r8,r8
+  pjcc(ref em, ref patches, 0x84, fail);                     // je fail (no parent)
+  // wanted size in r9 = max(TASK_CHUNK, round_up(rdi+16, 4096))
+  // REX.WR (4c) for an r9 destination: 0x48 would write rcx, and the size then
+  // collapsed to the 64 KiB floor (a 600 KB request "succeeded").
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x8f);     // lea r9,[rdi+16]
+  e32(ref em, 16);
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xc1);     // add r9,4095
+  e32(ref em, 4095);
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xe1);     // and r9,-4096
+  e32(ref em, 0 - 4096);
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xf9);     // cmp r9,TASK_CHUNK
+  e32(ref em, TASK_CHUNK);
+  let sz_ok = nlabel(ref labels);
+  pjcc(ref em, ref patches, 0x83, sz_ok);                    // jae sz_ok
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1);     // mov r9,TASK_CHUNK
+  e32(ref em, TASK_CHUNK);
+  bindl(ref em, ref labels, sz_ok);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xca);
+  eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0x50); eb(ref em, 64);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa); e32(ref em, task_chunk_max);
+  pjcc(ref em, ref patches, 0x87, fail);
+  // One lock protects both free-list ownership and parent cursor/region changes.
+  emit_arena_lock(ref em, ref labels, ref patches, REG_R8);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 48);
+  let pop_bump = nlabel(ref labels);
+  let got = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
+  pjcc(ref em, ref patches, 0x84, pop_bump);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x51); eb(ref em, 8);
+  eb(ref em, 0x4c); eb(ref em, 0x39); eb(ref em, 0xca);
+  pjcc(ref em, ref patches, 0x82, pop_bump);
+  eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0x50); eb(ref em, 64);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa); e32(ref em, task_chunk_max);
+  pjcc(ref em, ref patches, 0x87, pop_bump);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x11);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x50); eb(ref em, 48);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x49); eb(ref em, 8);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc8);
+  pjmp(ref em, ref patches, got);
+  bindl(ref em, ref labels, pop_bump);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xca);
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xca);
+  pjcc(ref em, ref patches, 0x82, fail);
+  eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x50); eb(ref em, 8);
+  pjcc(ref em, ref patches, 0x87, fail);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x10);
+  // P4: the carve publishes task-segment bytes inside the parent's arena ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
+  // segment headers and free-list words, not alloc headers. The parent's
+  // region bump (same critical section) makes every parent mark refuse to
+  // scan from now on; the parent scan holding this lock cannot run
+  // concurrently with the carve.
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0x40);     // inc qword
+  eb(ref em, 0x58);                                         //   [r8+88] (parent region)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc8);
+  bindl(ref em, ref labels, got);
+  emit_arena_unlock(ref em, REG_R8);
+  // header: [base] = current segment (the link), [base+8] = size; usable starts +16
+  emit_desk_load(ref em, ref patches, 0x48, 0x15);           // mov rdx,[desk] (this task)
+  // P4: the task's own cursor jumped to another segment; a helper running on
+  // this thread holds marks against the old address range, so bump this
+  // desk's region too. Task-private word: only this thread writes its desk.
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0x42);     // inc qword
+  eb(ref em, 0x58);                                         //   [rdx+88] (task region)
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4a); eb(ref em, 72);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x08);     // mov [rax],rcx (link)
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x48);     // mov [rax+8],r9 (size)
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4a); eb(ref em, 80);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  let first_ok = nlabel(ref labels);
+  pjcc(ref em, ref patches, 0x85, first_ok);                 // jnz first_ok
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x42);     // mov [rdx+80],rax (first = base)
+  eb(ref em, 0x50);
+  bindl(ref em, ref labels, first_ok);
+  // new cursor = base+16, end = base+size
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x48);     // lea rcx,[rax+16]
+  eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0a);     // mov [rdx],rcx (cursor)
+  // lea rcx,[rax+r9]: REX.WX (4a), SIB 08 = index r9, base rax
+  eb(ref em, 0x4a); eb(ref em, 0x8d); eb(ref em, 0x0c); eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4a);     // mov [rdx+8],rcx (end)
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x42);     // mov [rdx+72],rax (current seg)
+  eb(ref em, 0x48);
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0x4a);     // add [rdx+64],r9 (used)
+  eb(ref em, 0x40);
+  emit_arena_unlock(ref em, REG_RDX);
+  eb(ref em, 0x41); eb(ref em, 0x59);
+  eb(ref em, 0x41); eb(ref em, 0x58);
+  eb(ref em, 0x5a);
+  pjmp(ref em, ref patches, retry);                          // bump again
+  bindl(ref em, ref labels, gok);
+  // Reserve a fresh anonymous region and retry the bump there.
+  // Fail-closed: MAP_FAILED from the kernel still panics.
+  eb(ref em, 0x57);                                         // push rdi (size)
+  eb(ref em, 0x56);                                         // push rsi
+  eb(ref em, 0x52);                                         // push rdx
+  eb(ref em, 0x41); eb(ref em, 0x50);                       // push r8
+  eb(ref em, 0x41); eb(ref em, 0x51);                       // push r9
+  eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10
+  eb(ref em, 0x41); eb(ref em, 0x53);                       // push r11
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfe);     // mov rsi,rdi
+  // P4: the region must hold size_total = round16(request)+16 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â at most
+  // request+31 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â or a 4081..4096-byte request exhausts the fresh region and
+  // the retry loops forever on the same size.
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc6);     // add rsi,PAGE_MASK+31
+  e32(ref em, PAGE_MASK + 31);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xe6);     // and rsi,-4096
+  e32(ref em, 0 - PAGE);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);     // mov rcx,256 MiB
+  e32(ref em, ARENA_FLOOR);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xce);     // cmp rsi,rcx
+  pjcc(ref em, ref patches, 0x83, size_ok);                 // jae keep request size
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xce);     // mov rsi,rcx floor growth
+  bindl(ref em, ref labels, size_ok);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);     // mov rax,9
+  e32(ref em, SYS_MMAP);
+  os_service(SYS_MMAP);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xff);     // xor rdi,rdi
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov rdx,3
+  e32(ref em, MMAP_PROT_RW);                        // PROT_READ|PROT_WRITE
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov r10,34
+  e32(ref em, MMAP_FLAGS_PRIV_ANON);            // MAP_PRIVATE|MAP_ANONYMOUS
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0);     // mov r8,-1
+  e32(ref em, 0 - 1);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);     // xor r9,r9
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);     // mov rcx,-4095
+  e32(ref em, 0 - 4095);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc8);     // cmp rax,rcx
+  pjcc(ref em, ref patches, 0x83, fail);                    // jae MAP_FAILED
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  if g_windows == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1); // rcx=base
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc1); e32(ref em, VA_COMMIT_CHUNK);
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xf1);   // add rcx,rsi
+  }
+  // rdx is free here: this path pushed the caller's value before the syscall and
+  // restores it below. emit_desk_load preserves rax (the mmap base), like the
+  // Linux gs load, so the cursor can be published from it directly.
+  emit_desk_load(ref em, ref patches, 0x48, 0x15);                // mov rdx,[desk]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x4a);     // mov [rdx+8],rcx (end)
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x02);     // mov [rdx],rax (cursor)
+  // P4: the fresh region invalidates every outstanding scope mark in the same
+  // critical section as the cursor/end publish, so a scan can never walk a
+  // range that crosses the region boundary (the gap between mmaps is unmapped).
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0x42);     // inc qword
+  eb(ref em, 0x58);                                         //   [rdx+88] (region)
+  emit_arena_unlock(ref em, REG_RDX);
+  eb(ref em, 0x41); eb(ref em, 0x5b);                       // pop r11
+  eb(ref em, 0x41); eb(ref em, 0x5a);                       // pop r10
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9
+  eb(ref em, 0x41); eb(ref em, 0x58);                       // pop r8
+  eb(ref em, 0x5a);                                         // pop rdx
+  eb(ref em, 0x5e);                                         // pop rsi
+  eb(ref em, 0x5f);                                         // pop rdi (size)
+  pjmp(ref em, ref patches, retry);
+  bindl(ref em, ref labels, fail);
+  emit_panic(ref em, ref labels, ref patches, g_msg_memory_off, g_msg_memory_len);
+}
+
+// P4 S2: the scope scan. rdi = mark cursor, rsi = mark region. Under the desk
+// lock (so the walk sees one consistent region/cursor pair: grow publishes
+// cursor+region together, and a task carve holds the same lock) verify that
+// every allocation between the mark and the cursor is dead, then rewind the
+// cursor to the mark. Any malformed or alive header aborts the attempt without
+// touching anything, and the walk is capped at 8192 headers (abort = no reset).
+// rax and r10 are clobbered; every other register is preserved.
+pub fn emit_rt_scope_scan(ref em: Buf, ref labels: List[int],
+                          ref patches: List[int], unlocked: int) {
+  let walk_loop = nlabel(ref labels);
+  let reset = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x51);                                          // push rcx
+  eb(ref em, 0x52);                                          // push rdx
+  eb(ref em, 0x41); eb(ref em, 0x50);                        // push r8
+  eb(ref em, 0x41); eb(ref em, 0x51);                        // push r9
+  emit_desk_load(ref em, ref patches, 0x4c, 0x05);           // mov r8,gs:[0]
+  if unlocked == 0 {
+    emit_arena_lock(ref em, ref labels, ref patches, REG_R8);
+  }
+  eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x70);     // cmp rsi,
+  eb(ref em, 0x58);                                         //   [r8+88] (region)
+  pjcc(ref em, ref patches, 0x85, done);                    // jne done
+  eb(ref em, 0x49); eb(ref em, 0x39); eb(ref em, 0x38);     // cmp [r8],rdi
+  pjcc(ref em, ref patches, 0x82, done);                    // jb done (cur < mark)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf9);     // mov rcx,rdi (p = mark)
+  // Bound the walk: a long dead-only prefix below the first survivor would
+  // otherwise be re-walked on every armed exit (O(n^2) in the compiler's own
+  // build). Aborting at the cap keeps the scan conservative (no reset).
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov r10,8192 (cap)
+  e32(ref em, 8192);
+  bindl(ref em, ref labels, walk_loop);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xca);     // dec r10
+  pjcc(ref em, ref patches, 0x84, done);                    // jz done (cap)
+  eb(ref em, 0x49); eb(ref em, 0x39); eb(ref em, 0x08);     // cmp [r8],rcx
+  pjcc(ref em, ref patches, 0x84, reset);                   // je reset (p == cur)
+  pjcc(ref em, ref patches, 0x82, done);                    // jb done (cur < p)
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x11);     // mov rdx,[rcx] (size)
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa);     // cmp rdx,16
+  e32(ref em, 16);
+  pjcc(ref em, ref patches, 0x82, done);                    // jb done (< 16)
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xc2);     // test rdx,15
+  e32(ref em, 15);
+  pjcc(ref em, ref patches, 0x85, done);                    // jnz done (unaligned)
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x04);     // lea rax,[rcx+rdx]
+  eb(ref em, 0x11);                                         //   SIB 0x11 = index rdx
+  eb(ref em, 0x49); eb(ref em, 0x39); eb(ref em, 0x00);     // cmp [r8],rax
+  pjcc(ref em, ref patches, 0x82, done);                    // jb done (next > cur)
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x79);     // cmp qword
+  eb(ref em, 0x08); eb(ref em, 0xff);                       //   [rcx+8],-1 (state)
+  pjcc(ref em, ref patches, 0x85, done);                    // jne done (alive)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  pjmp(ref em, ref patches, walk_loop);
+  bindl(ref em, ref labels, reset);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x38);     // mov [r8],rdi (cursor=mark)
+  bindl(ref em, ref labels, done);
+  if unlocked == 0 {
+    emit_arena_unlock(ref em, REG_R8);
+  }
+  eb(ref em, 0x41); eb(ref em, 0x59);                        // pop r9
+  eb(ref em, 0x41); eb(ref em, 0x58);                        // pop r8
+  eb(ref em, 0x5a);                                          // pop rdx
+  eb(ref em, 0x59);                                          // pop rcx
+  eb(ref em, 0xc3);                                          // ret
+}
+
+// P4 S2: invalidate every outstanding mark on this desk (before publishing a
+// task or a parallel-for helper). Preserves all registers; clobbers flags.
+pub fn emit_rt_region_bump(ref em: Buf, ref labels: List[int],
+                           ref patches: List[int]) {
+  eb(ref em, 0x41); eb(ref em, 0x50);                        // push r8
+  emit_desk_load(ref em, ref patches, 0x4c, 0x05);           // mov r8,gs:[0]
+  emit_arena_lock(ref em, ref labels, ref patches, REG_R8);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0x40);     // inc qword
+  eb(ref em, 0x58);                                         //   [r8+88] (region)
+  emit_arena_unlock(ref em, REG_R8);
+  eb(ref em, 0x41); eb(ref em, 0x58);                        // pop r8
+  eb(ref em, 0xc3);                                          // ret
+}
+

@@ -728,6 +728,15 @@ static bool mod_seen_add(const char *full) {
     return false;
 }
 
+/* Virtual target-ABI modules (std.os/std.isa/std.bare): the compiler
+ * resolves them by name, there is no file. The bootstrap subset accepts
+ * the import as a no-op in prescan and parse alike. */
+static bool is_std_module(const char *s, int len) {
+    return (len == 6 && memcmp(s, "std.os", 6) == 0) ||
+           (len == 7 && memcmp(s, "std.isa", 7) == 0) ||
+           (len == 8 && memcmp(s, "std.bare", 8) == 0);
+}
+
 static char *import_full_path(const char *cur_path, const char *rel, int rel_len) {
     /* Windows callers pass `dir\file.sd`; POSIX callers pass `dir/file.sd`.
      * Resolve against the last separator of either kind, otherwise a Windows
@@ -770,6 +779,7 @@ static void prescan_tree(Program *P, const char *src, int len, const char *path)
             st->kind != T_STR || end->kind != T_PUNCT ||
             strcmp(end->punct, ";") != 0)
             continue;
+        if (is_std_module((const char *)st->sdata, st->slen)) continue;
         char *full = import_full_path(path, (const char *)st->sdata, st->slen);
         int mlen = 0;
         char *msrc = load_file(full, &mlen);
@@ -821,6 +831,7 @@ static void parse_source(Program *P, const char *src, int len, const char *path)
             if (st->kind != T_STR) perr(&R, "import expects a string path");
             R.i++;
             expect_tok(&R, T_PUNCT, ";");
+            if (is_std_module((const char *)st->sdata, st->slen)) break;
             char *full = import_full_path(R.path, (const char *)st->sdata, st->slen);
             if (!mod_seen_add(full)) {
                 int mlen = 0;

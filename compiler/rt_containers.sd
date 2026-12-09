@@ -1,0 +1,599 @@
+// rt_containers.sd — write_file, List growth, string ownership/UTF-8, Map find stubs
+// Split from runtime.sd by job (2026-12-09); import order in seedc.sd.
+pub fn emit_rt_write_file(ref em: Buf, ref labels: List[int], ref patches: List[int]) {
+  // rdi = path descriptor, rsi = bytes pointer, rdx = size
+  // (bytes has TWO layouts: in the frame [len][ptr-8], on the heap [len][ptr+8];
+  //  the caller normalizes and passes pointer and size separately)
+  eb(ref em, 0x56);                                         // push rsi (ptr)
+  eb(ref em, 0x52);                                         // push rdx (len)
+  pcall(ref em, ref patches, g_rt_pathz);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);     // mov rdi,rax
+  // The NUL copy pathz built dies as soon as the descriptor pointer is in
+  // rdi: the open syscall still reads the payload chars (not the header),
+  // and the dead header lets the scope scan reclaim the round.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x47);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rdi-8],-1 (dead)
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9  (size)
+  eb(ref em, 0x41); eb(ref em, 0x58);                       // pop r8  (pointer)
+  eb(ref em, 0xbe); e32(ref em, OPEN_WRONLY_CREAT_TRUNC); // mov esi, flags
+  eb(ref em, 0xba); e32(ref em, OPEN_MODE_0644);          // mov edx, mode
+  if g_windows == 1 { os_service(SYS_OPEN); }
+  else { os_num(ref em, SYS_OPEN); }     // mov eax, 2 (open)
+  os_enter(ref em);
+  let fail = nlabel(ref labels);
+  let loop = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);     // mov rdi,rax (fd)
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc9);     // test r9,r9
+  pjcc(ref em, ref patches, 0x84, done);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc6);     // mov rsi,r8
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xca);     // mov rdx,r9
+  if g_windows == 1 {
+    // The stream shim consumes (fd, buffer, count) in SysV registers.
+    os_service(SYS_WRITE);
+  } else { os_num(ref em, SYS_WRITE); } // mov eax,1 (write)
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x8e, fail);                    // jle error/no progress
+  eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0xc0);     // add r8,rax
+  eb(ref em, 0x49); eb(ref em, 0x29); eb(ref em, 0xc1);     // sub r9,rax
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, done);
+  if g_windows == 1 { os_service(SYS_CLOSE); }
+  else { os_num(ref em, SYS_CLOSE); }    // mov eax, 3 (close)
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, fail);
+  emit_panic(ref em, ref labels, ref patches, g_msg_io_off, g_msg_io_len);
+}
+
+pub fn emit_rt_list_grow(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  // rdi = descriptor (len, ptr), rsi = bytes per element
+  let l1 = nlabel(ref labels);
+  let l2 = nlabel(ref labels);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf9);     // mov r9,rdi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf2);     // mov r10,rsi
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x47);     // mov rax,[rdi-8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0xba); e32(ref em, 8);                         // mov edx,8
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x84, l1);                      // jz l1
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x10);     // mov rdx,[rax]
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd2);     // add rdx,rdx
+  bindl(ref em, ref labels, l1);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd7);     // mov rdi,rdx
+  eb(ref em, 0x49); eb(ref em, 0x0f); eb(ref em, 0xaf);     // imul rdi,r10
+  eb(ref em, 0xfa);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7);     // add rdi,8
+  eb(ref em, 0x08);
+  eb(ref em, 0x41); eb(ref em, 0x51);                       // push r9
+  eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10
+  eb(ref em, 0x52);                                         // push rdx
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x5a);                                         // pop rdx
+  eb(ref em, 0x41); eb(ref em, 0x5a);                       // pop r10
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x10);     // mov [rax],rdx
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc3);     // mov r11,rax
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x41);     // mov rax,[r9-8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x84, l2);                      // jz l2
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc6);     // mov rsi,rax
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc6);     // add rsi,8
+  eb(ref em, 0x08);
+  eb(ref em, 0x49); eb(ref em, 0x8d); eb(ref em, 0x7b);     // lea rdi,[r11+8]
+  eb(ref em, 0x08);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x09);     // mov rcx,[r9]
+  eb(ref em, 0x49); eb(ref em, 0x0f); eb(ref em, 0xaf);     // imul rcx,r10
+  eb(ref em, 0xca);
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  bindl(ref em, ref labels, l2);
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0x59);     // mov [r9-8],r11
+  eb(ref em, 0xf8);
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_list_reserve(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  // rdi = descriptor, rsi = bytes per element -> rax = destination, len++
+  let need = nlabel(ref labels);
+  let have = nlabel(ref labels);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf8);     // mov r8,rdi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf1);     // mov r9,rsi
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x08);     // mov rcx,[r8]
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x40);     // mov rax,[r8-8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x84, need);                    // jz need
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x10);     // mov rdx,[rax]
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xd1);     // cmp rcx,rdx
+  pjcc(ref em, ref patches, 0x82, have);                    // jb have
+  bindl(ref em, ref labels, need);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc7);     // mov rdi,r8
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xce);     // mov rsi,r9
+  eb(ref em, 0x41); eb(ref em, 0x50);                       // push r8
+  eb(ref em, 0x41); eb(ref em, 0x51);                       // push r9
+  eb(ref em, 0x51);                                         // push rcx
+  pcall(ref em, ref patches, g_rt_list_grow);
+  eb(ref em, 0x59);                                         // pop rcx
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9
+  eb(ref em, 0x41); eb(ref em, 0x58);                       // pop r8
+  bindl(ref em, ref labels, have);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x40);     // mov rax,[r8-8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xca);     // mov rdx,rcx
+  eb(ref em, 0x49); eb(ref em, 0x0f); eb(ref em, 0xaf);     // imul rdx,r9
+  eb(ref em, 0xd1);
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd0);     // add rax,rdx
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc0);     // add rax,8
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc1);     // inc rcx
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x08);     // mov [r8],rcx
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_list_copy(ref em: Buf, ref labels: List[int],
+                     ref patches: List[int]) {
+  // rdi = destination descriptor, rsi = source, rdx = bytes per element
+  let empty = nlabel(ref labels);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf8);     // mov r8,rdi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf1);     // mov r9,rsi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd2);     // mov r10,rdx
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x09);     // mov rcx,[r9]
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x08);     // mov [r8],rcx
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  pjcc(ref em, ref patches, 0x84, empty);                   // jz empty
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,rcx
+  eb(ref em, 0x49); eb(ref em, 0x0f); eb(ref em, 0xaf);     // imul rdi,r10
+  eb(ref em, 0xfa);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7);     // add rdi,8
+  eb(ref em, 0x08);
+  eb(ref em, 0x41); eb(ref em, 0x50);                       // push r8
+  eb(ref em, 0x41); eb(ref em, 0x51);                       // push r9
+  eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10
+  eb(ref em, 0x51);                                         // push rcx
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x59);                                         // pop rcx
+  eb(ref em, 0x41); eb(ref em, 0x5a);                       // pop r10
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9
+  eb(ref em, 0x41); eb(ref em, 0x58);                       // pop r8
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc3);     // mov r11,rax
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x0b);     // mov [r11],rcx
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x71);     // mov rsi,[r9-8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc6);     // add rsi,8
+  eb(ref em, 0x08);
+  eb(ref em, 0x49); eb(ref em, 0x8d); eb(ref em, 0x7b);     // lea rdi,[r11+8]
+  eb(ref em, 0x08);
+  eb(ref em, 0x49); eb(ref em, 0x0f); eb(ref em, 0xaf);     // imul rcx,r10
+  eb(ref em, 0xca);
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0x58);     // mov [r8-8],r11
+  eb(ref em, 0xf8);
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, empty);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword [r8-8],0
+  eb(ref em, 0xf8); e32(ref em, 0);
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_str_owner(ref em: Buf, owner: int) {
+  if owner < 0 {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40); eb(ref em, 16);
+    e32(ref em, 0);
+  } else {
+    eb(ref em, 0x48 + 4 * (owner / 8)); eb(ref em, 0x89);
+    eb(ref em, 0x40 + 8 * (owner % 8)); eb(ref em, 16);
+  }
+}
+
+pub fn emit_str_rc_init(ref em: Buf) {
+  // A freshly built heap descriptor starts mortal with rc = 1.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
+  eb(ref em, 24); e32(ref em, 1);                           //   [rax+24],1
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
+  eb(ref em, 32); e32(ref em, 0);                           //   [rax+32],0
+}
+
+pub fn emit_rt_str_retain(ref em: Buf, ref labels: List[int],
+                    ref patches: List[int]) {
+  // rdi = the string descriptor itself. rc += 1 for a mortal descriptor;
+  // static (category 1) and NULL are inert. (Release keeps the address-of-
+  // slot-word convention because it must zero the dropped slot.)
+  let done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xff);     // test rdi,rdi
+  pjcc(ref em, ref patches, 0x84, done);                    // jz done
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x7f);     // cmp qword
+  eb(ref em, 32); eb(ref em, 0);                            //   [rdi+32],0
+  pjcc(ref em, ref patches, 0x85, done);                    // jne done (static)
+  eb(ref em, 0xf0);                                         // lock
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0x47);     // inc qword
+  eb(ref em, 24);                                           //   [rdi+24]
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_str_release(ref em: Buf, ref labels: List[int],
+                    ref patches: List[int]) {
+  // rdi = address of the word holding a string descriptor. rc -= 1; at zero
+  // the descriptor dies, the owned char rc drops, and the slot word is zeroed.
+  let done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0f);     // mov rcx,[rdi]
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x07);     // mov qword
+  e32(ref em, 0);                                           //   [rdi],0
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  pjcc(ref em, ref patches, 0x84, done);                    // jz done
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x79);     // cmp qword
+  eb(ref em, 32); eb(ref em, 0);                           //   [rcx+32],0
+  pjcc(ref em, ref patches, 0x85, done);                    // jne done (static)
+  eb(ref em, 0xf0);                                         // lock
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0x49);     // dec qword
+  eb(ref em, 24);                                           //   [rcx+24]
+  pjcc(ref em, ref patches, 0x85, done);                    // jnz done
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x51);     // mov rdx,[rcx+16]
+  eb(ref em, 16);
+  // Mark the descriptor dead (category 2, empty) before the char drop; P4
+  // also marks the descriptor allocation's header state so the scope scan
+  // sees it as dead.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);     // mov qword
+  e32(ref em, 0);                                           //   [rcx],0
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x41);     // mov qword
+  eb(ref em, 8); e32(ref em, 0);                            //   [rcx+8],0
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x41);     // mov qword
+  eb(ref em, 32); e32(ref em, 2);                           //   [rcx+32],2
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x41);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rcx-8],-1 (header dead)
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xd2);     // test rdx,rdx
+  pjcc(ref em, ref patches, 0x84, done);                    // jz done (no owner)
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0x4a);     // dec qword
+  eb(ref em, 0xf8);                                         //   [rdx-8] (char rc)
+  pjcc(ref em, ref patches, 0x85, done);                    // jnz done (chars alive)
+  // P4: the char rc and the header state are the same word; write the dead
+  // state before the poison.
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x42);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rdx-8],-1 (header dead)
+  // DEBUG POISON (P3 only): when the char rc reaches 0 the first 16 char
+  // bytes are zeroed so use-after-death crashes loudly. The poison stays
+  // inside the payload: the allocation's header (size_total at [rdx-16])
+  // bounds it, so an empty string can never clobber the next header.
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4a);     // mov rcx,[rdx-16]
+  eb(ref em, 0xf0);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe9);     // sub rcx,16 (payload)
+  eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);     // cmp rcx,8
+  eb(ref em, 0x08);
+  pjcc(ref em, ref patches, 0x82, done);                    // jb done (payload < 8)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x02);     // mov qword
+  e32(ref em, 0);                                           //   [rdx],0
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);     // cmp rcx,16
+  eb(ref em, 0x10);
+  pjcc(ref em, ref patches, 0x82, done);                    // jb done (payload < 16)
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x42);     // mov qword
+  eb(ref em, 8); e32(ref em, 0);                            //   [rdx+8],0
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_str_retain_chars(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  // rdi = string descriptor. The slice shares the source chars: hold them by
+  // incrementing the char rc at owner_base-8 (no-op for ownerless chars).
+  let done = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4f);     // mov rcx,[rdi+16]
+  eb(ref em, 16);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  pjcc(ref em, ref patches, 0x84, done);                    // jz done
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0x41);     // inc qword
+  eb(ref em, 0xf8);                                         //   [rcx-8]
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_str_int(ref em: Buf, ref labels: List[int],
+                   ref patches: List[int]) {
+  // rdi = integer -> rax = string descriptor
+  let pos = nlabel(ref labels);
+  let loop = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x55);                                         // push rbp
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe5);     // mov rbp,rsp
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);     // sub rsp,48
+  eb(ref em, 0x30);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf8);     // mov rax,rdi
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc0);     // xor r8,r8
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x89, pos);                     // jns pos
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 1);       // mov r8d,1
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd8);     // neg rax
+  bindl(ref em, ref labels, pos);
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1);     // mov r9,10
+  e32(ref em, 10);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x75);     // lea rsi,[rbp]
+  eb(ref em, 0x00);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc9);     // xor rcx,rcx
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);     // xor rdx,rdx
+  eb(ref em, 0x49); eb(ref em, 0xf7); eb(ref em, 0xf1);     // div r9
+  eb(ref em, 0x80); eb(ref em, 0xc2); eb(ref em, 0x30);     // add dl,48
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xce);     // dec rsi
+  eb(ref em, 0x88); eb(ref em, 0x16);                       // mov [rsi],dl
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc1);     // inc rcx
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
+  pjcc(ref em, ref patches, 0x85, loop);                    // jnz loop
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);     // test r8,r8
+  pjcc(ref em, ref patches, 0x84, done);                    // jz done
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xce);     // dec rsi
+  eb(ref em, 0xc6); eb(ref em, 0x06); eb(ref em, 0x2d);     // mov [rsi],45
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc1);     // inc rcx
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x56);                                         // push rsi
+  eb(ref em, 0x51);                                         // push rcx
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,rcx
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc2);     // mov r10,rax
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x42);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 1);                         //   [r10-8],1 (char rc)
+  eb(ref em, 0x59);                                         // pop rcx
+  eb(ref em, 0x5e);                                         // pop rsi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xcb);     // mov r11,rcx
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd7);     // mov rdi,r10
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x10);     // mov [rax],r10
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x58);     // mov [rax+8],r11
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_R10);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0xc9);                                         // leave
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_str_rune(ref em: Buf, ref labels: List[int],
+                    ref patches: List[int]) {
+  // rdi = codepoint -> rax = string descriptor with the UTF-8 encoding
+  // (1..4 bytes; Unicode scalar values outside the Unicode range become '?').
+  let l1 = nlabel(ref labels);
+  let l2 = nlabel(ref labels);
+  let l3 = nlabel(ref labels);
+  let l4 = nlabel(ref labels);
+  let qm = nlabel(ref labels);
+  let build = nlabel(ref labels);
+  eb(ref em, 0x55);                                         // push rbp
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe5);     // mov rbp,rsp
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec);     // sub rsp,16
+  eb(ref em, 0x10);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf8);     // mov rax,rdi
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);     // cmp rcx,128
+  e32(ref em, 128);
+  pjcc(ref em, ref patches, 0x82, l1);                      // jb l1
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);     // cmp rcx,2048
+  e32(ref em, 2048);
+  pjcc(ref em, ref patches, 0x82, l2);                      // jb l2
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);     // cmp rcx,65536
+  e32(ref em, 65536);
+  pjcc(ref em, ref patches, 0x82, l3);                      // jb l3
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xf9);     // cmp rcx,0x110000
+  e32(ref em, 1114112);
+  pjcc(ref em, ref patches, 0x82, l4);                      // jb l4
+  bindl(ref em, ref labels, qm);
+  eb(ref em, 0xc7); eb(ref em, 0x45); eb(ref em, 0xf8);     // mov dword [rbp-8],63
+  e32(ref em, 63);
+  eb(ref em, 0xb9); e32(ref em, 1);                         // mov ecx,1
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, l1);
+  eb(ref em, 0x88); eb(ref em, 0x45); eb(ref em, 0xf8);     // mov [rbp-8],al
+  eb(ref em, 0xb9); e32(ref em, 1);                         // mov ecx,1
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, l2);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);     // shr rcx,6
+  eb(ref em, 0x06);
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0xc0);     // or ecx,0xC0
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xf8);     // mov [rbp-8],cl
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);     // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);     // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xf9);     // mov [rbp-7],cl
+  eb(ref em, 0xb9); e32(ref em, 2);                         // mov ecx,2
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, l3);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);     // shr rcx,12
+  eb(ref em, 0x0c);
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0xe0);     // or ecx,0xE0
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xf8);     // mov [rbp-8],cl
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);     // shr rcx,6
+  eb(ref em, 0x06);
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);     // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);     // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xf9);     // mov [rbp-7],cl
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);     // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);     // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xfa);     // mov [rbp-6],cl
+  eb(ref em, 0xb9); e32(ref em, 3);                         // mov ecx,3
+  pjmp(ref em, ref patches, build);
+  bindl(ref em, ref labels, l4);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);     // shr rcx,18
+  eb(ref em, 0x12);
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0xf0);     // or ecx,0xF0
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xf8);     // mov [rbp-8],cl
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);     // shr rcx,12
+  eb(ref em, 0x0c);
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);     // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);     // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xf9);     // mov [rbp-7],cl
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe9);     // shr rcx,6
+  eb(ref em, 0x06);
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);     // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);     // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xfa);     // mov [rbp-6],cl
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 0x3f);     // and ecx,0x3F
+  eb(ref em, 0x83); eb(ref em, 0xc9); eb(ref em, 0x80);     // or ecx,0x80
+  eb(ref em, 0x88); eb(ref em, 0x4d); eb(ref em, 0xfb);     // mov [rbp-5],cl
+  eb(ref em, 0xb9); e32(ref em, 4);                         // mov ecx,4
+  bindl(ref em, ref labels, build);
+  eb(ref em, 0x56);                                         // push rsi
+  eb(ref em, 0x51);                                         // push rcx
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xcf);     // mov rdi,rcx
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc2);     // mov r10,rax
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x42);     // mov qword
+  eb(ref em, 0xf8); e32(ref em, 1);                         //   [r10-8],1 (char rc)
+  eb(ref em, 0x59);                                         // pop rcx
+  eb(ref em, 0x5e);                                         // pop rsi
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xcb);     // mov r11,rcx
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x75);     // lea rsi,[rbp-8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd7);     // mov rdi,r10
+  eb(ref em, 0xf3); eb(ref em, 0xa4);                       // rep movsb
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x10);     // mov [rax],r10
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x58);     // mov [rax+8],r11
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_R10);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0xc9);                                         // leave
+  eb(ref em, 0xc3);                                         // ret
+}
+
+pub fn emit_rt_utf8_at(ref em: Buf, ref labels: List[int],
+                   ref patches: List[int]) {
+  // rdi = byte address -> rax = codepoint, rdx = width (1..4 bytes).
+  // Invalid lead bytes decode as a single byte (lenient decoding).
+  let cont = nlabel(ref labels);   // 2-byte sequence
+  let three = nlabel(ref labels);  // 3-byte sequence
+  let four = nlabel(ref labels);   // 4-byte sequence
+  let w1 = nlabel(ref labels);     // width 1 (ASCII or invalid)
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0x07);      // movzx eax,[rdi]
+  eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 128);      // cmp eax,128
+  pjcc(ref em, ref patches, 0x82, w1);                       // jb w1
+  eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 192);      // cmp eax,192
+  pjcc(ref em, ref patches, 0x82, w1);                       // jb w1 (stray continuation)
+  eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 224);      // cmp eax,224
+  pjcc(ref em, ref patches, 0x82, cont);                     // jb cont
+  eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 240);      // cmp eax,240
+  pjcc(ref em, ref patches, 0x82, three);                    // jb three
+  eb(ref em, 0x81); eb(ref em, 0xf8); e32(ref em, 245);      // cmp eax,245
+  pjcc(ref em, ref patches, 0x82, four);                     // jb four
+  pjmp(ref em, ref patches, w1);
+  bindl(ref em, ref labels, cont);
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0x4f); eb(ref em, 0x01);
+  // movzx ecx,[rdi+1]
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 63);        // and ecx,63
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 31);        // and eax,31
+  eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 6);         // shl eax,6
+  eb(ref em, 0x09); eb(ref em, 0xc8);                        // or eax,ecx
+  eb(ref em, 0xba); e32(ref em, 2);                          // mov edx,2
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, three);
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0x4f); eb(ref em, 0x01);
+  // movzx ecx,[rdi+1]
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 63);        // and ecx,63
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 15);        // and eax,15
+  eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 12);        // shl eax,12
+  eb(ref em, 0x09); eb(ref em, 0xc8);                        // or eax,ecx
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0x77); eb(ref em, 0x02);
+  // movzx esi,[rdi+2]
+  eb(ref em, 0x83); eb(ref em, 0xe6); eb(ref em, 63);        // and esi,63
+  eb(ref em, 0xc1); eb(ref em, 0xee); eb(ref em, 6);         // shl esi,6
+  eb(ref em, 0x09); eb(ref em, 0xf0);                        // or eax,esi
+  eb(ref em, 0xba); e32(ref em, 3);                          // mov edx,3
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, four);
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0x4f); eb(ref em, 0x01);
+  // movzx ecx,[rdi+1]
+  eb(ref em, 0x83); eb(ref em, 0xe1); eb(ref em, 63);        // and ecx,63
+  eb(ref em, 0x0f); eb(ref em, 0xb6); eb(ref em, 0x77); eb(ref em, 0x02);
+  // movzx esi,[rdi+2]
+  eb(ref em, 0x83); eb(ref em, 0xe6); eb(ref em, 63);        // and esi,63
+  eb(ref em, 0x41); eb(ref em, 0x0f); eb(ref em, 0xb6);      // movzx r8d,[rdi+3]
+  eb(ref em, 0x47); eb(ref em, 0x03);
+  eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 63);
+  // and r8d,63
+  eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 7);         // and eax,7
+  eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 18);        // shl eax,18
+  eb(ref em, 0x09); eb(ref em, 0xc8);                        // or eax,ecx
+  eb(ref em, 0xc1); eb(ref em, 0xee); eb(ref em, 12);        // shl esi,12
+  eb(ref em, 0x09); eb(ref em, 0xf0);                        // or eax,esi
+  eb(ref em, 0x41); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 6);
+  // shl r8d,6
+  eb(ref em, 0x41); eb(ref em, 0x09); eb(ref em, 0xc0);      // or eax,r8d
+  eb(ref em, 0xba); e32(ref em, 4);                          // mov edx,4
+  eb(ref em, 0xc3);                                          // ret
+  bindl(ref em, ref labels, w1);
+  eb(ref em, 0xba); e32(ref em, 1);                          // mov edx,1
+  eb(ref em, 0xc3);                                          // ret
+}
+
+pub fn emit_rt_map_find(ref em: Buf, ref labels: List[int],
+                    ref patches: List[int]) {
+  // rdi = Map base, rsi = key descriptor -> rax = index or -1
+  eb(ref em, 0x41); eb(ref em, 0x54);                       // push r12 (callee-saved)
+  let top = nlabel(ref labels);
+  let bytes = nlabel(ref labels);
+  let next = nlabel(ref labels);
+  let none = nlabel(ref labels);
+  let found = nlabel(ref labels);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x17);     // mov r10,[rdi]
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xdb);     // xor r11,r11
+  bindl(ref em, ref labels, top);
+  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xd3);     // cmp r11,r10
+  pjcc(ref em, ref patches, 0x83, none);                    // jae none
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd8);     // mov rax,r11
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe0);     // shl rax,4
+  eb(ref em, 0x04);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x4f);     // lea rcx,[rdi-8]
+  eb(ref em, 0xf8);
+  eb(ref em, 0x48); eb(ref em, 0x29); eb(ref em, 0xc1);     // sub rcx,rax
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x09);     // mov rcx,[rcx]
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x41);     // mov rax,[rcx+8]
+  eb(ref em, 0x08);
+  eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x46);     // cmp rax,[rsi+8]
+  eb(ref em, 0x08);
+  pjcc(ref em, ref patches, 0x85, next);                    // jne next
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x01);     // mov r8,[rcx]
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x0e);     // mov r9,[rsi]
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xd2);     // xor rdx,rdx
+  bindl(ref em, ref labels, bytes);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc2);     // cmp rdx,rax
+  pjcc(ref em, ref patches, 0x84, found);                   // je found
+  eb(ref em, 0x45); eb(ref em, 0x8a); eb(ref em, 0x24);     // mov r12b,[r8+rdx]
+  eb(ref em, 0x10);
+  eb(ref em, 0x45); eb(ref em, 0x3a); eb(ref em, 0x24);     // cmp r12b,[r9+rdx]
+  eb(ref em, 0x11);
+  pjcc(ref em, ref patches, 0x85, next);                    // jne next
+  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);     // inc rdx
+  pjmp(ref em, ref patches, bytes);
+  bindl(ref em, ref labels, next);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc3);     // inc r11
+  pjmp(ref em, ref patches, top);
+  bindl(ref em, ref labels, none);
+  eb(ref em, 0x41); eb(ref em, 0x5c);                       // pop r12
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);     // mov rax,-1
+  eb(ref em, 0xff); eb(ref em, 0xff); eb(ref em, 0xff);
+  eb(ref em, 0xff);
+  eb(ref em, 0xc3);                                         // ret
+  bindl(ref em, ref labels, found);
+  eb(ref em, 0x41); eb(ref em, 0x5c);                       // pop r12
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd8);     // mov rax,r11
+  eb(ref em, 0xc3);                                         // ret
+}
+

@@ -2982,7 +2982,17 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       }
       expect_punct(ref tokens, ref pos, src, ";");
       let chosen = "";
-      import_resolve(ref tokens, pos, src, rel, ref chosen);
+      // Virtual target-ABI modules: the import only enables the names
+      // (checker gate via ck_target_module); there is no file to read.
+      let is_std = rel == "std.os" || rel == "std.isa" || rel == "std.bare";
+      if is_std {
+        chosen = rel;
+        if rel == "std.os" { g_std_os = 1; }
+        else if rel == "std.isa" { g_std_isa = 1; }
+        else { g_std_bare = 1; }
+      } else {
+        import_resolve(ref tokens, pos, src, rel, ref chosen);
+      }
       let mid = mod_id_get(chosen);
       if mid < 0 {
         mid = g_mod_next;
@@ -2999,14 +3009,16 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
       // recursing forever (the reference refuses cycles outright).
       if !has(ref g_modseen, chosen) {
         set(ref g_modseen, chosen, 1);
-        let msrc = read_file(chosen);
-        let saved_dir = g_cur_dir;
-        let saved_mod = g_cur_mod;
-        g_cur_mod = mid;
-        g_cur_dir = dir_of(chosen);
-        parse_program(msrc, ref data, ref nodes, ref fns);
-        g_cur_dir = saved_dir;
-        g_cur_mod = saved_mod;
+        if !is_std {
+          let msrc = read_file(chosen);
+          let saved_dir = g_cur_dir;
+          let saved_mod = g_cur_mod;
+          g_cur_mod = mid;
+          g_cur_dir = dir_of(chosen);
+          parse_program(msrc, ref data, ref nodes, ref fns);
+          g_cur_dir = saved_dir;
+          g_cur_mod = saved_mod;
+        }
       }
     } else {
       register_parsed_fn(ref fns, parse_fn(src, ref tokens, ref pos, ref data,

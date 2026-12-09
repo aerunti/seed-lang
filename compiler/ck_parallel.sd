@@ -1,0 +1,308 @@
+// ck_parallel.sd — parallel-for permission and reduction analysis
+// Split from checker.sd by job (2026-12-09); import order in seedc.sd.
+fn par_file_builtin(n: string) -> bool {
+  return n == "write_file" || n == "read_file" || n == "open" ||
+    n == "try_read_file_beneath" || n == "close" || n == "write" || n == "is_open" ||
+    n == "net_try_write" || n == "net_set_timeout" ||
+    n == "net_wait_readable" || n == "net_dup" || n == "net_accept_wait" ||
+    n == "net_accept_wait_signal" ||
+    n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
+    n == "read_line" || n == "env" ||
+    n == "cwd" || n == "chdir" ||
+    n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
+    n == "process_run" || n == "process_capture" ||
+    n == "process_run_timeout" ||
+    n == "sleep_ms";
+}
+
+pub fn eff_walk(id: int, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  let acc = 0;
+  if n.kind == N_VAR {
+    if has(ref g_gneg, n.name) && !has(ref g_const, n.name) {
+      acc = 1;
+    }
+  }
+  if n.kind == N_CALL {
+    if par_file_builtin(n.name) || n.name == "die" || n.name == "exit" {
+      acc = 2;
+    }
+    if has(ref g_fextern, n.name) {
+      acc = acc | 8;
+    }
+    if has(ref g_fn_effect, n.name) {
+      acc = acc | get(ref g_fn_effect, n.name);
+    }
+    if n.name == "task_mark" || n.name == "task_pending" ||
+       n.name == "task_join_last" || n.name == "task_join_any" ||
+       n.name == "task_any_ready" {
+      acc = acc | 16;
+    }
+  }
+  if n.kind == N_EXPRSTMT && len(ks) > 0 {
+    if get(ref nodes, get(ref ks, 0)).kind == N_SPAWN {
+      acc = acc | 16;
+    }
+  }
+  if n.kind == N_SPAWN {
+    if has(ref g_fn_effect, n.name) {
+      acc = acc | get(ref g_fn_effect, n.name);
+    }
+  }
+  if n.kind == N_UNSAFE || n.kind == N_ADDR || n.kind == N_DEREF {
+    acc = acc | 4;
+  }
+  if n.kind == N_CALL && (is_raw_builtin(n.name) ||
+      (has(ref g_funsafe, n.name) && get(ref g_funsafe, n.name) == 1)) {
+    acc = acc | 4;
+  }
+  let i = 0;
+  while i < len(ks) {
+    acc = acc | eff_walk(get(ref ks, i), ref nodes);
+    i = i + 1;
+  }
+  return acc;
+}
+
+// Which optional runtime stubs does this program need? Asked before any label is
+// allocated: a pcall records the id it sees, so the id must exist (and be
+// final) before the call sites are emitted, or the patch would target whatever
+// id 0 is -- main. Bits: 1 = read_dir, 2 = socket I/O, 4 = confined file read,
+// 8 = monotonic clock.
+pub fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  let acc = 0;
+  if n.kind == N_CALL {
+    if n.name == "read_dir" {
+      acc = 1;
+    }
+    if n.name == "net_listen" || n.name == "net_listen6" ||
+       n.name == "net_accept" || n.name == "net_connect" ||
+       n.name == "net_udp_bind" ||
+       n.name == "net_udp_recv_from" ||
+       n.name == "net_udp_send_to" ||
+       n.name == "net_udp_bind6" ||
+       n.name == "net_udp_recv_from6" ||
+       n.name == "net_udp_send_to6" ||
+       n.name == "net_connect6" || n.name == "net_dup" ||
+       n.name == "net_accept_wait" || n.name == "net_accept_wait_signal" ||
+       n.name == "net_read" ||
+       n.name == "net_try_read" || n.name == "net_try_write" ||
+       n.name == "net_set_timeout" || n.name == "net_wait_readable" {
+      acc = acc | 2;
+    }
+    if n.name == "net_udp_exchange" || n.name == "net_udp_exchange6" ||
+       n.name == "net_udp_exchange_timeout" ||
+       n.name == "net_udp_exchange6_timeout" ||
+       n.name == "net_random_u16" { acc = acc | 2; }
+    if n.name == "clock_monotonic_ms" { acc = acc | 8; }
+    if n.name == "clock_epoch_ms" { acc = acc | 16; }
+    if n.name == "sleep_ms" { acc = acc | 32; }
+    if n.name == "try_read_file_beneath" { acc = acc | 4; }
+  }
+  let i = 0;
+  while i < len(ks) {
+    acc = acc | uses_broad_stub(get(ref ks, i), ref nodes);
+    i = i + 1;
+  }
+  return acc;
+}
+
+pub fn program_calls(name: string, ref nodes: List[Node]) -> int {
+  let i = 0;
+  while i < len(nodes) {
+    let n = get(ref nodes, i);
+    if n.kind == N_CALL && n.name == name && !has(ref g_farity, name) {
+      return 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// P4 S2: alloc_walk moved to lower.sd (S2b) â€” codegen arms individual blocks
+// with it and the flatten order only resolves backward references; the
+// fixed-point below still consumes it.
+
+fn mark_par_written(name: string) {
+  if name == g_par_red {
+    return;                          // the reduction is folded atomically, see S7
+  }
+  if name != "" && par_outer(name) &&
+     !(has(ref g_par_written, name) && get(ref g_par_written, name) == 1) {
+    set(ref g_par_written, name, 1);
+    push(ref g_par_wlist, name);
+  }
+}
+
+pub fn collect_par_writes(id: int, ref nodes: List[Node]) {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  if n.kind == N_INDEXSET {
+    mark_par_written(n.name);
+  }
+  if n.kind == N_ASSIGN {
+    let t = get(ref nodes, get(ref ks, 0));
+    if t.kind == N_VAR {
+      mark_par_written(t.name);
+    }
+    if t.kind == N_INDEX {
+      mark_par_written(par_root(get(ref ks, 0), ref nodes));
+    }
+    if t.kind == N_FIELD {
+      let tk = t.kids;
+      let b = get(ref nodes, get(ref tk, 0));
+      if b.kind == N_VAR {
+        mark_par_written(b.name);
+      }
+    }
+  }
+  let i = 0;
+  while i < len(ks) {
+    collect_par_writes(get(ref ks, i), ref nodes);
+    i = i + 1;
+  }
+}
+
+pub fn check_par_reads(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
+  let n = get(ref nodes, id);
+  let ks = n.kids;
+  let i = 0;
+  if n.kind == N_INDEXSET {
+    while i < len(ks) {
+      check_par_reads(get(ref ks, i), ref nodes, ref slots);
+      i = i + 1;
+    }
+    return;
+  }
+  if n.kind == N_ASSIGN {
+    check_par_target(get(ref ks, 0), ref nodes, ref slots);
+    check_par_reads(get(ref ks, 1), ref nodes, ref slots);
+    return;
+  }
+  if n.kind == N_CALL {
+    if par_file_builtin(n.name) || n.name == "die" || n.name == "exit" {
+      die("seedc: check: '" + n.name + "' is not allowed inside a parallel loop");
+    }
+    if (is_raw_builtin(n.name) ||
+        (has(ref g_funsafe, n.name) && get(ref g_funsafe, n.name) == 1)) &&
+       !has(ref g_fn_effect, n.name) {
+      die("seedc: check: calling '" + n.name +
+          "' inside a parallel loop may perform unsafe operations");
+    }
+    if has(ref g_fn_effect, n.name) &&
+       (get(ref g_fn_effect, n.name) / 4) % 2 == 1 {
+      die("seedc: check: calling '" + n.name +
+          "' inside a parallel loop may perform unsafe operations");
+    }
+    if has(ref g_fn_effect, n.name) && get(ref g_fn_effect, n.name) != 0 {
+      die("seedc: check: calling '" + n.name +
+          "' inside a parallel loop would touch shared state");
+    }
+    while i < len(ks) {
+      check_par_reads(get(ref ks, i), ref nodes, ref slots);
+      i = i + 1;
+    }
+    return;
+  }
+  if n.kind == N_INDEX {
+    let rn = par_root(id, ref nodes);
+    if has(ref g_par_written, rn) && get(ref g_par_written, rn) == 1 &&
+       par_first_idx(id, ref nodes) != g_par_var {
+      die("seedc: check: parallel loop cannot read written variable '" + rn + "'");
+    }
+    let b = get(ref nodes, get(ref ks, 0));
+    if b.kind != N_VAR {
+      check_par_reads(get(ref ks, 0), ref nodes, ref slots);
+    }
+    let ci = 1;
+    while ci < len(ks) {
+      check_par_reads(get(ref ks, ci), ref nodes, ref slots);
+      ci = ci + 1;
+    }
+    return;
+  }
+  if n.kind == N_VAR {
+    if has(ref slots, n.name) &&
+       enc_tag(get(ref slots, n.name)) == TAG_FILE && par_outer(n.name) {
+      die("seedc: check: parallel loop cannot use outer file '" + n.name + "'");
+    }
+    if has(ref g_par_written, n.name) && get(ref g_par_written, n.name) == 1 {
+      die("seedc: check: parallel loop cannot read written variable '" + n.name + "'");
+    }
+    return;
+  }
+  while i < len(ks) {
+    check_par_reads(get(ref ks, i), ref nodes, ref slots);
+    i = i + 1;
+  }
+}
+
+
+// N5.2 S7: the reduction shape. One form is accepted -- `v = v + expr;` -- because a
+// wider shape would reopen the independence proof the rest of the parallel loop
+// depends on. OpenMP's reduction clause has the same purpose; the difference is that
+// this one is checked as a shape instead of being trusted per operator.
+pub fn ck_reduce_shape(id: int, red: string, ref nodes: List[Node]) {
+  let n = get(ref nodes, id);
+  let kids = n.kids;
+  if n.kind == N_ASSIGN {
+    let t = get(ref nodes, get(ref kids, 0));
+    if t.kind == N_VAR && t.name == red {
+      let v = get(ref nodes, get(ref kids, 1));
+      let ok = 0;
+      if v.kind == N_BIN && v.op == OP_ADD {
+        let vkids = v.kids;
+        let l = get(ref nodes, get(ref vkids, 0));
+        let r1 = get(ref nodes, get(ref vkids, 1));
+        if l.kind == N_VAR && l.name == red && r1.kind != N_VAR {
+          ok = 1;
+        }
+        if r1.kind == N_VAR && r1.name == red {
+          ok = 0;                        // `x + v` is fine, but `v + v` is not a fold
+        }
+      }
+      if ok == 0 {
+        die("seedc: check: reduction '" + red +
+            "' is written only as '" + red + " = " + red + " + expr;'");
+      }
+      ck_reduce_shape(get(ref kids, 1), red, ref nodes);
+      return;
+    }
+  }
+  let k = kids;
+  let i = 0;
+  while i < len(k) {
+    ck_reduce_shape(get(ref k, i), red, ref nodes);
+    i = i + 1;
+  }
+}
+
+fn check_par_target(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    return;
+  }
+  let ks = n.kids;
+  if n.kind == N_INDEX {
+    let b = get(ref nodes, get(ref ks, 0));
+    if b.kind == N_VAR {
+      check_par_reads(get(ref ks, 1), ref nodes, ref slots);
+      return;
+    }
+    check_par_target(get(ref ks, 0), ref nodes, ref slots);
+    check_par_reads(get(ref ks, 1), ref nodes, ref slots);
+    return;
+  }
+  if n.kind == N_FIELD {
+    check_par_target(get(ref ks, 0), ref nodes, ref slots);
+    return;
+  }
+  check_par_reads(id, ref nodes, ref slots);
+}
+
+// Module owning a target-ABI name (spec/target-abi.txt), or "" for core
+// surface names. The lists must stay in sync with that file; make budget
+// and surface-audit count both sides.

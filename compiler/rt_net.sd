@@ -1,0 +1,2210 @@
+// rt_net.sd — read_dir and network/clock/sleep runtime stubs
+// Split from runtime.sd by job (2026-12-09); import order in seedc.sd.
+const RD_STATE = 64;
+const RD_BUF = 8192;              // path chars 0..4095, struct stat 4096..4239
+const RD_STAT = 4096;
+const RD_DIGITS = 4240;
+const RD_OUT = 65536;
+const DIRENT_NAME = 19;
+const DIRENT_RECLEN = 16;
+const S_IFMT = 61440;             // 0xF000
+const S_IFDIR = 16384;            // 0x4000
+
+pub fn emit_rt_read_dir_soft(ref em: Buf, ref labels: List[int],
+                             ref patches: List[int]) {
+  let again = nlabel(ref labels);
+  let walk = nlabel(ref labels);
+  let build = nlabel(ref labels);
+  let cpdir = nlabel(ref labels);
+  let cpdir_done = nlabel(ref labels);
+  let cpname = nlabel(ref labels);
+  let cpname_done = nlabel(ref labels);
+  let space_ok = nlabel(ref labels);
+  let nm = nlabel(ref labels);
+  let nm_done = nlabel(ref labels);
+  let dzero = nlabel(ref labels);
+  let dloop = nlabel(ref labels);
+  let dcopy = nlabel(ref labels);
+  let dcopy_loop = nlabel(ref labels);
+  let dcopy_done = nlabel(ref labels);
+  let putkind = nlabel(ref labels);
+  let notdir = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  let err_fd = nlabel(ref labels);
+  let err_entry = nlabel(ref labels);
+  let next = nlabel(ref labels);
+  let grow = nlabel(ref labels);
+  let sort_pass = nlabel(ref labels);
+  let sort_pair = nlabel(ref labels);
+  let sort_a_end = nlabel(ref labels);
+  let sort_b_scan = nlabel(ref labels);
+  let sort_b_end = nlabel(ref labels);
+  let sort_cmp = nlabel(ref labels);
+  let sort_equal = nlabel(ref labels);
+  let sort_swap = nlabel(ref labels);
+  let sort_swap_next = nlabel(ref labels);
+  let sort_pass_end = nlabel(ref labels);
+  let sort_done = nlabel(ref labels);
+  let windows_directory = nlabel(ref labels);
+  let windows_mode_done = nlabel(ref labels);
+
+  eb(ref em, 0x53);                                         // push rbx
+  rx_movr(ref em, 15, 7);                                        // mov r15,rdi (path)
+  rx_movi(ref em, 7, RD_STATE);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_movr(ref em, 3, 0);                                         // mov rbx,rax (state)
+  rx_movr(ref em, 7, 15);
+  pcall(ref em, ref patches, g_rt_pathz);                        // rax = NUL path
+  rx_st(ref em, 0, 3, 24);                                       // [rbx+24]=dirpath
+  rx_movr(ref em, 7, 0);
+  rx_xorrr(ref em, 6, 6);
+  rx_ori(ref em, 6, 65536);                                      // O_DIRECTORY
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_OPEN);
+  if g_windows == 1 { os_service(SYS_OPEN); }
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, err_entry);              // js err_entry
+  rx_st(ref em, 0, 3, 0);                                        // [rbx]=fd
+  rx_movi(ref em, 7, 4096);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_movr(ref em, 12, 0);                                        // r12=dirent buffer
+  rx_movi(ref em, 7, RD_BUF);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_movr(ref em, 13, 0);                                        // r13=path buffer
+  rx_movi(ref em, 7, RD_OUT);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 0, 3, 8);                                        // out_start
+  rx_movi(ref em, 1, RD_OUT);
+  rx_st(ref em, 1, 3, 40);                                       // out_cap
+  rx_addrr(ref em, 1, 0);
+  rx_st(ref em, 1, 3, 16);                                       // out_end
+  rx_movr(ref em, 14, 0);                                        // r14=cursor
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 0, 0 - 8);                                    // [out-8]=1 (char rc)
+
+  bindl(ref em, ref labels, again);
+  rx_ld(ref em, 7, 3, 0);
+  rx_movr(ref em, 6, 12);
+  rx_movi(ref em, 2, 4096);
+  rx_movi(ref em, 0, SYS_GETDENTS64);
+  if g_windows == 1 { os_service(SYS_GETDENTS64); }
+  os_enter(ref em);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, again);                  // EINTR retry
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, err_fd);
+  pjcc(ref em, ref patches, 0x84, done);                   // jz done
+  rx_addrr(ref em, 0, 12);
+  rx_st(ref em, 0, 3, 32);                                       // walk_end
+  rx_movr(ref em, 15, 12);                                       // r15=walk
+
+  bindl(ref em, ref labels, walk);
+  rx_ld(ref em, 0, 3, 32);
+  rx_cmprr(ref em, 15, 0);
+  pjcc(ref em, ref patches, 0x83, again);                 // jae again
+  rx_ld8(ref em, 0, 15, DIRENT_NAME);
+  rx_cmpal(ref em, 46);                                           // '.'
+  pjcc(ref em, ref patches, 0x85, build);
+  rx_ld8(ref em, 0, 15, DIRENT_NAME + 1);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, next);                   // "." skip
+  rx_cmpal(ref em, 46);
+  pjcc(ref em, ref patches, 0x85, build);
+  rx_ld8(ref em, 0, 15, DIRENT_NAME + 2);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, next);                   // ".." skip
+
+  bindl(ref em, ref labels, build);
+  rx_movr(ref em, 7, 13);
+  rx_ld(ref em, 6, 3, 24);
+  // The path region of the buffer is 0..RD_STAT-1; the stat record starts at
+  // RD_STAT and the entry's NUL has to land inside the path region too, so an
+  // entry that does not fit is skipped instead of being written over the record.
+  rx_leai(ref em, 2, 13, RD_STAT - 1);
+  bindl(ref em, ref labels, cpdir);
+  rx_ld8(ref em, 0, 6, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, cpdir_done);
+  rx_cmprr(ref em, 7, 2);
+  pjcc(ref em, ref patches, 0x83, next);                // jae: no room for this entry
+  rx_st8(ref em, 0, 7, 0);
+  rx_addi(ref em, 6, 1);
+  rx_addi(ref em, 7, 1);
+  pjmp(ref em, ref patches, cpdir);
+  bindl(ref em, ref labels, cpdir_done);
+  rx_movi(ref em, 0, 47);
+  rx_cmprr(ref em, 7, 2);
+  pjcc(ref em, ref patches, 0x83, next);                        // jae: no room
+  rx_st8(ref em, 0, 7, 0);                                       // '/'
+  rx_addi(ref em, 7, 1);
+  rx_leai(ref em, 6, 15, DIRENT_NAME);
+  bindl(ref em, ref labels, cpname);
+  rx_ld8(ref em, 0, 6, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, cpname_done);
+  rx_cmprr(ref em, 7, 2);
+  pjcc(ref em, ref patches, 0x83, next);                // jae: no room for this entry
+  rx_st8(ref em, 0, 7, 0);
+  rx_addi(ref em, 6, 1);
+  rx_addi(ref em, 7, 1);
+  pjmp(ref em, ref patches, cpname);
+  bindl(ref em, ref labels, cpname_done);
+  rx_movi(ref em, 0, 0);
+  rx_st8(ref em, 0, 7, 0);                                       // NUL
+
+  if g_windows == 1 {
+    // Windows getdents stores the size in d_ino and the type in d_type. The
+    // metadata belongs to this descriptor's FindFirst/FindNext snapshot.
+    rx_ld(ref em, 0, 15, 0);
+    rx_st(ref em, 0, 13, RD_STAT + 48);
+    rx_ld8(ref em, 0, 15, 18);
+    rx_cmpi(ref em, 0, 4);                                    // DT_DIR
+    pjcc(ref em, ref patches, 0x84, windows_directory);
+    rx_movi(ref em, 0, 32768);                                // S_IFREG
+    pjmp(ref em, ref patches, windows_mode_done);
+    bindl(ref em, ref labels, windows_directory);
+    rx_movi(ref em, 0, 16384);                                // S_IFDIR
+    bindl(ref em, ref labels, windows_mode_done);
+    rx_st(ref em, 0, 13, RD_STAT + 24);
+  } else {
+    rx_movi64(ref em, 7, 0 - 100);                             // AT_FDCWD
+    rx_movr(ref em, 6, 13);
+    rx_leai(ref em, 2, 13, RD_STAT);
+    rx_xorrr(ref em, 10, 10);
+    rx_movi(ref em, 0, SYS_NEWFSTATAT);
+    os_service(SYS_NEWFSTATAT);
+    os_enter(ref em);
+    rx_testr(ref em, 0, 0);
+    pjcc(ref em, ref patches, 0x88, next);                     // vanished: skip
+  }
+
+  rx_movr(ref em, 0, 14);
+  rx_addi(ref em, 0, 320);
+  rx_ld(ref em, 1, 3, 16);
+  rx_cmprr(ref em, 0, 1);
+  pjcc(ref em, ref patches, 0x87, grow);                   // ja grow
+  bindl(ref em, ref labels, space_ok);
+
+  rx_leai(ref em, 6, 15, DIRENT_NAME);
+  bindl(ref em, ref labels, nm);
+  rx_ld8(ref em, 0, 6, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, nm_done);
+  rx_st8(ref em, 0, 14, 0);
+  rx_addi(ref em, 6, 1);
+  rx_addi(ref em, 14, 1);
+  pjmp(ref em, ref patches, nm);
+  bindl(ref em, ref labels, nm_done);
+  rx_movi(ref em, 0, 9);
+  rx_st8(ref em, 0, 14, 0);                                      // '\t'
+  rx_addi(ref em, 14, 1);
+
+  rx_ld(ref em, 0, 13, RD_STAT + 48);                            // st_size
+  rx_movi(ref em, 8, 10);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, dzero);
+  rx_leai(ref em, 1, 13, RD_DIGITS + 32);
+  bindl(ref em, ref labels, dloop);
+  rx_xorrr(ref em, 2, 2);
+  rx_divr(ref em, 8);
+  rx_addi(ref em, 2, 48);
+  rx_addi(ref em, 1, 0 - 1);
+  rx_st8(ref em, 2, 1, 0);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x85, dloop);
+  pjmp(ref em, ref patches, dcopy);
+  bindl(ref em, ref labels, dzero);
+  rx_movi(ref em, 2, 48);
+  rx_leai(ref em, 1, 13, RD_DIGITS + 31);
+  rx_st8(ref em, 2, 1, 0);
+  bindl(ref em, ref labels, dcopy);
+  rx_leai(ref em, 2, 13, RD_DIGITS + 32);
+  bindl(ref em, ref labels, dcopy_loop);
+  rx_cmprr(ref em, 1, 2);
+  pjcc(ref em, ref patches, 0x83, dcopy_done);
+  rx_ld8(ref em, 0, 1, 0);
+  rx_st8(ref em, 0, 14, 0);
+  rx_addi(ref em, 1, 1);
+  rx_addi(ref em, 14, 1);
+  pjmp(ref em, ref patches, dcopy_loop);
+  bindl(ref em, ref labels, dcopy_done);
+
+  rx_movi(ref em, 0, 9);
+  rx_st8(ref em, 0, 14, 0);                                      // '\t'
+  rx_addi(ref em, 14, 1);
+  rx_ld(ref em, 0, 13, RD_STAT + 24);                            // st_mode
+  rx_andi(ref em, 0, S_IFMT);
+  rx_cmpi(ref em, 0, S_IFDIR);
+  pjcc(ref em, ref patches, 0x85, notdir);
+  rx_movi(ref em, 0, 100);                                       // 'd'
+  pjmp(ref em, ref patches, putkind);
+  bindl(ref em, ref labels, notdir);
+  rx_movi(ref em, 0, 102);                                       // 'f'
+  bindl(ref em, ref labels, putkind);
+  rx_st8(ref em, 0, 14, 0);
+  rx_addi(ref em, 14, 1);
+  rx_movi(ref em, 0, 10);
+  rx_st8(ref em, 0, 14, 0);                                      // '\n'
+  rx_addi(ref em, 14, 1);
+
+  bindl(ref em, ref labels, next);
+  rx_ld16(ref em, 0, 15, DIRENT_RECLEN);
+  rx_addrr(ref em, 15, 0);
+  pjmp(ref em, ref patches, walk);
+
+  bindl(ref em, ref labels, grow);
+  rx_ld(ref em, 0, 3, 40);                                       // cap
+  rx_addrr(ref em, 0, 0);                                        // newcap
+  rx_st(ref em, 0, 3, 48);
+  rx_movr(ref em, 7, 0);
+  pcall(ref em, ref patches, g_rt_alloc);                        // rax = new
+  rx_movr(ref em, 2, 0);                                         // rdx = new
+  rx_movr(ref em, 8, 14);
+  rx_ld(ref em, 1, 3, 8);
+  rx_subrr(ref em, 8, 1);                                        // len
+  rx_movr(ref em, 6, 1);                                         // src
+  rx_movr(ref em, 7, 2);                                         // dst
+  rx_movr(ref em, 1, 8);                                         // count
+  rx_movsb(ref em);
+  rx_st(ref em, 2, 3, 8);                                        // start = new
+  rx_ld(ref em, 1, 3, 48);
+  rx_st(ref em, 1, 3, 40);                                       // cap = newcap
+  rx_movr(ref em, 0, 2);
+  rx_addrr(ref em, 0, 1);
+  rx_st(ref em, 0, 3, 16);                                       // end = new+cap
+  rx_movr(ref em, 14, 2);
+  rx_addrr(ref em, 14, 8);                                       // cursor = new+len
+  rx_movi(ref em, 0, 1);
+  rx_st(ref em, 0, 2, 0 - 8);                                    // char rc
+  pjmp(ref em, ref patches, space_ok);
+
+  bindl(ref em, ref labels, done);
+  if g_windows == 1 {
+    // FindFirstFileW order is filesystem-dependent. Sort the serialized rows
+    // by their UTF-8 names so the Windows wrapper has a stable lexical order.
+    rx_movr(ref em, 15, 14);                                  // r15=used output end
+    rx_ld(ref em, 12, 3, 8);                                   // r12=out_start
+    rx_cmprr(ref em, 12, 15);
+    pjcc(ref em, ref patches, 0x83, sort_done);                // jae: no rows
+    bindl(ref em, ref labels, sort_pass);
+    rx_movi(ref em, 7, 0);                                    // rdi=swapped
+    rx_movr(ref em, 13, 12);                                  // r13=row A
+    bindl(ref em, ref labels, sort_pair);
+    rx_movr(ref em, 14, 13);                                  // r14=scan row A end
+    bindl(ref em, ref labels, sort_a_end);
+    rx_ld8(ref em, 0, 14, 0);
+    rx_cmpi(ref em, 0, 10);                                   // newline?
+    pjcc(ref em, ref patches, 0x84, sort_b_scan);
+    rx_addi(ref em, 14, 1);
+    rx_cmprr(ref em, 14, 15);
+    pjcc(ref em, ref patches, 0x83, sort_a_end);
+    pjmp(ref em, ref patches, sort_pass_end);
+    bindl(ref em, ref labels, sort_b_scan);
+    rx_addi(ref em, 14, 1);                                   // row B begins
+    rx_cmprr(ref em, 14, 15);
+    pjcc(ref em, ref patches, 0x83, sort_pass_end);
+    rx_movr(ref em, 9, 14);                                   // r9=row B end scan
+    bindl(ref em, ref labels, sort_b_end);
+    rx_ld8(ref em, 0, 9, 0);
+    rx_cmpi(ref em, 0, 10);
+    pjcc(ref em, ref patches, 0x84, sort_cmp);
+    rx_addi(ref em, 9, 1);
+    rx_cmprr(ref em, 9, 15);
+    pjcc(ref em, ref patches, 0x83, sort_b_end);
+    pjmp(ref em, ref patches, sort_pass_end);
+    bindl(ref em, ref labels, sort_cmp);
+    rx_addi(ref em, 9, 1);                                   // include newline
+    rx_st(ref em, 9, 3, 56);                                  // save row B end
+    rx_movr(ref em, 8, 13);                                  // name A cursor
+    rx_movr(ref em, 11, 14);                                 // name B cursor
+    bindl(ref em, ref labels, sort_equal);
+    rx_ld8(ref em, 0, 8, 0);
+    rx_ld8(ref em, 1, 11, 0);
+    rx_cmprr(ref em, 0, 1);
+    pjcc(ref em, ref patches, 0x85, sort_swap);              // jne: compare bytes
+    rx_cmpi(ref em, 0, 9);                                   // tab ends name
+    pjcc(ref em, ref patches, 0x84, sort_swap_next);
+    rx_addi(ref em, 8, 1);
+    rx_addi(ref em, 11, 1);
+    pjmp(ref em, ref patches, sort_equal);
+    bindl(ref em, ref labels, sort_swap);
+    rx_cmprr(ref em, 0, 1);
+    pjcc(ref em, ref patches, 0x86, sort_swap_next);         // jbe: already ordered
+    emit_rt_reverse_range(ref em, ref labels, ref patches, 13, 14);
+    rx_ld(ref em, 9, 3, 56);
+    emit_rt_reverse_range(ref em, ref labels, ref patches, 14, 9);
+    rx_ld(ref em, 9, 3, 56);
+    emit_rt_reverse_range(ref em, ref labels, ref patches, 13, 9);
+    rx_ld(ref em, 9, 3, 56);
+    rx_subrr(ref em, 9, 14);                                 // len B
+    rx_addrr(ref em, 13, 9);                                 // former A now follows B
+    rx_movi(ref em, 7, 1);
+    pjmp(ref em, ref patches, sort_pair);
+    bindl(ref em, ref labels, sort_swap_next);
+    rx_movr(ref em, 13, 14);
+    pjmp(ref em, ref patches, sort_pair);
+    bindl(ref em, ref labels, sort_pass_end);
+    rx_testr(ref em, 7, 7);
+    pjcc(ref em, ref patches, 0x85, sort_pass);              // swapped -> another pass
+    bindl(ref em, ref labels, sort_done);
+    rx_movr(ref em, 14, 15);                                  // restore output cursor
+  }
+  rx_ld(ref em, 7, 3, 0);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  if g_windows == 1 { os_service(SYS_CLOSE); }
+  os_enter(ref em);
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_ld(ref em, 1, 3, 8);
+  rx_st(ref em, 1, 0, 0);                                        // [desc]=chars
+  rx_movr(ref em, 2, 14);
+  rx_subrr(ref em, 2, 1);
+  rx_st(ref em, 2, 0, 8);                                        // [desc+8]=len
+  rx_movr(ref em, 12, 1);
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);                                              // ret
+
+  bindl(ref em, ref labels, err_entry);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);                                              // ret (-errno)
+
+  bindl(ref em, ref labels, err_fd);
+  rx_movr(ref em, 10, 0);                                        // save -errno
+  rx_ld(ref em, 7, 3, 0);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  if g_windows == 1 { os_service(SYS_CLOSE); }
+  os_enter(ref em);
+  rx_movr(ref em, 0, 10);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);                                              // ret (-errno)
+}
+
+fn emit_rt_reverse_range(ref em: Buf, ref labels: List[int],
+                         ref patches: List[int], start: int, end: int) {
+  let loop = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  rx_movr(ref em, 10, start);
+  rx_movr(ref em, 11, end);
+  bindl(ref em, ref labels, loop);
+  rx_cmprr(ref em, 10, 11);
+  pjcc(ref em, ref patches, 0x83, done);                       // jae
+  rx_addi(ref em, 11, 0 - 1);
+  rx_ld8(ref em, 0, 10, 0);
+  rx_ld8(ref em, 1, 11, 0);
+  rx_st8(ref em, 1, 10, 0);
+  rx_st8(ref em, 0, 11, 0);
+  rx_addi(ref em, 10, 1);
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, done);
+}
+
+// ---- loopback TCP ----------------------------------------------------------
+// First slice: IPv4 loopback only, blocking, no DNS and no TLS. Each returns a
+// plain fd or -errno; the compiler wraps the three that hand back a handle in
+// Result[file, string], so `close`/`write` carry the lifecycle.
+
+const SOCK_STREAM = 1;
+const SOCK_DGRAM = 2;
+const AF_INET = 2;
+const AF_INET6 = 10;
+const SOL_SOCKET = 1;
+const SO_REUSEADDR = 2;
+const SO_RCVTIMEO = 20;
+const SO_SNDTIMEO = 21;
+const LOOPBACK = 16777343;        // 127.0.0.1 in network byte order (0x0100007F)
+const LISTEN_BACKLOG = 128;
+
+// Runtime socket code keeps Linux syscall numbers in its register setup for
+// byte-identical Linux output. The Windows funnel also needs the selected
+// number as compiler-side metadata to dispatch the equivalent Winsock call.
+fn net_os_enter(ref em: Buf, svc: int) {
+  os_service(svc);
+  os_enter(ref em);
+}
+
+pub fn emit_rt_windows_enosys(ref em: Buf) {
+  rx_movi64(ref em, 0, 0 - 38); // -ENOSYS: operation has no Windows adapter
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_dup(ref em: Buf, ref labels: List[int],
+                       ref patches: List[int]) {
+  // F_DUPFD_CLOEXEC gives the caller a distinct owned handle while retaining
+  // the shared kernel socket (listen queue and options).
+  let retry = nlabel(ref labels);
+  eb(ref em, 0x53); // push rbx
+  rx_movr(ref em, 3, 7); // preserve source fd
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);
+  rx_movi(ref em, 6, 1030); // F_DUPFD_CLOEXEC
+  rx_xorrr(ref em, 2, 2); // minimum fd 0
+  rx_movi(ref em, 0, SYS_FCNTL);
+  net_os_enter(ref em, SYS_FCNTL);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, retry); // retry EINTR
+  eb(ref em, 0x5b); // pop rbx
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_accept_wait(ref em: Buf, ref labels: List[int],
+                               ref patches: List[int]) {
+  emit_rt_net_accept_wait_impl(ref em, ref labels, ref patches, false);
+}
+
+pub fn emit_rt_net_accept_wait_signal(ref em: Buf, ref labels: List[int],
+                                     ref patches: List[int]) {
+  emit_rt_net_accept_wait_impl(ref em, ref labels, ref patches, true);
+}
+
+fn emit_rt_net_accept_wait_impl(ref em: Buf, ref labels: List[int],
+                                ref patches: List[int], with_signal: bool) {
+  // rdi = main listener, rsi = shutdown listener. Wait without a timeout;
+  // return a client fd, -errno, or -1000001 for the shutdown signal. The
+  // shared listener is made nonblocking so stale poll readiness cannot strand
+  // a worker in accept after another worker drains the queued connection.
+  let flags_retry = nlabel(ref labels);
+  let set_retry = nlabel(ref labels);
+  let poll_retry = nlabel(ref labels);
+  let accept_retry = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let shutdown = nlabel(ref labels);
+  let signal = 0 - 1;
+  if with_signal { signal = nlabel(ref labels); }
+  let accepted = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53); // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54); // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55); // push r13
+  if with_signal { eb(ref em, 0x41); eb(ref em, 0x56); } // push r14
+  rx_movr(ref em, 3, 7); // rbx = main listener
+  rx_movr(ref em, 12, 6); // r12 = shutdown listener
+  if with_signal { rx_movr(ref em, 14, 2); }
+  let stack_bytes = 16;
+  if with_signal { stack_bytes = 24; }
+  rx_subi(ref em, 4, stack_bytes);
+  bindl(ref em, ref labels, flags_retry);
+  rx_movr(ref em, 7, 3);
+  rx_movi(ref em, 6, 3); // F_GETFL
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_FCNTL);
+  net_os_enter(ref em, SYS_FCNTL);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, flags_retry); // EINTR
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_movr(ref em, 13, 0); // preserve current flags
+  bindl(ref em, ref labels, set_retry);
+  rx_movr(ref em, 7, 3);
+  rx_movi(ref em, 6, 4); // F_SETFL
+  rx_movr(ref em, 2, 13);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xca); e32(ref em, 0x800); // O_NONBLOCK
+  rx_movi(ref em, 0, SYS_FCNTL);
+  os_service(SYS_FCNTL);
+  os_enter(ref em);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, set_retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  // pollfd[0] = main listener, pollfd[1] = shutdown listener.
+  eb(ref em, 0x89); eb(ref em, 0x1c); eb(ref em, 0x24); // fd0
+  rx_sti32(ref em, 4, 4, 1); // POLLIN
+  eb(ref em, 0x44); eb(ref em, 0x89); eb(ref em, 0x64);
+  eb(ref em, 0x24); eb(ref em, 0x08); // fd1
+  rx_sti32(ref em, 4, 12, 1); // POLLIN
+  if with_signal {
+    eb(ref em, 0x44); eb(ref em, 0x89); eb(ref em, 0x74);
+    eb(ref em, 0x24); eb(ref em, 0x10); // fd2 = signal fd
+    rx_sti32(ref em, 4, 20, 1); // POLLIN
+  }
+  bindl(ref em, ref labels, poll_retry);
+  rx_movr(ref em, 7, 4); // pollfds
+  let poll_count = 2;
+  if with_signal { poll_count = 3; }
+  rx_movi(ref em, 6, poll_count);
+  rx_movi64(ref em, 2, 0 - 1); // infinite wait
+  rx_movi(ref em, 0, SYS_POLL);
+  net_os_enter(ref em, SYS_POLL);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, poll_retry); // EINTR
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x84, poll_retry);
+  // Shutdown wins if both queues are readable; no worker accepts the signal.
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x7c);
+  eb(ref em, 0x24); eb(ref em, 0x0e); eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x85, shutdown); // JNE
+  if with_signal {
+    eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x7c);
+    eb(ref em, 0x24); eb(ref em, 0x16); eb(ref em, 0x00);
+    pjcc(ref em, ref patches, 0x85, signal); // signal is level-triggered
+  }
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x7c);
+  eb(ref em, 0x24); eb(ref em, 0x06); eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, poll_retry); // no listener event
+  bindl(ref em, ref labels, accept_retry);
+  rx_movr(ref em, 7, 3);
+  rx_xorrr(ref em, 6, 6);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 10, 0x80000); // SOCK_CLOEXEC
+  rx_movi(ref em, 0, SYS_ACCEPT4);
+  net_os_enter(ref em, SYS_ACCEPT4);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, accept_retry); // EINTR
+  rx_cmpi(ref em, 0, 0 - 11);
+  pjcc(ref em, ref patches, 0x84, poll_retry); // EAGAIN after a stale wake
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_movr(ref em, 13, 0); // accepted fd
+  // Match the regular accept stub's TCP_NODELAY contract.
+  rx_sti32(ref em, 4, 0, 1);
+  rx_movr(ref em, 7, 13);
+  rx_movi(ref em, 6, 6); // IPPROTO_TCP
+  rx_movi(ref em, 2, 1); // TCP_NODELAY
+  rx_leai(ref em, 10, 4, 0);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  bindl(ref em, ref labels, accepted);
+  rx_movr(ref em, 0, 13);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, shutdown);
+  rx_movi64(ref em, 0, 0 - 1000001);
+  pjmp(ref em, ref patches, out);
+  if with_signal {
+    bindl(ref em, ref labels, signal);
+    rx_movi64(ref em, 0, 0 - 1000001);
+    pjmp(ref em, ref patches, out);
+  }
+  bindl(ref em, ref labels, fail);
+  // Negative syscall errno is kept for the Result[file, int] wrapper.
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, stack_bytes);
+  if with_signal { eb(ref em, 0x41); eb(ref em, 0x5e); } // pop r14
+  eb(ref em, 0x41); eb(ref em, 0x5d); // pop r13
+  eb(ref em, 0x41); eb(ref em, 0x5c); // pop r12
+  eb(ref em, 0x5b); // pop rbx
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_listen(ref em: Buf, ref labels: List[int],
+                          ref patches: List[int]) {
+  // rdi = port -> rax = fd or -errno
+  let fail = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                         // push rbx
+  rx_movr(ref em, 3, 7);                                         // mov rbx,rdi
+  rx_rol16(ref em, 3);                                           // rol bx,8 (htons)
+  rx_subi(ref em, 4, 32);
+  rx_movi(ref em, 7, AF_INET);
+  rx_movi(ref em, 6, SOCK_STREAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_st(ref em, 0, 4, 24);                                       // [rsp+24]=fd
+  rx_sti32(ref em, 4, 0, AF_INET);                               // sin_family
+  rx_st16(ref em, 3, 4, 2);                                      // sin_port
+  rx_sti32(ref em, 4, 4, LOOPBACK);                              // sin_addr
+  rx_sti32(ref em, 4, 8, 0);
+  rx_sti32(ref em, 4, 16, 1);                                    // optval = 1
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_REUSEADDR);
+  rx_leai(ref em, 10, 4, 16);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movr(ref em, 6, 4);
+  rx_movi(ref em, 2, 16);
+  rx_movi(ref em, 0, SYS_BIND);
+  net_os_enter(ref em, SYS_BIND);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, LISTEN_BACKLOG);
+  rx_movi(ref em, 0, SYS_LISTEN);
+  net_os_enter(ref em, SYS_LISTEN);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 24);                                       // fd
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  bindl(ref em, ref labels, fail_socket);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 32);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);                                              // ret
+}
+
+pub fn emit_rt_net_connect(ref em: Buf, ref labels: List[int],
+                           ref patches: List[int]) {
+  // rdi = port -> rax = fd or -errno
+  let fail = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                         // push rbx
+  rx_movr(ref em, 3, 7);
+  rx_rol16(ref em, 3);
+  rx_subi(ref em, 4, 48);
+  rx_movi(ref em, 7, AF_INET);
+  rx_movi(ref em, 6, SOCK_STREAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, out);
+  rx_st(ref em, 0, 4, 24);                                       // [rsp+24]=fd
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_st16(ref em, 3, 4, 2);                                      // sin_port
+  rx_sti32(ref em, 4, 4, LOOPBACK);
+  rx_sti32(ref em, 4, 8, 0);
+  if g_windows == 0 {
+    // Bound blocking connect independently of the later read/write timeout.
+    // Winsock timeouts use a DWORD millisecond value, while this Linux path
+    // builds a timeval; Windows adds its native conversion in the M5 timeout
+    // slice, so do not pass the incompatible structure through setsockopt.
+    rx_sti32(ref em, 4, 32, NET_CONNECT_TIMEOUT_SECONDS);
+    rx_sti32(ref em, 4, 36, 0);
+    rx_sti32(ref em, 4, 40, 0);
+    rx_sti32(ref em, 4, 44, 0);
+    rx_ld(ref em, 7, 4, 24);
+    rx_movi(ref em, 6, SOL_SOCKET);
+    rx_movi(ref em, 2, SO_SNDTIMEO);
+    rx_leai(ref em, 10, 4, 32);
+    rx_movi(ref em, 8, 16);
+    rx_movi(ref em, 0, SYS_SETSOCKOPT);
+    net_os_enter(ref em, SYS_SETSOCKOPT);
+    rx_testr(ref em, 0, 0);
+    pjcc(ref em, ref patches, 0x88, fail);
+  }
+  rx_ld(ref em, 7, 4, 24);
+  rx_movr(ref em, 6, 4);
+  rx_movi(ref em, 2, 16);
+  rx_movi(ref em, 0, SYS_CONNECT);
+  net_os_enter(ref em, SYS_CONNECT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 24);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 48);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);                                              // ret
+}
+
+pub fn emit_rt_net_listen_addr(ref em: Buf, ref labels: List[int],
+                               ref patches: List[int]) {
+  // address: bytes[4] containing the four IPv4 octets in network order;
+  // port: int. The address descriptor is borrowed for the duration of call.
+  // rax returns fd or -errno; malformed address length returns -EINVAL.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_movr(ref em, 3, 7);                                         // rbx=descriptor
+  rx_subi(ref em, 4, 32);
+  rx_st32(ref em, 6, 4, 20);                                     // save port
+  rx_ld(ref em, 0, 3, 0);                                        // descriptor length
+  rx_cmpi(ref em, 0, 4);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 3, -8);                                       // frame data pointer
+  let ai = 0;
+  while ai < 4 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 4 + ai);
+    ai = ai + 1;
+  }
+  rx_movi(ref em, 7, AF_INET);
+  rx_movi(ref em, 6, SOCK_STREAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_st(ref em, 0, 4, 24);                                       // fd
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_ld16(ref em, 3, 4, 20);
+  rx_rol16(ref em, 3);
+  rx_st16(ref em, 3, 4, 2);                                      // port
+  rx_sti32(ref em, 4, 8, 0);
+  rx_sti32(ref em, 4, 16, 1);                                    // SO_REUSEADDR
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_REUSEADDR);
+  rx_leai(ref em, 1, 4, 16);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movr(ref em, 6, 4);
+  rx_movi(ref em, 2, 16);
+  rx_movi(ref em, 0, SYS_BIND);
+  net_os_enter(ref em, SYS_BIND);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, LISTEN_BACKLOG);
+  rx_movi(ref em, 0, SYS_LISTEN);
+  net_os_enter(ref em, SYS_LISTEN);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 24);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                   // -EINVAL
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 32);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_bind(ref em: Buf, ref labels: List[int],
+                            ref patches: List[int]) {
+  // address: bytes[4] in network order; port: int. Returns fd or -errno.
+  // Same shape as emit_rt_net_listen_addr without listen(): a bound
+  // SOCK_DGRAM socket is ready for recvfrom/sendto.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_movr(ref em, 3, 7);                                         // rbx=descriptor
+  rx_subi(ref em, 4, 32);
+  rx_st32(ref em, 6, 4, 20);                                     // save port
+  rx_ld(ref em, 0, 3, 0);                                        // descriptor length
+  rx_cmpi(ref em, 0, 4);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 3, -8);                                       // frame data pointer
+  let ai = 0;
+  while ai < 4 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 4 + ai);
+    ai = ai + 1;
+  }
+  rx_movi(ref em, 7, AF_INET);
+  rx_movi(ref em, 6, SOCK_DGRAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_st(ref em, 0, 4, 24);                                       // fd
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_ld16(ref em, 3, 4, 20);
+  rx_rol16(ref em, 3);
+  rx_st16(ref em, 3, 4, 2);                                      // port
+  rx_sti32(ref em, 4, 8, 0);
+  rx_sti32(ref em, 4, 16, 1);                                    // SO_REUSEADDR
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_REUSEADDR);
+  rx_leai(ref em, 1, 4, 16);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movr(ref em, 6, 4);
+  rx_movi(ref em, 2, 16);
+  rx_movi(ref em, 0, SYS_BIND);
+  net_os_enter(ref em, SYS_BIND);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 24);                                       // fd
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 32);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_recv_from(ref em: Buf, ref labels: List[int],
+                                 ref patches: List[int]) {
+  // fd, max -> payload descriptor with a 6-byte peer prefix (IPv4 in
+  // network order + port in network order) or -errno. Bounded to 65507.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let success = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                           // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                           // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                           // push r14
+  rx_subi(ref em, 4, 48);
+  rx_movr(ref em, 3, 7);                                         // rbx=fd
+  rx_movr(ref em, 13, 6);                                        // r13=max
+  rx_cmpi(ref em, 13, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);
+  rx_cmpi(ref em, 13, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_movr(ref em, 7, 13);
+  rx_addi(ref em, 7, 6);                                         // max + peer
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_movr(ref em, 14, 0);                                        // chunk
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // reclaim marker
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_sti32(ref em, 4, 16, 16);                                   // addrlen
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);                                         // fd
+  rx_movr(ref em, 6, 14);
+  rx_addi(ref em, 6, 6);                                         // buf = chunk+6
+  rx_movr(ref em, 2, 13);                                        // max
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);                                      // &sockaddr
+  rx_leai(ref em, 9, 4, 16);                                     // &addrlen
+  rx_movi(ref em, 0, SYS_RECVFROM);
+  net_os_enter(ref em, SYS_RECVFROM);
+  rx_cmpi(ref em, 0, 0 - 4);                                     // EINTR
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_movr(ref em, 12, 0);                                        // bytes received
+  rx_ld8(ref em, 1, 4, 4); rx_st8(ref em, 1, 14, 0);
+  rx_ld8(ref em, 1, 4, 5); rx_st8(ref em, 1, 14, 1);
+  rx_ld8(ref em, 1, 4, 6); rx_st8(ref em, 1, 14, 2);
+  rx_ld8(ref em, 1, 4, 7); rx_st8(ref em, 1, 14, 3);
+  rx_ld8(ref em, 1, 4, 2); rx_st8(ref em, 1, 14, 4);
+  rx_ld8(ref em, 1, 4, 3); rx_st8(ref em, 1, 14, 5);
+  rx_addi(ref em, 12, 6);
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 14, 0, 0);                                       // [desc]=data
+  rx_st(ref em, 12, 0, 8);                                       // [desc+8]=length
+  rx_movr(ref em, 12, 14);                                       // owner=chunk
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  pjmp(ref em, ref patches, success);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 13, 0);                                        // save -errno
+  rx_movi64(ref em, 1, 0 - 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // free chunk
+  rx_movr(ref em, 0, 13);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, success);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 48);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_send_to(ref em: Buf, ref labels: List[int],
+                               ref patches: List[int]) {
+  // fd, payload pointer, payload length, address bytes[4], port -> bytes
+  // sent or -errno. The payload is a string: the lowering loads its data
+  // pointer and length, so the stub never interprets a descriptor.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                           // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                           // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                           // push r14
+  rx_subi(ref em, 4, 32);
+  rx_movr(ref em, 3, 7);                                         // rbx=fd
+  rx_movr(ref em, 12, 6);                                        // r12=payload ptr
+  rx_movr(ref em, 13, 2);                                        // r13=payload len
+  rx_movr(ref em, 14, 1);                                        // r14=address
+  rx_st(ref em, 8, 4, 24);                                       // save port
+  rx_ld(ref em, 0, 14, 0);
+  rx_cmpi(ref em, 0, 4);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 4, 24);
+  rx_cmpi(ref em, 0, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);
+  rx_cmpi(ref em, 0, 65535);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_cmpi(ref em, 13, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_ld(ref em, 11, 4, 24);                                      // port
+  rx_rol16(ref em, 11);
+  rx_st16(ref em, 11, 4, 2);                                     // htons(port)
+  rx_ld(ref em, 0, 14, -8);                                      // address data
+  let ai = 0;
+  while ai < 4 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 4 + ai);
+    ai = ai + 1;
+  }
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);                                         // fd (rbx)
+  rx_movr(ref em, 6, 12);                                        // payload ptr
+  rx_movr(ref em, 2, 13);                                        // payload len
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);
+  rx_movi(ref em, 9, 16);
+  rx_movi(ref em, 0, SYS_SENDTO);
+  net_os_enter(ref em, SYS_SENDTO);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 32);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+pub fn emit_rt_net_udp_bind6(ref em: Buf, ref labels: List[int],
+                             ref patches: List[int]) {
+  // address: bytes[16] in network order; port: int. Returns fd or -errno.
+  // sockaddr_in6 is 28 bytes: family 0, port 2, flowinfo 4, addr 8..23,
+  // scope 24. The port htons uses r11, not rbx (rbx holds the fd).
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_movr(ref em, 3, 7);                                         // rbx=descriptor
+  rx_subi(ref em, 4, 48);
+  rx_st32(ref em, 6, 4, 40);                                     // save port
+  rx_ld(ref em, 0, 3, 0);
+  rx_cmpi(ref em, 0, 16);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 3, -8);                                       // data pointer
+  let ai = 0;
+  while ai < 16 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 8 + ai);
+    ai = ai + 1;
+  }
+  rx_movi(ref em, 7, AF_INET6);
+  rx_movi(ref em, 6, SOCK_DGRAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_st(ref em, 0, 4, 32);                                       // fd
+  rx_sti32(ref em, 4, 0, AF_INET6);
+  rx_ld16(ref em, 11, 4, 40);
+  rx_rol16(ref em, 11);
+  rx_st16(ref em, 11, 4, 2);                                     // port
+  rx_sti32(ref em, 4, 4, 0);                                     // flowinfo
+  rx_sti32(ref em, 4, 24, 0);                                    // scope id
+  rx_sti32(ref em, 4, 40, 1);                                    // optval (alias)
+  rx_ld(ref em, 7, 4, 32);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_REUSEADDR);
+  rx_leai(ref em, 1, 4, 40);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_ld(ref em, 7, 4, 32);
+  rx_movr(ref em, 6, 4);
+  rx_movi(ref em, 2, 28);
+  rx_movi(ref em, 0, SYS_BIND);
+  net_os_enter(ref em, SYS_BIND);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 32);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 32);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 48);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_recv_from6(ref em: Buf, ref labels: List[int],
+                                  ref patches: List[int]) {
+  // fd, max -> payload with an 18-byte peer prefix (16 octets + port) or
+  // -errno. sockaddr_in6 at [rsp+0..27], addrlen at [rsp+32].
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let success = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);
+  eb(ref em, 0x41); eb(ref em, 0x54);
+  eb(ref em, 0x41); eb(ref em, 0x55);
+  eb(ref em, 0x41); eb(ref em, 0x56);
+  rx_subi(ref em, 4, 64);
+  rx_movr(ref em, 3, 7);                                         // rbx=fd
+  rx_movr(ref em, 13, 6);                                        // r13=max
+  rx_cmpi(ref em, 13, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);
+  rx_cmpi(ref em, 13, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_movr(ref em, 7, 13);
+  rx_addi(ref em, 7, 18);                                        // max + peer6
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_movr(ref em, 14, 0);                                        // chunk
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 14, 0 - 8);
+  rx_sti32(ref em, 4, 0, AF_INET6);
+  rx_sti32(ref em, 4, 32, 28);                                   // addrlen
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);
+  rx_movr(ref em, 6, 14);
+  rx_addi(ref em, 6, 18);                                        // buf
+  rx_movr(ref em, 2, 13);
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);
+  rx_leai(ref em, 9, 4, 32);
+  rx_movi(ref em, 0, SYS_RECVFROM);
+  net_os_enter(ref em, SYS_RECVFROM);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_movr(ref em, 12, 0);
+  let ai = 0;
+  while ai < 16 {
+    rx_ld8(ref em, 1, 4, 8 + ai);
+    rx_st8(ref em, 1, 14, ai);
+    ai = ai + 1;
+  }
+  rx_ld8(ref em, 1, 4, 2); rx_st8(ref em, 1, 14, 16);
+  rx_ld8(ref em, 1, 4, 3); rx_st8(ref em, 1, 14, 17);
+  rx_addi(ref em, 12, 18);
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 14, 0, 0);
+  rx_st(ref em, 12, 0, 8);
+  rx_movr(ref em, 12, 14);
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  pjmp(ref em, ref patches, success);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 13, 0);
+  rx_movi64(ref em, 1, 0 - 1);
+  rx_st(ref em, 1, 14, 0 - 8);
+  rx_movr(ref em, 0, 13);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, success);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 64);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_send_to6(ref em: Buf, ref labels: List[int],
+                                ref patches: List[int]) {
+  // fd, payload ptr, payload len, address bytes[16], port -> bytes or -errno.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);
+  eb(ref em, 0x41); eb(ref em, 0x54);
+  eb(ref em, 0x41); eb(ref em, 0x55);
+  eb(ref em, 0x41); eb(ref em, 0x56);
+  rx_subi(ref em, 4, 48);
+  rx_movr(ref em, 3, 7);                                         // rbx=fd
+  rx_movr(ref em, 12, 6);                                        // ptr
+  rx_movr(ref em, 13, 2);                                        // len
+  rx_movr(ref em, 14, 1);                                        // addr desc
+  rx_st(ref em, 8, 4, 40);                                       // port
+  rx_ld(ref em, 0, 14, 0);
+  rx_cmpi(ref em, 0, 16);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 4, 40);
+  rx_cmpi(ref em, 0, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);
+  rx_cmpi(ref em, 0, 65535);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_cmpi(ref em, 13, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);
+  rx_sti32(ref em, 4, 0, AF_INET6);
+  rx_ld16(ref em, 11, 4, 40);
+  rx_rol16(ref em, 11);
+  rx_st16(ref em, 11, 4, 2);
+  rx_sti32(ref em, 4, 4, 0);
+  rx_sti32(ref em, 4, 24, 0);
+  rx_ld(ref em, 0, 14, -8);
+  let ai = 0;
+  while ai < 16 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 8 + ai);
+    ai = ai + 1;
+  }
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);
+  rx_movr(ref em, 6, 12);
+  rx_movr(ref em, 2, 13);
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);
+  rx_movi(ref em, 9, 28);
+  rx_movi(ref em, 0, SYS_SENDTO);
+  net_os_enter(ref em, SYS_SENDTO);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 48);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_connect_addr(ref em: Buf, ref labels: List[int],
+                                ref patches: List[int]) {
+  // Same address contract as net_listen(address, port); blocking IPv4 connect.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_movr(ref em, 3, 7);                                         // rbx=descriptor
+  rx_subi(ref em, 4, 48);
+  rx_st32(ref em, 6, 4, 20);                                     // save port
+  rx_ld(ref em, 0, 3, 0);
+  rx_cmpi(ref em, 0, 4);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 3, -8);                                       // frame data pointer
+  let ai = 0;
+  while ai < 4 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 4 + ai);
+    ai = ai + 1;
+  }
+  rx_movi(ref em, 7, AF_INET);
+  rx_movi(ref em, 6, SOCK_STREAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, out);
+  rx_st(ref em, 0, 4, 24);                                       // fd
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_ld16(ref em, 3, 4, 20);
+  rx_rol16(ref em, 3);
+  rx_st16(ref em, 3, 4, 2);                                      // port
+  rx_sti32(ref em, 4, 8, 0);
+  // Timeout storage occupies the unused upper half of this stack frame.
+  rx_sti32(ref em, 4, 32, NET_CONNECT_TIMEOUT_SECONDS);
+  rx_sti32(ref em, 4, 36, 0);
+  rx_sti32(ref em, 4, 40, 0);
+  rx_sti32(ref em, 4, 44, 0);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_SNDTIMEO);
+  rx_leai(ref em, 10, 4, 32);
+  rx_movi(ref em, 8, 16);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movr(ref em, 6, 4);
+  rx_movi(ref em, 2, 16);
+  rx_movi(ref em, 0, SYS_CONNECT);
+  net_os_enter(ref em, SYS_CONNECT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 24);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                   // -EINVAL
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 48);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_listen6(ref em: Buf, ref labels: List[int],
+                           ref patches: List[int]) {
+  // (bytes[16], port) -> IPv6 TCP listener fd or negative errno.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_subi(ref em, 4, 64);
+  rx_movr(ref em, 3, 7);                                         // descriptor
+  rx_st32(ref em, 6, 4, 32);                                     // save port
+  rx_ld(ref em, 0, 3, 0);                                        // length
+  rx_cmpi(ref em, 0, 16);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 3, -8);                                       // data pointer
+  let ai = 0;
+  while ai < 16 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 8 + ai);
+    ai = ai + 1;
+  }
+  rx_sti32(ref em, 4, 0, AF_INET6);                              // sin6_family
+  rx_ld16(ref em, 3, 4, 32);
+  rx_rol16(ref em, 3);
+  rx_st16(ref em, 3, 4, 2);                                      // sin6_port
+  rx_sti32(ref em, 4, 4, 0);                                     // flowinfo
+  rx_sti32(ref em, 4, 24, 0);                                    // scope id
+  rx_movi(ref em, 7, AF_INET6);
+  rx_movi(ref em, 6, SOCK_STREAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_st(ref em, 0, 4, 48);                                       // fd
+  rx_sti32(ref em, 4, 40, 1);                                    // reuse=1
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_REUSEADDR);
+  rx_leai(ref em, 10, 4, 40);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_ld(ref em, 7, 4, 48);
+  rx_leai(ref em, 6, 4, 0);
+  rx_movi(ref em, 2, 28);
+  rx_movi(ref em, 0, SYS_BIND);
+  net_os_enter(ref em, SYS_BIND);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 6, LISTEN_BACKLOG);
+  rx_movi(ref em, 0, SYS_LISTEN);
+  net_os_enter(ref em, SYS_LISTEN);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 48);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 64);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_connect6(ref em: Buf, ref labels: List[int],
+                            ref patches: List[int]) {
+  // (bytes[16], port) -> blocking IPv6 TCP connection fd or negative errno.
+  let invalid = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_subi(ref em, 4, 80);
+  rx_movr(ref em, 3, 7);                                         // descriptor
+  rx_st32(ref em, 6, 4, 32);                                     // save port
+  rx_ld(ref em, 0, 3, 0);
+  rx_cmpi(ref em, 0, 16);
+  pjcc(ref em, ref patches, 0x85, invalid);
+  rx_ld(ref em, 0, 3, -8);
+  let ai = 0;
+  while ai < 16 {
+    rx_ld8(ref em, 1, 0, ai);
+    rx_st8(ref em, 1, 4, 8 + ai);
+    ai = ai + 1;
+  }
+  rx_sti32(ref em, 4, 0, AF_INET6);
+  rx_sti32(ref em, 4, 4, 0);                                    // sin6_flowinfo
+  rx_sti32(ref em, 4, 24, 0);                                   // sin6_scope_id
+  rx_sti32(ref em, 4, 64, NET_CONNECT_TIMEOUT_SECONDS);
+  rx_sti32(ref em, 4, 68, 0);
+  rx_sti32(ref em, 4, 72, 0);
+  rx_sti32(ref em, 4, 76, 0);
+  rx_ld16(ref em, 3, 4, 32);
+  rx_rol16(ref em, 3);
+  rx_st16(ref em, 3, 4, 2);
+  rx_sti32(ref em, 4, 4, 0);
+  rx_sti32(ref em, 4, 24, 0);
+  rx_movi(ref em, 7, AF_INET6);
+  rx_movi(ref em, 6, SOCK_STREAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_st(ref em, 0, 4, 48);
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_SNDTIMEO);
+  rx_leai(ref em, 10, 4, 64);
+  rx_movi(ref em, 8, 16);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 7, 4, 48);
+  rx_leai(ref em, 6, 4, 0);
+  rx_movi(ref em, 2, 28);
+  rx_movi(ref em, 0, SYS_CONNECT);
+  net_os_enter(ref em, SYS_CONNECT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 48);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 80);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_accept(ref em: Buf, ref labels: List[int],
+                          ref patches: List[int]) {
+  // rdi = listener fd -> rax = fd or -errno; EINTR retries. An accepted
+  // connection gets TCP_NODELAY: the broad tier measures request latency, and
+  // Nagle plus delayed ACK would put 40 ms of the kernel in every echo row.
+  // The other four servers set it explicitly, so the comparison stays level.
+  let retry = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  rx_movr(ref em, 3, 7);
+  rx_subi(ref em, 4, 16);
+  rx_sti32(ref em, 4, 0, 1);                                     // one
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);
+  rx_xorrr(ref em, 6, 6);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_ACCEPT);
+  net_os_enter(ref em, SYS_ACCEPT);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, out);                          // js out
+  rx_st(ref em, 0, 4, 8);                                        // save fd
+  rx_movr(ref em, 7, 0);
+  rx_movi(ref em, 6, 6);                                         // IPPROTO_TCP
+  rx_movi(ref em, 2, 1);                                         // TCP_NODELAY
+  rx_movr(ref em, 10, 4);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_ld(ref em, 0, 4, 8);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 16);
+  eb(ref em, 0x5b);                                              // pop rbx
+  eb(ref em, 0xc3);                                              // ret
+}
+
+pub fn emit_rt_net_wait_readable(ref em: Buf, ref labels: List[int],
+                                 ref patches: List[int]) {
+  // poll two borrowed descriptors without allocating or blocking the caller
+  // indefinitely. Return 1 for fd1, 2 for fd2, 3 for both, 0 on timeout, or
+  // -errno for the Seed Result wrapper.
+  let retry = nlabel(ref labels);
+  let invalid = nlabel(ref labels);
+  let timeout = nlabel(ref labels);
+  let first_ready = nlabel(ref labels);
+  let second_ready = nlabel(ref labels);
+  let finish = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                            // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                            // push r13
+  rx_movr(ref em, 3, 7);                                         // rbx = fd1
+  rx_movr(ref em, 12, 6);                                        // r12 = fd2
+  rx_movr(ref em, 13, 2);                                        // r13 = timeout
+  rx_subi(ref em, 4, 16);
+  rx_testr(ref em, 13, 13);
+  pjcc(ref em, ref patches, 0x88, invalid);                       // timeout >= 0
+  rx_cmpi(ref em, 13, 600000);
+  pjcc(ref em, ref patches, 0x8f, invalid);                       // timeout <= 10 min
+  rx_sti32(ref em, 4, 0, 0);
+  rx_sti32(ref em, 4, 8, 0);                                     // clear pollfds
+  eb(ref em, 0x89); eb(ref em, 0x1c); eb(ref em, 0x24);          // fd1
+  rx_sti32(ref em, 4, 4, 1);                                     // POLLIN
+  eb(ref em, 0x44); eb(ref em, 0x89); eb(ref em, 0x64);
+  eb(ref em, 0x24); eb(ref em, 0x08);                            // fd2
+  rx_sti32(ref em, 4, 12, 1);                                    // POLLIN
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 4);                                         // rdi = pollfds
+  rx_movi(ref em, 6, 2);                                         // nfds = 2
+  rx_movr(ref em, 2, 13);                                        // timeout ms
+  rx_movi(ref em, 0, 7);                                         // SYS_poll
+  net_os_enter(ref em, SYS_POLL);
+  rx_cmpi(ref em, 0, 0 - 4);
+  pjcc(ref em, ref patches, 0x84, retry);                        // retry EINTR
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, finish);                       // return -errno
+  pjcc(ref em, ref patches, 0x84, timeout);
+  rx_xorrr(ref em, 0, 0);                                        // mask = 0
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x7c);
+  eb(ref em, 0x24); eb(ref em, 0x06); eb(ref em, 0x00);          // revents1
+  pjcc(ref em, ref patches, 0x84, first_ready);
+  eb(ref em, 0x83); eb(ref em, 0xc8); eb(ref em, 0x01);          // mask |= 1
+  bindl(ref em, ref labels, first_ready);
+  eb(ref em, 0x66); eb(ref em, 0x83); eb(ref em, 0x7c);
+  eb(ref em, 0x24); eb(ref em, 0x0e); eb(ref em, 0x00);          // revents2
+  pjcc(ref em, ref patches, 0x84, second_ready);
+  eb(ref em, 0x83); eb(ref em, 0xc8); eb(ref em, 0x02);          // mask |= 2
+  bindl(ref em, ref labels, second_ready);
+  pjmp(ref em, ref patches, finish);
+  bindl(ref em, ref labels, timeout);
+  rx_xorrr(ref em, 0, 0);
+  pjmp(ref em, ref patches, finish);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // EINVAL
+  bindl(ref em, ref labels, finish);
+  rx_addi(ref em, 4, 16);
+  eb(ref em, 0x41); eb(ref em, 0x5d);                            // pop r13
+  eb(ref em, 0x41); eb(ref em, 0x5c);                            // pop r12
+  eb(ref em, 0x5b);                                              // pop rbx
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_read(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  // rdi = fd, rsi = max -> rax = string descriptor ("" at EOF); I/O errors
+  // are fatal, as the fatal file readers are. The chunk is one arena
+  // allocation, so a caller loops until "" without a mutable buffer API.
+  eb(ref em, 0x53);                                         // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                                        // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                                        // push r13
+  rx_movr(ref em, 3, 7);                                         // fd
+  rx_movr(ref em, 12, 6);                                        // max
+  rx_movr(ref em, 7, 12);
+  pcall(ref em, ref patches, g_rt_alloc);                        // rax = chunk
+  rx_movr(ref em, 13, 0);
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 13, 0 - 8);                                   // char rc
+  rx_movr(ref em, 7, 3);
+  rx_movr(ref em, 6, 13);
+  rx_movr(ref em, 2, 12);
+  rx_movi(ref em, 0, SYS_READ);
+  net_os_enter(ref em, SYS_READ);
+  rx_testr(ref em, 0, 0);
+  let ioerr = nlabel(ref labels);
+  pjcc(ref em, ref patches, 0x88, ioerr);
+  rx_movr(ref em, 12, 0);                                        // n
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 13, 0, 0);                                       // [desc]=chunk
+  rx_st(ref em, 12, 0, 8);                                       // [desc+8]=n
+  rx_movr(ref em, 12, 13);                                       // owner=chunk
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);                                              // ret
+  bindl(ref em, ref labels, ioerr);
+  emit_panic(ref em, ref labels, ref patches, g_msg_io_off, g_msg_io_len);
+}
+
+pub fn emit_rt_net_try_read(ref em: Buf, ref labels: List[int],
+                            ref patches: List[int]) {
+  // Same one-read semantics as net_read, but return -errno for the caller to
+  // construct Result.Err. Bound allocations to 1 MiB per call.
+  let invalid = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let poll_retry = nlabel(ref labels);
+  let blocked = nlabel(ref labels);
+  let poll_fail = nlabel(ref labels);
+  let ioerr = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                           // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                           // push r13
+  rx_movr(ref em, 3, 7);                                         // fd
+  rx_movr(ref em, 12, 6);                                        // max
+  rx_cmpi(ref em, 12, 0);
+  pjcc(ref em, ref patches, 0x8c, invalid);                      // jl
+  rx_cmpi(ref em, 12, 1048576);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  // A "try" read must never block: poll with timeout 0 first and return
+  // -EAGAIN when nothing is ready. A caller that wants to wait uses
+  // net_wait_readable before this call. Without the gate read(2) blocks on
+  // a blocking socket, so a read loop stalls until the peer times out.
+  rx_subi(ref em, 4, 16);
+  bindl(ref em, ref labels, poll_retry);
+  eb(ref em, 0x89); eb(ref em, 0x1c); eb(ref em, 0x24);          // mov [rsp],ebx
+  rx_sti32(ref em, 4, 4, 1);                                     // POLLIN
+  rx_movr(ref em, 7, 4);                                         // rdi = pollfds
+  rx_movi(ref em, 6, 1);                                         // nfds = 1
+  rx_xorrr(ref em, 2, 2);                                        // timeout = 0
+  rx_movi(ref em, 0, 7);                                         // SYS_poll
+  net_os_enter(ref em, SYS_POLL);
+  rx_cmpi(ref em, 0, 0 - 4);                                     // EINTR
+  pjcc(ref em, ref patches, 0x84, poll_retry);
+  rx_addi(ref em, 4, 16);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, poll_fail);                    // js -> -errno
+  pjcc(ref em, ref patches, 0x84, blocked);                      // je -> not ready
+  rx_movr(ref em, 7, 12);
+  pcall(ref em, ref patches, g_rt_alloc);                        // chunk
+  rx_movr(ref em, 13, 0);
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 13, 0 - 8);                                   // char rc
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);
+  rx_movr(ref em, 6, 13);
+  rx_movr(ref em, 2, 12);
+  rx_movi(ref em, 0, SYS_READ);
+  net_os_enter(ref em, SYS_READ);
+  rx_cmpi(ref em, 0, 0 - 4);                                     // EINTR
+  pjcc(ref em, ref patches, 0x84, retry);                         // je retry
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, ioerr);                         // js
+  rx_movr(ref em, 12, 0);                                        // bytes read
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 13, 0, 0);                                       // [desc]=chunk
+  rx_st(ref em, 12, 0, 8);                                       // [desc+8]=n
+  rx_movr(ref em, 12, 13);                                       // owner=chunk
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                   // -EINVAL
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, ioerr);
+  // Retain -errno and dead-mark the unowned input chunk for arena reclaim.
+  rx_movr(ref em, 3, 0);
+  rx_movi64(ref em, 0, 0 - 1);
+  rx_st(ref em, 0, 13, 0 - 8);
+  rx_movr(ref em, 0, 3);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, blocked);
+  rx_movi64(ref em, 0, 0 - 11);                                   // -EAGAIN
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, poll_fail);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_try_write(ref em: Buf, ref labels: List[int],
+                             ref patches: List[int]) {
+  // One write attempt without SIGPIPE termination. Return bytes written or
+  // negative errno; EINTR is retried. The caller owns the partial-write loop.
+  let retry = nlabel(ref labels);
+  bindl(ref em, ref labels, retry);
+  rx_movi(ref em, 10, 16384);                                  // MSG_NOSIGNAL
+  rx_movi(ref em, 8, 0);                                       // no destination
+  rx_movi(ref em, 9, 0);
+  rx_movi(ref em, 0, SYS_SENDTO);
+  net_os_enter(ref em, SYS_SENDTO);
+  rx_cmpi(ref em, 0, 0 - 4);                                  // EINTR
+  pjcc(ref em, ref patches, 0x84, retry);                     // je retry
+  eb(ref em, 0xc3);                                           // ret
+}
+
+pub fn emit_rt_net_set_timeout(ref em: Buf, ref labels: List[int],
+                               ref patches: List[int]) {
+  // Set both receive and send timeouts from milliseconds. Linux x86-64
+  // timeval is two signed 64-bit values; return 0 or negative errno.
+  let invalid = nlabel(ref labels);
+  let failed = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  eb(ref em, 0x53);                                           // push rbx
+  rx_subi(ref em, 4, 32);
+  rx_movr(ref em, 3, 7);                                      // fd
+  rx_cmpi(ref em, 6, 1);
+  pjcc(ref em, ref patches, 0x8c, invalid);                   // timeout < 1
+  rx_cmpi(ref em, 6, 600000);
+  pjcc(ref em, ref patches, 0x8f, invalid);                   // timeout > 10 min
+  rx_movr(ref em, 0, 6);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 1, 1000);
+  rx_divr(ref em, 1);                                         // sec=rax, rem=rdx
+  rx_st(ref em, 0, 4, 0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0);       // mov rax,rdx
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul rax,rax,1000
+  e32(ref em, 1000);
+  rx_st(ref em, 0, 4, 8);
+  rx_movr(ref em, 7, 3);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_RCVTIMEO);
+  rx_leai(ref em, 10, 4, 0);
+  rx_movi(ref em, 8, 16);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, failed);
+  rx_movr(ref em, 7, 3);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_SNDTIMEO);
+  rx_leai(ref em, 10, 4, 0);
+  rx_movi(ref em, 8, 16);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, failed);
+  rx_xorrr(ref em, 0, 0);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                // -EINVAL
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, failed);
+  bindl(ref em, ref labels, done);
+  rx_addi(ref em, 4, 32);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_sleep_ms(ref em: Buf, ref labels: List[int],
+                        ref patches: List[int]) {
+  // rax = milliseconds. Build a timespec on the stack and call nanosleep; the
+  // Windows target funnel maps the same service to Sleep(ms). Returns 0.
+  let done = nlabel(ref labels);
+  rx_cmpi(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x8e, done);                     // jle done
+  rx_subi(ref em, 4, 16);                                    // timespec
+  rx_xorrr(ref em, 2, 2);                                    // rdx = 0
+  rx_movi(ref em, 1, 1000);                                  // rcx = 1000
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);     // div rcx
+  rx_st(ref em, 0, 4, 0);                                    // tv_sec
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xd2);     // imul rdx,rdx,1000000
+  e32(ref em, 1000000);
+  rx_st(ref em, 2, 4, 8);                                    // tv_nsec
+  rx_leai(ref em, 7, 4, 0);                                  // rdi = timespec
+  rx_xorrr(ref em, 6, 6);                                    // rsi = NULL
+  if g_windows == 1 {
+    os_service(35);                                          // Sleep(ms)
+  } else {
+    rx_movi(ref em, 0, 35);                                  // nanosleep
+  }
+  os_enter(ref em);
+  rx_addi(ref em, 4, 16);
+  bindl(ref em, ref labels, done);
+  rx_xorrr(ref em, 0, 0);                                    // return 0
+  eb(ref em, 0xc3);
+}
+pub fn emit_rt_clock_monotonic_ms(ref em: Buf, ref labels: List[int],
+                                  ref patches: List[int]) {
+  if g_windows == 1 {
+    // Windows has no clock_gettime service. The target maps the same
+    // monotonic-millisecond contract to GetTickCount64.
+    os_service(SYS_CLOCK_GETTIME);
+    os_enter(ref em);
+    eb(ref em, 0xc3);
+    return;
+  }
+  // CLOCK_MONOTONIC through Linux clock_gettime(2), returning milliseconds
+  // since an unspecified origin. Keep this syscall-only so tasks need no libc
+  // thread-local state. A failed syscall returns -1.
+  let failed = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  rx_subi(ref em, 4, 16);                                     // timespec
+  rx_movi(ref em, 7, 1);                                      // CLOCK_MONOTONIC
+  rx_leai(ref em, 6, 4, 0);                                   // rsi = rsp
+  rx_movi(ref em, 0, 228);                                    // clock_gettime
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, failed);                    // js
+  rx_ld(ref em, 8, 4, 0);                                     // seconds
+  eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul r8,r8,1000
+  e32(ref em, 1000);
+  rx_ld(ref em, 0, 4, 8);                                     // nanoseconds
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 1, 1000000);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);      // div rcx
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc0);      // add rax,r8
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, failed);
+  rx_movi64(ref em, 0, 0 - 1);
+  bindl(ref em, ref labels, done);
+  rx_addi(ref em, 4, 16);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_clock_epoch_ms(ref em: Buf, ref labels: List[int],
+                              ref patches: List[int]) {
+  if g_windows == 1 {
+    // Windows: GetSystemTimeAsFileTime converted to Unix epoch milliseconds by
+    // the target funnel (service 229).
+    os_service(229);
+    os_enter(ref em);
+    eb(ref em, 0xc3);
+    return;
+  }
+  // CLOCK_REALTIME through clock_gettime(2), returning epoch milliseconds.
+  // The realtime clock may step, but this function is for wall-clock fields
+  // (grant validity and timestamps), not for deadlines.
+  let failed = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  rx_subi(ref em, 4, 16);
+  rx_movi(ref em, 7, 0);                                      // CLOCK_REALTIME
+  rx_leai(ref em, 6, 4, 0);                                   // rsi = rsp
+  rx_movi(ref em, 0, 228);                                    // clock_gettime
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, failed);                    // js
+  rx_ld(ref em, 8, 4, 0);                                     // seconds
+  eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul r8,r8,1000
+  e32(ref em, 1000);
+  rx_ld(ref em, 0, 4, 8);                                     // nanoseconds
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 1, 1000000);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);      // div rcx
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc0);      // add rax,r8
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, failed);
+  rx_movi64(ref em, 0, 0 - 1);
+  bindl(ref em, ref labels, done);
+  rx_addi(ref em, 4, 16);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_exchange_impl(ref em: Buf, ref labels: List[int],
+                                    ref patches: List[int], with_timeout: bool) {
+  // (IPv4 bytes, port, payload descriptor, max) -> string descriptor or
+  // -errno. One UDP datagram, bounded to 65536 bytes. Legacy entry uses 2 s;
+  // timed entry accepts 1..600000 ms.
+  let invalid = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let fail_nobuf = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let success = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                           // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                           // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                           // push r14
+  rx_subi(ref em, 4, 64);
+  if with_timeout {
+    rx_st(ref em, 8, 4, 16);                                    // timeout_ms
+  } else {
+    rx_sti32(ref em, 4, 16, 2000);
+    rx_sti32(ref em, 4, 20, 0);
+  }
+  rx_movr(ref em, 3, 7);                                         // rbx=IPv4 bytes desc
+  rx_movr(ref em, 12, 2);                                        // r12=payload desc
+  rx_movr(ref em, 13, 6);                                        // r13=port
+  rx_movr(ref em, 14, 1);                                        // r14=max
+  rx_cmpi(ref em, 14, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);                      // jle
+  rx_cmpi(ref em, 14, 65536);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  rx_ld(ref em, 0, 4, 16);
+  rx_cmpi(ref em, 0, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);                      // timeout < 1 ms
+  rx_cmpi(ref em, 0, 600000);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // timeout > 10 min
+  rx_cmpi(ref em, 13, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);                      // jle
+  rx_cmpi(ref em, 13, 65535);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  rx_ld(ref em, 0, 3, 0);
+  rx_cmpi(ref em, 0, 4);
+  pjcc(ref em, ref patches, 0x85, invalid);                      // jne
+  rx_ld(ref em, 0, 12, 0);                                       // payload length
+  rx_cmpi(ref em, 0, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  rx_st(ref em, 13, 4, 48);                                      // port
+  rx_st(ref em, 14, 4, 56);                                      // max
+  rx_sti32(ref em, 4, 0, AF_INET);
+  rx_ld16(ref em, 13, 4, 48);
+  rx_rol16(ref em, 13);
+  rx_st16(ref em, 13, 4, 2);
+  rx_ld(ref em, 0, 3, -8);                                       // bytes data
+  rx_ld8(ref em, 1, 0, 0); rx_st8(ref em, 1, 4, 4);
+  rx_ld8(ref em, 1, 0, 1); rx_st8(ref em, 1, 4, 5);
+  rx_ld8(ref em, 1, 0, 2); rx_st8(ref em, 1, 4, 6);
+  rx_ld8(ref em, 1, 0, 3); rx_st8(ref em, 1, 4, 7);
+  rx_movi(ref em, 7, AF_INET);
+  rx_movi(ref em, 6, SOCK_DGRAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_movr(ref em, 3, 0);                                         // fd
+  rx_st(ref em, 3, 4, 48);
+  // Connect the datagram socket so the kernel filters replies by peer.
+  rx_movr(ref em, 7, 3);
+  rx_leai(ref em, 6, 4, 0);
+  rx_movi(ref em, 2, 16);
+  rx_movi(ref em, 0, SYS_CONNECT);
+  net_os_enter(ref em, SYS_CONNECT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 16);                                       // timeout ms
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 1, 1000);
+  rx_divr(ref em, 1);                                             // sec, ms remainder
+  rx_st(ref em, 0, 4, 24);                                       // timeval.tv_sec
+  rx_sti32(ref em, 4, 28, 0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0);           // mov rax,rdx
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);           // ms -> us
+  e32(ref em, 1000);
+  rx_st(ref em, 0, 4, 32);                                       // timeval.tv_usec
+  rx_sti32(ref em, 4, 36, 0);
+  rx_movr(ref em, 7, 3);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_RCVTIMEO);
+  rx_leai(ref em, 10, 4, 24);                                   // syscall arg4=r10
+  rx_movi(ref em, 8, 16);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_nobuf);
+  rx_movr(ref em, 7, 14);
+  pcall(ref em, ref patches, g_rt_alloc);                        // output chunk
+  rx_movr(ref em, 14, 0);
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // reclaim marker
+  // sendto(fd, payload, payload_len, 0, sockaddr, sizeof(sockaddr_in))
+  rx_movr(ref em, 7, 3);
+  rx_ld(ref em, 6, 12, 0 - 8);                                  // payload pointer
+  rx_ld(ref em, 2, 12, 0);                                       // payload length
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);
+  rx_movi(ref em, 9, 16);
+  rx_movi(ref em, 0, SYS_SENDTO);
+  net_os_enter(ref em, SYS_SENDTO);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);
+  rx_movr(ref em, 6, 14);
+  rx_ld(ref em, 2, 4, 56);
+  rx_xorrr(ref em, 10, 10);
+  rx_xorrr(ref em, 8, 8);
+  rx_xorrr(ref em, 9, 9);
+  rx_movi(ref em, 0, SYS_RECVFROM);
+  net_os_enter(ref em, SYS_RECVFROM);
+  rx_cmpi(ref em, 0, 0 - 4);                                     // EINTR
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_movr(ref em, 12, 0);                                        // bytes received
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 14, 0, 0);                                       // [desc]=data
+  rx_st(ref em, 12, 0, 8);                                       // [desc+8]=length
+  rx_movr(ref em, 12, 14);                                       // owner=chunk
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  pjmp(ref em, ref patches, success);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);                                        // save -errno
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  rx_movi64(ref em, 1, 0 - 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // free output chunk
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_nobuf);
+  rx_movr(ref em, 10, 0);                                        // save -errno
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, success);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 64);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_udp_exchange6_impl(ref em: Buf, ref labels: List[int],
+                                      ref patches: List[int], with_timeout: bool) {
+  // (IPv6 bytes, port, payload descriptor, max) -> string descriptor or
+  // -errno. One UDP datagram, bounded to 65536 bytes. Legacy entry uses 2 s;
+  // timed entry accepts 1..600000 ms.
+  let invalid = nlabel(ref labels);
+  let fail_socket = nlabel(ref labels);
+  let fail_nobuf = nlabel(ref labels);
+  let fail = nlabel(ref labels);
+  let retry = nlabel(ref labels);
+  let success = nlabel(ref labels);
+  let out = nlabel(ref labels);
+  eb(ref em, 0x53);                                              // push rbx
+  eb(ref em, 0x41); eb(ref em, 0x54);                           // push r12
+  eb(ref em, 0x41); eb(ref em, 0x55);                           // push r13
+  eb(ref em, 0x41); eb(ref em, 0x56);                           // push r14
+  rx_subi(ref em, 4, 64);
+  if with_timeout {
+    rx_st(ref em, 8, 4, 40);                                    // timeout_ms
+  } else {
+    rx_sti32(ref em, 4, 40, 2000);
+    rx_sti32(ref em, 4, 44, 0);
+  }
+  rx_movr(ref em, 3, 7);                                         // rbx=IPv6 bytes desc
+  rx_movr(ref em, 12, 2);                                        // r12=payload desc
+  rx_movr(ref em, 13, 6);                                        // r13=port
+  rx_movr(ref em, 14, 1);                                        // r14=max
+  rx_cmpi(ref em, 14, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);                      // jle
+  rx_cmpi(ref em, 14, 65536);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  rx_ld(ref em, 0, 4, 40);
+  rx_cmpi(ref em, 0, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);                      // timeout < 1 ms
+  rx_cmpi(ref em, 0, 600000);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // timeout > 10 min
+  rx_cmpi(ref em, 13, 1);
+  pjcc(ref em, ref patches, 0x8e, invalid);                      // jle
+  rx_cmpi(ref em, 13, 65535);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  rx_ld(ref em, 0, 3, 0);
+  rx_cmpi(ref em, 0, 16);
+  pjcc(ref em, ref patches, 0x85, invalid);                      // jne
+  rx_ld(ref em, 0, 12, 0);                                       // payload length
+  rx_cmpi(ref em, 0, 65507);
+  pjcc(ref em, ref patches, 0x8f, invalid);                      // jg
+  rx_st(ref em, 13, 4, 48);                                      // port
+  rx_st(ref em, 14, 4, 56);                                      // max
+  rx_sti32(ref em, 4, 0, AF_INET6);
+  rx_sti32(ref em, 4, 4, 0);                                    // sin6_flowinfo
+  rx_sti32(ref em, 4, 24, 0);                                   // sin6_scope_id
+  rx_ld16(ref em, 13, 4, 48);
+  rx_rol16(ref em, 13);
+  rx_st16(ref em, 13, 4, 2);
+  rx_ld(ref em, 0, 3, -8);                                       // bytes data
+  rx_ld8(ref em, 1, 0, 0); rx_st8(ref em, 1, 4, 8);
+  rx_ld8(ref em, 1, 0, 1); rx_st8(ref em, 1, 4, 9);
+  rx_ld8(ref em, 1, 0, 2); rx_st8(ref em, 1, 4, 10);
+  rx_ld8(ref em, 1, 0, 3); rx_st8(ref em, 1, 4, 11);
+  rx_ld8(ref em, 1, 0, 4); rx_st8(ref em, 1, 4, 12);
+  rx_ld8(ref em, 1, 0, 5); rx_st8(ref em, 1, 4, 13);
+  rx_ld8(ref em, 1, 0, 6); rx_st8(ref em, 1, 4, 14);
+  rx_ld8(ref em, 1, 0, 7); rx_st8(ref em, 1, 4, 15);
+  rx_ld8(ref em, 1, 0, 8); rx_st8(ref em, 1, 4, 16);
+  rx_ld8(ref em, 1, 0, 9); rx_st8(ref em, 1, 4, 17);
+  rx_ld8(ref em, 1, 0, 10); rx_st8(ref em, 1, 4, 18);
+  rx_ld8(ref em, 1, 0, 11); rx_st8(ref em, 1, 4, 19);
+  rx_ld8(ref em, 1, 0, 12); rx_st8(ref em, 1, 4, 20);
+  rx_ld8(ref em, 1, 0, 13); rx_st8(ref em, 1, 4, 21);
+  rx_ld8(ref em, 1, 0, 14); rx_st8(ref em, 1, 4, 22);
+  rx_ld8(ref em, 1, 0, 15); rx_st8(ref em, 1, 4, 23);
+  rx_movi(ref em, 7, AF_INET6);
+  rx_movi(ref em, 6, SOCK_DGRAM);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_SOCKET);
+  net_os_enter(ref em, SYS_SOCKET);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_socket);
+  rx_movr(ref em, 3, 0);                                         // fd
+  rx_st(ref em, 3, 4, 48);
+  // Connected UDP restricts received datagrams to the selected resolver.
+  rx_movr(ref em, 7, 3);
+  rx_leai(ref em, 6, 4, 0);
+  rx_movi(ref em, 2, 28);
+  rx_movi(ref em, 0, SYS_CONNECT);
+  net_os_enter(ref em, SYS_CONNECT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_ld(ref em, 0, 4, 40);                                       // timeout ms
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 1, 1000);
+  rx_divr(ref em, 1);                                             // sec, ms remainder
+  rx_st(ref em, 0, 4, 24);                                       // timeval.tv_sec
+  rx_sti32(ref em, 4, 28, 0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xd0);           // mov rax,rdx
+  eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);           // ms -> us
+  e32(ref em, 1000);
+  rx_st(ref em, 0, 4, 32);                                       // timeval.tv_usec
+  rx_sti32(ref em, 4, 36, 0);
+  rx_movr(ref em, 7, 3);
+  rx_movi(ref em, 6, SOL_SOCKET);
+  rx_movi(ref em, 2, SO_RCVTIMEO);
+  rx_leai(ref em, 10, 4, 24);                                   // syscall arg4=r10
+  rx_movi(ref em, 8, 16);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail_nobuf);
+  rx_movr(ref em, 7, 14);
+  pcall(ref em, ref patches, g_rt_alloc);                        // output chunk
+  rx_movr(ref em, 14, 0);
+  rx_movi(ref em, 1, 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // reclaim marker
+  // sendto(fd, payload, payload_len, 0, sockaddr, sizeof(sockaddr_in6))
+  rx_movr(ref em, 7, 3);
+  rx_ld(ref em, 6, 12, 0 - 8);                                  // payload pointer
+  rx_ld(ref em, 2, 12, 0);                                       // payload length
+  rx_xorrr(ref em, 10, 10);
+  rx_leai(ref em, 8, 4, 0);
+  rx_movi(ref em, 9, 28);
+  rx_movi(ref em, 0, SYS_SENDTO);
+  net_os_enter(ref em, SYS_SENDTO);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  bindl(ref em, ref labels, retry);
+  rx_movr(ref em, 7, 3);
+  rx_movr(ref em, 6, 14);
+  rx_ld(ref em, 2, 4, 56);
+  rx_xorrr(ref em, 10, 10);
+  rx_xorrr(ref em, 8, 8);
+  rx_xorrr(ref em, 9, 9);
+  rx_movi(ref em, 0, SYS_RECVFROM);
+  net_os_enter(ref em, SYS_RECVFROM);
+  rx_cmpi(ref em, 0, 0 - 4);                                     // EINTR
+  pjcc(ref em, ref patches, 0x84, retry);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, fail);
+  rx_movr(ref em, 12, 0);                                        // bytes received
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movi(ref em, 7, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  rx_st(ref em, 14, 0, 0);                                       // [desc]=data
+  rx_st(ref em, 12, 0, 8);                                       // [desc+8]=length
+  rx_movr(ref em, 12, 14);                                       // owner=chunk
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  pjmp(ref em, ref patches, success);
+  bindl(ref em, ref labels, fail);
+  rx_movr(ref em, 10, 0);                                        // save -errno
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  rx_movi64(ref em, 1, 0 - 1);
+  rx_st(ref em, 1, 14, 0 - 8);                                   // free output chunk
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, invalid);
+  rx_movi64(ref em, 0, 0 - 22);                                  // -EINVAL
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_socket);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, fail_nobuf);
+  rx_movr(ref em, 10, 0);                                        // save -errno
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 0, SYS_CLOSE);
+  net_os_enter(ref em, SYS_CLOSE);
+  rx_movr(ref em, 0, 10);
+  pjmp(ref em, ref patches, out);
+  bindl(ref em, ref labels, success);
+  bindl(ref em, ref labels, out);
+  rx_addi(ref em, 4, 64);
+  eb(ref em, 0x41); eb(ref em, 0x5e);
+  eb(ref em, 0x41); eb(ref em, 0x5d);
+  eb(ref em, 0x41); eb(ref em, 0x5c);
+  eb(ref em, 0x5b);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_net_random_u16(ref em: Buf, ref labels: List[int],
+                              ref patches: List[int]) {
+  // Return two CSPRNG bytes as an integer, or -errno on failure.
+  let short_read = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  rx_subi(ref em, 4, 16);
+  rx_leai(ref em, 7, 4, 0);
+  rx_movi(ref em, 6, 2);
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 0, SYS_GETRANDOM);
+  os_service(SYS_GETRANDOM);
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  lower_jcond(ref em, ref patches, CC_S, done);
+  rx_cmpi(ref em, 0, 2);
+  lower_jcond(ref em, ref patches, CC_NE, short_read);
+  rx_ld8(ref em, 0, 4, 0);
+  eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 8);           // shl eax,8
+  rx_ld8(ref em, 1, 4, 1);
+  rx_addrr(ref em, 0, 1);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, short_read);
+  rx_movi64(ref em, 0, 0 - 5);                                 // -EIO
+  bindl(ref em, ref labels, done);
+  rx_addi(ref em, 4, 16);
+  eb(ref em, 0xc3);
+}

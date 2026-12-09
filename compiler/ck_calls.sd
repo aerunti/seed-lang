@@ -1,0 +1,600 @@
+// ck_calls.sd — call/spawn/struct/list argument checks
+// Split from checker.sd by job (2026-12-09); import order in seedc.sd.
+pub fn ck_spawn_site(node: Node, ref nodes: List[Node],
+                 ref slots: Map[string, int]) {
+  if cap_threads() == 0 {
+    if g_macos_x64 == 1 {
+      die("seedc: check: 'spawn' is not available on the macOS x86-64 target " +
+          "yet (no thread runtime) in '" + g_ck_fn + "'");
+    }
+    die("seedc: check: 'spawn' is not available on the Windows target yet " +
+        "(CreateThread emission is M3.5) in '" + g_ck_fn + "'");
+  }
+  let fname = node.name;
+  if !has(ref g_farity, fname) {
+    die("seedc: check: cannot spawn '" + fname + "': not a task function");
+  }
+
+  if has(ref g_fref, fname) && get(ref g_fref, fname) != 0 {
+    die("seedc: check: cannot spawn function '" + fname +
+        "': it takes a 'ref' parameter");
+  }
+  if node.ival != 0 {
+    die("seedc: check: spawn arguments cannot use 'ref'");
+  }
+  let kids = node.kids;
+  if get(ref g_farity, fname) != len(kids) {
+    die("seedc: check: incorrect number of arguments to spawn '" +
+        fname + "'");
+  }
+  if len(kids) > 6 {
+    die("seedc: check: spawn is limited to 6 arguments (fail-closed)");
+  }
+  if has(ref g_void, fname) {
+    die("seedc: check: spawn of '" + fname + "' is not supported: the " +
+        "task function returns nothing (fail-closed)");
+  }
+  let ret = 0;
+  if has(ref g_fret, fname) {
+    ret = get(ref g_fret, fname);
+  }
+  if ret != 0 && ret != TAG_BYTES {
+    die("seedc: check: spawn of '" + fname + "' is not supported: the " +
+        "task result must be int or bytes (fail-closed)");
+  }
+  let ps = get(ref g_param_start, fname);
+  let ai = 0;
+  while ai < len(kids) {
+    let pt = get(ref g_param_types, ps + ai);
+    if !spawn_param_ok(pt) {
+      die("seedc: check: spawn of '" + fname + "' is not supported: " +
+          "parameter type '" + pt + "' (fail-closed)");
+    }
+    ck_expr(get(ref kids, ai), ref nodes, ref slots);
+    let atg = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+    if pt == "file" {
+      if atg != TAG_FILE {
+        die("seedc: check: spawn argument is not file for '" + fname + "'");
+      }
+      let arg = get(ref nodes, get(ref kids, ai));
+      if arg.kind == N_VAR {
+        if !has(ref slots, arg.name) || ck_is_refparam(arg.name) {
+          die("seedc: check: spawn can only move a local file handle");
+        }
+        ck_rec_move(arg.name);
+      }
+    }
+    if pt == "bool" && atg != 1 {
+      die("seedc: check: spawn argument is not bool for '" + fname + "'");
+    }
+    if pt == "string" && atg != TAG_STR {
+      die("seedc: check: spawn argument is not string for '" + fname + "'");
+    }
+    if pt == "rune" && atg != TAG_RUNE {
+      die("seedc: check: spawn argument is not rune for '" + fname + "'");
+    }
+    if pt == "int" && atg != 0 && atg != 1 {
+      die("seedc: check: spawn argument is not int for '" + fname + "'");
+    }
+    ai = ai + 1;
+  }
+  if has(ref g_fn_effect, fname) {
+    let e = get(ref g_fn_effect, fname);
+    if e % 2 == 1 {
+      die("seedc: check: task function '" + fname +
+          "' touches mutable global");
+    }
+    if (e / 8) % 2 == 1 && g_use_pthread_tasks != 1 &&
+       g_use_crt_tasks != 1 && g_macos_arm64 == 0 {
+      die("seedc: check: spawn of '" + fname + "' is not supported: " +
+          "it calls an extern function without isolated native thread-local " +
+          "storage (fail-closed)");
+    }
+    if (e / 16) % 2 == 1 {
+      die("seedc: task function '" + fname +
+          "' cannot access the parent task pool");
+    }
+    if g_par_depth > 0 && (e / 4) % 2 == 1 {
+      die("seedc: check: spawning '" + fname + "' inside a parallel loop " +
+          "may perform unsafe operations");
+    }
+    if g_par_depth > 0 && (e / 2) % 2 == 1 {
+      die("seedc: check: spawning '" + fname + "' inside a parallel loop " +
+          "may perform file or exit effects");
+    }
+  }
+  if has(ref g_funsafe, fname) && get(ref g_funsafe, fname) == 1 &&
+     g_ck_unsafe == 0 {
+    die("seedc: check: spawning unsafe function '" + fname +
+        "' requires an unsafe block");
+  }
+}
+
+pub fn ck_call_argtypes(node: Node, ref nodes: List[Node],
+                    ref slots: Map[string, int]) {
+  let kids = node.kids;
+  let n = len(kids);
+  let fp = 0;
+  while fp < n {
+    let ptype = get(ref g_param_types, get(ref g_param_start, node.name) + fp);
+    if is_fn_type(ptype) {
+      let an = get(ref nodes, get(ref kids, fp));
+      let want = intern_sig(ptype);
+      if an.kind == N_FNVAL {
+        if !has(ref g_fnsig_idx, an.name) ||
+           get(ref g_fnsig_idx, an.name) != want {
+          die("seedc: check: incompatible function value for parameter '" +
+              ptype + "' in '" + g_ck_fn + "'");
+        }
+      } else if an.kind == N_VAR &&
+                has(ref g_closure_defs, g_ck_fn + ":" + an.name) {
+        die("seedc: check: a closure cannot be passed as a value; call it " +
+            "directly in '" + g_ck_fn + "'");
+      } else if an.kind == N_VAR &&
+                has(ref g_fn_local_sig, g_ck_fn + ":" + an.name) {
+        if get(ref g_fn_local_sig, g_ck_fn + ":" + an.name) != want {
+          die("seedc: check: incompatible function value for parameter '" +
+              ptype + "' in '" + g_ck_fn + "'");
+        }
+      } else {
+        die("seedc: check: function parameter requires a named function or " +
+            "function variable in '" + g_ck_fn + "'");
+      }
+    }
+    fp = fp + 1;
+  }
+  let ai = 0;
+  while ai < n && ai < 63 && has(ref g_fints, node.name) {
+    let isint = (get(ref g_fints, node.name) / (1 << ai)) % 2 == 1;
+    let isbool = (get(ref g_fbools, node.name) / (1 << ai)) % 2 == 1;
+    let isstring = (get(ref g_fstrings, node.name) / (1 << ai)) % 2 == 1;
+    let argnode = get(ref nodes, get(ref kids, ai));
+    if argnode.kind == N_STRUCTLIT ||
+       (argnode.kind == N_INDEX && is_list_index_expr(get(ref kids, ai), ref nodes, ref slots)) {
+      let expected_type = get(ref g_param_types, get(ref g_param_start, node.name) + ai);
+      if expr_tag(get(ref kids, ai), ref nodes, ref slots) != type_tag(expected_type) {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    let container = 0;
+    if (get(ref g_fbufs, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_BUF;
+    } else if (get(ref g_flists, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_LIST;
+    } else if (get(ref g_fmaps, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_MAP;
+    } else if (get(ref g_fbytes, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_BYTES;
+    } else if (get(ref g_ffiles, node.name) / (1 << ai)) % 2 == 1 {
+      container = TAG_FILE;
+    }
+    if container != 0 &&
+       (argnode.kind == N_VAR || argnode.kind == N_INT || argnode.kind == N_BOOL ||
+        argnode.kind == N_STR || argnode.kind == N_FLOAT ||
+        argnode.kind == N_LISTNEW || argnode.kind == N_MAPNEW ||
+        argnode.kind == N_BUFNEW || argnode.kind == N_BUFFERNEW ||
+        argnode.kind == N_BYTESOF) &&
+       expr_tag(get(ref kids, ai), ref nodes, ref slots) != container {
+      die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+    }
+    if container != 0 && argnode.kind == N_CALL {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if argtag == TAG_STR || argtag == TAG_F64 || argtag == TAG_RUNE {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    if container == TAG_LIST {
+      let expected = get(ref g_param_types, get(ref g_param_start, node.name) + ai);
+      let actual = list_expr_type(get(ref kids, ai), ref nodes, ref slots);
+      if actual != "" && actual != expected {
+        die("seedc: check: incompatible List element type");
+      }
+    }
+    if (isint && (argnode.kind == N_STR || argnode.kind == N_BOOL || argnode.kind == N_FLOAT || argnode.kind == N_RUNE)) ||
+       (isstring && (argnode.kind == N_INT || argnode.kind == N_BOOL || argnode.kind == N_FLOAT || argnode.kind == N_RUNE)) ||
+       (isbool && (argnode.kind == N_INT || argnode.kind == N_STR || argnode.kind == N_FLOAT || argnode.kind == N_RUNE)) {
+      die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+    }
+    // A view may travel to a `ref` parameter (a borrow of a borrow), never to a
+    // by-value one: that would need a copy, which is what the caller wanted to
+    // avoid â€” say so instead of copying silently.
+    if expr_is_view(get(ref kids, ai), ref nodes, ref slots, g_ck_fn) &&
+       (get(ref g_fref, node.name) / (1 << ai)) % 2 == 0 {
+      die("seedc: check: a view can only be passed to a 'ref' parameter; copy it " +
+          "with clone() to pass '" + node.name + "' by value in '" + g_ck_fn + "'");
+    }
+    let pw = width_of(get(ref g_param_types, get(ref g_param_start, node.name) + ai));
+    if pw > 0 && (argnode.kind == N_INT || argnode.kind == N_NEG) {
+      let lv = 0;
+      let haslv = 0;
+      if argnode.kind == N_INT {
+        lv = argnode.ival;
+        haslv = 1;
+      } else {
+        let agk = argnode.kids;
+        let cn = get(ref nodes, get(ref agk, 0));
+        if cn.kind == N_INT {
+          lv = 0 - cn.ival;
+          haslv = 1;
+        }
+      }
+      if haslv == 1 &&
+         ((pw == 1 && (lv < 0 || lv > 255)) ||
+          (pw == 2 && (lv < 0 || lv > 4294967295)) ||
+          (pw == 3 && (lv < -2147483648 || lv > 2147483647)) ||
+          (pw == 4 && lv < 0)) {
+        die("seedc: check: integer literal out of range for parameter");
+      }
+    }
+    if argnode.kind == N_VAR &&
+       (has(ref slots, argnode.name) || has(ref g_gtag, argnode.name)) {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if (isint && argtag != 0) || (isstring && argtag != TAG_STR) || (isbool && argtag != 1) {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    if argnode.kind == N_BIN || argnode.kind == N_NOT {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if (isint && argtag != 0) || (isstring && argtag != TAG_STR) || (isbool && argtag != 1) {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    if argnode.kind == N_CALL &&
+       (argnode.name == "str" || has(ref g_fret, argnode.name)) {
+      let argtag = expr_tag(get(ref kids, ai), ref nodes, ref slots);
+      if (argtag != 0 && (isint || (isstring && argtag != TAG_STR))) ||
+         (isbool && argtag != 1) {
+        die("seedc: check: incompatible argument type in '" + g_ck_fn + "'");
+      }
+    }
+    ai = ai + 1;
+  }
+}
+
+pub fn ck_structlit(node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int]) {
+  let fvars = List[string]();
+  let sidx = struct_sidx(node.name);
+  let sd = struct_def(sidx);
+  let fields = sd.fields;
+  let ftypes = sd.ftypes;
+  let k = len(fields);
+  let fnames = node.fields;
+  let kids = node.kids;
+  if len(fnames) != k {
+    die("seedc: check: struct literal of '" + node.name + "' requires " +
+        str(k) + " fields");
+  }
+  let i = 0;
+  while i < k {
+    let j = literal_field_index(node, get(ref fields, i));
+    if j < 0 {
+      die("seedc: check:" + ck_loc() + " unknown field '" + get(ref fields, i) + "'");
+    }
+    let vid = get(ref kids, j);
+    let t = get(ref ftypes, i);
+    check_bool_field(t, vid, ref nodes, ref slots);
+    if t == "file" {
+      let vn = get(ref nodes, vid);
+      if vn.kind == N_VAR {
+        // A local handle may be moved into the field; the literal takes over
+        // its hold after evaluating that field in source order.
+        if ck_is_refparam(vn.name) {
+          die("seedc: check: cannot move out of a 'ref' parameter '" +
+              vn.name + "'");
+        }
+        if ck_var_moved(vn.name) {
+          die("seedc: check: use of moved value '" + vn.name + "'");
+        }
+        let d0 = 0;
+        while d0 < len(fvars) {
+          if get(ref fvars, d0) == vn.name {
+            die("seedc: check: duplicate file '" + vn.name +
+                "' in a struct literal");
+          }
+          d0 = d0 + 1;
+        }
+        if expr_tag(vid, ref nodes, ref slots) != TAG_FILE {
+          die("seedc: check: a file field requires a file handle in '" +
+              g_ck_fn + "'");
+        }
+        push(ref fvars, vn.name);
+      } else if vn.kind == N_TRY && is_user_resource(node.name) &&
+                expr_tag(vid, ref nodes, ref slots) == TAG_FILE {
+        // The successful payload transfers its existing handle hold.
+      } else if ck_owned_list_take(vn) && expr_tag(vid, ref nodes, ref slots) == TAG_FILE {
+        // The list operation moves a handle out of its slot.
+      } else if vn.kind != N_CALL || vn.name != "open" {
+        die("seedc: check: a file field is initialized by open(...) or a " +
+            "moved local handle");
+      }
+    }
+    if has(ref g_isres, t) {
+      // A nested resource owns handles, so the value must be a literal of that
+      // resource; the literal form keeps the count and the source itself out
+      // of the question (moving an existing one is not supported yet).
+      let vn3 = get(ref nodes, vid);
+      if vn3.kind != N_STRUCTLIT {
+        die("seedc: check: a nested resource field needs a '" + t +
+            "' literal in '" + g_ck_fn + "'");
+      }
+      if vn3.name != t {
+        die("seedc: check: nested resource field '" + t +
+            "' needs a '" + t + "' literal");
+      }
+    }
+    if is_list_type(t) {
+      let actual = list_expr_type(vid, ref nodes, ref slots);
+      if actual != "" && actual != t {
+        die("seedc: check: incompatible List element type in field");
+      }
+      let vn = get(ref nodes, vid);
+      if vn.kind != N_LISTNEW && !is_list_expr(vid, ref nodes, ref slots) {
+        die("seedc: check: List field only accepts List");
+      }
+      if ck_linear_list_type(t) && vn.kind == N_FIELD {
+        die("seedc: check: cannot move a resource List out of a field");
+      }
+      if vn.kind == N_VAR && ck_is_refparam(vn.name) {
+        // The field would own a borrow: its drop releases the caller's data.
+        die("seedc: check: cannot copy the 'ref' parameter '" + vn.name +
+            "' into a List field in '" + g_ck_fn + "'");
+      }
+    }
+    if is_array_type(t) {
+      let vna = get(ref nodes, vid);
+      if vna.kind != N_ARRAYLIT {
+        die("seedc: check: array field only accepts an array literal");
+      }
+      let akk = vna.kids;
+      if len(akk) != arr_size(t) {
+        die("seedc: check: array literal size does not match the type");
+      }
+      let ei = 0;
+      while ei < len(akk) {
+        if expr_tag(get(ref akk, ei), ref nodes, ref slots) != 0 {
+          die("seedc: check: array field elements must be integers");
+        }
+        ei = ei + 1;
+      }
+    }
+    i = i + 1;
+  }
+}
+
+fn ck_copyable_type(t: string, ref seen: Map[string, int]) -> bool {
+  if t == "file" || is_user_resource(t) { return false; }
+  if is_list_type(t) { return ck_copyable_type(t[5..len(t) - 1], ref seen); }
+  if !has(ref g_sindex, t) { return true; }
+  if has(ref seen, t) { return true; }
+  set(ref seen, t, 1);
+  let sidx = struct_sidx(t);
+  if enum_variants(sidx) > 0 && enum_holds_resource(sidx) { return false; }
+  if enum_variants(sidx) > 0 {
+    let sb = get(ref g_epbase_s, sidx - 1);
+    let tb = get(ref g_epbase_t, sidx - 1);
+    let i = get(ref g_epflat_s, sb);
+    let end = get(ref g_epflat_s, sb + enum_variants(sidx));
+    while i < end {
+      if !ck_copyable_type(get(ref g_epflat_t, tb + i), ref seen) { return false; }
+      i = i + 1;
+    }
+    return true;
+  }
+  let sd = struct_def(sidx);
+  let fields = sd.ftypes;
+  let i = 0;
+  while i < len(fields) {
+    if !ck_copyable_type(get(ref fields, i), ref seen) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn ck_copyable_tag(tag: int) -> bool {
+  if tag == TAG_FILE { return false; }
+  if tag < 2 || tag >= TAG_BUF { return true; }
+  let seen = Map[string, int]();
+  return ck_copyable_type(struct_def(tag - 1).name, ref seen);
+}
+
+// A plain aggregate containing a resource must be passed with the same
+// ownership transfer as an explicitly declared resource.
+pub fn ck_linear_struct(t: string) -> bool {
+  if !has(ref g_sindex, t) { return false; }
+  let sidx = struct_sidx(t);
+  if enum_variants(sidx) > 0 { return false; }
+  return !ck_copyable_tag(sidx + 1);
+}
+
+pub fn ck_linear_tag(tag: int) -> bool {
+  if tag < 2 || tag >= TAG_BUF { return false; }
+  if tag - 1 > len(g_structs) { return false; }
+  return ck_linear_struct(struct_def(tag - 1).name);
+}
+
+pub fn ck_linear_list_type(t: string) -> bool {
+  if !is_list_type(t) { return false; }
+  return !ck_copyable_tag(type_tag(t[5..len(t) - 1]));
+}
+
+pub fn ck_owned_list_take(node: Node) -> bool {
+  return node.kind == N_CALL && !has(ref g_farity, node.name) &&
+         (node.name == "remove_at" || node.name == "pop");
+}
+
+pub fn ck_list_element_borrow(id: int, ref nodes: List[Node],
+                              ref slots: Map[string, int]) -> bool {
+  if !is_list_index_expr(id, ref nodes, ref slots) { return false; }
+  let index = get(ref nodes, id);
+  let ik = index.kids;
+  let base = get(ref nodes, get(ref ik, 0));
+  let valid = base.kind == N_VAR;
+  if base.kind == N_FIELD {
+    let bk = base.kids;
+    valid = get(ref nodes, get(ref bk, 0)).kind == N_VAR;
+  }
+  let etag = list_elem_tag(ref slots, get(ref ik, 0), ref nodes);
+  return valid && (etag == 0 || etag == TAG_FILE || ck_linear_tag(etag));
+}
+
+pub fn ck_expr_mentions(id: int, name: string, ref nodes: List[Node]) -> bool {
+  let node = get(ref nodes, id);
+  if node.kind == N_VAR && node.name == name { return true; }
+  let kids = node.kids;
+  let i = 0;
+  while i < len(kids) {
+    if ck_expr_mentions(get(ref kids, i), name, ref nodes) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn ck_push_elem(node: Node, ref nodes: List[Node],
+                ref slots: Map[string, int]) {
+  let kids = node.kids;
+  let tid = get(ref kids, 0);
+  if expr_tag(tid, ref nodes, ref slots) != TAG_LIST {
+    return;
+  }
+  let etag = list_elem_tag(ref slots, tid, ref nodes);
+  if etag == TAG_LIST {
+    // C2.1: an outer List moves inner List descriptors; it never copies them.
+    let lt0 = list_expr_type(tid, ref nodes, ref slots);
+    let inner0 = lt0[5..len(lt0) - 1];
+    let li0 = inner0[5..len(inner0) - 1];
+    if is_list_type(li0) || has(ref g_sindex, li0) || li0 == "file" ||
+       li0 == "bytes" || li0 == "Buf" || li0 == "Map" {
+      die("seedc: check: List[List[T]] supports only scalar, string and " +
+          "f64 elements in this slice");
+    }
+    let vid0 = get(ref kids, 1);
+    let value0 = get(ref nodes, vid0);
+    if list_expr_type(vid0, ref nodes, ref slots) != inner0 {
+      die("seedc: check: push of a nested List with a different element type");
+    }
+    if value0.kind != N_VAR {
+      die("seedc: check: push of a nested List requires an owned list variable");
+    }
+    if ck_is_refparam(value0.name) {
+      die("seedc: check: cannot move out of a 'ref' parameter '" +
+          value0.name + "'");
+    }
+    return;
+  }
+  if !ck_copyable_tag(etag) && !ck_linear_tag(etag) && etag != TAG_FILE {
+    die("seedc: check: List resource elements are not supported by native push");
+  }
+  let st = etag >= 2 && etag < TAG_BUF;
+  let vid = get(ref kids, 1);
+  let value = get(ref nodes, vid);
+  if ck_linear_tag(etag) || etag == TAG_FILE {
+    if value.kind == N_VAR && ck_is_refparam(value.name) {
+      die("seedc: check: cannot move out of a 'ref' parameter '" + value.name + "'");
+    }
+    if value.kind != N_VAR && value.kind != N_STRUCTLIT &&
+       value.kind != N_CALL && value.kind != N_TRY {
+      die("seedc: check: List resource push requires an owned value");
+    }
+  }
+  let vtag = expr_tag(vid, ref nodes, ref slots);
+  if vtag != etag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes)) {
+    die("seedc: check: push of value incompatible with the List element");
+  }
+  if st && vtag != etag {
+    die("seedc: check: push of struct incompatible with the List element");
+  }
+  let list_type = list_expr_type(tid, ref nodes, ref slots);
+  if is_list_type(list_type) {
+    let element_type = list_type[5..len(list_type) - 1];
+    if width_of(element_type) > 0 { ck_literal_range(vid, element_type, ref nodes); }
+  }
+  ck_view_stored(vid, ref nodes, ref slots);
+}
+
+pub fn ck_set_elem(node: Node, ref nodes: List[Node],
+               ref slots: Map[string, int]) {
+  let kids = node.kids;
+  let tid = get(ref kids, 0);
+  if is_map_expr(tid, ref nodes, ref slots) {
+    check_map_key(get(ref kids, 1), ref nodes, ref slots);
+    let base0 = get(ref nodes, get(ref kids, 0));
+    if base0.kind == N_VAR {
+      let mv0 = map_value_type(g_ck_fn, base0.name);
+      if is_list_type(mv0) {
+        let v0 = get(ref nodes, get(ref kids, 2));
+        if v0.kind != N_VAR {
+          die("seedc: check: Map List values require an owned list variable");
+        }
+        if list_expr_type(get(ref kids, 2), ref nodes, ref slots) != mv0 {
+          die("seedc: check: Map value incompatible with its List type");
+        }
+        if ck_is_refparam(v0.name) {
+          die("seedc: check: cannot move out of a 'ref' parameter '" +
+              v0.name + "'");
+        }
+        return;
+      }
+    }
+    let value = get(ref nodes, get(ref kids, 2));
+    let vtag = expr_tag(get(ref kids, 2), ref nodes, ref slots);
+    if value.kind == N_STR || value.kind == N_BOOL ||
+       value.kind == N_FLOAT ||
+       (value.kind == N_VAR &&
+        (has(ref slots, value.name) || has(ref g_gtag, value.name)) &&
+        vtag != 0) {
+      die("seedc: check: Map value must be int");
+    }
+    return;
+  }
+  if expr_tag(tid, ref nodes, ref slots) != TAG_LIST {
+    return;
+  }
+  let etag = list_elem_tag(ref slots, tid, ref nodes);
+  if !ck_copyable_tag(etag) {
+    die("seedc: check: List resource elements are not supported by native set");
+  }
+  let st = etag >= 2 && etag < TAG_BUF;
+  let vid = get(ref kids, 2);
+  let vnode = get(ref nodes, vid);
+  let vtag = expr_tag(vid, ref nodes, ref slots);
+  if vtag != etag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes)) {
+    die("seedc: check: set of value incompatible with the List element");
+  }
+  if st && vnode.kind != N_VAR && vnode.kind != N_STRUCTLIT {
+    die("seedc: check: set of struct in List requires variable or literal");
+  }
+  let list_type = list_expr_type(tid, ref nodes, ref slots);
+  if is_list_type(list_type) {
+    let element_type = list_type[5..len(list_type) - 1];
+    if width_of(element_type) > 0 { ck_literal_range(vid, element_type, ref nodes); }
+  }
+}
+
+pub fn ck_list_index_value(node: Node, ref nodes: List[Node],
+                        ref slots: Map[string, int]) {
+  let kids = node.kids;
+  let target = get(ref kids, 0);
+  let value = get(ref kids, 2);
+  let etag = list_elem_tag(ref slots, target, ref nodes);
+  if expr_tag(value, ref nodes, ref slots) != etag &&
+     !(etag == TAG_F64 && int_literal_node(value, ref nodes)) {
+    die("seedc: check: set of value incompatible with the List element");
+  }
+  let list_type = list_expr_type(target, ref nodes, ref slots);
+  if is_list_type(list_type) {
+    let element_type = list_type[5..len(list_type) - 1];
+    if width_of(element_type) > 0 { ck_literal_range(value, element_type, ref nodes); }
+  }
+  ck_view_stored(value, ref nodes, ref slots);
+}
+
+pub fn ck_view_stored(id: int, ref nodes: List[Node],
+                   ref slots: Map[string, int]) {
+  if expr_is_view(id, ref nodes, ref slots, g_ck_fn) {
+    die("seedc: check: a view cannot be stored: 'b[a..c]' of a borrowed buffer " +
+        "points into the caller's memory. Use it inside the expression, pass it " +
+        "to a ref parameter, or copy it with clone() in '" + g_ck_fn + "'");
+  }
+}
+

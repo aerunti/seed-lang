@@ -1,0 +1,185 @@
+// ck_program.sd — whole-program check driver (check_all)
+// Split from checker.sd by job (2026-12-09); import order in seedc.sd.
+pub fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
+  let fi0 = 0;
+  while fi0 < len(fns) {
+    let f0 = get(ref fns, fi0);
+    set(ref g_fn_effect, f0.name, 0);
+    fi0 = fi0 + 1;
+  }
+  let ech = 1;
+  let eg = 0;
+  while ech == 1 && eg <= len(fns) {
+    ech = 0;
+    let fr = 0;
+    while fr < len(fns) {
+      let frr = get(ref fns, fr);
+      let e = 0;
+      if !has(ref g_fextern, frr.name) {
+        e = eff_walk(frr.body, ref nodes);
+      }
+      if e != get(ref g_fn_effect, frr.name) {
+        set(ref g_fn_effect, frr.name, e);
+        ech = 1;
+      }
+      fr = fr + 1;
+    }
+    eg = eg + 1;
+  }
+  // P4 S2: the allocation analysis, its own fixpoint and its own map. The
+  // bound mirrors the effect walk: any change re-arms the pass, and len(fns)+1
+  // rounds suffice because one round propagates at least one link of the
+  // caller chain.
+  let fi1 = 0;
+  while fi1 < len(fns) {
+    let f1 = get(ref fns, fi1);
+    set(ref g_fn_allocs, f1.name, 0);
+    let local_allocs = 0;
+    if !has(ref g_fextern, f1.name) {
+      local_allocs = alloc_local_walk(f1.body, ref nodes);
+    }
+    set(ref g_fn_localallocs, f1.name, local_allocs);
+    // P4 S2b: implicit work per call. A by-value (non-ref) bytes parameter
+    // deep-copies its payload inside the callee's prologue, which the tree
+    // walk cannot see. Callers arm through g_fn_icallocs; the callee itself
+    // stays unarmed so a hot callee pays no mark/epi-scan of its own â€” its
+    // dead copy is reclaimed by the caller's body scan instead.
+    let ia = 0;
+    let pi1 = 0;
+    let f1pts = f1.ptypes;
+    while pi1 < f1.nparams {
+      if !has(ref g_fextern, f1.name) && get(ref f1pts, pi1) == "bytes" {
+        let rbit = false;
+        if has(ref g_fref, f1.name) {
+          rbit = (get(ref g_fref, f1.name) / (1 << pi1)) % 2 == 1;
+        }
+        if rbit == false {
+          ia = 1;
+        }
+      }
+      pi1 = pi1 + 1;
+    }
+    set(ref g_fn_icallocs, f1.name, ia);
+    fi1 = fi1 + 1;
+  }
+  let ach = 1;
+  let ag = 0;
+  while ach == 1 && ag <= len(fns) {
+    ach = 0;
+    let ar = 0;
+    while ar < len(fns) {
+      let arr = get(ref fns, ar);
+      let a = 0;
+      if !has(ref g_fextern, arr.name) {
+        a = alloc_walk(arr.body, ref nodes);
+      }
+      if a != get(ref g_fn_allocs, arr.name) {
+        set(ref g_fn_allocs, arr.name, a);
+        ach = 1;
+      }
+      ar = ar + 1;
+    }
+    ag = ag + 1;
+  }
+  let i = 0;
+  while i < len(fns) {
+    let f = get(ref fns, i);
+    if has(ref g_fextern, f.name) {
+      if f.nparams > 6 {
+        die("seedc: check: extern supports at most six integer/pointer arguments");
+      }
+      let extern_ptypes = f.ptypes;
+      let ep = 0;
+      while ep < f.nparams {
+        let pt = get(ref extern_ptypes, ep);
+        if pt != "int" && pt != "bool" && !is_ptr_type(pt) {
+          die("seedc: check: unsupported extern parameter type '" + pt +
+              "' in '" + f.name + "'");
+        }
+        if (get(ref g_fref, f.name) / (1 << ep)) % 2 == 1 {
+          die("seedc: check: extern parameters cannot use ref");
+        }
+        ep = ep + 1;
+      }
+      if f.ret != "" && f.ret != "int" && f.ret != "bool" &&
+         !is_ptr_type(f.ret) {
+        die("seedc: check: unsupported extern return type '" + f.ret +
+            "' in '" + f.name + "'");
+      }
+      i = i + 1;
+      continue;
+    }
+    let slots = Map[string, int]();
+    g_ck_fn = f.name;
+    g_ck_scope = 0;
+    while len(g_ck_scope_stack) > 0 {
+      pop(ref g_ck_scope_stack);
+    }
+    let fstart = len(g_ck_rec_names);
+    g_ck_loops = 0;
+    g_par_depth = 0;
+    g_ck_unsafe = 0;
+    if has(ref g_funsafe, f.name) && get(ref g_funsafe, f.name) == 1 {
+      g_ck_unsafe = 1;
+    }
+    g_par_var = "";
+    g_current_ret_tag = type_tag(f.ret);
+    g_current_fn = f.name;
+    let gsi = 0;
+    while gsi < len(g_gsym) {
+      let gn = get(ref g_gsym, gsi);
+      set(ref slots, gn, get(ref g_gneg, gn));
+      set(ref g_par_decl, gn, 0);
+      gsi = gsi + 1;
+    }
+    let j = 0;
+    let ps = f.params;
+    let pt = f.ptypes;
+    g_list_local_start = len(g_list_names);
+    g_ck_arr_start = len(g_ck_arr_names);
+    let refmaskf = 0;
+    if has(ref g_fref, f.name) {
+      refmaskf = get(ref g_fref, f.name);
+    }
+    while j < len(ps) {
+      let pname = get(ref ps, j);
+      let ptx = get(ref pt, j);
+      set(ref slots, pname, ck_param_tag(ptx));
+      if is_fn_type(ptx) {
+        set(ref g_fn_local_sig, g_current_fn + ":" + pname, intern_sig(ptx));
+      }
+      if is_ptr_type(ptx) {
+        set(ref g_pelem, pname, ptr_elem_id(ptx));
+      }
+      set(ref g_par_decl, pname, 0);
+      if (refmaskf / (1 << j)) % 2 == 1 {
+        set(ref g_ck_refparam, f.name + "#" + pname, 1);
+      }
+      if is_list_type(ptx) {
+        let pel = ptx[5..len(ptx) - 1];
+        push(ref g_list_names, pname);
+        push(ref g_list_types, ptx);
+        if is_list_type(pel) {
+          set(ref g_ltag, pname, TAG_LIST);
+        } else {
+          set(ref g_ltag, pname, type_tag(pel));
+        }
+      }
+      if ptx == "bytes" && (refmaskf / (1 << j)) % 2 == 1 {
+        set(ref g_bytes_ref, f.name + "." + pname, 1);
+      }
+      j = j + 1;
+    }
+    ck_stmt(f.body, ref nodes, ref slots);
+    ck_result_params(f, refmaskf, ref nodes);
+    if f.ret != "" && !ck_always_returns(f.body, ref nodes) {
+      die("seedc: check: '" + f.name + "' declares -> " + f.ret +
+          " but does not return on every path");
+    }
+    ck_trunc_names(fstart);
+    i = i + 1;
+  }
+}
+
+// N6: write the 512-byte boot image (see tests/compiler/boot.S for the source and
+// the gate that keeps the blob honest).

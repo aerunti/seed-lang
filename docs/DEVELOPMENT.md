@@ -12,7 +12,8 @@ reference later declarations.
 | Path | Purpose |
 |---|---|
 | `compiler/seedc.sd` | Compiler state, target setup and driver |
-| `compiler/parser.sd`, `checker.sd` | Front end and semantic checks |
+| `compiler/parser.sd`, `ck_*.sd` | Front end; semantic checks split by job (moves, parallel, builtins, calls, expr, stmts, program) |
+| `compiler/rt_*.sd`, `compile_driver.sd`, `ffi_image.sd`, `emit_boot_image.sd` | Runtime stubs by area (file, process, fs, containers, alloc, image, net), the compile driver and image writers |
 | `compiler/lower.sd`, `encode.sd`, `types.sd` | Lowering, encoding and layouts |
 | `compiler/codegen.sd` | Emitter facade; imports its parts in source order |
 | `compiler/cg_helpers.sd` | Slots, literals and compiler analyses |
