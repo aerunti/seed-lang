@@ -1533,8 +1533,23 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         let fi2 = field_index(sidx2, target.name);
         let ft2 = get(ref fts2, fi2);
         let foff2 = get(ref fos2, fi2);
+        if ft2 == "f64" {
+          // RHS first, through rax as bits so the element addressing below
+          // may clobber xmm0 freely.
+          emit_f64_value(ref em, value, ref nodes, ref slots, ref labels,
+                         ref patches, ref flabels, rt, ref next_slot);
+          eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+          eb(ref em, 0x7e); eb(ref em, 0xc0);             // movq rax,xmm0
+          lower_push(ref em, REG_ACC);
+          emit_list_get(ref em, base, ref nodes, ref slots, ref labels,
+                        ref patches, ref flabels, rt, ref next_slot);
+          lower_mov(ref em, REG_IDX, REG_ACC);
+          lower_pop(ref em, REG_ACC);
+          store_rcx_off(ref em, 0 - 8 * foff2);
+          return;
+        }
         if ft2 == "string" || ft2 == "bytes" || ft2 == "Buf" ||
-           ft2 == "Map" || ft2 == "f64" || ft2 == "file" ||
+           ft2 == "Map" || ft2 == "file" ||
            is_list_type(ft2) || has(ref g_sindex, ft2) {
           die("seedc: assignment to this field of a List element is not supported");
         }
@@ -1587,6 +1602,15 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         // makes the two guards different text, so the control that mutates one
         // cannot be the mutation the other is testing.
         die("seedc: assignment to a struct field is not supported");
+      }
+      if ft == "f64" {
+        emit_f64_value(ref em, value, ref nodes, ref slots, ref labels,
+                       ref patches, ref flabels, rt, ref next_slot);
+        lea_var_rcx(ref em, ref patches, enc);
+        eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11);
+        eb(ref em, 0x81);                                 // movsd [rcx+d32],xmm0
+        e32(ref em, 0 - 8 * foff);
+        return;
       }
       emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
                 ref flabels, rt, ref next_slot);

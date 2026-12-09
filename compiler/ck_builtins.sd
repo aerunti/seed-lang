@@ -40,7 +40,7 @@ pub fn is_ck_builtin(n: string) -> bool {
     n == "gcm_counter_blocks" || n == "umul128" ||
     n == "die" || n == "exit" || n == "read_file" || n == "write_file" ||
     n == "len" || n == "byte_at" || n == "str" || n == "rune" ||
-    n == "int" || n == "u8" || n == "bytes" || n == "buffer" ||
+    n == "int" || n == "u8" || n == "f64" || n == "bytes" || n == "buffer" ||
     n == "open" || n == "try_open" || n == "try_close" ||
     n == "try_read_file" || n == "write" || n == "close" || n == "is_open" ||
     n == "file_exists" || n == "read_line" ||
@@ -251,7 +251,7 @@ pub fn ck_builtin_arity(name: string, k: int) {
   } else if name == "ghash_table_rows_xor_window" {
     want = 7;
   } else if name == "die" || name == "exit" || name == "read_file" || name == "len" ||
-     name == "str" || name == "rune" || name == "int" || name == "u8" ||
+     name == "str" || name == "rune" || name == "int" || name == "u8" || name == "f64" ||
      name == "bytes" || name == "buffer" || name == "close" ||
      name == "try_close" || name == "try_read_file" ||
      name == "is_open" || name == "pop" || name == "print" ||

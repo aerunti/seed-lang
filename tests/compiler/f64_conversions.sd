@@ -1,0 +1,28 @@
+// int<->f64 conversions: f64(int) via cvtsi2sd, int(f64) via cvttsd2si
+// with range/NaN guards, typed contexts accepting int expressions, and
+// List[f64] stores converting int values.
+fn half(x: int) -> f64 {
+  return f64(x) / 2.0;
+}
+
+fn main() {
+  let n = 7;
+  print(f64(n));
+  print(f64(n) / 2.0);
+  print(half(7));
+  let a: f64 = n;
+  print(a);
+  a = 3;
+  print(a);
+  print(f64(3));
+  print(int(3.99));
+  print(int(0.0 - 3.99));
+  let x = 2.5;
+  print(int(x));
+  print(int(n));
+  let lst = List[f64]();
+  push(ref lst, n);
+  print(get(ref lst, 0));
+  lst[0] = 9;
+  print(get(ref lst, 0));
+}

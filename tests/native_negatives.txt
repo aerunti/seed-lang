@@ -5,7 +5,6 @@ view_to_value_param
 append_bytes_bytes
 variant_as_function
 match_pattern_needs_enum
-f64_struct_field
 disk_on_host
 structlit_field_base
 structlit_arg

@@ -603,6 +603,9 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "read_file" {
     return TAG_STR;
   }
+  if node.kind == N_CALL && node.name == "f64" {
+    return TAG_F64;
+  }
   if node.kind == N_CALL && node.name == "read_line" {
     return TAG_STR;
   }

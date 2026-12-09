@@ -63,9 +63,18 @@ pub fn emit_struct_lit_heap(ref em: Buf, id: int, ref nodes: List[Node],
       continue;
     }
     lower_push(ref em, REG_TASK);  // push r15
-    emit_expr(ref em, fid, ref nodes, ref slots, ref labels,
-              ref patches, ref flabels, rt, ref next_slot);
+    if t == "f64" {
+      emit_f64_value(ref em, fid, ref nodes, ref slots, ref labels,
+                     ref patches, ref flabels, rt, ref next_slot);
+    } else {
+      emit_expr(ref em, fid, ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+    }
     lower_pop(ref em, REG_TASK);  // pop r15
+    if t == "f64" {
+      eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x7e);
+      eb(ref em, 0xc0);                                   // movq rax,xmm0
+    }
     mov_off_r15(ref em, 0 - 8 * off);
     if t == "string" {
       // The field aliases the descriptor. A variable source keeps rc=1 in its
@@ -314,13 +323,16 @@ pub fn emit_struct_store(ref em: Buf, id: int, ref nodes: List[Node],
           continue;
         }
       }
-      emit_expr(ref em, vid, ref nodes, ref slots, ref labels,
-                ref patches, ref flabels, rt, ref next_slot);
       if t == "f64" {
         // The field holds the IEEE bits; an f64 expression leaves them in
         // xmm0 and only rax's stale value would be stored.
+        emit_f64_value(ref em, vid, ref nodes, ref slots, ref labels,
+                       ref patches, ref flabels, rt, ref next_slot);
         eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0x7e);
         eb(ref em, 0xc0);                                   // movq rax,xmm0
+      } else {
+        emit_expr(ref em, vid, ref nodes, ref slots, ref labels,
+                  ref patches, ref flabels, rt, ref next_slot);
       }
       store_disp(ref em, slot_addr(dest) - 8 * off);
       if t == "file" && get(ref nodes, vid).kind != N_TRY &&
@@ -1367,7 +1379,7 @@ pub fn emit_list_push(ref em: Buf, node: Node, ref nodes: List[Node],
   let vid = get(ref kids, 1);
   let vnode = get(ref nodes, vid);
   let vtag = expr_tag(vid, ref nodes, ref slots);
-  if vtag != etag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes)) {
+  if vtag != etag && !(etag == TAG_F64 && vtag == 0) {
     die("seedc: push of value incompatible with the List element");
   }
   if st && vtag != etag {
@@ -1645,7 +1657,7 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
   let vid = get(ref kids, 2);
   let vnode = get(ref nodes, vid);
   let vtag = expr_tag(vid, ref nodes, ref slots);
-  if (ordered && etag != vtag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes))) ||
+  if (ordered && etag != vtag && !(etag == TAG_F64 && vtag == 0)) ||
      (!ordered && ((etag == TAG_STR && vtag != TAG_STR) ||
       (etag != TAG_STR && vtag == TAG_STR) || (etag == 0 && vtag == 1) ||
       (st && vtag != etag))) {

@@ -494,6 +494,12 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
       lower_lea(ref em, REG_ACC, REG_IDX, 0 - 8 * off);  // lea rax,[rcx+d32]
       return;
     }
+    if t == "f64" {
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x10);
+      eb(ref em, 0x81);                                   // movsd xmm0,[rcx+d32]
+      e32(ref em, 0 - 8 * off);
+      return;
+    }
     load_rcx_off(ref em, 0 - 8 * off);
     return;
   }
@@ -3646,8 +3652,57 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     bindl(ref em, ref labels, r_done);
     return;
   }
+  if node.name == "f64" && n == 1 {
+    let farg = get(ref kids, 0);
+    let fatag = expr_tag(farg, ref nodes, ref slots);
+    if fatag == TAG_F64 {
+      emit_expr(ref em, farg, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      return;
+    }
+    if fatag != 0 && fatag != 1 {
+      die("seedc: f64() only from a numeric value");
+    }
+    emit_expr(ref em, farg, ref nodes, ref slots, ref labels, ref patches,
+              ref flabels, rt, ref next_slot);
+    eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
+    eb(ref em, 0x2a); eb(ref em, 0xc0);                 // cvtsi2sd xmm0,rax
+    return;
+  }
   if node.name == "int" && n == 1 {
     let arg = get(ref kids, 0);
+    if expr_tag(arg, ref nodes, ref slots) == TAG_F64 {
+      emit_expr(ref em, arg, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      let fbad = nlabel(ref labels);
+      let fdone = nlabel(ref labels);
+      lower_movi(ref em, REG_ACC, 0 - 4332462841530417152, 1);
+      eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x6e); eb(ref em, 0xc8);                 // movq xmm1,rax (-2^63 bits)
+      eb(ref em, 0x66); eb(ref em, 0x0f); eb(ref em, 0x2f);
+      eb(ref em, 0xc1);                                   // ucomisd xmm0,xmm1
+      lower_jcond(ref em, ref patches, CC_B, fbad);
+      lower_movi(ref em, REG_ACC, 4890909195324358656, 1);
+      eb(ref em, 0x66); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x6e); eb(ref em, 0xc8);                 // movq xmm1,rax (2^63 bits)
+      eb(ref em, 0x66); eb(ref em, 0x0f); eb(ref em, 0x2f);
+      eb(ref em, 0xc1);                                   // ucomisd xmm0,xmm1
+      lower_jcond(ref em, ref patches, CC_AE, fbad);
+      eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
+      eb(ref em, 0x2c); eb(ref em, 0xc0);                 // cvttsd2si rax,xmm0
+      pjmp(ref em, ref patches, fdone);
+      bindl(ref em, ref labels, fbad);
+      emit_panic(ref em, ref labels, ref patches, g_msg_fconv_off, g_msg_fconv_len);
+      bindl(ref em, ref labels, fdone);
+      return;
+    }
+    if expr_tag(arg, ref nodes, ref slots) == 0 ||
+       expr_tag(arg, ref nodes, ref slots) == 1 ||
+       expr_tag(arg, ref nodes, ref slots) == TAG_RUNE {
+      emit_expr(ref em, arg, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      return;
+    }
     if !is_str_expr(arg, ref nodes, ref slots) {
       die("seedc: int() only from string in this subset");
     }

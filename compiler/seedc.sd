@@ -249,6 +249,7 @@ let g_msg_boundary = "seedc: string slice cuts a character\n";
 let g_msg_map = "seedc: Map overflow\n";
 let g_msg_key = "seedc: missing key in Map\n";
 let g_msg_int = "seedc: int() from invalid string\n";
+let g_msg_fconv = "seedc: int() from invalid float\n";
 // N6: the boot image (MBR + stage 2) as hex. The source of truth is
 // tests/compiler/boot.S and boot2.S; `make boot` re-assembles both and fails if
 // these bytes differ, so the blobs cannot drift away from their sources.
@@ -457,6 +458,7 @@ let g_stub_label = Map[string, int](); // callee name -> run-stub label
 let g_spawn_list = List[string]();  // spawned callees, first-seen order
 let g_msg_key_off = 0;
 let g_msg_int_off = 0;
+let g_msg_fconv_off = 0;
 let g_msg_io_off = 0;
 let g_msg_invalid_utf8_off = 0;
 let g_msg_enoent_off = 0;
@@ -485,6 +487,7 @@ let g_msg_boundary_len = 0;
 let g_msg_map_len = 0;
 let g_msg_key_len = 0;
 let g_msg_int_len = 0;
+let g_msg_fconv_len = 0;
 let g_msg_io_len = 0;
 let g_msg_invalid_utf8_len = 0;
 let g_msg_enoent_len = 0;

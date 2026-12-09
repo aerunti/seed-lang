@@ -163,6 +163,8 @@ pub fn compile(src: string, out_path: string) {
   g_msg_key_len = append_uesc(ref data, g_msg_key);
   g_msg_int_off = len(data);
   g_msg_int_len = append_uesc(ref data, g_msg_int);
+  g_msg_fconv_off = len(data);
+  g_msg_fconv_len = append_uesc(ref data, g_msg_fconv);
   g_msg_io_off = len(data);
   g_msg_io_len = append_uesc(ref data, g_msg_io);
   g_msg_invalid_utf8_off = len(data);

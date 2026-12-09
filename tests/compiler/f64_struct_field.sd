@@ -1,0 +1,44 @@
+// Struct f64 fields: construction (frame and heap/return), read, write,
+// copy, ref parameter and List element assignment.
+struct Body {
+  x: f64;
+  y: f64;
+  mass: f64;
+  tag: int;
+}
+
+fn bump(ref b: Body) {
+  b.x = b.x + 1.5;
+}
+
+fn make_body(x: f64) -> Body {
+  return Body { x: x, y: 2.5, mass: 0.5, tag: 7 };
+}
+
+fn main() {
+  let b1 = Body { x: 1.5, y: 2.5, mass: 3.5, tag: 1 };
+  print(b1.x);
+  print(b1.y);
+  b1.x = 9.25;
+  print(b1.x);
+  let b2 = b1;
+  print(b2.x);
+  b2.mass = 4.5;
+  print(b1.mass);
+  bump(ref b1);
+  print(b1.x);
+  let b3 = make_body(0.25);
+  print(b3.x);
+  print(b3.tag);
+  let lst = List[Body]();
+  push(ref lst, b1);
+  push(ref lst, make_body(8.5));
+  print(get(ref lst, 0).x);
+  print(get(ref lst, 1).tag);
+  lst[0].y = 7.5;
+  print(get(ref lst, 0).y);
+  let b4 = Body { x: 1, y: 2, mass: 3, tag: 0 };
+  print(b4.x);
+  lst[0].mass = 4;
+  print(get(ref lst, 0).mass);
+}

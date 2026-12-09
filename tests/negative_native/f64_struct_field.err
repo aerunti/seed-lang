@@ -1,1 +1,0 @@
-seedc: an f64 struct field is not supported yet (fail-closed); keep it in a local or a List[f64]

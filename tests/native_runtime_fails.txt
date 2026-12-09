@@ -18,3 +18,5 @@ die_message	tests/negative/die_message.sd	boom
 shift_count_range	tests/negative/shift_count_range.sd	seedc: shift count out of range
 rune_range	tests/negative/rune_range.sd	seedc: rune out of range
 slice_rune_boundary	tests/negative/slice_rune_boundary.sd	seedc: string slice cuts a character
+fconv_range	tests/negative/fconv_range.sd	seedc: int() from invalid float
+fconv_nan	tests/negative/fconv_nan.sd	seedc: int() from invalid float

@@ -1,4 +1,0 @@
-// A struct field of type f64 is refused (fail-closed): the field read returns
-// the neighbouring word, so a program would print a plausible wrong number.
-struct V { x: f64; }
-fn main() { let v = V { x: 1.5 }; print(v.x); }

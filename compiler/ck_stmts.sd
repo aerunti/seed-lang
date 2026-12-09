@@ -328,7 +328,7 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         die("seedc: check:" + ck_loc() + " let rune requires rune in '" + g_ck_fn + "'");
       }
       if ann == "f64" {
-        if vt != TAG_F64 && !int_literal_node(value, ref nodes) {
+        if vt != TAG_F64 && vt != 0 {
           die("seedc: check:" + ck_loc() +
               " f64 requires f64 or integer literal in '" + g_ck_fn + "'");
         }
@@ -527,8 +527,7 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           die("seedc: check: assignment incompatible with string in '" +
               g_ck_fn + "'");
         }
-        if dest_tag == TAG_F64 && vtag != TAG_F64 &&
-           !int_literal_node(value, ref nodes) {
+        if dest_tag == TAG_F64 && vtag != TAG_F64 && vtag != 0 {
           die("seedc: check: f64 requires f64 or integer literal in '" +
               g_ck_fn + "'");
         }
@@ -612,9 +611,9 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
             "rebuild the struct in '" + g_ck_fn + "'");
       }
       if elem_base == 1 && (ft == "string" || ft == "bytes" ||
-         ft == "Buf" || ft == "Map" || is_list_type(ft) || ft == "f64") {
+         ft == "Buf" || ft == "Map" || is_list_type(ft)) {
         die("seedc: check: assignment to a field of a List element is " +
-            "limited to int/bool in '" + g_ck_fn + "'");
+            "limited to int/bool/f64 in '" + g_ck_fn + "'");
       }
       if ft == "file" {
         // Overwriting a handle field would drop the old descriptor from the
@@ -636,6 +635,13 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
             g_ck_fn + "'");
       }
       check_bool_field(ft, value, ref nodes, ref slots);
+      if ft == "f64" {
+        let fvtag = expr_tag(value, ref nodes, ref slots);
+        if fvtag != TAG_F64 && fvtag != 0 {
+          die("seedc: check: assignment to an f64 field needs f64 or int in '" +
+              g_ck_fn + "'");
+        }
+      }
       if is_list_type(ft) && !is_list_expr(value, ref nodes, ref slots) {
         die("seedc: check: List field only accepts List");
       }

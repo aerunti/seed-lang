@@ -1664,11 +1664,8 @@ fn parse_struct(src: string, ref tokens: List[Token], ref pos: int,
       }
       words = arr_size(t) * type_words(et2, 0);
     } else if t == "f64" {
-      // Fail closed: a field read back the neighbouring word's value (an f64
-      // field is reached through the struct address, and that path loads the
-      // wrong word). Refusing beats a silently wrong number.
-      die("seedc: an f64 struct field is not supported yet " +
-          "(fail-closed); keep it in a local or a List[f64]");
+      words = 1;
+      el = 1;
     } else if width_of(t) == 0 && t != "int" && t != "string" && t != "bool" {
       words = struct_size(struct_sidx(t));
     }
@@ -2238,8 +2235,8 @@ fn build_struct_def(name: string, fields: List[string], ftypes: List[string],
       }
       words = arr_size(t) * type_words(et2, 0);
     } else if t == "f64" {
-      die("seedc: an f64 struct field is not supported yet " +
-          "(fail-closed); keep it in a local or a List[f64]");
+      words = 1;
+      el = 1;
     } else if width_of(t) == 0 && t != "int" && t != "string" && t != "bool" {
       words = struct_size(struct_sidx(t));
     }

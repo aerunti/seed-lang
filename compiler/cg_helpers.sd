@@ -1381,8 +1381,8 @@ pub fn emit_f64_value(ref em: Buf, id: int, ref nodes: List[Node],
                   ref patches: List[int], ref flabels: Map[string, int],
                   rt: int, ref next_slot: int) {
   let tag = expr_tag(id, ref nodes, ref slots);
-  if tag != TAG_F64 && !int_literal_node(id, ref nodes) {
-    die("seedc: f64 requires f64 or integer literal");
+  if tag != TAG_F64 && tag != 0 {
+    die("seedc: f64 requires f64 or integer");
   }
   emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
             ref flabels, rt, ref next_slot);
