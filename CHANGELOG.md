@@ -3,6 +3,52 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## Unreleased
+
+### Added
+
+- Target-ABI modules as virtual imports: `import "std.os";` /
+  `"std.isa"` / `"std.bare"` enable that module's names (43 in
+  `spec/target-abi.txt`); calling one without the import is now a check
+  error naming the module to add. The stage-0 interpreter accepts the
+  imports as no-ops. New negative case `target_name_no_import`.
+- `[package] system_requires = [...]` in `seed.toml`: SONAMEs a package's
+  binaries load (both manifest parsers accept and validate the list).
+- Comparative benchmark harness restored in-tree
+  (`experiments/comparative/`, `make bench-compare`) from the pre-split
+  tree, adapted to the `seedbuild.sd` toolchain. A full 72-row run passed
+  with all negative controls; the 2026-12-01 record stays current until a
+  clean-worktree `--write-doc` run replaces it.
+- `seed-libs` gained its own CI workflow (tests + catalog completeness).
+
+### Changed
+
+- `compiler/checker.sd` and `compiler/runtime.sd` split by job into
+  `ck_*.sd`, `rt_*.sd`, `emit_boot_image.sd`, `ffi_image.sd` and
+  `compile_driver.sd` (82 helpers became `pub` across the new module
+  boundary). Corpus goldens unchanged; self-host fixed point holds.
+- Boot MMIO window is best-effort on hosted targets (bare metal keeps the
+  hard failure): programs using `peek`/`poke` no longer abort on kernels
+  with `mmap_min_addr` above 0x1000. One bootstrap corpus golden
+  re-recorded (`06_unsafe_mmio`).
+- Project build publish is temp-file + rename, so rebuilding over a
+  running binary no longer fails with ETXTBSY.
+- Removed the Hugo site tree (`site/`) and its workflow by maintainer
+  decision; the canonical site is the workspace Seed server. Site
+  generator tools remain for that server.
+- `seed-libs`: the nine Postgres variant packages merged into `postgres`
+  (`postgres_ffi`, `pg_migrations`, `pg_migrations_libpq` modules),
+  `web_auth` (Postgres adapters) and `web_framework` (module migrations);
+  catalog completed to 58 packages.
+
+### Fixed
+
+- `compiler-control` gate referenced the retired
+  `tests/compiler/run.sh`; it now drives the Seed corpus runner with the
+  `gate_failure` fixture.
+- Doc gates now also catch prose/count drift they previously missed
+  (generics/closures in the implemented subset, README surface counts).
+
 ## [0.1.6-alpha] - 2026-12-09
 
 ### Added
