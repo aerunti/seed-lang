@@ -1,0 +1,10 @@
+// std.isa sqrt: hardware square root with IEEE semantics.
+import "std.isa";
+
+fn main() {
+  print(sqrt(2.0));
+  print(sqrt(0.25));
+  print(sqrt(0.0));
+  print(sqrt(0.0 - 1.0));
+  print(sqrt(4));
+}

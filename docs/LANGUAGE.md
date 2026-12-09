@@ -1119,6 +1119,7 @@ this table is the reviewed list that keeps the language budget honest.
 | `sar64(x, n)` | `(int, int) -> int` | Arithmetic right shift of the signed 64-bit bit pattern; the shift count uses its low six bits |
 | `load64le(data, offset)` / `load64be(data, offset)` | `(bytes, int) -> int` | Bounds-checked unaligned 64-bit load in the named byte order; invalid ranges panic with the usual index error |
 | `store64be(data, offset, value)` | `(ref bytes, int, int) -> bool` | Bounds-checked unaligned 64-bit store in big-endian order; returns false without mutation if the eight-byte range does not fit |
+| `sqrt(x)` | `(f64) -> f64` | Hardware square root (`sqrtsd`/`fsqrt`); IEEE semantics, so a negative input yields NaN instead of dying. Consumer: the nbody/spectralnorm benchmarks, which previously carried a Newton iteration in user code |
 | `xor_bytes3(out, a, b, count)` | `(ref bytes, ref bytes, ref bytes, int) -> bool` | Computes `out[i] = a[i] ^ b[i]` for the first `count` bytes using SSE2 blocks plus a scalar tail; validates all ranges before mutation, allows exact in-place aliasing and rejects partial overlap |
 | `gcm_counter_blocks(states, nonce, initial)` | `(ref bytes, ref bytes, int) -> bool` | Fills 16-byte states with a 12-byte nonce and consecutive big-endian 32-bit counters; validates nonce, output size and counter range before mutation |
 | `umul128(ref lo, ref hi, a, b)` | `(ref int, ref int, int, int) -> bool` | Writes the low and high 64-bit words of the unsigned 128-bit product of the input bit patterns |
@@ -1342,7 +1343,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
 | Safe builtins | = 27 | 27 |
-| Target ABI names | ≤ 43 | 43 (`spec/target-abi.txt`) |
+| Target ABI names | ≤ 44 | 44 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
 | Type forms | ≤ 8 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std), `fn(T,...) -> R` (E4) |

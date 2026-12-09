@@ -3652,6 +3652,13 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     bindl(ref em, ref labels, r_done);
     return;
   }
+  if node.name == "sqrt" && n == 1 {
+    emit_f64_value(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+                   ref patches, ref flabels, rt, ref next_slot);
+    eb(ref em, 0xf2); eb(ref em, 0x48); eb(ref em, 0x0f);
+    eb(ref em, 0x51); eb(ref em, 0xc0);                 // sqrtsd xmm0,xmm0
+    return;
+  }
   if node.name == "f64" && n == 1 {
     let farg = get(ref kids, 0);
     let fatag = expr_tag(farg, ref nodes, ref slots);

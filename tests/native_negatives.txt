@@ -232,3 +232,4 @@ pub_bad
 loop_move_no_rebind
 map_list_return
 target_name_no_import
+sqrt_no_import

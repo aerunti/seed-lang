@@ -1,0 +1,1 @@
+'sqrt' is a std.isa name: add import "std.isa"; in 'main'

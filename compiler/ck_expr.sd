@@ -695,6 +695,13 @@ pub fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
               "in '" + g_ck_fn + "'");
         }
       }
+      if node.name == "sqrt" && k == 1 {
+        let satag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
+        if satag != 0 && satag != TAG_F64 {
+          die("seedc: check: sqrt() only from a numeric value in '" +
+              g_ck_fn + "'");
+        }
+      }
       if node.name == "f64" && k == 1 {
         let fatag = expr_tag(get(ref kids, 0), ref nodes, ref slots);
         if fatag != 0 && fatag != TAG_F64 && fatag != 1 {
