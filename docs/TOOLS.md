@@ -63,6 +63,12 @@ writes `build/NAME`; `seed run` builds and runs it, forwarding arguments after
 `tests/*.sd` file; a nonzero exit fails the command. The build cache is stored
 in `${XDG_CACHE_HOME:-$HOME/.cache}/seed/projects`.
 
+A `[package]` may declare `system_requires = ["libfoo.so.1", ...]`: the
+SONAMEs the built binaries load at start-up (FFI/system libraries). It is
+metadata for runners and installers — the library test runner SKIPs a
+package by name when a declared library is absent instead of failing with a
+loader error — and both manifest parsers accept it as a string list.
+
 A project with `kind = "lib"` in `[package]` uses `src/NAME.sd` as its library
 source and publishes `build/libNAME.so.VERSION`, with `libNAME.so.MAJOR` and
 `libNAME.so` symlinks (the SONAME is `libNAME.so.MAJOR`); `seed run` is refused
