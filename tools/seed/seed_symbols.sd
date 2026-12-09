@@ -397,14 +397,14 @@ fn main() {
            " && cp -r " + q(G_ROOT + "/bootstrap") + " " + q(mut + "/bootstrap") +
            " && cp " + q(G_ROOT + "/compiler") + "/*.sd " +
            q(mut + "/compiler") + "/", 120);
-  if !mutate_checker(G_ROOT + "/compiler/checker.sd",
-                     mut + "/compiler/checker.sd") {
+  if !mutate_checker(G_ROOT + "/compiler/compile_driver.sd",
+                     mut + "/compiler/compile_driver.sd") {
     errln("symbols: FAIL — could not write the mutated source");
     remove_tree(G_TMP);
     exit(1);
   }
-  if read_file(mut + "/compiler/checker.sd") ==
-     read_file(G_ROOT + "/compiler/checker.sd") {
+  if read_file(mut + "/compiler/compile_driver.sd") ==
+     read_file(G_ROOT + "/compiler/compile_driver.sd") {
     errln("symbols: FAIL — the mutation did not apply (the control would prove nothing)");
     remove_tree(G_TMP);
     exit(1);

@@ -284,10 +284,19 @@ fn any_line_equals(ref ls: List[string], want: string) -> bool {
 }
 
 fn build_probe(mutant: string, mode: string) -> bool {
-  let awk_rt = "awk -v unit=runtime -v mutant=" + q(mutant) +
+  // The runtime anchors live in rt_alloc.sd (alloc/scan) and
+  // rt_containers.sd (string ownership) since the split: instrument the
+  // concatenation into rt_alloc.sd and empty rt_containers.sd in the
+  // mutant tree so no definition lands twice.
+  let awk_rt = "cat " + q(G_ROOT + "/compiler/rt_alloc.sd") + " " +
+               q(G_ROOT + "/compiler/rt_containers.sd") +
+               " > " + q(G_TMP + "/rt.cat.sd") +
+               " && awk -v unit=runtime -v mutant=" + q(mutant) +
                " -v mode=" + q(mode) + " -f " + q(G_FIX + "/instrument.awk") +
-               " " + q(G_ROOT + "/compiler/runtime.sd") + " > " +
-               q(G_TMP + "/compiler/runtime.sd");
+               " " + q(G_TMP + "/rt.cat.sd") + " > " +
+               q(G_TMP + "/compiler/rt_alloc.sd") +
+               " && printf '// arena-reclaim mutant: moved to rt_alloc.sd\n'" +
+               " > " + q(G_TMP + "/compiler/rt_containers.sd");
   if run_sh(awk_rt) != 0 {
     errln("arena-reclaim: probe compiler failed (" + mutant + ")");
     return false;

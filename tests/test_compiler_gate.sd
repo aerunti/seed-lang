@@ -1,6 +1,8 @@
 // test_compiler_gate.sd — a positive case failing under the goldens oracle cannot
-// approve the gate. The compiler runner is still shell; this control executes it with
-// a deliberately failing corpus and checks both the exit status and the exact
+// approve the gate. This control executes the Seed compiler runner
+// (tools/seed/seed_compiler_run.sd, built as .build/seed_compiler_run) with
+// a deliberately failing corpus (tests/compiler/gate_failure.sd, selected
+// only via COMPILER_CORPUS) and checks both the exit status and the exact
 // diagnostic.
 fn rg_contains(s: string, p: string) -> bool {
   let i = 0;
@@ -21,7 +23,7 @@ fn main() {
   let a = List[string]();
   push(ref a, "/bin/bash");
   push(ref a, "-c");
-  push(ref a, "COMPILER_CORPUS=gate_failure bash tests/compiler/run.sh 2>&1");
+  push(ref a, "COMPILER_CORPUS=gate_failure ./.build/seed_compiler_run 2>&1");
   let out = process_capture(a);
   if process_status() == 0 {
     eprintln("compiler-control: gate accepted a common failure");

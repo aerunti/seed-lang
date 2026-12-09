@@ -555,15 +555,15 @@ fn main() {
                       G_TMP + "/first/cg_io_tasks.sd") {
     fatal("current-to-first mutation must match exactly once");
   }
-  if !transform_r9(G_TMP + "/base/runtime.sd",
-                   G_TMP + "/r9/runtime.sd") {
+  if !transform_r9(G_TMP + "/base/rt_alloc.sd",
+                   G_TMP + "/r9/rt_alloc.sd") {
     fatal("task-growth pop-r9 mutation must match exactly once");
   }
   if files_equal(G_TMP + "/base/cg_io_tasks.sd",
                  G_TMP + "/first/cg_io_tasks.sd") {
     fatal("current-to-first mutation was not applied");
   }
-  if files_equal(G_TMP + "/base/runtime.sd", G_TMP + "/r9/runtime.sd") {
+  if files_equal(G_TMP + "/base/rt_alloc.sd", G_TMP + "/r9/rt_alloc.sd") {
     fatal("task-growth pop-r9 mutation was not applied");
   }
 

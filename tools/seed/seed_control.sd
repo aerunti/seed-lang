@@ -1,3 +1,4 @@
+import "std.os";
 // seed_control.sd — negative controls for the Seed checker.
 //
 // Each control mutates ONE checker rule in a copy of the compiler closure and
@@ -331,10 +332,17 @@ fn control(name: string, old: string, new: string, case_path: string) {
   let mdir = G_TMP + "/m-" + name + "/compiler";
   copy_dir(G_ROOT + "/compiler", mdir);
   let target = "";
-  if name == "file-field-assign" || name == "resource-assign" ||
-     name == "try-error-type" || name == "list-resource-index" ||
-     name == "structlit-resource-argument" {
-    target = mdir + "/checker.sd";
+  // The checker rules live in the ck_*.sd parts since the 2026-12-09
+  // split. These anchors also occur in cg_* codegen units, so name the
+  // checker part explicitly; other controls find their anchor by search.
+  if name == "file-field-assign" || name == "resource-assign" {
+    target = mdir + "/ck_stmts.sd";
+  } else if name == "try-error-type" {
+    target = mdir + "/ck_expr.sd";
+  } else if name == "list-resource-index" {
+    target = mdir + "/ck_expr.sd";
+  } else if name == "structlit-argument-type" {
+    target = mdir + "/ck_calls.sd";
   } else {
     let entries = dir_entries(mdir);
     let i = 0;
