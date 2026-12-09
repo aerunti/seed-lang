@@ -6,11 +6,15 @@ toolchain and host that produced the numbers. This page has the current record
 (2026-12-01) and the historical records it supersedes. Read the protocol and
 the caveats before quoting a ratio.
 
-> **Harness status.** The runtime `make bench-*` targets and the in-tree
-> `experiments/comparative` corpus were removed on 2026-11-25. The 2026-12-01
-> record below was produced with the retired comparative harness recovered from
-> workspace history and run out of tree; the repository no longer ships that
-> runner. Re-running it requires restoring that harness first.
+> **Harness status.** The comparative harness was restored in-tree on
+> 2026-12-09 (`experiments/comparative/`, `make bench-compare`; it had been
+> removed on 2026-11-25), adapted to the current `seedbuild.sd` toolchain.
+> A full in-tree verification run the same day (12 workloads × 6 targets ×
+> 9 samples, this host, dirty worktree) passed 72/72 rows with every
+> negative control green; Seed/C `-O2` geometric means measured there:
+> core 1.24×, micro 1.56×. The 2026-12-01 record below was produced out of
+> tree with the recovered harness on host `evolua` and stands as the current
+> record until a clean-worktree full run (`run.sh --write-doc`) replaces it.
 >
 > A separate **development-time** bench was added in tree on 2026-12-05:
 > `tests/devtime/` with `make bench-devtime` and `make bench-devtime-all`.
@@ -21,13 +25,14 @@ the caveats before quoting a ratio.
 
 Host: `evolua`, Debian 13, Intel Core i7-6700 (4 cores / 8 threads, 3.40 GHz),
 62 GiB RAM, idle (load average 0.48). Compiler: 0.1.3-alpha at commit
-`b41e8c7`, built from `compiler/seedc.sd` by `tools/seedbuild.sh` (engine
+`b41e8c7`, built from `compiler/seedc.sd` via the seedbuild driver (engine
 `b10e147ec8c56ca2`). Nine samples per row, 72/72 rows `ok`, strict gate green
 and every negative control green.
 
 Absolute milliseconds are specific to this host and are **not** comparable with
 the 2026-11-21 Ryzen record. Compare the ratios, not the milliseconds.
 
+<!-- comparative:begin -->
 ### Median wall time and the C `-O2` control
 
 `c-O0` is a diagnostic, not a competitor. The `tier` column separates the three
@@ -214,6 +219,8 @@ The harness's `--version` probe prints no version for Go and Zig, whose
 toolchains use `go version` and `zig version`; those strings were read directly
 on the same host. The SHA-256 identifies the binaries regardless.
 
+
+<!-- comparative:end -->
 ## Reproducing this record
 
 The harness was extracted out of tree from the workspace repository (commit

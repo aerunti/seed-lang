@@ -1,0 +1,51 @@
+// sweep.sd — allocation, deep copy and scope destruction priced per round:
+// each round builds a fresh List[int] of 8 LCG values, passes it BY VALUE
+// to `score` (the list copy is the payload), and drops it at scope exit.
+// The C control mallocs/frees one array per round. n arrives on stdin:
+// rounds. Same LCG as corpus/sort.
+fn read_number() -> int {
+  let s = read_file("/dev/stdin");
+  let n = len(s);
+  let value = 0;
+  let i = 0;
+  while i < n {
+    let c = byte_at(s, i);
+    if c >= 48 {
+      if c <= 57 {
+        value = value * 10 + (c - 48);
+      }
+    }
+    i = i + 1;
+  }
+  return value;
+}
+
+fn score(v: List[int]) -> int {
+  let n = len(v);
+  let i = 0;
+  let acc = 0;
+  while i < n {
+    acc = acc + get(ref v, i) * ((i % 8) + 1);
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn main() {
+  let rounds = read_number();
+  let v = 1;
+  let total = 0;
+  let i = 0;
+  while i < rounds {
+    let xs = List[int]();
+    let k = 0;
+    while k < 8 {
+      v = (v * 1103515245 + 12345) % 2147483647;
+      push(ref xs, v % 1000);
+      k = k + 1;
+    }
+    total = total + score(xs);
+    i = i + 1;
+  }
+  print(total);
+}

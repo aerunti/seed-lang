@@ -1,0 +1,95 @@
+// sort.sd — deterministic LCG bytes in [0,250], in-place heapsort, then four
+// observations of the sorted result. n arrives on stdin.
+// The sift-down appears twice because passing `bytes` to a function copies it.
+fn read_number() -> int {
+  let s = read_file("/dev/stdin");
+  let n = len(s);
+  let value = 0;
+  let i = 0;
+  while i < n {
+    let c = byte_at(s, i);
+    if c >= 48 {
+      if c <= 57 {
+        value = value * 10 + (c - 48);
+      }
+    }
+    i = i + 1;
+  }
+  return value;
+}
+
+fn main() {
+  let n = read_number();
+  let a = buffer(n);
+  let v = 1;
+  let i = 0;
+  while i < n {
+    v = (v * 1103515245 + 12345) % 2147483647;
+    a[i] = u8(v % 251);
+    i = i + 1;
+  }
+
+  let start = n / 2 - 1;
+  while start >= 0 {
+    let root = start;
+    while root * 2 + 1 < n {
+      let child = root * 2 + 1;
+      let child_value = a[child];
+      if child + 1 < n {
+        let right_value = a[child + 1];
+        if child_value < right_value {
+          child = child + 1;
+          child_value = right_value;
+        }
+      }
+      let root_value = a[root];
+      if root_value >= child_value {
+        break;
+      }
+      a[root] = child_value;
+      a[child] = root_value;
+      root = child;
+    }
+    start = start - 1;
+  }
+
+  let end = n - 1;
+  while end > 0 {
+    let h = a[0];
+    a[0] = a[end];
+    a[end] = h;
+    let root = 0;
+    while root * 2 + 1 < end {
+      let child = root * 2 + 1;
+      let child_value = a[child];
+      if child + 1 < end {
+        let right_value = a[child + 1];
+        if child_value < right_value {
+          child = child + 1;
+          child_value = right_value;
+        }
+      }
+      let root_value = a[root];
+      if root_value >= child_value {
+        break;
+      }
+      a[root] = child_value;
+      a[child] = root_value;
+      root = child;
+    }
+    end = end - 1;
+  }
+
+  let runs = 1;
+  let k = 1;
+  while k < n {
+    if a[k] != a[k - 1] {
+      runs = runs + 1;
+    }
+    k = k + 1;
+  }
+  print(a[0]);
+  print(a[n / 2]);
+  print(a[n - 1]);
+  print(runs);
+}

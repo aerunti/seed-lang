@@ -1,0 +1,29 @@
+// fib.sd — naive recursive Fibonacci of n. n arrives on stdin.
+fn read_number() -> int {
+  let s = read_file("/dev/stdin");
+  let n = len(s);
+  let value = 0;
+  let i = 0;
+  while i < n {
+    let c = byte_at(s, i);
+    if c >= 48 {
+      if c <= 57 {
+        value = value * 10 + (c - 48);
+      }
+    }
+    i = i + 1;
+  }
+  return value;
+}
+
+fn fib(n: int) -> int {
+  if n <= 1 {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+  let n = read_number();
+  print(fib(n));
+}

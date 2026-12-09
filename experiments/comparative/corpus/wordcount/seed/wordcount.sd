@@ -1,0 +1,29 @@
+fn main() {
+  let s = read_file("/dev/stdin");
+  // The generated workload is ASCII. Convert once so the loop can index bytes
+  // directly instead of decoding a UTF-8 rune on every iteration.
+  let b = bytes(s);
+  let lines = 0;
+  let words = 0;
+  let in_word = false;
+  let n = len(b);
+  let i = 0;
+  while i < n {
+    let r = b[i];
+    // Newline updates the line count and ends a word, so handle it once.
+    if r == 10 {
+      lines = lines + 1;
+      in_word = false;
+    } else if r == 32 || r == 9 || r == 13 {
+      in_word = false;
+    } else if !in_word {
+      words = words + 1;
+      in_word = true;
+    }
+    i = i + 1;
+  }
+  if len(b) > 0 {
+    if b[len(b) - 1] != 10 { lines = lines + 1; }
+  }
+  print(str(lines) + " " + str(words) + " " + str(len(b)));
+}

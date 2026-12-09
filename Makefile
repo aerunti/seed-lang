@@ -795,7 +795,7 @@ llm-refs: toolchain seed-tools
 llm-baseline: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_LLM_BASELINE_BIN)
 
-.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all
+.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
 
 test-native: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_NATIVE_BIN)
@@ -924,6 +924,13 @@ bench-devtime: toolchain seed-tools
 
 bench-devtime-all: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_DEVTIME_BIN=$(SEED_DEVTIME_BIN) $(SEED_DEVTIME_BIN) run c go rust seed
+
+# Comparative runtime bench (experiments/comparative): same program in
+# C/Rust/Go/Zig/Seed, oracle-checked. Full record: make bench-compare
+# with BENCH_EXTRA="--tier all --samples 9"; default is a quick core run.
+BENCH_EXTRA ?=
+bench-compare: toolchain
+	bash experiments/comparative/run.sh --quick $(BENCH_EXTRA)
 
 seedc-io: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_IO_BIN)
