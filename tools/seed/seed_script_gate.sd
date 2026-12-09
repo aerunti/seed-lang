@@ -145,6 +145,20 @@ fn in_list(ref xs: List[string], v: string) -> bool {
   return false;
 }
 
+// The installers bootstrap a machine that has no Seed yet, so they cannot be
+// Seed programs. Nothing else in the language repository may be a script.
+fn allowed_sh_lang() -> List[string] {
+  let xs = List[string]();
+  push(ref xs, "tools/install.sh");
+  return xs;
+}
+
+fn allowed_ps1_lang() -> List[string] {
+  let xs = List[string]();
+  push(ref xs, "tools/install.ps1");
+  return xs;
+}
+
 fn allowed_py_lang() -> List[string] {
   let xs = List[string]();
   return xs;
@@ -152,6 +166,9 @@ fn allowed_py_lang() -> List[string] {
 
 fn allowed_sh_libs() -> List[string] {
   let xs = List[string]();
+  // Postgres integration harness: needs a live server, documented in
+  // web_auth_postgres/README.md.
+  push(ref xs, "web_auth_postgres/tests/run-postgres-integration.sh");
   return xs;
 }
 
@@ -221,22 +238,16 @@ fn main() {
   let py_lang = List[string]();
   walk(G_ROOT, "", ref sh_lang, ref ps1_lang, ref py_lang);
   let bad = 0;
-  let si = 0;
-  while si < len(sh_lang) {
-    print("script-gate: unlisted .sh: seed-lang/" + get(ref sh_lang, si));
-    bad = bad + 1;
-    si = si + 1;
-  }
-  let pi = 0;
-  while pi < len(ps1_lang) {
-    print("script-gate: unlisted .ps1: seed-lang/" + get(ref ps1_lang, pi));
-    bad = bad + 1;
-    pi = pi + 1;
-  }
+  let allowed_sh_lang = allowed_sh_lang();
+  let allowed_ps1_lang = allowed_ps1_lang();
+  check_ok(ref sh_lang, ref allowed_sh_lang, "seed-lang", ".sh", ref bad);
+  check_ok(ref ps1_lang, ref allowed_ps1_lang, "seed-lang", ".ps1", ref bad);
   let allowed_py = allowed_py_lang();
   check_ok(ref py_lang, ref allowed_py, "seed-lang", ".py", ref bad);
-  print("script-gate: seed-lang .sh=0 .ps1=0 .py=" + str(len(py_lang)) +
-        " (" + str(len(allowed_py)) + " documented fixtures)");
+  print("script-gate: seed-lang .sh=" + str(len(sh_lang)) + " .ps1=" +
+        str(len(ps1_lang)) + " .py=" + str(len(py_lang)) +
+        " (" + str(len(allowed_sh_lang) + len(allowed_ps1_lang) + len(allowed_py)) +
+        " documented exceptions)");
 
   if !dir_exists(G_LIBS) {
     print("script-gate: skipped (sibling seed-libs not found at " + G_LIBS + ")");

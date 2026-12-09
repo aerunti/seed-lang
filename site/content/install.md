@@ -13,6 +13,33 @@ The current release is **{{< param "version" >}}**. Downloads and checksums are
 on the [releases page](/releases/) and on
 [GitHub]({{< param "releases" >}}).
 
+## Quick install (Linux x86-64, macOS arm64)
+
+`tools/install.sh` detects the platform, downloads the current release,
+verifies its SHA-256 against `SHA256SUMS` and unpacks it under `~/.seed`
+(`SEED_HOME` overrides the prefix):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/aerunti/seed-lang/main/tools/install.sh
+sh install.sh
+export PATH="$HOME/.seed/bin:$PATH"
+seed --version
+```
+
+A specific release is `SEED_VERSION=0.1.4-alpha sh install.sh`. Re-running the
+script upgrades in place; to uninstall, remove `~/.seed` and its `bin` entry
+from `PATH`.
+
+Windows (PowerShell), with the same checksum check:
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/aerunti/seed-lang/main/tools/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+The Inno installer described in the Windows quickstart remains the option for
+a machine-wide install.
+
 ## Linux x86-64
 
 ```sh
