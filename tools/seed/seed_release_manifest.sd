@@ -419,7 +419,7 @@ fn main() {
   while ri < len(record_files) {
     let rname = get(ref record_files, ri);
     let doc = json_new();
-    json_parse_into(ref doc, read_file(dist + "/" + rname));
+    json_parse_into_fatal(ref doc, read_file(dist + "/" + rname));
     push(ref r_versions, jstr(ref doc, 0, "version"));
     push(ref r_commits, jstr(ref doc, 0, "commit"));
     push(ref r_targets, jstr(ref doc, 0, "target"));

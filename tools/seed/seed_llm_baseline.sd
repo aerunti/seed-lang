@@ -459,7 +459,7 @@ fn resp_field_string(text: string, want_content: int) -> string {
   let t = trim(text);
   if len(t) == 0 || byte_at(t, 0) != 123 { return ""; }
   let d = json_new();
-  json_parse_into(ref d, text);
+  json_parse_into_fatal(ref d, text);
   if json_kind(ref d, 0) != 6 { return ""; }
   if want_content == 1 {
     let choices = json_object_get(ref d, 0, "choices");
@@ -537,7 +537,7 @@ fn load_existing_rows(path: string) -> List[Row] {
   let t = trim(text);
   if len(t) == 0 || byte_at(t, 0) != 91 { return rows; }
   let d = json_new();
-  json_parse_into(ref d, text);
+  json_parse_into_fatal(ref d, text);
   if json_kind(ref d, 0) != 5 { return rows; }
   let n = json_array_len(ref d, 0);
   let i = 0;

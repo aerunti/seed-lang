@@ -499,7 +499,7 @@ fn main() {
   out = absolutize(out);
 
   let catalog = json_new();
-  json_parse_into(ref catalog, read_file(catalog_path));
+  json_parse_into_fatal(ref catalog, read_file(catalog_path));
   let pkgs_node = json_object_get(ref catalog, 0, "packages");
   if pkgs_node < 0 || json_kind(ref catalog, pkgs_node) != 6 {
     errln("generate-libs: catalog has no packages object");

@@ -1475,7 +1475,7 @@ fn w_read_lock(project: string) -> WLock {
     w_fail("seed.lock is missing; run 'seed pkg resolve' first");
   }
   let d = json_new();
-  json_parse_into(ref d, read_file(path));
+  json_parse_into_fatal(ref d, read_file(path));
   let lock = WLock {
     pkg_name: "", pkg_version: "",
     dep_names: List[string](), dep_paths: List[string](),

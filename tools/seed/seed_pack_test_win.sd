@@ -695,7 +695,7 @@ fn main() {
   }
 
   let doc = json_new();
-  json_parse_into(ref doc, read_file(manifest_path));
+  json_parse_into_fatal(ref doc, read_file(manifest_path));
   let jname = json_str_field(ref doc, "name");
   let jver = json_str_field(ref doc, "version");
   let jtgt = json_str_field(ref doc, "target");

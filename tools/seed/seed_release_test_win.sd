@@ -403,7 +403,7 @@ fn main() {
   let record_path = out_dir + "/release.json";
   if !file_exists(record_path) { fail("release.json was not written"); }
   let doc = json_new();
-  json_parse_into(ref doc, read_file(record_path));
+  json_parse_into_fatal(ref doc, read_file(record_path));
   if jbool(ref doc, 0, "signed") == 0 {
     fail("release.json does not record a signature");
   }
