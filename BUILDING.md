@@ -91,12 +91,12 @@ To build the compiler without installing it:
 ### Tests on Windows
 
 ```powershell
-pwsh -NoProfile -File .\tests\gates.ps1 -CheckInstructions
+.\.build\seed_gates.exe --check-instructions
 ```
 
-`tests\gates.ps1` runs the stage-0 differential, the Windows PE corpus and the
-HTTP signal integration. It uses `ProcessStartInfo.ArgumentList`, so PowerShell
-7 is required; Windows PowerShell 5.1 is not supported. The corpus uses `subst`
+`.build\seed_gates.exe` (built from `tools\seed\seed_gates.sd`) runs the
+stage-0 differential, the Windows PE corpus and the HTTP signal integration;
+`docs\WINDOWS.md` has the quick set with the skip flags. The corpus uses `subst`
 for Unix-style absolute paths and needs `gcc` for three C fixtures
 (`rebase_loader`, `ffi`, `net_udp`). The HTTP/DNS cases need the sibling
 `..\seed-libs` checkout; without it those cases report compile breaks. The
@@ -218,7 +218,7 @@ Measured with PowerShell 7.7.0 and a prebuilt `bootstrap/seed0.exe`:
 | `seedc --check examples/01_hello.sd` | exit 0 | **0.04 s** |
 | Compile `01_hello.sd` to PE | 195,072 bytes | **0.02 s** |
 | Run the PE | `hello, world` | immediate |
-| `tests/gates.ps1` (latest recorded corpus) | cases=125, ok=124, refused=1, gaps=0, breaks=0, skipped=0 | — |
+| Windows PE corpus (latest recorded, via the gates runner) | cases=125, ok=124, refused=1, gaps=0, breaks=0, skipped=0 | — |
 
 The 125-case result is recorded in
 [docs/WINDOWS_PORT.md](docs/WINDOWS_PORT.md). Earlier 119-case runs reported
