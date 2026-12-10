@@ -330,6 +330,79 @@ fn x_is_libsystem(lib: string) -> int {
   return 0;
 }
 
+fn x_list_has(ref list: List[string], v: string) -> int {
+  let i = 0;
+  while i < len(list) {
+    if get(ref list, i) == v { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn x_list_index(ref list: List[string], v: string) -> int {
+  let i = 0;
+  while i < len(list) {
+    if get(ref list, i) == v { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+// The macOS provider for a Linux SONAME a seed-libs extern may name, mirroring
+// ma_macos_lib on the arm64 writer. Intel Homebrew lives under /usr/local and
+// Apple Silicon under /opt/homebrew; probe both so one writer serves the
+// Intel Mac and cross builds from either host. libsodium normally arrives
+// already mapped by ffi_host_soname; the declared name falls back here.
+fn x_macos_lib(lib: string) -> string {
+  if lib == "libssl.so.3" || lib == "libssl.so" {
+    let leaf = "libssl.3.dylib";
+    if lib == "libssl.so" { leaf = "libssl.dylib"; }
+    if file_exists("/usr/local/opt/openssl@3/lib/" + leaf) {
+      return "/usr/local/opt/openssl@3/lib/" + leaf;
+    }
+    if file_exists("/opt/homebrew/opt/openssl@3/lib/" + leaf) {
+      return "/opt/homebrew/opt/openssl@3/lib/" + leaf;
+    }
+    return "/usr/local/opt/openssl@3/lib/" + leaf;
+  }
+  if lib == "libcrypto.so.3" || lib == "libcrypto.so" {
+    let leaf = "libcrypto.3.dylib";
+    if lib == "libcrypto.so" { leaf = "libcrypto.dylib"; }
+    if file_exists("/usr/local/opt/openssl@3/lib/" + leaf) {
+      return "/usr/local/opt/openssl@3/lib/" + leaf;
+    }
+    if file_exists("/opt/homebrew/opt/openssl@3/lib/" + leaf) {
+      return "/opt/homebrew/opt/openssl@3/lib/" + leaf;
+    }
+    return "/usr/local/opt/openssl@3/lib/" + leaf;
+  }
+  // SQLite is part of macOS. libpq is keg-only in Homebrew, so the absolute
+  // path keeps a normal install usable without DYLD_LIBRARY_PATH.
+  if lib == "libsqlite3.so.0" { return "/usr/lib/libsqlite3.dylib"; }
+  if lib == "libpq.so.5" {
+    if file_exists("/usr/local/opt/libpq/lib/libpq.5.dylib") {
+      return "/usr/local/opt/libpq/lib/libpq.5.dylib";
+    }
+    if file_exists("/opt/homebrew/opt/libpq/lib/libpq.5.dylib") {
+      return "/opt/homebrew/opt/libpq/lib/libpq.5.dylib";
+    }
+    return "/usr/local/opt/libpq/lib/libpq.5.dylib";
+  }
+  if lib == "libsodium.so.23" {
+    if file_exists("/usr/local/lib/libsodium.dylib") {
+      return "/usr/local/lib/libsodium.dylib";
+    }
+    if file_exists("/opt/homebrew/lib/libsodium.dylib") {
+      return "/opt/homebrew/lib/libsodium.dylib";
+    }
+    if file_exists(env("HOME") + "/local/lib/libsodium.dylib") {
+      return env("HOME") + "/local/lib/libsodium.dylib";
+    }
+    return "/usr/local/lib/libsodium.dylib";
+  }
+  return lib;
+}
+
 pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
                          code_len: int, data_off: int, data_len: int,
                          data_vmsize: int, entry_in_code: int) {
@@ -339,26 +412,44 @@ pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
   let text_vmsize = x_align_page(text_file);
 
   // Classic dyld info: one non-lazy bind stream fills each extern GOT slot in
-  // __DATA (segment index 2) from libSystem (dylib ordinal 1). Programs without
-  // extern declarations keep the old layout and command count.
-  let bind = Buf();
-  let nsyms = 0;
+  // __DATA (segment index 2) from libSystem (dylib ordinal 1) or an extra
+  // dylib. Extra libraries named by externs are loaded in first-use order,
+  // each with its own LC_LOAD_DYLIB, exactly as on the arm64 writer. Programs
+  // without extern declarations keep the old layout and command count.
+  let extra_libs = List[string]();
   let ei = 0;
   while ei < len(g_ext_names) {
     let lib = get(ref g_ext_libs, ei);
-    if x_is_libsystem(lib) == 0 {
-      die("seedc: macos-x86-64: extern from '" + lib +
-          "' is not supported yet (only libSystem)");
+    let ml = x_macos_lib(lib);
+    if x_is_libsystem(lib) == 0 && x_list_has(ref extra_libs, ml) == 0 {
+      push(ref extra_libs, ml);
     }
-    nsyms = nsyms + 1;
     ei = ei + 1;
   }
+  let extra_cmds = 0;
+  ei = 0;
+  while ei < len(extra_libs) {
+    extra_cmds = extra_cmds + x_cmd_name_size(24, get(ref extra_libs, ei));
+    ei = ei + 1;
+  }
+
+  let bind = Buf();
+  let nsyms = len(g_ext_names);
   if nsyms > 0 {
-    append_u8(ref bind, 0x11);              // SET_DYLIB_ORDINAL_IMM(1)
     ei = 0;
     while ei < len(g_ext_names) {
       let name = get(ref g_ext_names, ei);
-      append_u8(ref bind, 0x11);
+      let lib = get(ref g_ext_libs, ei);
+      let ord = 1;
+      if x_is_libsystem(lib) == 0 {
+        ord = 2 + x_list_index(ref extra_libs, x_macos_lib(lib));
+      }
+      if ord < 16 {
+        append_u8(ref bind, 0x10 + ord);    // SET_DYLIB_ORDINAL_IMM
+      } else {
+        append_u8(ref bind, 0x20);          // SET_DYLIB_ORDINAL_ULEB
+        x_uleb(ref bind, ord);
+      }
       append_u8(ref bind, 0x40);            // SET_SYMBOL_TRAILING_FLAGS_IMM
       append_u8(ref bind, 95);              // '_'
       let q = 0;
@@ -407,14 +498,14 @@ pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
   let dylinker_cmd = x_cmd_name_size(12, dylinker);
   let dylib_cmd = x_cmd_name_size(24, libsystem);
   let cmds = 72 + 152 + 72 + 72 + dylinker_cmd + 24 + 24 + dylib_cmd +
-             24 + 16 + bind_cmd;
+             extra_cmds + 24 + 16 + bind_cmd;
 
   put32(ref out, 0, X_MH_MAGIC_64);
   put32(ref out, 4, X_CPU_TYPE_X86_64);
   put32(ref out, 8, X_CPU_SUBTYPE_X86_64_ALL);
   put32(ref out, 12, X_MH_EXECUTE);
-  let ncmds = 10;
-  if nsyms > 0 { ncmds = 11; }
+  let ncmds = 10 + len(extra_libs);
+  if nsyms > 0 { ncmds = ncmds + 1; }
   put32(ref out, 16, ncmds);
   put32(ref out, 20, cmds);
   put32(ref out, 24, X_FLAGS);
@@ -514,6 +605,21 @@ pub fn emit_macho_x86_64(out_path: string, ref img: bytes, code_off: int,
   put32(ref out, off + 20, 0x00010000);
   x_put_name(ref out, off + 24, libsystem);
   off = off + dylib_cmd;
+
+  ei = 0;
+  while ei < len(extra_libs) {
+    let lib = get(ref extra_libs, ei);
+    let lc = x_cmd_name_size(24, lib);
+    put32(ref out, off, X_LC_LOAD_DYLIB);
+    put32(ref out, off + 4, lc);
+    put32(ref out, off + 8, 24);
+    put32(ref out, off + 12, 0);
+    put32(ref out, off + 16, 0x00010000);
+    put32(ref out, off + 20, 0x00010000);
+    x_put_name(ref out, off + 24, lib);
+    off = off + lc;
+    ei = ei + 1;
+  }
 
   put32(ref out, off, X_LC_BUILD_VERSION);
   put32(ref out, off + 4, 24);

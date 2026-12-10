@@ -1,13 +1,16 @@
 import "std.os";
-// seed_macos_arm64_libs.sd — native arm64 seed-libs gate. The package
-// loop is the shared run_units contract (tests/units.txt plus the io
-// overlay, compile/run and require exactly "ok"), implemented here; the
-// compiler is seed0 driving compiler/seedc.sd for macos-arm64, and the
+// seed_macos_libs.sd — native macOS seed-libs gate for either desktop
+// target. SEED_MACOS_TARGET picks macos-arm64 (default) or macos-x86-64;
+// the package loop is the shared run_units contract (tests/units.txt plus
+// the io overlay, compile/run and require exactly "ok"), implemented
+// here; the compiler is seed0 driving compiler/seedc.sd for the target,
+// and the
 // io module swap (io_macos.sd over io.sd) happens in a temporary overlay.
 // Packages needing Linux primitives stay excluded by the list; io is
 // added because the arm64 tree carries its macOS backend.
 //
-// Env: SEED_ROOT, SEED_UNITS_DISCOVER=1 forces discovery over units.txt.
+// Env: SEED_ROOT, SEED_LIBS (sibling seed-libs tree), SEED_MACOS_TARGET,
+// SEED_UNITS_DISCOVER=1 forces discovery over units.txt.
 import "vendor/process.sd";
 
 let G_ROOT = ".";
@@ -15,6 +18,7 @@ let G_TMP = "";
 let G_LIBS = "";
 let G_OVERLAY = "";
 let G_TIMEOUT_BIN = "";
+let G_TARGET = "macos-arm64";
 let G_PASS = 0;
 let G_FAIL = 0;
 
@@ -295,31 +299,41 @@ fn main() {
   if len(root) == 0 { root = "."; }
   G_ROOT = root;
   G_LIBS = G_ROOT + "/../seed-libs";
+  let libs_env = env("SEED_LIBS");
+  if len(libs_env) > 0 { G_LIBS = libs_env; }
 
+  let want = env("SEED_MACOS_TARGET");
+  if want == "macos-x86-64" { G_TARGET = want; }
+  let host_arch = trim(cap_sh("uname -m"));
   if trim(cap_sh("uname -s")) != "Darwin" ||
-     trim(cap_sh("uname -m")) != "arm64" {
-    print("macos-arm64-libs: skipped (requires macOS arm64)");
+     (G_TARGET == "macos-arm64" && host_arch != "arm64") ||
+     (G_TARGET == "macos-x86-64" && host_arch != "x86_64" &&
+      host_arch != "arm64") {
+    print(G_TARGET + "-libs: skipped (requires macOS " + G_TARGET[6 .. len(G_TARGET)] + ")");
     return;
   }
+  if G_TARGET == "macos-x86-64" && host_arch == "arm64" {
+    print("macos-x86-64-libs: host arm64 (Rosetta 2)");
+  }
   if !file_exists(G_LIBS + "/tests/units.txt") {
-    print("macos-arm64-libs: skipped (sibling seed-libs not found)");
+    print(G_TARGET + "-libs: skipped (sibling seed-libs not found)");
     return;
   }
   if len(which("codesign")) == 0 {
-    errln("macos-arm64-libs: codesign required");
+    errln(G_TARGET + "-libs: codesign required");
     exit(1);
   }
 
-  let template = "/tmp/seed-arm64-libs.XXXXXX";
+  let template = "/tmp/seed-macos-libs.XXXXXX";
   let tmpdir = env("TMPDIR");
-  if len(tmpdir) > 0 { template = tmpdir + "/seed-arm64-libs.XXXXXX"; }
+  if len(tmpdir) > 0 { template = tmpdir + "/seed-macos-libs.XXXXXX"; }
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
   push(ref mt, template);
   G_TMP = trim(proc_capture_shell(mt));
   if len(G_TMP) == 0 {
-    errln("macos-arm64-libs: cannot create a temporary directory");
+    errln(G_TARGET + "-libs: cannot create a temporary directory");
     exit(1);
   }
   find_timeout();
@@ -328,7 +342,7 @@ fn main() {
   let mk_cmd = "make -C " + q(G_ROOT + "/bootstrap") + " seed0 >" +
                q(G_TMP + "/bootstrap.log") + " 2>&1";
   if run_sh(mk_cmd) != 0 {
-    errln("macos-arm64-libs: bootstrap failed");
+    errln(G_TARGET + "-libs: bootstrap failed");
     err_prefixed(G_TMP + "/bootstrap.log");
     remove_tree(G_TMP);
     exit(1);
@@ -345,7 +359,7 @@ fn main() {
     exit(1);
   }
   if !file_exists(G_OVERLAY + "/io/src/io_macos.sd") {
-    errln("macos-arm64-libs: io_macos.sd missing");
+    errln(G_TARGET + "-libs: io_macos.sd missing");
     remove_tree(G_TMP);
     exit(1);
   }
@@ -363,7 +377,7 @@ fn main() {
     run_sh("rm -f " + q(bin));
     let build_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
                     q(G_ROOT + "/compiler/seedc.sd") + " -- " + q(src) +
-                    " " + q(bin) + " macos-arm64 2>" +
+                    " " + q(bin) + " " + G_TARGET + " 2>" +
                     q(G_TMP + "/" + pkg + ".build");
     if run_secs(build_cmd, 600) != 0 {
       print("FAIL " + pkg + " (compile)");
@@ -408,7 +422,7 @@ fn main() {
     pi = pi + 1;
   }
 
-  print("macos-arm64-libs: " + str(G_PASS) + " passed, " +
+  print(G_TARGET + "-libs: " + str(G_PASS) + " passed, " +
         str(G_FAIL) + " failed");
   remove_tree(G_TMP);
   if G_FAIL > 0 { exit(1); }

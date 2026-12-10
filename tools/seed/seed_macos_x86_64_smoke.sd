@@ -470,21 +470,40 @@ fn main() {
   run_expect("ffi", G_TMP + "/m5_ffi", G_TMP + "/ffi.expected",
              "FFI program did not run", "FFI output differs");
 
-  write_file(G_TMP + "/ffi_refuse.sd",
+  // Multi-dylib FFI (parity with the arm64 writer): libcrypto/libssl
+  // externs load their Homebrew dylibs as extra LC_LOAD_DYLIB ordinals
+  // instead of dying at compile time. The image checks always run; the
+  // program runs only where the dylibs are installed.
+  write_file(G_TMP + "/ffi_multi.sd",
+    "extern fn abs(x: int) -> int from \"libc.so.6\";\n" +
     "extern fn OpenSSL_version_num() -> int from \"libcrypto.so.3\";\n" +
+    "extern fn TLS_client_method() -> int from \"libssl.so.3\";\n" +
     "import \"std.os\";\nfn main() {\n" +
-    "  unsafe { print(OpenSSL_version_num()); }\n" +
+    "  let a = 0;\n" +
+    "  let v = 0;\n" +
+    "  let m = 0;\n" +
+    "  unsafe {\n" +
+    "    a = abs(0 - 7);\n" +
+    "    v = OpenSSL_version_num();\n" +
+    "    m = TLS_client_method();\n" +
+    "  }\n" +
+    "  if a != 7 { die(\"abs\"); }\n" +
+    "  print(v > 0);\n" +
+    "  print(m != 0);\n" +
     "}\n");
-  let refuse_cmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " +
-                   q(G_TMP + "/ffi_refuse.sd") + " " +
-                   q(G_TMP + "/ffi_refuse") +
-                   " macos-x86-64 >" + q(G_TMP + "/ffi_refuse.log") +
-                   " 2>&1";
-  if run_secs(refuse_cmd, 120) == 0 {
-    fatal("extern from libcrypto was accepted on macos-x86-64");
+  compile_signed(G_TMP + "/ffi_multi.sd", G_TMP + "/m5_ffi_multi");
+  let multi_loads = cap_sh("otool -l " + q(G_TMP + "/m5_ffi_multi"));
+  if !contains(multi_loads, "libcrypto") ||
+     !contains(multi_loads, "libssl") {
+    fatal("multi-dylib FFI program does not load libcrypto/libssl");
   }
-  if !contains(read_or_empty(G_TMP + "/ffi_refuse.log"), "not supported") {
-    fatal("the non-libSystem extern refusal is missing");
+  if file_exists("/usr/local/opt/openssl@3/lib/libssl.3.dylib") ||
+     file_exists("/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib") {
+    write_file(G_TMP + "/ffi_multi.expected", "true\ntrue\n");
+    run_expect("ffi_multi", G_TMP + "/m5_ffi_multi",
+               G_TMP + "/ffi_multi.expected",
+               "multi-dylib FFI program did not run",
+               "multi-dylib FFI output differs");
   }
 
   write_file(G_TMP + "/syscall.sd",
@@ -845,6 +864,6 @@ fn main() {
 
   print("macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), raw syscall, accept_wait_signal, read_dir, args, beneath, " +
         universal +
-        ", load commands, in-writer signature, checker, out-of-scope refusals)");
+        ", load commands, in-writer signature, checker, multi-dylib FFI)");
   remove_tree(G_TMP);
 }
