@@ -1683,6 +1683,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_eventfd2 = nlabel(ref labels);
     let l_eventfd_fail = nlabel(ref labels);
     let l_nanosleep = nlabel(ref labels);
+    let l_munmap = nlabel(ref labels);
+    let l_kill = nlabel(ref labels);
     let l_clock_id = nlabel(ref labels);
     let l_sysdone = nlabel(ref labels);
     let l_fstatat = nlabel(ref labels);
@@ -1775,6 +1777,10 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_eventfd2);
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x23);
     pjcc(ref em, ref patches, 0x84, l_nanosleep);  // cmp eax,35 (nanosleep)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x0b);
+    pjcc(ref em, ref patches, 0x84, l_munmap);     // cmp eax,11 (munmap)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x3e);
+    pjcc(ref em, ref patches, 0x84, l_kill);       // cmp eax,62 (kill)
     eb(ref em, 0x3d); e32(ref em, 262);           // cmp eax,262 (newfstatat)
     pjcc(ref em, ref patches, 0x84, l_fstatat);
     eb(ref em, 0x3d); e32(ref em, 217);           // cmp eax,217 (getdents64)
@@ -2232,6 +2238,16 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
     e32(ref em, 0xfffffff5);                                // mov rax,-EAGAIN
     pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_munmap);
+    eb(ref em, 0xb8); e32(ref em, 0x02000049);              // munmap(2) -> 73
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_kill);
+    eb(ref em, 0xb8); e32(ref em, 0x02000025);              // kill(2) -> 37
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_nanosleep);
     // Linux nanosleep(req, rem) -> 0 / -errno (rem filled on EINTR).
