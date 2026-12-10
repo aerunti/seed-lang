@@ -4039,6 +4039,11 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     bindl(ref em, ref labels, allocate);
     lower_call(ref em, ref patches, g_rt_alloc);         // string data
     lower_mov(ref em, REG_POOL_A, REG_ACC);
+    // Char rc starts at 1 for the descriptor built below, like every
+    // other string producer: rt_alloc zeroes the header state word, and
+    // a slice drop decs it to 0 and poisons the first 16 chars.
+    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x44);     // mov qword
+    eb(ref em, 0x24); eb(ref em, 0xf8); e32(ref em, 1);       //   [r12-8],1 (char rc)
     lower_pop(ref em, REG_R10);
     lower_pop(ref em, REG_ARG1);
     lower_mov(ref em, REG_ARG0, REG_POOL_A);

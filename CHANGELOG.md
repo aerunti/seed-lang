@@ -41,20 +41,23 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Known defects
 
-- 2026-12-10: the json index walk (`json_object_key`/`json_object_at`) over
-  a doc parsed from a runtime-built string corrupts later ref-param reads
-  on that doc (misread header fields; an epoch read returned garbage).
-  Contained in seed-libs `web_auth_oidc` by using `json_object_get`
-  presence checks everywhere; the failing shape is kept as the gate in
-  `web_auth_oidc/tests/repro_verify_refusal.sd` for the compiler fix.
-  Re-anchored the same day: the original simplified repro shape (walk,
-  then read through `json_object_get`) passes on this build and does not
-  reproduce; the faithful shape (crit/b64 scan walk, then
-  required-string walks on the same header doc) fails with exit 1
-  (`alg` reads back empty) on the current compiler, direct and
-  self-hosted builds alike. The parked `web_auth_oidc_config` test
-  segfaults instead of misreading (pre-existing at seed-libs `a3dc2c9`;
-  possibly the same family) and stays out of `tests/units.txt`.
+- (resolved 2026-12-10) the json index walk (`json_object_key`/
+  `json_object_at`) over a doc parsed from a runtime-built string corrupted
+  later ref-param reads on that doc (misread header fields; an epoch read
+  returned garbage). Root cause: `string_from_bytes` emission never
+  initialized the char refcount at `[chars-8]` (every other string producer
+  writes 1), so the first slice drop in a scan loop decs it to 0 and the
+  release poison zeroes the first 16 chars of the source — the header's
+  first key. Fixed in `cg_expr`; regression example
+  `93_string_from_bytes_slice` (fails on the pre-fix compiler). Same audit
+  found the Windows `try_read_file_beneath` emitting the read byte count
+  (r12) as string owner instead of the content buffer (r14); fixed in
+  `rt_fs` (untestable on this Linux host, by inspection against the Linux
+  and macOS twins). Contained in seed-libs `web_auth_oidc` by using
+  `json_object_get` presence checks everywhere; the faithful repro in
+  `web_auth_oidc/tests/repro_verify_refusal.sd` now passes and can join
+  the suite. The parked `web_auth_oidc_config` test segfaulted on the
+  same string path; retest it under `tests/units.txt` admission.
 - (resolved 2026-12-10) `seed0-diff` had 94 corpus ELF-sha divergences
   against the goldens recorded at `223e50d` (the 2026-12-09 compiler
   commits changed the emitted code; verified pre-existing at `8fe2d2c`).

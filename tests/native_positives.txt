@@ -83,5 +83,6 @@ rune_arith
 90_adoption
 91_csv
 92_json
+93_string_from_bytes_slice
 result_file_bind
 try_open_bind

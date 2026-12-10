@@ -1,0 +1,21 @@
+// Regression: string_from_bytes must initialize the char refcount at
+// [chars-8] to 1 like every other string producer. Without it, the first
+// slice drop in a loop like this one decs the count to 0 and the release
+// poison zeroes the first 16 chars of the source, corrupting later reads
+// (the seed-libs json-walk defect: see web_auth_oidc repro).
+fn main() {
+  let before = mem_live();
+  {
+    let raw = bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd");
+    let s = string_from_bytes(raw, len(raw));
+    let i = 0;
+    while i < 4 {
+      let x = s[i * 4 .. i * 4 + 4];
+      print(x);
+      i = i + 1;
+    }
+    print(s[0..4]);
+    print(s);
+  }
+  print(mem_live() == before);
+}

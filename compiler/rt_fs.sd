@@ -736,7 +736,8 @@ fn emit_rt_read_file_beneath_windows(ref em: Buf, ref labels: List[int],
   pcall(ref em, ref patches, g_rt_alloc);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30);     // [desc]=content
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x78); eb(ref em, 8); // [desc+8]=size
-  emit_str_owner(ref em, REG_POOL_A);
+  // Owner is the content buffer in r14; r12 holds the read byte count here.
+  emit_str_owner(ref em, REG_POOL_B);
   emit_str_rc_init(ref em);
   eb(ref em, 0x5b);                                         // pop rbx
   eb(ref em, 0xc3);
