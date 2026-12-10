@@ -1787,10 +1787,10 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_kill);       // cmp eax,62 (kill)
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x27);
     pjcc(ref em, ref patches, 0x84, l_getpid);     // cmp eax,39 (getpid)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x33);
+    pjcc(ref em, ref patches, 0x84, l_sockname);   // cmp eax,51 (getsockname)
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x34);
-    pjcc(ref em, ref patches, 0x84, l_sockname);   // cmp eax,52 (getsockname)
-    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x35);
-    pjcc(ref em, ref patches, 0x84, l_peername);   // cmp eax,53 (getpeername)
+    pjcc(ref em, ref patches, 0x84, l_peername);   // cmp eax,52 (getpeername)
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x30);
     pjcc(ref em, ref patches, 0x84, l_shutdown);   // cmp eax,48 (shutdown)
     eb(ref em, 0x3d); e32(ref em, 262);           // cmp eax,262 (newfstatat)
