@@ -795,7 +795,7 @@ llm-refs: toolchain seed-tools
 llm-baseline: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_LLM_BASELINE_BIN)
 
-.PHONY: macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
+.PHONY: vendor-check macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
 
 test-native: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_NATIVE_BIN)
@@ -861,12 +861,21 @@ limits: toolchain seed-tools
 boot: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_BOOT_BIN)
 
+# Vendor gate: the seed-libs copies under tools/seed/vendor must match the
+# sibling checkout (revision and per-file hashes); run vendor.sd to regenerate.
+VENDOR_LIBS := $(if $(SEED_LIBS),$(SEED_LIBS),../seed-libs)
+
+vendor-check: $(SEED0_BIN)
+	@if [ -d "$(VENDOR_LIBS)" ]; then \
+	  $(SEED0_BIN) tools/seed/vendor.sd -- --check --source "$(VENDOR_LIBS)"; \
+	else echo "vendor-check: seed-libs not present (skipped)"; fi
+
 # Gate tiers. smoke is documentation/spec only; fast is the core compiler
 # corpus with a shared toolchain; broad is the complete behavior matrix; full
 # adds the cold-chain bootstrap, compiler corpus and self-host validation. The cold chain is
 # still a gate, but it runs once in full instead of in every test.
 gates-smoke:
-	+@$(MAKE) --no-print-directory -j1 docs budget surface-audit
+	+@$(MAKE) --no-print-directory -j1 docs budget surface-audit vendor-check
 	@echo "gates-smoke: ok"
 
 gates-fast-macos: gates-smoke test-native-macos toolchain seed-tools
