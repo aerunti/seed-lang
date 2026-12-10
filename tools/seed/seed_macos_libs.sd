@@ -21,6 +21,7 @@ let G_TIMEOUT_BIN = "";
 let G_TARGET = "macos-arm64";
 let G_PASS = 0;
 let G_FAIL = 0;
+let G_SKIP = 0;
 
 fn errln(msg: string) {
   let a = List[string]();
@@ -260,6 +261,76 @@ fn dir_names(path: string) -> List[string] {
   return out;
 }
 
+
+// macOS dylib that satisfies a seed.toml system_requires SONAME, or "" when
+// the entry has no macOS provider (libSystem names and the system sqlite
+// always resolve). Probes both Homebrew prefixes and ~/local, mirroring
+// the writers' ma_macos_lib / x_macos_lib mapping.
+fn macos_dylib_for(soname: string) -> string {
+  let home = env("HOME");
+  let cands = List[string]();
+  if soname == "libsodium.so.23" {
+    push(ref cands, "/usr/local/lib/libsodium.dylib");
+    push(ref cands, "/opt/homebrew/lib/libsodium.dylib");
+    push(ref cands, home + "/local/lib/libsodium.dylib");
+  } else if soname == "libssl.so.3" {
+    push(ref cands, "/usr/local/opt/openssl@3/lib/libssl.3.dylib");
+    push(ref cands, "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib");
+    push(ref cands, "/usr/local/lib/libssl.3.dylib");
+    push(ref cands, "/opt/homebrew/lib/libssl.3.dylib");
+  } else if soname == "libcrypto.so.3" {
+    push(ref cands, "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib");
+    push(ref cands, "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib");
+    push(ref cands, "/usr/local/lib/libcrypto.3.dylib");
+    push(ref cands, "/opt/homebrew/lib/libcrypto.3.dylib");
+  } else if soname == "libpq.so.5" {
+    push(ref cands, "/usr/local/opt/libpq/lib/libpq.5.dylib");
+    push(ref cands, "/opt/homebrew/opt/libpq/lib/libpq.5.dylib");
+    push(ref cands, "/usr/local/lib/libpq.5.dylib");
+    push(ref cands, "/opt/homebrew/lib/libpq.5.dylib");
+  } else if soname == "libsqlite3.so.0" {
+    push(ref cands, "/usr/lib/libsqlite3.dylib");
+  }
+  let i = 0;
+  while i < len(cands) {
+    if file_exists(get(ref cands, i)) { return get(ref cands, i); }
+    i = i + 1;
+  }
+  return "";
+}
+
+// First system library declared in <pkg>/seed.toml that this host cannot
+// load, or "" when all are present. Mirrors run-tests.sd's SKIP contract.
+fn sysreq_missing(pkg: string) -> string {
+  let path = G_LIBS + "/" + pkg + "/seed.toml";
+  if !file_exists(path) { return ""; }
+  let raw = lines(read_file(path));
+  let li = 0;
+  while li < len(raw) {
+    let line = trim(get(ref raw, li));
+    li = li + 1;
+    if !starts(line, "system_requires") { continue; }
+    let item = "";
+    let inq = 0;
+    let m = 0;
+    while m < len(line) {
+      let c = byte_at(line, m);
+      if c == 34 {
+        if inq == 1 && len(item) > 0 &&
+           len(macos_dylib_for(item)) == 0 {
+          return item;
+        }
+        item = "";
+        inq = 1 - inq;
+      } else if inq == 1 {
+        item = item + line[m .. m + 1];
+      }
+      m = m + 1;
+    }
+  }
+  return "";
+}
+
 fn package_list() -> List[string] {
   let raw = List[string]();
   let list_path = G_LIBS + "/tests/units.txt";
@@ -373,6 +444,14 @@ fn main() {
     let src = G_LIBS + "/" + pkg + "/tests/" + pkg + "_test.sd";
     let osrc = G_OVERLAY + "/" + pkg + "/tests/" + pkg + "_test.sd";
     if file_exists(osrc) { src = osrc; }
+    let miss = sysreq_missing(pkg);
+    if len(miss) > 0 {
+      print("skip " + pkg + " (missing " + miss +
+            "; declared in " + pkg + "/seed.toml system_requires)");
+      G_SKIP = G_SKIP + 1;
+      pi = pi + 1;
+      continue;
+    }
     let bin = G_TMP + "/" + pkg;
     run_sh("rm -f " + q(bin));
     let build_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
@@ -423,7 +502,7 @@ fn main() {
   }
 
   print(G_TARGET + "-libs: " + str(G_PASS) + " passed, " +
-        str(G_FAIL) + " failed");
+        str(G_FAIL) + " failed, " + str(G_SKIP) + " skipped");
   remove_tree(G_TMP);
   if G_FAIL > 0 { exit(1); }
 }
