@@ -258,6 +258,7 @@ fn store_cached(key: string, target: string) {
 }
 
 fn build_bin() {
+  sysreq_check(G_PROJECT);
   let name = build_name();
   let kind = project_kind(G_PROJECT);
   let entry = project_entry(G_PROJECT);
@@ -488,6 +489,7 @@ fn cmd_doc(project: string, ref rest: List[string]) -> int {
 }
 
 fn cmd_test(project: string, ref rest: List[string]) -> int {
+  sysreq_check(project);
   let a = List[string]();
   let runner = env("SEED_TEST_RUNNER");
   if len(runner) == 0 {
@@ -511,6 +513,7 @@ fn cmd_test(project: string, ref rest: List[string]) -> int {
 }
 
 fn cmd_pkg(project: string, sub: string, ref rest: List[string]) -> int {
+  if sub == "verify" || sub == "install" { sysreq_check(project); }
   let deps = deps_bin();
   if !file_exists(deps) { die("dependency tool not found: " + deps); }
   let a = List[string]();
@@ -527,6 +530,162 @@ fn cmd_pkg(project: string, sub: string, ref rest: List[string]) -> int {
     i = i + 1;
   }
   return proc_run_shell(a);
+}
+
+// ------------------------------------------------------------- system_requires
+// A package may declare the loader SONAMEs its binaries need; a binary that
+// names a missing library compiles fine and dies in the loader at startup.
+// Check the declared SONAMEs of the project and of its direct dependencies
+// before building, and fail with the install hint for the manager we know.
+// POSIX only: on other hosts the probe is skipped (the loader will report).
+// SEED_SYSREQ=warn makes the check advisory; =off skips it.
+
+let G_SYSREQ_HOST = 0;
+
+fn sysreq_shq(s: string) -> string {
+  let out = "'";
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 39 { out = out + "'\\''"; }
+    else { out = out + s[i .. i + 1]; }
+    i = i + 1;
+  }
+  return out + "'";
+}
+
+fn sysreq_host_checked() -> bool {
+  if G_SYSREQ_HOST == 0 {
+    let a = List[string]();
+    push(ref a, "uname");
+    push(ref a, "-s");
+    if trim(proc_capture_shell(a)) == "Linux" { G_SYSREQ_HOST = 1; }
+    else { G_SYSREQ_HOST = 2; }
+  }
+  return G_SYSREQ_HOST == 1;
+}
+
+// First declared SONAME this host does not provide (ldconfig cache or the
+// standard library paths), or "" when everything is present.
+fn sysreq_first_missing(ref reqs: List[string]) -> string {
+  let i = 0;
+  while i < len(reqs) {
+    let soname = get(ref reqs, i);
+    let a = List[string]();
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, "ldconfig -p 2>/dev/null | grep -qF -- " + sysreq_shq(soname) +
+        " || test -e /lib/x86_64-linux-gnu/" + soname +
+        " || test -e /usr/lib/" + soname +
+        " || test -e /usr/local/lib/" + soname);
+    if proc_run_shell(a) != 0 { return soname; }
+    i = i + 1;
+  }
+  return "";
+}
+
+// Debian/Ubuntu package names verified in seed-libs CI; anything else falls
+// back to naming the SONAME only.
+fn sysreq_hint(soname: string) -> string {
+  if soname == "libsodium.so.23" { return "libsodium23"; }
+  if soname == "libpq.so.5" { return "libpq5"; }
+  if soname == "libsqlite3.so.0" { return "libsqlite3-0"; }
+  if soname == "libssl.so.3" { return "libssl3"; }
+  return "";
+}
+
+fn sysreq_report(ref reqs: List[string], who: string) {
+  let soname = sysreq_first_missing(ref reqs);
+  if len(soname) == 0 { return; }
+  let msg = "seed: " + who + " requires " + soname +
+      " (not in ldconfig or /lib/x86_64-linux-gnu, /usr/lib, /usr/local/lib)";
+  let hint = sysreq_hint(soname);
+  if len(hint) > 0 { msg = msg + "\n  hint: Debian/Ubuntu: apt-get install " + hint; }
+  msg = msg + "\n  hint: set SEED_SYSREQ=warn to continue, or =off to skip this check";
+  if env("SEED_SYSREQ") == "warn" { err(msg); return; }
+  die(msg);
+}
+
+// Minimal tolerant manifest reader: [package] system_requires and
+// [dependencies] key = "path". Everything else is ignored; a missing or
+// unusual manifest contributes nothing, so the check cannot break builds
+// that already worked.
+fn sysreq_read_toml(path: string, ref sys: List[string],
+                    ref dnames: List[string], ref dpaths: List[string]) {
+  if !file_exists(path) { return; }
+  let text = read_file(path);
+  let section = "";
+  let start = 0;
+  let i = 0;
+  while i <= len(text) {
+    if i == len(text) || byte_at(text, i) == 10 {
+      let line = text[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      start = i + 1;
+      let t = trim(line);
+      if len(t) == 0 || byte_at(t, 0) == 35 { i = i + 1; continue; }
+      if byte_at(t, 0) == 91 && byte_at(t, len(t) - 1) == 93 {
+        section = trim(t[1 .. len(t) - 1]);
+      } else {
+        let eq = 0 - 1;
+        let j = 0;
+        while j < len(t) {
+          if byte_at(t, j) == 61 { eq = j; break; }
+          j = j + 1;
+        }
+        if eq > 0 {
+          let key = trim(t[0 .. eq]);
+          let vraw = trim(t[eq + 1 .. len(t)]);
+          if section == "package" && key == "system_requires" &&
+             len(vraw) >= 2 && byte_at(vraw, 0) == 91 &&
+             byte_at(vraw, len(vraw) - 1) == 93 {
+            let item = "";
+            let inq = 0;
+            let m = 0;
+            while m < len(vraw) {
+              let c = byte_at(vraw, m);
+              if c == 34 {
+                if inq == 1 && len(item) > 0 { push(ref sys, item); }
+                item = "";
+                inq = 1 - inq;
+              } else if inq == 1 {
+                item = item + vraw[m .. m + 1];
+              }
+              m = m + 1;
+            }
+          } else if section == "dependencies" && len(key) > 0 &&
+                    len(vraw) >= 2 && byte_at(vraw, 0) == 34 &&
+                    byte_at(vraw, len(vraw) - 1) == 34 {
+            push(ref dnames, key);
+            push(ref dpaths, vraw[1 .. len(vraw) - 1]);
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+}
+
+fn sysreq_check(project: string) {
+  if env("SEED_SYSREQ") == "off" { return; }
+  if !sysreq_host_checked() { return; }
+  let sys = List[string]();
+  let dnames = List[string]();
+  let dpaths = List[string]();
+  sysreq_read_toml(project + "/seed.toml", ref sys, ref dnames, ref dpaths);
+  sysreq_report(ref sys, "this project");
+  let i = 0;
+  while i < len(dpaths) {
+    let p = get(ref dpaths, i);
+    if len(p) > 0 && byte_at(p, 0) != 47 { p = project + "/" + p; }
+    let ds = List[string]();
+    let dn2 = List[string]();
+    let dp2 = List[string]();
+    sysreq_read_toml(p + "/seed.toml", ref ds, ref dn2, ref dp2);
+    sysreq_report(ref ds, "dependency '" + get(ref dnames, i) + "'");
+    i = i + 1;
+  }
 }
 
 fn w_trim_end_nl(s: string) -> string {
@@ -2328,6 +2487,7 @@ fn main() {
   let rest = List[string]();
   while i < len(a) { push(ref rest, a[i]); i = i + 1; }
   if cmd == "check" {
+    sysreq_check(G_PROJECT);
     let entry = project_entry(G_PROJECT);
     if check_units(entry) != 0 { die("check failed: " + entry); }
     if build_check(seedc_bin(), entry) != 0 { die("check failed: " + entry); }

@@ -64,10 +64,15 @@ writes `build/NAME`; `seed run` builds and runs it, forwarding arguments after
 in `${XDG_CACHE_HOME:-$HOME/.cache}/seed/projects`.
 
 A `[package]` may declare `system_requires = ["libfoo.so.1", ...]`: the
-SONAMEs the built binaries load at start-up (FFI/system libraries). It is
-metadata for runners and installers — the library test runner SKIPs a
-package by name when a declared library is absent instead of failing with a
-loader error — and both manifest parsers accept it as a string list.
+SONAMEs the built binaries load at start-up (FFI/system libraries). Both
+manifest parsers accept it as a string list. `seed build`, `run`, `test`,
+`check` and `pkg verify`/`install` check the declared SONAMEs of the project
+and of its direct dependencies against the host (`ldconfig` plus the standard
+library paths, Linux hosts only) and fail before building with the install
+hint for the manager we know. `SEED_SYSREQ=warn` makes the check advisory and
+`SEED_SYSREQ=off` skips it; a package built for another target is not checked
+against this host. The library test runner (seed-libs) keeps its own SKIP
+behavior for packages whose declared library is absent.
 
 A project with `kind = "lib"` in `[package]` uses `src/NAME.sd` as its library
 source and publishes `build/libNAME.so.VERSION`, with `libNAME.so.MAJOR` and
