@@ -170,14 +170,21 @@ fn emit_expr_binary(ref em: Buf, id: int, ref nodes: List[Node],
               ref patches, ref flabels, rt, ref next_slot);
     if lop == OP_EQ || lop == OP_NE || lop == OP_LT || lop == OP_LE ||
        lop == OP_GT || lop == OP_GE {
-      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11);  // movsd [rsp-8],xmm0
-      eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0xf8);
+      // Reserve the temp slot: storing to [rsp-8] without decrementing rsp
+      // lets the right operand's own temps (which write at [rsp] after a
+      // sub) overwrite the saved left operand (reproduced with
+      // `(0.0 - 3.0) == (0.0 - 3.0)` as a call argument).
+      lower_frame(ref em, 8, 0);  // sub rsp,8
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x11);  // movsd [rsp],xmm0
+      eb(ref em, 0x04); eb(ref em, 0x24);
       emit_expr(ref em, get(ref fk, 1), ref nodes, ref slots, ref labels,
                 ref patches, ref flabels, rt, ref next_slot);
       eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x10);  // movsd xmm1,xmm0
       eb(ref em, 0xc8);
-      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x10);  // movsd xmm0,[rsp-8]
-      eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0xf8);
+      eb(ref em, 0xf2); eb(ref em, 0x0f); eb(ref em, 0x10);  // movsd xmm0,[rsp]
+      eb(ref em, 0x04); eb(ref em, 0x24);
+      eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4);    // add rsp,8
+      eb(ref em, 0x08);
       eb(ref em, 0x66); eb(ref em, 0x0f); eb(ref em, 0x2e);  // ucomisd xmm0,xmm1
       eb(ref em, 0xc1);
       let sop = 0x94;

@@ -1,0 +1,14 @@
+neg eq
+true
+neg ne
+false
+add lt
+true
+mul ge
+true
+var eq
+true
+var lt
+true
+var gt
+true

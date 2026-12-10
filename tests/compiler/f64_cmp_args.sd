@@ -1,0 +1,19 @@
+// f64 comparisons as call arguments: the comparison emitter used to save
+// the left operand in the red zone at [rsp-8] without reserving it, so a
+// right operand that itself used stack temps overwrote the saved left
+// operand and the comparison silently compared against the wrong value.
+fn check(ok: bool, msg: string) {
+  print(msg);
+  print(ok);
+}
+
+fn main() {
+  check((0.0 - 3.0) == (0.0 - 3.0), "neg eq");
+  check((0.0 - 3.0) != (0.0 - 3.0), "neg ne");
+  check((1.0 + 2.0) < (2.0 + 2.0), "add lt");
+  check((2.0 * 3.0) >= 6.0, "mul ge");
+  let a = 0.0 - 1.5;
+  check(a == 0.0 - 1.5, "var eq");
+  check(a < 0.0 - 1.0, "var lt");
+  check(a > 0.0 - 2.0, "var gt");
+}
