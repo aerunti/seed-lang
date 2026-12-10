@@ -1642,6 +1642,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_sendto_ok = nlabel(ref labels);
     let l_accept4 = nlabel(ref labels);
     let l_acc_flags = nlabel(ref labels);
+    let l_acc_cloexec = nlabel(ref labels);
     let l_send_tr = nlabel(ref labels);
     let l_recvfrom = nlabel(ref labels);
     let l_skip1 = nlabel(ref labels);
@@ -1966,23 +1967,42 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_accept4);
-    // accept4 -> accept + fcntl(FD_CLOEXEC). The listen path passes NULL addr.
+    // accept4 -> accept + clear O_NONBLOCK + fcntl(FD_CLOEXEC). The listen
+    // path passes NULL addr. Darwin's accept inherits O_NONBLOCK from a
+    // listener the runtime made nonblocking for polling (accept_wait), but
+    // the Linux-shaped callers expect a blocking accepted socket (a read
+    // right after accept must wait for data, not fail with EAGAIN).
     eb(ref em, 0xb8); e32(ref em, 0x0200001e);            // mov eax,30
     eb(ref em, 0x0f); eb(ref em, 0x05);
     pjcc(ref em, ref patches, 0x82, l_sysdone);           // jc: failed
-    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x14); eb(ref em, 0x24);
-    eb(ref em, 0x41); eb(ref em, 0xf7); eb(ref em, 0xc2); e32(ref em, 0x80000);
-    pjcc(ref em, ref patches, 0x84, l_acc_flags);         // jz: no CLOEXEC
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
     eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x04); eb(ref em, 0x24);
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x28);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7); // rdi = fd
+    eb(ref em, 0xbe); e32(ref em, 3);                     // F_GETFL
+    eb(ref em, 0xb8); e32(ref em, 0x0200005c);            // fcntl -> 92
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0); // test rax,rax
+    pjcc(ref em, ref patches, 0x88, l_acc_cloexec);       // js: keep fd as-is
+    eb(ref em, 0x25); e32(ref em, 0xfffffffb);            // and eax,~4 (clear O_NONBLOCK)
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc2); // mov rdx,rax
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x3c); eb(ref em, 0x24);
+    eb(ref em, 0xbe); e32(ref em, 4);                     // F_SETFL
+    eb(ref em, 0xb8); e32(ref em, 0x0200005c);            // fcntl -> 92
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    bindl(ref em, ref labels, l_acc_cloexec);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);
+    eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24); eb(ref em, 0x08);
+    eb(ref em, 0x41); eb(ref em, 0xf7); eb(ref em, 0xc2); e32(ref em, 0x80000);
+    pjcc(ref em, ref patches, 0x84, l_acc_flags);         // jz: no CLOEXEC
     eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7); // rdi = fd
     eb(ref em, 0xbe); e32(ref em, 2);                     // F_SETFD
     eb(ref em, 0xba); e32(ref em, 1);                     // FD_CLOEXEC
     eb(ref em, 0xb8); e32(ref em, 0x0200005c);            // fcntl -> 92
     eb(ref em, 0x0f); eb(ref em, 0x05);
     eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0x24);
-    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
     bindl(ref em, ref labels, l_acc_flags);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
     eb(ref em, 0xf8);                                     // clc
     pjmp(ref em, ref patches, l_sysdone);
 
