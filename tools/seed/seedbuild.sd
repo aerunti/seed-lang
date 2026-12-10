@@ -651,6 +651,15 @@ fn main() {
     cache = replace_all(cache, "\\", "/");
     if len(G_TARGET) == 0 { G_TARGET = "windows"; }
   }
+  if len(G_TARGET) == 0 && trim(sh_cap("uname -s")) == "Darwin" {
+    // A bare macOS invocation must produce a Mach-O the host can run;
+    // the compiler's own default is a Linux ELF, which exec then fails.
+    if trim(sh_cap("uname -m")) == "arm64" {
+      G_TARGET = "macos-arm64";
+    } else {
+      G_TARGET = "macos-x86-64";
+    }
+  }
   if len(cache) == 0 {
     if G_WIN == 1 {
       let base = env("LOCALAPPDATA");
