@@ -289,7 +289,10 @@ fn macos_dylib_for(soname: string) -> string {
     push(ref cands, "/usr/local/lib/libpq.5.dylib");
     push(ref cands, "/opt/homebrew/lib/libpq.5.dylib");
   } else if soname == "libsqlite3.so.0" {
-    push(ref cands, "/usr/lib/libsqlite3.dylib");
+    // macOS ships sqlite3 only in the dyld shared cache: no file exists
+    // to probe, and dyld resolves the writer's absolute install name
+    // from the cache on every macOS host. Treat as always present.
+    return "/usr/lib/libsqlite3.dylib";
   }
   let i = 0;
   while i < len(cands) {
