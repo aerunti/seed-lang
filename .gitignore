@@ -64,6 +64,9 @@ bootstrap/seed0.exe
 **/.env.local
 .env*
 
+# local lab-only CI directive (operator file at workspace root); never track
+/CI.md
+
 # comparative bench build + evidence scratch
 experiments/comparative/scratch/
 
