@@ -41,10 +41,19 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Known defects
 
-- 2026-12-10: `web_auth_oidc_id_token_verify` refuses every valid RS256 ID
-  token on this build (fail-closed walk defect; repro and isolation notes
-  in seed-libs `web_auth_oidc/tests/repro_verify_refusal.sd`; the OIDC test
-  suite is written and parks until this is fixed).
+- 2026-12-10: the json index walk (`json_object_key`/`json_object_at`) over
+  a doc parsed from a runtime-built string corrupts later ref-param reads
+  on that doc (misread header fields; an epoch read returned garbage).
+  Contained in seed-libs `web_auth_oidc` by using `json_object_get`
+  presence checks everywhere; the failing shape is kept as the gate in
+  `web_auth_oidc/tests/repro_verify_refusal.sd` for the compiler fix.
+- 2026-12-10: `seed0-diff` reports 94 corpus ELF-sha divergences against
+  the `tests/bootstrap/goldens` recorded at `223e50d`: the 2026-12-09
+  compiler commits (f64 struct fields, sqrt, float literals) changed the
+  emitted code and the bootstrap goldens were not re-recorded. Verified
+  pre-existing at `8fe2d2c` (same 94 shas). Needs the deliberate
+  re-record with review; the nightly broad matrix (3m34s locally, JOBS=4)
+  is the triage hook.
 
 
 - Target-ABI modules as virtual imports: `import "std.os";` /

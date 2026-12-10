@@ -376,14 +376,6 @@ fn main() {
     "  f(ref x);\n" +
     "}\n", 0);
 
-  check_case("f64_field", "f64 struct field", "List[f64]",
-    "struct S {\n" +
-    "  x: f64;\n" +
-    "}\n" +
-    "fn main() {\n" +
-    "  print(1);\n" +
-    "}\n", 0);
-
   check_case("undefined", "undefined variable", "n",
     "fn main() {\n" +
     "  print(n);\n" +
