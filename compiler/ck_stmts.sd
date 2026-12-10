@@ -328,7 +328,7 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         die("seedc: check:" + ck_loc() + " let rune requires rune in '" + g_ck_fn + "'");
       }
       if ann == "f64" {
-        if vt != TAG_F64 && vt != 0 {
+        if vt != TAG_F64 && !int_literal_node(value, ref nodes) {
           die("seedc: check:" + ck_loc() +
               " f64 requires f64 or integer literal in '" + g_ck_fn + "'");
         }
@@ -527,7 +527,8 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           die("seedc: check: assignment incompatible with string in '" +
               g_ck_fn + "'");
         }
-        if dest_tag == TAG_F64 && vtag != TAG_F64 && vtag != 0 {
+        if dest_tag == TAG_F64 && vtag != TAG_F64 &&
+           !int_literal_node(value, ref nodes) {
           die("seedc: check: f64 requires f64 or integer literal in '" +
               g_ck_fn + "'");
         }
@@ -637,7 +638,7 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
       check_bool_field(ft, value, ref nodes, ref slots);
       if ft == "f64" {
         let fvtag = expr_tag(value, ref nodes, ref slots);
-        if fvtag != TAG_F64 && fvtag != 0 {
+        if fvtag != TAG_F64 && !int_literal_node(value, ref nodes) {
           die("seedc: check: assignment to an f64 field needs f64 or int in '" +
               g_ck_fn + "'");
         }

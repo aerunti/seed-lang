@@ -498,7 +498,7 @@ pub fn ck_push_elem(node: Node, ref nodes: List[Node],
     }
   }
   let vtag = expr_tag(vid, ref nodes, ref slots);
-  if vtag != etag && !(etag == TAG_F64 && vtag == 0) {
+  if vtag != etag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes)) {
     die("seedc: check: push of value incompatible with the List element");
   }
   if st && vtag != etag {
@@ -558,7 +558,7 @@ pub fn ck_set_elem(node: Node, ref nodes: List[Node],
   let vid = get(ref kids, 2);
   let vnode = get(ref nodes, vid);
   let vtag = expr_tag(vid, ref nodes, ref slots);
-  if vtag != etag && !(etag == TAG_F64 && vtag == 0) {
+  if vtag != etag && !(etag == TAG_F64 && int_literal_node(vid, ref nodes)) {
     die("seedc: check: set of value incompatible with the List element");
   }
   if st && vnode.kind != N_VAR && vnode.kind != N_STRUCTLIT {
@@ -578,7 +578,7 @@ pub fn ck_list_index_value(node: Node, ref nodes: List[Node],
   let value = get(ref kids, 2);
   let etag = list_elem_tag(ref slots, target, ref nodes);
   if expr_tag(value, ref nodes, ref slots) != etag &&
-     !(etag == TAG_F64 && expr_tag(value, ref nodes, ref slots) == 0) {
+     !(etag == TAG_F64 && int_literal_node(value, ref nodes)) {
     die("seedc: check: set of value incompatible with the List element");
   }
   let list_type = list_expr_type(target, ref nodes, ref slots);
