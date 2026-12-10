@@ -344,6 +344,9 @@ pub fn compile(src: string, out_path: string) {
     // Darwin has no clock_gettime syscall; the monotonic clock stub reaches the
     // libSystem function through the trampoline's GOT slot.
     ensure_ffi_import("clock_gettime", "libc.so.6");
+    // Darwin has no getrandom syscall either; the trampoline routes the
+    // Linux service (318) to getentropy through its GOT slot.
+    ensure_ffi_import("getentropy", "libc.so.6");
     let pfi = 0;
     let pfound = 0;
     while pfi < len(nodes) {
@@ -1642,6 +1645,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_mmap = nlabel(ref labels);
     let l_mmap_flags = nlabel(ref labels);
     let l_clock = nlabel(ref labels);
+    let l_getrandom = nlabel(ref labels);
+    let l_gr_fail = nlabel(ref labels);
     let l_clock_id = nlabel(ref labels);
     let l_sysdone = nlabel(ref labels);
     let l_fstatat = nlabel(ref labels);
@@ -1726,6 +1731,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_futex);
     eb(ref em, 0x3d); e32(ref em, 228);           // cmp eax,228 (clock_gettime)
     pjcc(ref em, ref patches, 0x84, l_clock);
+    eb(ref em, 0x3d); e32(ref em, 318);           // cmp eax,318 (getrandom)
+    pjcc(ref em, ref patches, 0x84, l_getrandom);
     eb(ref em, 0x3d); e32(ref em, 262);           // cmp eax,262 (newfstatat)
     pjcc(ref em, ref patches, 0x84, l_fstatat);
     eb(ref em, 0x3d); e32(ref em, 217);           // cmp eax,217 (getdents64)
@@ -2113,6 +2120,26 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0xb8); e32(ref em, 0x020000c5);              // mmap(2) -> 197
     eb(ref em, 0x0f); eb(ref em, 0x05);
     pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_getrandom);
+    // getrandom(buf, len, flags) and getentropy(buf, len) take the same
+    // first two arguments (the trampoline still holds them in rdi/rsi);
+    // success reports the byte count, like the Linux service.
+    eb(ref em, 0x56);                               // push rsi (len)
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
+    eb(ref em, 0xff); eb(ref em, 0x15);             // call [rip+getentropy]
+    let ge = len(em); e32(ref em, 0);
+    add_patch(ref patches, ge, 2, get(ref g_ext_got, "getentropy"));
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0); // test rax,rax
+    pjcc(ref em, ref patches, 0x85, l_gr_fail);
+    eb(ref em, 0x58);                               // pop rax (len)
+    pjmp(ref em, ref patches, l_restore);
+    bindl(ref em, ref labels, l_gr_fail);
+    eb(ref em, 0x59);                               // pop rcx (discard len)
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0xffffffff);                        // mov rax,-1
+    pjmp(ref em, ref patches, l_restore);
 
     bindl(ref em, ref labels, l_clock);
     // Linux CLOCK_MONOTONIC (1) is Darwin's 6; Darwin has no syscall for this,
