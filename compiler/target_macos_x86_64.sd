@@ -395,8 +395,12 @@ fn x_build_export_trie() -> bytes {
 }
 
 fn x_is_libsystem(lib: string) -> int {
+  // libatomic's __atomic_*_4 entry points live in libSystem on Darwin
+  // (verified on the Intel MacBook: fetch_add binds and runs from
+  // ordinal 1), so the Linux SONAME sync.sd declares joins this class.
   if lib == "libc.so.6" || lib == "libpthread.so.0" || lib == "libm.so.6" ||
-     lib == "libdl.so.2" || lib == "libSystem.B.dylib" ||
+     lib == "libdl.so.2" || lib == "libatomic.so.1" ||
+     lib == "libSystem.B.dylib" ||
      lib == "libSystem.dylib" || lib == "/usr/lib/libSystem.B.dylib" {
     return 1;
   }
