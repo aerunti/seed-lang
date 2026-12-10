@@ -242,10 +242,7 @@ $(BUILD_DIR)/%: tools/seed/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
 	chmod +x $@
 	@$(call SIGN_SEED_APP,$@)
 
-# Standard tool rule: .build/<stem> builds from tools/seed/<stem>.sd over the
-# vendored seed-libs copies. Explicit rules below are the exceptions (extra
-# prerequisites, different sources, or the seed0 fallback for macOS x86-64).
-$(BUILD_DIR)/%: tools/seed/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
+$(abspath $(BUILD_DIR))/%: tools/seed/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
 	@mkdir -p $(BUILD_DIR)
 	$(SEEDC_BIN) $< $@ $(SEED_APP_TARGET)
 	chmod +x $@
