@@ -2153,7 +2153,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x41); eb(ref em, 0x56);                     // push r14
     eb(ref em, 0x41); eb(ref em, 0x57);                     // push r15
     eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xfc);   // mov r12,rdi
-    eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xd3);   // mov r13d,edx
+    eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xd5);   // mov r13d,edx
     eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xf6);   // xor r14d,r14d
     eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xff);   // xor r15d,r15d
     eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);   // test r10,r10
@@ -2170,7 +2170,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0xb9); e32(ref em, 1000);                    // mov ecx,1000
     eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);   // div rcx
     eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0xc0);   // add r8,rax
-    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xf0);   // mov r14,r8
+    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xc6);   // mov r14,r8
     bindl(ref em, ref labels, l_futex_loop);
     eb(ref em, 0x45); eb(ref em, 0x39); eb(ref em, 0x2c); eb(ref em, 0x24);
     pjcc(ref em, ref patches, 0x85, l_futex_woken);         // cmp [r12],r13d
