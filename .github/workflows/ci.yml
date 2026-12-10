@@ -4,6 +4,13 @@ on:
   push:
     branches: [main, main-integration]
   pull_request:
+  # Nightly: the broad matrix (mutation, truncation, intersections, codegen
+  # controls, install path, ffi...) is too heavy for every push. The first
+  # nightly runs are triage, not a release gate: record what is red and fix
+  # before making the nightly blocking.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,8 +40,34 @@ jobs:
       - name: Documentation consistency
         run: make docs
 
+  broad:
+    name: Linux x86-64 broad matrix (nightly)
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout seed-libs
+        uses: actions/checkout@v4
+        with:
+          repository: aerunti/seed-libs
+          path: seed-libs-src
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential jq libsodium23 libpq5 libsqlite3-0 libssl3 openssl
+          cc --version
+      - name: Broad gates
+        env:
+          SEED_LIBS: ${{ github.workspace }}/seed-libs-src
+          JOBS: "4"
+        run: make gates-broad
+
   windows:
     name: Windows x86-64 PE gates
+    # Skips are the documented Windows gaps (docs/WINDOWS_SUPPORT.md): the
+    # corpus diff needs a stable toolchain on the runner, the HTTP signal gate
+    # needs a console session that can receive signals, and the installer gate
+    # needs elevation the hosted runner does not grant.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,8 +102,11 @@ jobs:
 
   macos:
     name: macOS arm64 shared/smoke
-    # The Mac mini is the primary macOS gate (docs/PLATFORMS.md). Set the
-    # ENABLE_MACOS_CI repository variable to also run it on GitHub-hosted macOS.
+    # The Mac mini is the primary macOS gate (docs/PLATFORMS.md): signing,
+    # universal binaries and the full macos-arm64 gates run there. This hosted
+    # job is an optional extra; enable ENABLE_MACOS_CI to also run it on
+    # GitHub-hosted macOS. If the Mac mini is the only Apple gate, say so in
+    # the release notes instead of implying CI coverage here.
     if: ${{ vars.ENABLE_MACOS_CI == 'true' }}
     runs-on: macos-14
     steps:
