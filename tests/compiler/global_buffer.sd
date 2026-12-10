@@ -1,0 +1,12 @@
+// Global buffer() initializer: the descriptor (len + pointer to the
+// zero-initialized data) is written into the data image at link time.
+// On Windows the pointer word needs a DIR64 relocation entry or ASLR
+// leaves it at the preferred base and the first store faults.
+let G = buffer(3);
+fn main() {
+  G[0] = 65;
+  G[1] = 66;
+  G[2] = 67;
+  print(G[0]);
+  print(str(G));
+}
