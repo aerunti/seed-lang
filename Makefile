@@ -192,203 +192,11 @@ $(SEED_PROJECT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/
 	chmod +x $(SEED_PROJECT_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_PROJECT_BIN))
 
-$(SEED_RUN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_run.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_run.sd $(SEED_RUN_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_RUN_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_RUN_BIN))
-
-$(SEED_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_test.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_test.sd $(SEED_TEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_TEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_TEST_BIN))
-
-$(SEED_CONTROL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_control.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_control.sd $(SEED_CONTROL_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_CONTROL_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_CONTROL_BIN))
-
-$(SEED_NATIVE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_native.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_native.sd $(SEED_NATIVE_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_NATIVE_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_NATIVE_BIN))
-
-$(SEED_MUTATION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_mutation.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_mutation.sd $(SEED_MUTATION_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MUTATION_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MUTATION_BIN))
-
-$(SEED_FUZZ_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_fuzz.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_fuzz.sd $(SEED_FUZZ_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_FUZZ_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_FUZZ_BIN))
-
-$(SEED_LIMITS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_limits.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_limits.sd $(SEED_LIMITS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_LIMITS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_LIMITS_BIN))
-
-$(SEED_INTERSECTIONS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_intersections.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_intersections.sd $(SEED_INTERSECTIONS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_INTERSECTIONS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_INTERSECTIONS_BIN))
-
-$(SEED_TRUNCATION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_truncation.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_truncation.sd $(SEED_TRUNCATION_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_TRUNCATION_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_TRUNCATION_BIN))
-
-$(SEED_PARKED_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_parked.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_parked.sd $(SEED_PARKED_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_PARKED_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_PARKED_BIN))
-
-$(SEED_CODEGEN_BRANCH_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_codegen_branch.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_codegen_branch.sd $(SEED_CODEGEN_BRANCH_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_CODEGEN_BRANCH_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_BRANCH_BIN))
-
-$(SEED_FRAMELESS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_frameless.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_frameless.sd $(SEED_FRAMELESS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_FRAMELESS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_FRAMELESS_BIN))
-
-$(SEED_CODEGEN_BCE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_codegen_bce.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_codegen_bce.sd $(SEED_CODEGEN_BCE_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_CODEGEN_BCE_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_BCE_BIN))
-
-$(SEED_CODEGEN_DIVISION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_codegen_division.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_codegen_division.sd $(SEED_CODEGEN_DIVISION_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_CODEGEN_DIVISION_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_DIVISION_BIN))
-
-$(SEED_CODEGEN_STORI_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_codegen_stori.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_codegen_stori.sd $(SEED_CODEGEN_STORI_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_CODEGEN_STORI_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_STORI_BIN))
-
-$(SEED_CODEGEN_SSE2_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_codegen_sse2.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_codegen_sse2.sd $(SEED_CODEGEN_SSE2_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_CODEGEN_SSE2_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_CODEGEN_SSE2_BIN))
-
-$(SEED_BOOT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_boot.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_boot.sd $(SEED_BOOT_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_BOOT_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_BOOT_BIN))
-
-$(SEED_SYMBOLS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_symbols.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_symbols.sd $(SEED_SYMBOLS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SYMBOLS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SYMBOLS_BIN))
-
-$(SEED_SURFACE_EXISTS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_surface_exists.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_surface_exists.sd $(SEED_SURFACE_EXISTS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SURFACE_EXISTS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SURFACE_EXISTS_BIN))
-
-$(SEED_DIAGNOSTICS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_diagnostics.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_diagnostics.sd $(SEED_DIAGNOSTICS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_DIAGNOSTICS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_DIAGNOSTICS_BIN))
-
-$(SEED_INSTALL_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_install_test.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_install_test.sd $(SEED_INSTALL_TEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_INSTALL_TEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_INSTALL_TEST_BIN))
-
-$(SEED_IO_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_seedc_io.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_seedc_io.sd $(SEED_IO_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_IO_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_IO_BIN))
-
-$(SEED_ALLOC_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_seedc_alloc.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_seedc_alloc.sd $(SEED_ALLOC_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_ALLOC_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_ALLOC_BIN))
-
-$(SEED_TASKS_THREADS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_tasks_threads.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_tasks_threads.sd $(SEED_TASKS_THREADS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_TASKS_THREADS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_TASKS_THREADS_BIN))
-
-$(SEED_ARENA_RECLAIM_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_arena_reclaim.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_arena_reclaim.sd $(SEED_ARENA_RECLAIM_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_ARENA_RECLAIM_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_ARENA_RECLAIM_BIN))
-
-$(SEED_RUNTIME_LIMITS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_runtime_limits.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_runtime_limits.sd $(SEED_RUNTIME_LIMITS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_RUNTIME_LIMITS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_RUNTIME_LIMITS_BIN))
-
-$(SEED_PARALLEL_FOR_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_parallel_for.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_parallel_for.sd $(SEED_PARALLEL_FOR_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_PARALLEL_FOR_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_PARALLEL_FOR_BIN))
-
-$(SEED_TASK_ARENA_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_task_arena.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_task_arena.sd $(SEED_TASK_ARENA_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_TASK_ARENA_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_TASK_ARENA_BIN))
-
 $(SEED_TASK_ALLOCATOR_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_task_allocator.sd tests/task_allocator/hook.txt
 	@mkdir -p $(BUILD_DIR)
 	$(SEEDC_BIN) tools/seed/seed_task_allocator.sd $(SEED_TASK_ALLOCATOR_BIN) $(SEED_APP_TARGET)
 	chmod +x $(SEED_TASK_ALLOCATOR_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_TASK_ALLOCATOR_BIN))
-
-$(SEED_LLM_REFS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_llm_refs.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_llm_refs.sd $(SEED_LLM_REFS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_LLM_REFS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_LLM_REFS_BIN))
-
-$(SEED_FFI_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_ffi.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_ffi.sd $(SEED_FFI_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_FFI_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_FFI_BIN))
-
-$(SEED_HTTP_ADOPTION_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_http_adoption.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_http_adoption.sd $(SEED_HTTP_ADOPTION_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_HTTP_ADOPTION_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_HTTP_ADOPTION_BIN))
-
-$(SEED_NET_WAIT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_net_wait_readable.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_net_wait_readable.sd $(SEED_NET_WAIT_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_NET_WAIT_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_NET_WAIT_BIN))
 
 $(SEED_NET_TRY_BIN): $(SEEDC_BIN) tests/net_try_read_eagain.sd
 	@mkdir -p $(BUILD_DIR)
@@ -396,340 +204,52 @@ $(SEED_NET_TRY_BIN): $(SEEDC_BIN) tests/net_try_read_eagain.sd
 	chmod +x $(SEED_NET_TRY_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_NET_TRY_BIN))
 
-$(SEED_SHARED_LIB_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_shared_lib.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_shared_lib.sd $(SEED_SHARED_LIB_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SHARED_LIB_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SHARED_LIB_BIN))
-
-$(SEED_BEGINNER_KIT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_beginner_kit.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_beginner_kit.sd $(SEED_BEGINNER_KIT_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_BEGINNER_KIT_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_BEGINNER_KIT_BIN))
-
-$(SEED_TEST_RUNNER_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_test_runner.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_test_runner.sd $(SEED_TEST_RUNNER_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_TEST_RUNNER_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_TEST_RUNNER_BIN))
-
-$(SEED_NEW_PROJECT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_new_project.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_new_project.sd $(SEED_NEW_PROJECT_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_NEW_PROJECT_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_NEW_PROJECT_BIN))
-
 $(SEED_DOC_TOOL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_doc_tool.sd
 	@mkdir -p $(BUILD_DIR)
 	$(SEEDC_BIN) tools/seed/seed_doc_tool.sd $(SEED_DOC_TOOL_BIN) $(SEED_APP_TARGET)
 	chmod +x $(SEED_DOC_TOOL_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_DOC_TOOL_BIN))
 
-$(SEED_SEEDBUILD_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_seedbuild_test.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_seedbuild_test.sd $(SEED_SEEDBUILD_TEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SEEDBUILD_TEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SEEDBUILD_TEST_BIN))
-
-$(SEED_NET_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_seedc_net.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_seedc_net.sd $(SEED_NET_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_NET_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_NET_BIN))
-
-$(SEED_MACOS_ARM64_SMOKE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_smoke.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_smoke.sd $(SEED_MACOS_ARM64_SMOKE_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_SMOKE_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_SMOKE_BIN))
-
 $(SEED_MACOS_X86_64_SMOKE_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_smoke.sd
 	@mkdir -p $(BUILD_DIR)
 	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_smoke.sd $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_SMOKE_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_smoke.sd $(SEED_MACOS_X86_64_SMOKE_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_SMOKE_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_SMOKE_BIN))
-
-$(SEED_MACOS_ARM64_CORPUS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_corpus.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_corpus.sd $(SEED_MACOS_ARM64_CORPUS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_CORPUS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_CORPUS_BIN))
 
 $(SEED_MACOS_X86_64_CORPUS_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_corpus.sd
 	@mkdir -p $(BUILD_DIR)
 	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_corpus.sd $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_CORPUS_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_corpus.sd $(SEED_MACOS_X86_64_CORPUS_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_CORPUS_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_CORPUS_BIN))
 
-$(SEED_MACOS_ARM64_SELFHOST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_selfhost.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_selfhost.sd $(SEED_MACOS_ARM64_SELFHOST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_SELFHOST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_SELFHOST_BIN))
-
 $(SEED_MACOS_X86_64_SELFHOST_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_selfhost.sd
 	@mkdir -p $(BUILD_DIR)
 	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_selfhost.sd $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_SELFHOST_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_selfhost.sd $(SEED_MACOS_X86_64_SELFHOST_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_SELFHOST_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_SELFHOST_BIN))
-
-$(SEED_MACOS_ARM64_FS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_fs.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_fs.sd $(SEED_MACOS_ARM64_FS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_FS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_FS_BIN))
-
-$(SEED_MACOS_ARM64_NET_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_net.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_net.sd $(SEED_MACOS_ARM64_NET_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_NET_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_NET_BIN))
-
-$(SEED_MACOS_ARM64_FFI_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_ffi.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_ffi.sd $(SEED_MACOS_ARM64_FFI_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_FFI_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_FFI_BIN))
-
-$(SEED_MACOS_ARM64_TLS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_tls.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_tls.sd $(SEED_MACOS_ARM64_TLS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_TLS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_TLS_BIN))
-
-$(SEED_SHARED_LIB_MACOS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_shared_lib_macos.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_shared_lib_macos.sd $(SEED_SHARED_LIB_MACOS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SHARED_LIB_MACOS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SHARED_LIB_MACOS_BIN))
-
-$(SEED_MACOS_ARM64_LIBS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_arm64_libs.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_macos_arm64_libs.sd $(SEED_MACOS_ARM64_LIBS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_ARM64_LIBS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_ARM64_LIBS_BIN))
-
-$(SEED_RUN_BROAD_MACOS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_run_broad_macos.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_run_broad_macos.sd $(SEED_RUN_BROAD_MACOS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_RUN_BROAD_MACOS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_RUN_BROAD_MACOS_BIN))
 
 $(SEED_MACOS_X86_64_INTEL_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_intel_evidence.sd
 	@mkdir -p $(BUILD_DIR)
 	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_INTEL_BIN))
 
-$(SEED_SEEDDEPS_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_seeddeps_test.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_seeddeps_test.sd $(SEED_SEEDDEPS_TEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SEEDDEPS_TEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SEEDDEPS_TEST_BIN))
-
-$(SEED_LLM_BASELINE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_llm_baseline.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_llm_baseline.sd $(SEED_LLM_BASELINE_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_LLM_BASELINE_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_LLM_BASELINE_BIN))
-
-$(SEED_WIN64_DIS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/win64_dis.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/win64_dis.sd $(SEED_WIN64_DIS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_WIN64_DIS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_WIN64_DIS_BIN))
-
-$(SEED_MACOS_SEEDC_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/macos_seedc.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/macos_seedc.sd $(SEED_MACOS_SEEDC_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACOS_SEEDC_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACOS_SEEDC_BIN))
-
-$(SEED_BOOTSTRAP_DIFF_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_bootstrap_diff.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_bootstrap_diff.sd $(SEED_BOOTSTRAP_DIFF_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_BOOTSTRAP_DIFF_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_BOOTSTRAP_DIFF_BIN))
-
-$(SEED_BOOTSTRAP_RECORD_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_bootstrap_record.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_bootstrap_record.sd $(SEED_BOOTSTRAP_RECORD_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_BOOTSTRAP_RECORD_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_BOOTSTRAP_RECORD_BIN))
-
-$(SEED_BOOTSTRAP_MEM_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_bootstrap_mem.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_bootstrap_mem.sd $(SEED_BOOTSTRAP_MEM_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_BOOTSTRAP_MEM_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_BOOTSTRAP_MEM_BIN))
-
-$(SEED_SCRIPTING_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_scripting_test.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_scripting_test.sd $(SEED_SCRIPTING_TEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SCRIPTING_TEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SCRIPTING_TEST_BIN))
-
-$(SEED_SCRIPTING_WIN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_scripting_win.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_scripting_win.sd $(SEED_SCRIPTING_WIN_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SCRIPTING_WIN_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SCRIPTING_WIN_BIN))
-
-$(SEED_PILOTS_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_pilots_test.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_pilots_test.sd $(SEED_PILOTS_TEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_PILOTS_TEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_PILOTS_TEST_BIN))
-
-$(SEED_REAL_PILOTS_TEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_real_pilots_test.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_real_pilots_test.sd $(SEED_REAL_PILOTS_TEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_REAL_PILOTS_TEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_REAL_PILOTS_TEST_BIN))
-
-$(SEED_COMPILER_REPRO_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_compiler_repro.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_compiler_repro.sd $(SEED_COMPILER_REPRO_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_COMPILER_REPRO_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_COMPILER_REPRO_BIN))
-
-$(SEED_COMPILER_NODEPS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_compiler_nodeps.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_compiler_nodeps.sd $(SEED_COMPILER_NODEPS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_COMPILER_NODEPS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_COMPILER_NODEPS_BIN))
-
-$(SEED_COMPILER_CHECKGATE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_compiler_checkgate.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_compiler_checkgate.sd $(SEED_COMPILER_CHECKGATE_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_COMPILER_CHECKGATE_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_COMPILER_CHECKGATE_BIN))
-
-$(SEED_COMPILER_COLDCHAIN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_compiler_coldchain.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_compiler_coldchain.sd $(SEED_COMPILER_COLDCHAIN_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_COMPILER_COLDCHAIN_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_COMPILER_COLDCHAIN_BIN))
-
-$(SEED_COMPILER_SELFHOST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_compiler_selfhost.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_compiler_selfhost.sd $(SEED_COMPILER_SELFHOST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_COMPILER_SELFHOST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_COMPILER_SELFHOST_BIN))
-
-$(SEED_COMPILER_RUN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_compiler_run.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_compiler_run.sd $(SEED_COMPILER_RUN_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_COMPILER_RUN_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_COMPILER_RUN_BIN))
-
-$(SEED_DEVTIME_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_devtime.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_devtime.sd $(SEED_DEVTIME_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_DEVTIME_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_DEVTIME_BIN))
-
-$(SEED_WINDOWS_CORPUS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_windows_corpus.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_windows_corpus.sd $(SEED_WINDOWS_CORPUS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_WINDOWS_CORPUS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_WINDOWS_CORPUS_BIN))
-
-$(SEED_GATES_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_gates.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_gates.sd $(SEED_GATES_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_GATES_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_GATES_BIN))
-
-$(SEED_WINDOWS_IMPORT_PATH_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_windows_import_path.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_windows_import_path.sd $(SEED_WINDOWS_IMPORT_PATH_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_WINDOWS_IMPORT_PATH_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_WINDOWS_IMPORT_PATH_BIN))
-
-$(SEED_SXS_MAJORS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_sxs_majors.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_sxs_majors.sd $(SEED_SXS_MAJORS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SXS_MAJORS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SXS_MAJORS_BIN))
-
-$(SEED_WINDOWS_HTTP_SIGNAL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_windows_http_signal.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_windows_http_signal.sd $(SEED_WINDOWS_HTTP_SIGNAL_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_WINDOWS_HTTP_SIGNAL_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_WINDOWS_HTTP_SIGNAL_BIN))
-
-$(SEED_MACHINE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_machine.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_machine.sd $(SEED_MACHINE_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_MACHINE_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_MACHINE_BIN))
-
-$(SEED_PACK_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_pack.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_pack.sd $(SEED_PACK_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_PACK_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_PACK_BIN))
-
-$(SEED_PACK_TEST_WIN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_pack_test_win.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_pack_test_win.sd $(SEED_PACK_TEST_WIN_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_PACK_TEST_WIN_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_PACK_TEST_WIN_BIN))
-
-$(SEED_RELEASE_WINDOWS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_release_windows.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_release_windows.sd $(SEED_RELEASE_WINDOWS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_RELEASE_WINDOWS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_RELEASE_WINDOWS_BIN))
-
-$(SEED_RELEASE_TOOLCHAIN_WIN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_release_toolchain_win.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_release_toolchain_win.sd $(SEED_RELEASE_TOOLCHAIN_WIN_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_RELEASE_TOOLCHAIN_WIN_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_RELEASE_TOOLCHAIN_WIN_BIN))
-
-$(SEED_RELEASE_MANIFEST_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_release_manifest.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_release_manifest.sd $(SEED_RELEASE_MANIFEST_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_RELEASE_MANIFEST_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_RELEASE_MANIFEST_BIN))
-
-$(SEED_RELEASE_TEST_WIN_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_release_test_win.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_release_test_win.sd $(SEED_RELEASE_TEST_WIN_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_RELEASE_TEST_WIN_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_RELEASE_TEST_WIN_BIN))
-
-$(SEED_CHECK_LINKS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_check_links.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_check_links.sd $(SEED_CHECK_LINKS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_CHECK_LINKS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_CHECK_LINKS_BIN))
-
-$(SEED_GENERATE_LLMS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_generate_llms.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_generate_llms.sd $(SEED_GENERATE_LLMS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_GENERATE_LLMS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_GENERATE_LLMS_BIN))
-
-$(SEED_GENERATE_LIBS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_generate_libs.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_generate_libs.sd $(SEED_GENERATE_LIBS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_GENERATE_LIBS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_GENERATE_LIBS_BIN))
-
-$(SEED_SYNC_DOCS_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_sync_docs.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_sync_docs.sd $(SEED_SYNC_DOCS_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SYNC_DOCS_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SYNC_DOCS_BIN))
-
-$(SEED_SCRIPT_GATE_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_script_gate.sd
-	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_script_gate.sd $(SEED_SCRIPT_GATE_BIN) $(SEED_APP_TARGET)
-	chmod +x $(SEED_SCRIPT_GATE_BIN)
-	@$(call SIGN_SEED_APP,$(SEED_SCRIPT_GATE_BIN))
-
 seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN) $(SEED_SHARED_LIB_BIN) $(SEED_BEGINNER_KIT_BIN) $(SEED_TEST_RUNNER_BIN) $(SEED_NEW_PROJECT_BIN) $(SEED_DOC_TOOL_BIN) $(SEED_SEEDBUILD_TEST_BIN) $(SEED_NET_BIN) $(SEED_MACOS_ARM64_SMOKE_BIN) $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_MACOS_ARM64_CORPUS_BIN) $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_MACOS_ARM64_SELFHOST_BIN) $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_MACOS_ARM64_FS_BIN) $(SEED_MACOS_ARM64_NET_BIN) $(SEED_MACOS_ARM64_FFI_BIN) $(SEED_MACOS_ARM64_TLS_BIN) $(SEED_SHARED_LIB_MACOS_BIN) $(SEED_MACOS_ARM64_LIBS_BIN) $(SEED_RUN_BROAD_MACOS_BIN) $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_SEEDDEPS_TEST_BIN) $(SEED_LLM_BASELINE_BIN) $(SEED_WIN64_DIS_BIN) $(SEED_MACOS_SEEDC_BIN) $(SEED_BOOTSTRAP_DIFF_BIN) $(SEED_BOOTSTRAP_RECORD_BIN) $(SEED_BOOTSTRAP_MEM_BIN) $(SEED_SCRIPTING_TEST_BIN) $(SEED_PILOTS_TEST_BIN) $(SEED_REAL_PILOTS_TEST_BIN) $(SEED_COMPILER_REPRO_BIN) $(SEED_COMPILER_NODEPS_BIN) $(SEED_COMPILER_CHECKGATE_BIN) $(SEED_COMPILER_COLDCHAIN_BIN) $(SEED_COMPILER_SELFHOST_BIN) $(SEED_COMPILER_RUN_BIN) $(SEED_DEVTIME_BIN) $(SEED_WINDOWS_CORPUS_BIN) $(SEED_GATES_BIN) $(SEED_WINDOWS_IMPORT_PATH_BIN) $(SEED_SXS_MAJORS_BIN) $(SEED_WINDOWS_HTTP_SIGNAL_BIN) $(SEED_MACHINE_BIN) $(SEED_PACK_BIN) $(SEED_SCRIPTING_WIN_BIN) $(SEED_PACK_TEST_WIN_BIN) $(SEED_RELEASE_WINDOWS_BIN) $(SEED_RELEASE_TOOLCHAIN_WIN_BIN) $(SEED_RELEASE_MANIFEST_BIN) $(SEED_RELEASE_TEST_WIN_BIN) $(SEED_CHECK_LINKS_BIN) $(SEED_GENERATE_LLMS_BIN) $(SEED_GENERATE_LIBS_BIN) $(SEED_SYNC_DOCS_BIN) $(SEED_SCRIPT_GATE_BIN)
 	@echo "seed-tools: ready"
+
+# Standard tool rule: .build/<stem> builds from tools/seed/<stem>.sd over the
+# vendored seed-libs copies. Explicit rules below are the exceptions (extra
+# prerequisites, different sources, or the seed0 fallback for macOS x86-64).
+$(BUILD_DIR)/%: tools/seed/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) $< $@ $(SEED_APP_TARGET)
+	chmod +x $@
+	@$(call SIGN_SEED_APP,$@)
+
+# Standard tool rule: .build/<stem> builds from tools/seed/<stem>.sd over the
+# vendored seed-libs copies. Explicit rules below are the exceptions (extra
+# prerequisites, different sources, or the seed0 fallback for macOS x86-64).
+$(BUILD_DIR)/%: tools/seed/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) $< $@ $(SEED_APP_TARGET)
+	chmod +x $@
+	@$(call SIGN_SEED_APP,$@)
 
 symbols: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_SYMBOLS_BIN)
