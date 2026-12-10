@@ -75,6 +75,15 @@ fn sha_file(path: string) -> string {
   push(ref a, "sha256sum");
   push(ref a, path);
   let text = trim(cap_shell(a));
+  if len(text) == 0 {
+    // macOS ships shasum instead of sha256sum; same output shape.
+    let b = List[string]();
+    push(ref b, "shasum");
+    push(ref b, "-a");
+    push(ref b, "256");
+    push(ref b, path);
+    text = trim(cap_shell(b));
+  }
   let sp = 0;
   while sp < len(text) && byte_at(text, sp) != 32 { sp = sp + 1; }
   return text[0 .. sp];
