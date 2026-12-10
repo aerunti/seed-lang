@@ -519,8 +519,40 @@ fn bootstrap_compiler(out: string, seedc_snap: string, cc_bin: string,
   return 0;
 }
 
+fn sign_win(path: string) {
+  // Windows App Control blocks unsigned PE images on enforcing hosts,
+  // and this build runs the native compiler it just produced. Sign
+  // with the first code-signing cert in the user store when one is
+  // present (the seed_pack cert); silently skip when there is none so
+  // hosts without such a cert keep the previous unsigned behavior.
+  let tbase = env("TEMP");
+  if len(tbase) == 0 { tbase = env("TMP"); }
+  if len(tbase) == 0 { tbase = "."; }
+  let script = replace_all(tbase, "\\", "/") + "/seedbuild-sign-" +
+      str(G_CAPSEQ) + ".ps1";
+  G_CAPSEQ = G_CAPSEQ + 1;
+  let body = "$cert = Get-ChildItem Cert:\\CurrentUser\\My -CodeSigningCert" +
+      " -ErrorAction SilentlyContinue |" +
+      " Where-Object { $_.HasPrivateKey } | Select-Object -First 1\n" +
+      "if ($cert) {\n" +
+      "  $r = Set-AuthenticodeSignature -FilePath $args[0] -Certificate $cert" +
+      " -HashAlgorithm SHA256 -ErrorAction SilentlyContinue\n" +
+      "  if ($r.SignerCertificate) { Write-Output \"signed\" }\n" +
+      "}\n";
+  write_file(script, body);
+  let a = List[string]();
+  push(ref a, "powershell");
+  push(ref a, "-NoProfile");
+  push(ref a, "-ExecutionPolicy");
+  push(ref a, "Bypass");
+  push(ref a, "-File");
+  push(ref a, script);
+  push(ref a, path);
+  process_run(a);
+}
+
 fn sign_mac(path: string) {
-  if G_WIN == 1 { return; }
+  if G_WIN == 1 { sign_win(path); return; }
   if trim(sh_cap("uname -s")) == "Darwin" {
     sh_run("codesign --force --sign - " + q(path) + " 2>/dev/null");
   }
