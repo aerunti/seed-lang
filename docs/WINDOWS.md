@@ -8,6 +8,22 @@ the build path do not need Git Bash or MSYS2.
 
 ## Install from a release (recommended)
 
+The installer verifies the download, unpacks it under `%USERPROFILE%\.seed`
+and handles the signing certificate (below):
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/aerunti/seed-lang/main/tools/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It asks once whether to trust the project's signing certificate when the
+release is signed with the self-signed alpha certificate: without that, Smart
+App Control (on by default in new Windows 11 installs) blocks the compiler.
+Use `-NoRoot` to skip the prompt, `-Yes` for an unattended install. Open a new
+terminal afterwards so `PATH` and `SEED_ROOT` are picked up.
+
+To install by hand instead:
+
 1. Download `seed-<version>-windows-x86_64.zip` from
    [GitHub Releases](https://github.com/aerunti/seed-lang/releases) or
    `https://seed-lang.com/downloads/`.
@@ -24,11 +40,12 @@ the build path do not need Git Bash or MSYS2.
      -DestinationPath "$env:LOCALAPPDATA\Programs\Seed"
    ```
 
-4. Put the `bin` directory on `PATH` for the current session (or add it in
-   *Environment Variables* for future sessions):
+4. Put the `bin` directory on `PATH` and point `SEED_ROOT` at the library
+   directory (the dispatcher reads it when `PATH` runs `seed.exe`):
 
    ```powershell
    $env:PATH = "$env:LOCALAPPDATA\Programs\Seed\bin;$env:PATH"
+   $env:SEED_ROOT = "$env:LOCALAPPDATA\Programs\Seed\lib\seed"
    seed --version
    ```
 

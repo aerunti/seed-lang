@@ -293,10 +293,21 @@ fn w_ps_quote(s: string) -> string {
 }
 
 fn w_pwsh_command(cmd: string) -> int {
+  let rc = w_pwsh_run(G_WPWSH, cmd);
+  // Windows 10/11 always ship Windows PowerShell 5.1; a pwsh 7 stub in
+  // WindowsApps (or no pwsh at all) fails here, so fall back to it.
+  if rc != 0 {
+    let alt = w_find_in_path("powershell.exe");
+    if len(alt) > 0 && alt != G_WPWSH { rc = w_pwsh_run(alt, cmd); }
+  }
+  return rc;
+}
+
+fn w_pwsh_run(exe: string, cmd: string) -> int {
   G_WSEQ = G_WSEQ + 1;
   let outf = G_WCAP + "/ps-" + str(G_WSEQ) + ".out";
   let errf = G_WCAP + "/ps-" + str(G_WSEQ) + ".err";
-  let cmdline = "\"" + G_WPWSH + "\" -NoProfile -Command \"" +
+  let cmdline = "\"" + exe + "\" -NoProfile -Command \"" +
                 cmd + "\" >\"" + w_backslash(outf) + "\" 2>\"" +
                 w_backslash(errf) + "\"";
   let argv = List[string]();
@@ -652,6 +663,47 @@ fn win_main() {
     w_remove_tree(smoke_dir);
   }
 
+  // Optional Authenticode signing (SEED_SIGN_CERT = certificate thumbprint in
+  // the current user's store). The public certificate is shipped inside the
+  // artifact so install.ps1 can offer to trust it; the private key stays in
+  // the store. Unsigned when the variable is unset (the historical default).
+  let sign_cert = env("SEED_SIGN_CERT");
+  let signed = 0;
+  if len(sign_cert) > 0 {
+    let files = List[string]();
+    push(ref files, stage + "/bin/seed.exe");
+    push(ref files, stage + "/lib/seed/seedc.exe");
+    push(ref files, stage + "/lib/seed/seed0.exe");
+    push(ref files, stage + "/lib/seed/seed_project.exe");
+    push(ref files, stage + "/lib/seed/seed_run.exe");
+    let fl = "@(";
+    let fi = 0;
+    while fi < len(files) {
+      if fi > 0 { fl = fl + ","; }
+      fl = fl + w_ps_quote(w_backslash(get(ref files, fi)));
+      fi = fi + 1;
+    }
+    fl = fl + ")";
+    let cmd = "$c = Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $_.Thumbprint -eq " +
+              w_ps_quote(sign_cert) + " } | Select-Object -First 1; " +
+              "if (-not $c) { exit 3 }; " +
+              "foreach ($f in " + fl + ") { if (Test-Path $f) { $r = Set-AuthenticodeSignature -FilePath $f -Certificate $c -HashAlgorithm SHA256; if ($r.Status -eq 'HashMismatch') { exit 4 } } }; " +
+              "Export-Certificate -Cert $c -FilePath " +
+              w_ps_quote(w_backslash(stage) + "\\share\\seed\\seed-release-signing.cer") +
+              " -Force | Out-Null";
+    let sargs = List[string]();
+    push(ref sargs, "-NoProfile");
+    push(ref sargs, "-ExecutionPolicy");
+    push(ref sargs, "Bypass");
+    push(ref sargs, "-Command");
+    push(ref sargs, cmd);
+    G_WSEQ = G_WSEQ + 1;
+    let src0 = w_inv_cap("powershell.exe", ref sargs, stage);
+    if src0 != 0 { w_fail("signing the staged binaries failed (rc=" + str(src0) + ")"); }
+    signed = 1;
+    print("release: signed " + sign_cert);
+  }
+
   let archive = out_dir + "/" + name + ".zip";
   if file_exists(archive) { remove(archive); }
   let zrc = w_pwsh_command(
@@ -689,7 +741,9 @@ fn win_main() {
   push(ref rl, "  \"compiler_version\": \"" +
        w_json_escape(compiler_version) + "\",");
   push(ref rl, "  \"smoke\": \"" + w_json_escape(smoke_output) + "\",");
-  push(ref rl, "  \"signing\": \"unsigned\"");
+  let signing_state = "unsigned";
+  if signed == 1 { signing_state = "self-signed"; }
+  push(ref rl, "  \"signing\": \"" + signing_state + "\"");
   push(ref rl, "}");
   let record_text = "";
   let rj = 0;

@@ -1,9 +1,41 @@
 # Windows code signing
 
 Status: the signing pipeline is implemented (`tools/seed/seed_pack.sd --sign`,
-`tools/seed/seed_release_windows.sd`, `tools/seed/seed_pack_test_win.sd`, `tools/seed/seed_release_test_win.sd`); the
-production credential is the remaining external dependency. This page records
-how to obtain one, with emphasis on the free open-source route.
+`tools/seed/seed_release_windows.sd`, `tools/seed/seed_pack_test_win.sd`, `tools/seed/seed_release_test_win.sd`);
+the toolchain artifact signs with `SEED_SIGN_CERT` when it is set, and
+`tools/install.ps1` offers to trust the shipped certificate. The production
+credential is the remaining external dependency. This page records how to
+obtain one, with emphasis on the free open-source route.
+
+## Alpha distribution: the self-signed release certificate
+
+Until a production certificate exists, `seed_release_toolchain_win.sd` signs
+`bin/seed.exe`, `lib/seed/seedc.exe`, `seed0.exe`, `seed_project.exe` and
+`seed_run.exe` with the certificate named by `SEED_SIGN_CERT` (its thumbprint in
+the build host's store) and writes the public certificate to
+`share/seed/seed-release-signing.cer` inside the archive. The archive's SHA-256
+in `SHA256SUMS` covers that certificate.
+
+`tools/install.ps1` checks the compiler signature after unpacking. When the
+machine does not trust the certificate yet, it explains what the certificate
+is and asks for approval; with approval it adds it to `Trusted Root` (one
+administrator prompt). That is the check Smart App Control performs, so a
+trusted chain is what lets a new user run the compiler at all. `-NoRoot` skips
+it, `-Yes` accepts unattended.
+
+Trade-offs of this model, all accepted for the alpha:
+
+- the certificate is a trust anchor on every machine that installs it, and it
+  is **not revocable** in practice; a leaked private key can sign anything for
+  every user who trusted it, so the key must stay on the release host and be
+  backed up offline;
+- the trust anchor changes when the certificate rotates, so a new release needs
+  a new approval;
+- it does not help managed machines whose policy forbids root installs, and it
+  has no macOS equivalent (Gatekeeper still requires a Developer ID and
+  notarization).
+
+To undo it on a machine: `certutil -delstore Root <thumbprint>`.
 
 ## What "production certificate" means
 
