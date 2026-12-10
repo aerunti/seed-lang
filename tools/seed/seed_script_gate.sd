@@ -151,16 +151,8 @@ fn in_list(ref xs: List[string], v: string) -> bool {
 fn allowed_sh_lang() -> List[string] {
   let xs = List[string]();
   push(ref xs, "tools/install.sh");
-  // Comparative benchmark harness restored 2026-12-09 from the pre-split
-  // tree (see docs/BENCHMARKS.md). It drives cc/rustc/go/zig/jq plus the
-  // seedc build; porting it to Seed tools is a separate slice, tracked in
-  // docs/SELF_HOSTED_TOOLCHAIN.md.
-  push(ref xs, "experiments/comparative/run.sh");
-  push(ref xs, "experiments/comparative/measure.sh");
-  push(ref xs, "experiments/comparative/report.sh");
-  push(ref xs, "experiments/comparative/controls.sh");
-  push(ref xs, "experiments/comparative/reference.sh");
-  push(ref xs, "experiments/comparative/input.sh");
+  // The comparative benchmark harness moved to the sibling
+  // ../seed-bench/comparative tree, so it is no longer a script in this repo.
   return xs;
 }
 

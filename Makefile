@@ -67,7 +67,6 @@ SEED_MACOS_LIBS_BIN := $(abspath $(BUILD_DIR)/seed_macos_libs)
 SEED_RUN_BROAD_MACOS_BIN := $(abspath $(BUILD_DIR)/seed_run_broad_macos)
 SEED_MACOS_X86_64_INTEL_BIN := $(abspath $(BUILD_DIR)/seed_macos_x86_64_intel_evidence)
 SEED_SEEDDEPS_TEST_BIN := $(abspath $(BUILD_DIR)/seed_seeddeps_test)
-SEED_LLM_BASELINE_BIN := $(abspath $(BUILD_DIR)/seed_llm_baseline)
 SEED_WIN64_DIS_BIN := $(abspath $(BUILD_DIR)/win64_dis)
 SEED_MACOS_SEEDC_BIN := $(abspath $(BUILD_DIR)/macos_seedc)
 SEED_BOOTSTRAP_DIFF_BIN := $(abspath $(BUILD_DIR)/seed_bootstrap_diff)
@@ -230,7 +229,7 @@ $(SEED_MACOS_X86_64_INTEL_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) 
 	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_INTEL_BIN))
 
-seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN) $(SEED_SHARED_LIB_BIN) $(SEED_BEGINNER_KIT_BIN) $(SEED_TEST_RUNNER_BIN) $(SEED_NEW_PROJECT_BIN) $(SEED_DOC_TOOL_BIN) $(SEED_SEEDBUILD_TEST_BIN) $(SEED_NET_BIN) $(SEED_MACOS_ARM64_SMOKE_BIN) $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_MACOS_ARM64_CORPUS_BIN) $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_MACOS_ARM64_SELFHOST_BIN) $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_MACOS_ARM64_FS_BIN) $(SEED_MACOS_ARM64_NET_BIN) $(SEED_MACOS_ARM64_FFI_BIN) $(SEED_MACOS_ARM64_TLS_BIN) $(SEED_SHARED_LIB_MACOS_BIN) $(SEED_MACOS_LIBS_BIN) $(SEED_RUN_BROAD_MACOS_BIN) $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_SEEDDEPS_TEST_BIN) $(SEED_LLM_BASELINE_BIN) $(SEED_WIN64_DIS_BIN) $(SEED_MACOS_SEEDC_BIN) $(SEED_BOOTSTRAP_DIFF_BIN) $(SEED_BOOTSTRAP_RECORD_BIN) $(SEED_BOOTSTRAP_MEM_BIN) $(SEED_SCRIPTING_TEST_BIN) $(SEED_PILOTS_TEST_BIN) $(SEED_REAL_PILOTS_TEST_BIN) $(SEED_COMPILER_REPRO_BIN) $(SEED_COMPILER_NODEPS_BIN) $(SEED_COMPILER_CHECKGATE_BIN) $(SEED_COMPILER_COLDCHAIN_BIN) $(SEED_COMPILER_SELFHOST_BIN) $(SEED_COMPILER_RUN_BIN) $(SEED_DEVTIME_BIN) $(SEED_WINDOWS_CORPUS_BIN) $(SEED_GATES_BIN) $(SEED_WINDOWS_IMPORT_PATH_BIN) $(SEED_SXS_MAJORS_BIN) $(SEED_WINDOWS_HTTP_SIGNAL_BIN) $(SEED_MACHINE_BIN) $(SEED_PACK_BIN) $(SEED_SCRIPTING_WIN_BIN) $(SEED_PACK_TEST_WIN_BIN) $(SEED_RELEASE_WINDOWS_BIN) $(SEED_RELEASE_TOOLCHAIN_WIN_BIN) $(SEED_RELEASE_MANIFEST_BIN) $(SEED_RELEASE_TEST_WIN_BIN) $(SEED_CHECK_LINKS_BIN) $(SEED_GENERATE_LLMS_BIN) $(SEED_GENERATE_LIBS_BIN) $(SEED_SYNC_DOCS_BIN) $(SEED_SCRIPT_GATE_BIN)
+seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN) $(SEED_SHARED_LIB_BIN) $(SEED_BEGINNER_KIT_BIN) $(SEED_TEST_RUNNER_BIN) $(SEED_NEW_PROJECT_BIN) $(SEED_DOC_TOOL_BIN) $(SEED_SEEDBUILD_TEST_BIN) $(SEED_NET_BIN) $(SEED_MACOS_ARM64_SMOKE_BIN) $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_MACOS_ARM64_CORPUS_BIN) $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_MACOS_ARM64_SELFHOST_BIN) $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_MACOS_ARM64_FS_BIN) $(SEED_MACOS_ARM64_NET_BIN) $(SEED_MACOS_ARM64_FFI_BIN) $(SEED_MACOS_ARM64_TLS_BIN) $(SEED_SHARED_LIB_MACOS_BIN) $(SEED_MACOS_LIBS_BIN) $(SEED_RUN_BROAD_MACOS_BIN) $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_SEEDDEPS_TEST_BIN) $(SEED_WIN64_DIS_BIN) $(SEED_MACOS_SEEDC_BIN) $(SEED_BOOTSTRAP_DIFF_BIN) $(SEED_BOOTSTRAP_RECORD_BIN) $(SEED_BOOTSTRAP_MEM_BIN) $(SEED_SCRIPTING_TEST_BIN) $(SEED_PILOTS_TEST_BIN) $(SEED_REAL_PILOTS_TEST_BIN) $(SEED_COMPILER_REPRO_BIN) $(SEED_COMPILER_NODEPS_BIN) $(SEED_COMPILER_CHECKGATE_BIN) $(SEED_COMPILER_COLDCHAIN_BIN) $(SEED_COMPILER_SELFHOST_BIN) $(SEED_COMPILER_RUN_BIN) $(SEED_WINDOWS_CORPUS_BIN) $(SEED_GATES_BIN) $(SEED_WINDOWS_IMPORT_PATH_BIN) $(SEED_SXS_MAJORS_BIN) $(SEED_WINDOWS_HTTP_SIGNAL_BIN) $(SEED_MACHINE_BIN) $(SEED_PACK_BIN) $(SEED_SCRIPTING_WIN_BIN) $(SEED_PACK_TEST_WIN_BIN) $(SEED_RELEASE_WINDOWS_BIN) $(SEED_RELEASE_TOOLCHAIN_WIN_BIN) $(SEED_RELEASE_MANIFEST_BIN) $(SEED_RELEASE_TEST_WIN_BIN) $(SEED_CHECK_LINKS_BIN) $(SEED_GENERATE_LLMS_BIN) $(SEED_GENERATE_LIBS_BIN) $(SEED_SYNC_DOCS_BIN) $(SEED_SCRIPT_GATE_BIN)
 	@echo "seed-tools: ready"
 
 # Standard tool rule: .build/<stem> builds from tools/seed/<stem>.sd over the
@@ -309,8 +308,10 @@ codegen-sse2: toolchain seed-tools
 llm-refs: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_LLM_REFS_BIN)
 
-llm-baseline: toolchain seed-tools
-	$(SEED_TOOL_ENV) $(SEED_LLM_BASELINE_BIN)
+# LLM baseline harness lives in the sibling ../seed-bench/llm tree (needs an
+# API key; never part of the gates). Corpus/results stay in tests/llm/.
+llm-baseline: toolchain
+	@if [ -f ../seed-bench/llm/seed_llm_baseline.sd ]; then env $(SEED_TOOL_ENV) $(SEED0_BIN) ../seed-bench/llm/seed_llm_baseline.sd --; else echo "llm-baseline: ../seed-bench not present (skipped)"; fi
 
 .PHONY: vendor-check macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-x86-64-libs macos-arm64-shared macos-x86-64-shared macos-arm64-gates test-native-macos test-native-macos-x86-64 gates-fast-macos gates-fast-macos-x86-64 gates-broad-macos gates-broad-macos-x86-64 symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
 
@@ -458,18 +459,21 @@ docs: toolchain seed-tools
 
 # Development-time bench (tests/devtime): builds the Seed entry and runs
 # the 22 acceptance cases plus the 100k-line check. Not a runtime benchmark.
-bench-devtime: toolchain seed-tools
-	$(SEED_TOOL_ENV) SEED_DEVTIME_BIN=$(SEED_DEVTIME_BIN) $(SEED_DEVTIME_BIN) run seed
+# Devtime harness lives in the sibling ../seed-bench/devtime tree; the cases
+# stay in tests/devtime/. It self-invokes via SEED_DEVTIME_BIN, so the target
+# compiles it on demand instead of going through the seed-tools pattern.
+bench-devtime: toolchain
+	@if [ -f ../seed-bench/devtime/seed_devtime.sd ]; then mkdir -p $(BUILD_DIR) && $(SEEDC_BIN) ../seed-bench/devtime/seed_devtime.sd $(SEED_DEVTIME_BIN) && chmod +x $(SEED_DEVTIME_BIN) && env $(SEED_TOOL_ENV) SEED_DEVTIME_BIN=$(SEED_DEVTIME_BIN) $(SEED_DEVTIME_BIN) run seed; else echo "bench-devtime: ../seed-bench not present (skipped)"; fi
 
-bench-devtime-all: toolchain seed-tools
-	$(SEED_TOOL_ENV) SEED_DEVTIME_BIN=$(SEED_DEVTIME_BIN) $(SEED_DEVTIME_BIN) run c go rust seed
+bench-devtime-all: toolchain
+	@if [ -f ../seed-bench/devtime/seed_devtime.sd ]; then mkdir -p $(BUILD_DIR) && $(SEEDC_BIN) ../seed-bench/devtime/seed_devtime.sd $(SEED_DEVTIME_BIN) && chmod +x $(SEED_DEVTIME_BIN) && env $(SEED_TOOL_ENV) SEED_DEVTIME_BIN=$(SEED_DEVTIME_BIN) $(SEED_DEVTIME_BIN) run c go rust seed; else echo "bench-devtime-all: ../seed-bench not present (skipped)"; fi
 
-# Comparative runtime bench (experiments/comparative): same program in
+# Comparative runtime bench (../seed-bench/comparative): same program in
 # C/Rust/Go/Zig/Seed, oracle-checked. Full record: make bench-compare
 # with BENCH_EXTRA="--tier all --samples 9"; default is a quick core run.
 BENCH_EXTRA ?=
 bench-compare: toolchain
-	bash experiments/comparative/run.sh --quick $(BENCH_EXTRA)
+	@if [ -f ../seed-bench/comparative/run.sh ]; then bash ../seed-bench/comparative/run.sh --quick $(BENCH_EXTRA); else echo "bench-compare: ../seed-bench not present (skipped)"; fi
 
 seedc-io: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_IO_BIN)
