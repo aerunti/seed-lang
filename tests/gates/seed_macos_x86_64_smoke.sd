@@ -1,0 +1,869 @@
+import "std.os";
+// seed_macos_x86_64_smoke.sd — M5 gate for the compiler-owned Darwin
+// x86-64 image: hello/ints/control/calls/structs/arrays/buffers/strings,
+// file I/O, TCP loopback, accept_wait_signal, libSystem FFI through the
+// bind table, pthread-backed tasks, read_dir, args(), raw syscall(), and
+// arm64+x86-64 universal binaries. On Apple Silicon the binaries run
+// through Rosetta 2; on an Intel Mac natively.
+//
+// Env: SEED_ROOT, SEEDC/SEEDC_BIN (prebuilt compiler when present).
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_HOST = "";
+let G_TIMEOUT_BIN = "";
+let G_SPID = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn base_name(path: string) -> string {
+  let i = len(path) - 1;
+  while i >= 0 && byte_at(path, i) != 47 { i = i - 1; }
+  return path[i + 1 .. len(path)];
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn kill_server() {
+  if len(G_SPID) > 0 {
+    run_sh("kill " + G_SPID + " 2>/dev/null");
+    G_SPID = "";
+  }
+}
+
+fn fatal(msg: string) {
+  errln("macos-x86-64-smoke: FAIL - " + msg);
+  err_prefixed(G_TMP + "/compile.log");
+  err_prefixed(G_TMP + "/run.err");
+  err_prefixed(G_TMP + "/srv.err");
+  err_prefixed(G_TMP + "/cli.err");
+  kill_server();
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn files_equal(a: string, b: string) -> bool {
+  return run_sh("cmp -s " + q(a) + " " + q(b)) == 0;
+}
+
+fn compile_signed(src: string, out: string) {
+  let base = base_name(src);
+  let cmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " + q(src) + " " +
+            q(out) + " macos-x86-64 >" + q(G_TMP + "/compile.log") +
+            " 2>&1";
+  if run_secs(cmd, 300) != 0 {
+    fatal(base + " did not compile");
+  }
+  if !contains(cap_sh("file " + q(out)),
+               "Mach-O 64-bit executable x86_64") {
+    fatal(base + " is not an x86-64 Mach-O");
+  }
+  let otool_out = cap_sh("otool -l " + q(out));
+  if !contains(otool_out, "LC_MAIN") {
+    fatal(base + " has no LC_MAIN");
+  }
+  if !contains(otool_out, "/usr/lib/libSystem.B.dylib") {
+    fatal(base + " does not load libSystem");
+  }
+  if !contains(otool_out, "LC_CODE_SIGNATURE") {
+    fatal(base + " has no in-writer LC_CODE_SIGNATURE");
+  }
+  let vcmd = "codesign -v " + q(out) + " >" +
+             q(G_TMP + "/codesign.log") + " 2>&1";
+  if run_secs(vcmd, 60) != 0 {
+    fatal(base + " signature is invalid");
+  }
+  chmod_x(out);
+}
+
+fn run_expect(name: string, elf: string, expected_path: string,
+              run_fail: string, cmp_fail: string) {
+  let cmd = q(elf) + " >" + q(G_TMP + "/run.out") + " 2>" +
+            q(G_TMP + "/run.err");
+  if run_secs(cmd, 120) != 0 { fatal(run_fail); }
+  if !files_equal(expected_path, G_TMP + "/run.out") {
+    errln("macos-x86-64-smoke: expected:");
+    err_prefixed(expected_path);
+    errln("macos-x86-64-smoke: got:");
+    err_prefixed(G_TMP + "/run.out");
+    fatal(cmp_fail);
+  }
+}
+
+fn run_example(name: string) {
+  compile_signed(G_ROOT + "/examples/" + name + ".sd", G_TMP + "/" + name);
+  run_expect(name, G_TMP + "/" + name,
+             G_ROOT + "/examples/" + name + ".out",
+             name + " did not run", name + " output differs");
+}
+
+fn make_fat(base: string) {
+  let src = G_TMP + "/" + base + ".sd";
+  let arm = G_TMP + "/" + base + "_arm";
+  let acmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " + q(src) +
+             " " + q(arm) + " macos-arm64 >" +
+             q(G_TMP + "/arm-compile.log") + " 2>&1";
+  if run_secs(acmd, 300) != 0 {
+    fatal(base + " arm64 slice did not compile");
+  }
+  if !contains(cap_sh("file " + q(arm)),
+               "Mach-O 64-bit executable arm64") {
+    fatal(base + " arm64 slice is not an arm64 Mach-O");
+  }
+  compile_signed(src, G_TMP + "/" + base + "_x64");
+  let fat = G_TMP + "/" + base + "_fat";
+  let lcmd = "lipo -create -output " + q(fat) + " " + q(arm) + " " +
+             q(G_TMP + "/" + base + "_x64") + " >" +
+             q(G_TMP + "/lipo.log") + " 2>&1";
+  if run_secs(lcmd, 120) != 0 {
+    fatal("lipo did not create " + base);
+  }
+  let info = cap_sh("lipo -info " + q(fat));
+  if !contains(info, "x86_64") {
+    fatal(base + " universal has no x86_64 slice");
+  }
+  if !contains(info, "arm64") {
+    fatal(base + " universal has no arm64 slice");
+  }
+  let scmd2 = "codesign --force --sign - " + q(fat) +
+              " >/dev/null 2>&1";
+  if run_secs(scmd2, 60) != 0 {
+    fatal(base + " universal could not be signed");
+  }
+  chmod_x(fat);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  if trim(cap_sh("uname -s")) != "Darwin" {
+    print("macos-x86-64-smoke: skipped (requires macOS)");
+    return;
+  }
+  let arch = trim(cap_sh("uname -m"));
+  if arch == "arm64" {
+    if run_sh("arch -x86_64 /usr/bin/true >/dev/null 2>&1") != 0 {
+      print("macos-x86-64-smoke: skipped (requires Rosetta 2 on Apple Silicon)");
+      return;
+    }
+  }
+  let tools = List[string]();
+  push(ref tools, "file");
+  push(ref tools, "otool");
+  push(ref tools, "codesign");
+  let ti = 0;
+  while ti < len(tools) {
+    let tool = get(ref tools, ti);
+    if len(which(tool)) == 0 {
+      errln("macos-x86-64-smoke: " + tool + " is required");
+      exit(1);
+    }
+    ti = ti + 1;
+  }
+
+  let template = "/tmp/seed-m5.XXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 { template = tmpdir + "/seed-m5.XXXXXX"; }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("macos-x86-64-smoke: cannot create a temporary directory");
+    exit(1);
+  }
+  find_timeout();
+
+  let mk_cmd = "make -C " + q(G_ROOT + "/bootstrap") + " seed0 >" +
+               q(G_TMP + "/bootstrap.log") + " 2>&1";
+  if run_sh(mk_cmd) != 0 {
+    errln("macos-x86-64-smoke: bootstrap failed");
+    err_prefixed(G_TMP + "/bootstrap.log");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    G_HOST = "arch -x86_64 " + q(pre);
+    if arch != "arm64" { G_HOST = q(pre); }
+  } else {
+    G_HOST = "arch -x86_64 " + q(seed0) + " " +
+             q(G_ROOT + "/compiler/seedc.sd") + " --";
+    if arch != "arm64" {
+      G_HOST = q(seed0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+    }
+  }
+
+  // On Apple Silicon the x86-64 compiler itself must run via Rosetta only
+  // when invoked through arch; seed0 is a native arm64 interpreter reading
+  // seedc.sd, so no arch wrapper is needed there. The HOST above therefore
+  // uses plain seed0/prebuilt on arm64 too when arch != arm64 check fails:
+  // restructure to keep the original semantics simple:
+  if arch == "arm64" {
+    if cold != "1" && len(pre) > 0 && file_exists(pre) {
+      G_HOST = q(pre);
+    } else {
+      G_HOST = q(seed0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+    }
+  }
+
+  run_example("01_hello");
+  run_example("02_fib");
+  run_example("03_structs");
+  run_example("04_memory_scope");
+  run_example("08_arrays");
+  run_example("09_strings");
+  run_example("24_parallel_for");
+  run_example("25_spawn");
+  run_example("26_spawn_buffer");
+  run_example("27_join_implicit");
+  run_example("35_task_lexical_scope");
+
+  write_file(G_TMP + "/taskffi.sd",
+    "extern fn abs(x: int) -> int from \"libc.so.6\";\n" +
+    "fn soma(t: int) -> int {\n" +
+    "  return t * (t - 1) / 2;\n" +
+    "}\n" +
+    "fn neg(n: int) -> int {\n" +
+    "  unsafe { return abs(0 - n); }\n" +
+    "}\n" +
+    "import \"std.os\";\nfn main() {\n" +
+    "  let a = spawn soma(100);\n" +
+    "  let b = spawn neg(5);\n" +
+    "  print(join(a));\n" +
+    "  print(join(b));\n" +
+    "}\n");
+  compile_signed(G_TMP + "/taskffi.sd", G_TMP + "/m5_taskffi");
+  write_file(G_TMP + "/taskffi.expected", "4950\n5\n");
+  run_expect("taskffi", G_TMP + "/m5_taskffi",
+             G_TMP + "/taskffi.expected",
+             "spawn+FFI program did not run",
+             "spawn+FFI output differs");
+
+  run_sh("mkdir -p " + q(G_TMP + "/io"));
+  write_file(G_TMP + "/files.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  write_file(\"m5_files.txt\", \"seed x64 files\\n\");\n" +
+    "  let s = read_file(\"m5_files.txt\");\n" +
+    "  print(len(s));\n" +
+    "  print(s);\n" +
+    "}\n");
+  compile_signed(G_TMP + "/files.sd", G_TMP + "/m5_files");
+  let files_cmd = "cd " + q(G_TMP + "/io") + " && " +
+                  q(G_TMP + "/m5_files") + " >" +
+                  q(G_TMP + "/files.out") + " 2>" +
+                  q(G_TMP + "/run.err");
+  if run_secs(files_cmd, 60) != 0 {
+    fatal("file I/O program did not run");
+  }
+  write_file(G_TMP + "/files.expected", "15\nseed x64 files\n\n");
+  if !files_equal(G_TMP + "/files.expected", G_TMP + "/files.out") {
+    errln("macos-x86-64-smoke: file expected:");
+    err_prefixed(G_TMP + "/files.expected");
+    errln("macos-x86-64-smoke: file got:");
+    err_prefixed(G_TMP + "/files.out");
+    fatal("file I/O output differs");
+  }
+
+  write_file(G_TMP + "/ffi.sd",
+    "extern fn abs(x: int) -> int from \"libc.so.6\";\n" +
+    "import \"std.os\";\nfn main() {\n" +
+    "  unsafe { print(abs(0 - 7)); }\n" +
+    "}\n");
+  compile_signed(G_TMP + "/ffi.sd", G_TMP + "/m5_ffi");
+  if !contains(cap_sh("otool -l " + q(G_TMP + "/m5_ffi")),
+               "LC_DYLD_INFO_ONLY") {
+    fatal("the FFI program has no LC_DYLD_INFO_ONLY");
+  }
+  write_file(G_TMP + "/ffi.expected", "7\n");
+  run_expect("ffi", G_TMP + "/m5_ffi", G_TMP + "/ffi.expected",
+             "FFI program did not run", "FFI output differs");
+
+  // Multi-dylib FFI (parity with the arm64 writer): libcrypto/libssl
+  // externs load their Homebrew dylibs as extra LC_LOAD_DYLIB ordinals
+  // instead of dying at compile time. The image checks always run; the
+  // program runs only where the dylibs are installed.
+  write_file(G_TMP + "/ffi_multi.sd",
+    "extern fn abs(x: int) -> int from \"libc.so.6\";\n" +
+    "extern fn OpenSSL_version_num() -> int from \"libcrypto.so.3\";\n" +
+    "extern fn TLS_client_method() -> int from \"libssl.so.3\";\n" +
+    "import \"std.os\";\nfn main() {\n" +
+    "  let a = 0;\n" +
+    "  let v = 0;\n" +
+    "  let m = 0;\n" +
+    "  unsafe {\n" +
+    "    a = abs(0 - 7);\n" +
+    "    v = OpenSSL_version_num();\n" +
+    "    m = TLS_client_method();\n" +
+    "  }\n" +
+    "  if a != 7 { die(\"abs\"); }\n" +
+    "  print(v > 0);\n" +
+    "  print(m != 0);\n" +
+    "}\n");
+  compile_signed(G_TMP + "/ffi_multi.sd", G_TMP + "/m5_ffi_multi");
+  let multi_loads = cap_sh("otool -l " + q(G_TMP + "/m5_ffi_multi"));
+  if !contains(multi_loads, "libcrypto") ||
+     !contains(multi_loads, "libssl") {
+    fatal("multi-dylib FFI program does not load libcrypto/libssl");
+  }
+  if file_exists("/usr/local/opt/openssl@3/lib/libssl.3.dylib") ||
+     file_exists("/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib") {
+    write_file(G_TMP + "/ffi_multi.expected", "true\ntrue\n");
+    run_expect("ffi_multi", G_TMP + "/m5_ffi_multi",
+               G_TMP + "/ffi_multi.expected",
+               "multi-dylib FFI program did not run",
+               "multi-dylib FFI output differs");
+  }
+
+  write_file(G_TMP + "/syscall.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  let b = buffer(64);\n" +
+    "  let s = \"examples/01_hello.sd\";\n" +
+    "  let i = 0;\n" +
+    "  while i < len(s) {\n" +
+    "    b[i] = byte_at(s, i);\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  b[i] = 0;\n" +
+    "  unsafe {\n" +
+    "    let fd = syscall(2, bytes_ptr(b), 0, 0, 0, 0, 0);\n" +
+    "    print(fd >= 0);\n" +
+    "    print(syscall(3, fd, 0, 0, 0, 0, 0));\n" +
+    "    print(syscall(150, 0, 0, 0, 0, 0, 0));\n" +
+    "  }\n" +
+    "}\n");
+  compile_signed(G_TMP + "/syscall.sd", G_TMP + "/m5_syscall");
+  write_file(G_TMP + "/syscall.expected", "true\n0\n-38\n");
+  run_expect("syscall", G_TMP + "/m5_syscall",
+             G_TMP + "/syscall.expected",
+             "raw syscall program did not run",
+             "raw syscall output differs");
+
+  run_sh("mkdir -p " + q(G_TMP + "/rd"));
+  write_file(G_TMP + "/rd/a.txt", "abc");
+  write_file(G_TMP + "/rd/b.txt", "");
+  write_file(G_TMP + "/readdir.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  match read_dir(\"" + G_TMP + "/rd\") {\n" +
+    "    Result.Ok(s) => { print(s); }\n" +
+    "    Result.Err(e) => { print(\"err\"); }\n" +
+    "  }\n" +
+    "}\n");
+  compile_signed(G_TMP + "/readdir.sd", G_TMP + "/m5_readdir");
+  write_file(G_TMP + "/readdir.expected", "b.txt\t0\tf\na.txt\t3\tf\n\n");
+  run_expect("readdir", G_TMP + "/m5_readdir",
+             G_TMP + "/readdir.expected",
+             "read_dir program did not run",
+             "read_dir output differs");
+
+  write_file(G_TMP + "/grow.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  let b = buffer(100000000);\n" +
+    "  b[0] = 65;\n" +
+    "  b[99999999] = 66;\n" +
+    "  print(len(b));\n" +
+    "  print(b[0]);\n" +
+    "  print(b[99999999]);\n" +
+    "}\n");
+  compile_signed(G_TMP + "/grow.sd", G_TMP + "/m5_grow");
+  write_file(G_TMP + "/grow.expected", "100000000\n65\n66\n");
+  run_expect("grow", G_TMP + "/m5_grow", G_TMP + "/grow.expected",
+             "arena-growth program did not run",
+             "arena-growth output differs");
+
+  // TCP loopback: two processes
+  let port = to_int(trim(cap_sh("echo $((41000 + $(date +%s) % 8000))")),
+                    41000);
+  write_file(G_TMP + "/server.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  match net_listen(" + str(port) + ") {\n" +
+    "    Result.Ok(l) => {\n" +
+    "      match net_accept(l) {\n" +
+    "        Result.Ok(c) => {\n" +
+    "          print(net_read(c, 16));\n" +
+    "          match net_try_write(c, \"pong\") {\n" +
+    "            Result.Ok(w) => { print(w); }\n" +
+    "            Result.Err(e) => { print(0 - 1); }\n" +
+    "          }\n" +
+    "        }\n" +
+    "        Result.Err(e) => { print(0 - 2); }\n" +
+    "      }\n" +
+    "    }\n" +
+    "    Result.Err(e) => { print(0 - 3); }\n" +
+    "  }\n" +
+    "}\n");
+  write_file(G_TMP + "/client.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  match net_connect(" + str(port) + ") {\n" +
+    "    Result.Ok(f) => {\n" +
+    "      match net_try_write(f, \"ping\") {\n" +
+    "        Result.Ok(w) => { print(w); }\n" +
+    "        Result.Err(e) => { print(0 - 1); }\n" +
+    "      }\n" +
+    "      print(net_read(f, 16));\n" +
+    "    }\n" +
+    "    Result.Err(e) => { print(0 - 2); }\n" +
+    "  }\n" +
+    "}\n");
+  compile_signed(G_TMP + "/server.sd", G_TMP + "/m5_server");
+  compile_signed(G_TMP + "/client.sd", G_TMP + "/m5_client");
+  let srv_pidf = G_TMP + "/srv.pid";
+  run_sh("nohup " + q(G_TMP + "/m5_server") + " >" +
+         q(G_TMP + "/srv.out") + " 2>" + q(G_TMP + "/srv.err") +
+         " & echo $! >" + q(srv_pidf));
+  G_SPID = trim(read_or_empty(srv_pidf));
+  run_sh("sleep 1");
+  let cli_cmd = q(G_TMP + "/m5_client") + " >" + q(G_TMP + "/cli.out") +
+                " 2>" + q(G_TMP + "/cli.err");
+  if run_secs(cli_cmd, 60) != 0 {
+    kill_server();
+    fatal("socket client did not run");
+  }
+  let wi = 0;
+  while wi < 100 && run_sh("kill -0 " + G_SPID + " 2>/dev/null") == 0 {
+    run_sh("sleep 0.1");
+    wi = wi + 1;
+  }
+  kill_server();
+  write_file(G_TMP + "/srv.expected", "ping\n4\n");
+  write_file(G_TMP + "/cli.expected", "4\npong\n");
+  if !files_equal(G_TMP + "/srv.expected", G_TMP + "/srv.out") {
+    fatal("socket server output differs");
+  }
+  if !files_equal(G_TMP + "/cli.expected", G_TMP + "/cli.out") {
+    fatal("socket client output differs");
+  }
+
+  // net_accept_wait_signal on listener, control fd and signal fd
+  let sigp = port + 20;
+  write_file(G_TMP + "/sigwait.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  match net_listen(" + str(sigp) + ") {\n" +
+    "    Result.Ok(l) => {\n" +
+    "      match net_listen(" + str(sigp + 1) + ") {\n" +
+    "        Result.Ok(ctl) => {\n" +
+    "          match net_listen(" + str(sigp + 2) + ") {\n" +
+    "            Result.Ok(sig) => {\n" +
+    "              let sfd = 0;\n" +
+    "              unsafe { sfd = file_fd(sig); }\n" +
+    "              match net_connect(" + str(sigp) + ") {\n" +
+    "                Result.Ok(c) => {\n" +
+    "                  match net_try_write(c, \"hi\") {\n" +
+    "                    Result.Ok(w) => { }\n" +
+    "                    Result.Err(e) => { print(0 - 11); }\n" +
+    "                  }\n" +
+    "                  match net_accept_wait_signal(l, ctl, sfd) {\n" +
+    "                    Result.Ok(conn) => { print(net_read(conn, 16)); close(conn); }\n" +
+    "                    Result.Err(e) => { print(0 - 1); }\n" +
+    "                  }\n" +
+    "                  close(c);\n" +
+    "                }\n" +
+    "                Result.Err(e) => { print(0 - 2); }\n" +
+    "              }\n" +
+    "              match net_connect(" + str(sigp + 1) + ") {\n" +
+    "                Result.Ok(c2) => {\n" +
+    "                  match net_accept_wait_signal(l, ctl, sfd) {\n" +
+    "                    Result.Ok(x) => { print(0 - 3); close(x); }\n" +
+    "                    Result.Err(e) => { print(e); }\n" +
+    "                  }\n" +
+    "                  match net_accept(ctl) {\n" +
+    "                    Result.Ok(drain) => { close(drain); }\n" +
+    "                    Result.Err(e) => { print(0 - 12); }\n" +
+    "                  }\n" +
+    "                  close(c2);\n" +
+    "                }\n" +
+    "                Result.Err(e) => { print(0 - 4); }\n" +
+    "              }\n" +
+    "              match net_connect(" + str(sigp + 2) + ") {\n" +
+    "                Result.Ok(c3) => {\n" +
+    "                  match net_accept_wait_signal(l, ctl, sfd) {\n" +
+    "                    Result.Ok(x) => { print(0 - 5); close(x); }\n" +
+    "                    Result.Err(e) => { print(e); }\n" +
+    "                  }\n" +
+    "                  close(c3);\n" +
+    "                }\n" +
+    "                Result.Err(e) => { print(0 - 6); }\n" +
+    "              }\n" +
+    "              close(sig);\n" +
+    "            }\n" +
+    "            Result.Err(e) => { print(0 - 7); }\n" +
+    "          }\n" +
+    "          close(ctl);\n" +
+    "        }\n" +
+    "        Result.Err(e) => { print(0 - 8); }\n" +
+    "      }\n" +
+    "      close(l);\n" +
+    "    }\n" +
+    "    Result.Err(e) => { print(0 - 9); }\n" +
+    "  }\n" +
+    "}\n");
+  compile_signed(G_TMP + "/sigwait.sd", G_TMP + "/m5_sigwait");
+  write_file(G_TMP + "/sigwait.expected", "hi\n-1\n-1\n");
+  run_expect("sigwait", G_TMP + "/m5_sigwait",
+             G_TMP + "/sigwait.expected",
+             "net_accept_wait_signal program did not run",
+             "net_accept_wait_signal output differs");
+
+  // universal binaries (arm64 host with lipo only)
+  let universal = "universal binaries skipped (needs arm64 + lipo)";
+  if arch == "arm64" && len(which("lipo")) > 0 {
+    write_file(G_TMP + "/hello.sd",
+               read_file(G_ROOT + "/examples/01_hello.sd"));
+    make_fat("hello");
+    run_expect("hello_fat", G_TMP + "/hello_fat",
+               G_ROOT + "/examples/01_hello.out",
+               "universal hello did not run",
+               "universal hello output differs");
+
+    write_file(G_TMP + "/spawn.sd",
+               read_file(G_ROOT + "/examples/25_spawn.sd"));
+    make_fat("spawn");
+    run_expect("uspawn", G_TMP + "/spawn_fat",
+               G_ROOT + "/examples/25_spawn.out",
+               "universal spawn program did not run",
+               "universal spawn output differs");
+
+    write_file(G_TMP + "/spawnbuf.sd",
+               read_file(G_ROOT + "/examples/26_spawn_buffer.sd"));
+    make_fat("spawnbuf");
+    run_expect("uspawnbuf", G_TMP + "/spawnbuf_fat",
+               G_ROOT + "/examples/26_spawn_buffer.out",
+               "universal bytes-task program did not run",
+               "universal bytes-task output differs");
+
+    write_file(G_TMP + "/ufile.sd",
+      "import \"std.os\";\nfn main() {\n" +
+      "  write_file(\"uni.txt\", \"universal file\\n\");\n" +
+      "  let s = read_file(\"uni.txt\");\n" +
+      "  print(len(s));\n" +
+      "  print(s);\n" +
+      "}\n");
+    make_fat("ufile");
+    run_sh("mkdir -p " + q(G_TMP + "/uni"));
+    let ucmd = "cd " + q(G_TMP + "/uni") + " && " +
+               q(G_TMP + "/ufile_fat") + " >" +
+               q(G_TMP + "/ufile.out") + " 2>" + q(G_TMP + "/run.err");
+    if run_secs(ucmd, 60) != 0 {
+      fatal("universal file program did not run");
+    }
+    write_file(G_TMP + "/ufile.expected", "15\nuniversal file\n\n");
+    if !files_equal(G_TMP + "/ufile.expected", G_TMP + "/ufile.out") {
+      fatal("universal file output differs");
+    }
+
+    let port2 = port + 1;
+    write_file(G_TMP + "/uloop.sd",
+      "import \"std.os\";\nfn main() {\n" +
+      "  let address = buffer(4);\n" +
+      "  address[0] = 127;\n" +
+      "  address[3] = 1;\n" +
+      "  match net_listen(address, " + str(port2) + ") {\n" +
+      "    Result.Ok(listener) => {\n" +
+      "      match net_connect(address, " + str(port2) + ") {\n" +
+      "        Result.Ok(client) => {\n" +
+      "          match net_accept(listener) {\n" +
+      "            Result.Ok(server) => {\n" +
+      "              let sent = write(client, \"ping\");\n" +
+      "              if sent != 4 { die(\"short write\"); }\n" +
+      "              print(net_read(server, 4));\n" +
+      "              close(server);\n" +
+      "            }\n" +
+      "            Result.Err(e) => { die(\"accept: \" + e); }\n" +
+      "          }\n" +
+      "          close(client);\n" +
+      "        }\n" +
+      "        Result.Err(e) => { die(\"connect: \" + e); }\n" +
+      "      }\n" +
+      "      close(listener);\n" +
+      "    }\n" +
+      "    Result.Err(e) => { die(\"listen: \" + e); }\n" +
+      "  }\n" +
+      "}\n");
+    make_fat("uloop");
+    write_file(G_TMP + "/uloop.expected", "ping\n");
+    run_expect("uloop", G_TMP + "/uloop_fat",
+               G_TMP + "/uloop.expected",
+               "universal loopback socket program did not run",
+               "universal loopback socket output differs");
+    universal = "universal hello+spawn+bytes+file+socket";
+  }
+
+  let check_cmd = "cd " + q(G_ROOT) + " && " + G_HOST +
+                  " --check " + q(G_ROOT + "/examples/01_hello.sd") +
+                  " >" + q(G_TMP + "/check.log") + " 2>&1";
+  if run_secs(check_cmd, 300) != 0 {
+    fatal("the checker path regressed");
+  }
+
+  run_sh("mkdir -p " + q(G_TMP + "/beneath/root/sub") + " " +
+         q(G_TMP + "/beneath/outside"));
+  write_file(G_TMP + "/beneath/root/ok.txt", "inside\n");
+  write_file(G_TMP + "/beneath/root/sub/nested.txt", "nested\n");
+  write_file(G_TMP + "/beneath/outside/secret.txt", "secret\n");
+  run_sh("ln -s " + q(G_TMP + "/beneath/outside/secret.txt") + " " +
+         q(G_TMP + "/beneath/root/escape"));
+  run_sh("ln -s " + q(G_TMP + "/beneath/outside") + " " +
+         q(G_TMP + "/beneath/root/escdir"));
+  let broot = G_TMP + "/beneath/root";
+  let beneath_head = "import \"std.os\";\nfn main() {\n";
+  let beneath_mid1 = "  match try_read_file_beneath(\"" + broot +
+                     "\", \"ok.txt\") {\n" +
+                     "    Result.Ok(s) => { print(len(s)); print(s); }\n" +
+                     "    Result.Err(e) => { print(\"err\"); }\n" +
+                     "  }\n" +
+                     "  match try_read_file_beneath(\"" + broot +
+                     "\", \"sub/nested.txt\") {\n" +
+                     "    Result.Ok(s) => { print(len(s)); print(s); }\n" +
+                     "    Result.Err(e) => { print(\"err\"); }\n" +
+                     "  }\n";
+  let beneath_blocked = "";
+  let rels = List[string]();
+  push(ref rels, "../outside/secret.txt");
+  push(ref rels, "/etc/hosts");
+  push(ref rels, "escape");
+  push(ref rels, "escdir/secret.txt");
+  let rbi = 0;
+  while rbi < len(rels) {
+    beneath_blocked = beneath_blocked +
+      "  match try_read_file_beneath(\"" + broot + "\", \"" +
+      get(ref rels, rbi) + "\") {\n" +
+      "    Result.Ok(s) => { print(\"LEAK\"); }\n" +
+      "    Result.Err(e) => { print(\"blocked\"); }\n" +
+      "  }\n";
+    rbi = rbi + 1;
+  }
+  write_file(G_TMP + "/beneath.sd",
+             beneath_head + beneath_mid1 + beneath_blocked + "}\n");
+  compile_signed(G_TMP + "/beneath.sd", G_TMP + "/m5_beneath");
+  write_file(G_TMP + "/beneath.expected",
+             "7\ninside\n\n7\nnested\n\nblocked\nblocked\nblocked\nblocked\n");
+  let brc = run_secs(q(G_TMP + "/m5_beneath") + " >" +
+                     q(G_TMP + "/beneath.out") + " 2>" +
+                     q(G_TMP + "/run.err"), 60);
+  if brc != 0 {
+    fatal("beneath program did not run");
+  }
+  if !files_equal(G_TMP + "/beneath.expected",
+                  G_TMP + "/beneath.out") {
+    errln("macos-x86-64-smoke: beneath expected:");
+    err_prefixed(G_TMP + "/beneath.expected");
+    errln("macos-x86-64-smoke: beneath got:");
+    err_prefixed(G_TMP + "/beneath.out");
+    fatal("try_read_file_beneath output differs");
+  }
+
+  write_file(G_TMP + "/args.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "  let a = args();\n" +
+    "  print(len(a));\n" +
+    "  print(get(ref a, 0));\n" +
+    "  print(get(ref a, 1));\n" +
+    "}\n");
+  compile_signed(G_TMP + "/args.sd", G_TMP + "/m5_args");
+  let args_cmd = q(G_TMP + "/m5_args") + " alpha beta >" +
+                 q(G_TMP + "/args.out") + " 2>" +
+                 q(G_TMP + "/run.err");
+  if run_secs(args_cmd, 60) != 0 {
+    fatal("args() program did not run");
+  }
+  write_file(G_TMP + "/args.expected", "2\nalpha\nbeta\n");
+  if !files_equal(G_TMP + "/args.expected", G_TMP + "/args.out") {
+    fatal("args() output differs");
+  }
+
+  print("macos-x86-64-smoke: ok (01_hello, 02_fib, 03_structs, 04_memory_scope, 08_arrays, 09_strings, file I/O, arena growth, TCP loopback, FFI abs/bind table, tasks (int/bytes/parallel for), raw syscall, accept_wait_signal, read_dir, args, beneath, " +
+        universal +
+        ", load commands, in-writer signature, checker, multi-dylib FFI)");
+  remove_tree(G_TMP);
+}

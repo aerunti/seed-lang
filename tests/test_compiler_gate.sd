@@ -1,6 +1,6 @@
 // test_compiler_gate.sd — a positive case failing under the goldens oracle cannot
 // approve the gate. This control executes the Seed compiler runner
-// (tools/seed/seed_compiler_run.sd, built as .build/seed_compiler_run) with
+// (tests/gates/seed_compiler_run.sd, built as .build/seed_compiler_run) with
 // a deliberately failing corpus (tests/compiler/gate_failure.sd, selected
 // only via COMPILER_CORPUS) and checks both the exit status and the exact
 // diagnostic.

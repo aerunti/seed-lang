@@ -1,0 +1,722 @@
+import "std.os";
+// seed_gates.sd — Windows gate runner (port of tests/gates.ps1).
+//
+// Builds seedc.exe through seed0 + seedbuild.sd when no --seed0 is
+// given, builds the stage-0 interpreter with gcc when seed0.exe is
+// missing, then runs the Windows gates in the .ps1's order: import
+// paths, stage-0 differential, PE corpus (compiled tool), HTTP
+// signal + adoption, shared library, sxs majors, and (unless
+// skipped) packaging/release/machine. The remaining .ps1 sub-gates
+// are invoked through pwsh until their own slices port them.
+//
+//   seed_gates [--seed0 PATH] [--cache DIR] [--skip-diff]
+//              [--skip-corpus] [--skip-http-signal] [--no-instructions]
+//              [--skip-installer] [--no-machine-elevate]
+//
+// Env: SEED_ROOT (default ".").
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_SEED0 = "";
+let G_CACHE = "";
+let G_SKIP_DIFF = 0;
+let G_SKIP_CORPUS = 0;
+let G_SKIP_HTTP = 0;
+let G_NO_INSTRUCTIONS = 0;
+let G_SKIP_INSTALLER = 0;
+let G_NO_MACHINE_ELEVATE = 0;
+let G_PWSH = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn errln_win(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    errln_win(msg);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = split_char(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = replace_all(trim(get(ref dirs, i)), "\\", "/");
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn find_pwsh() -> string {
+  let found = find_in_path("pwsh.exe");
+  if len(found) > 0 { return found; }
+  let local = env("LOCALAPPDATA");
+  if len(local) > 0 {
+    // The WindowsApps entry is a 0-byte execution alias: file_exists
+    // cannot see it, but CreateProcess launches it fine.
+    return replace_all(local, "\\", "/") +
+           "/Microsoft/WindowsApps/pwsh.exe";
+  }
+  return "pwsh";
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+// Runs a command inheriting stdout/stderr (like `& ...` in the .ps1).
+fn run_stream(ref argv: List[string]) -> int {
+  return proc_run(argv);
+}
+
+fn run_gate(name: string, script: string, ref extra: List[string],
+            ref failures: List[string]) {
+  print("gates: " + name);
+  let a = List[string]();
+  push(ref a, G_PWSH);
+  push(ref a, "-NoProfile");
+  push(ref a, "-ExecutionPolicy");
+  push(ref a, "Bypass");
+  push(ref a, "-File");
+  push(ref a, script);
+  let i = 0;
+  while i < len(extra) {
+    push(ref a, get(ref extra, i));
+    i = i + 1;
+  }
+  let rc = run_stream(ref a);
+  if rc != 0 {
+    push(ref failures, name + " (exit " + str(rc) + ")");
+  }
+}
+
+fn is_dir(path: string) -> bool {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return true; }
+      return true;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return false; }
+      return false;
+    }
+  }
+}
+
+fn main() {
+  G_PWSH = find_pwsh();
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let i = 0;
+  while i < len(all) {
+    let a = get(ref all, i);
+    if a == "--seed0" && i + 1 < len(all) {
+      G_SEED0 = slash(get(ref all, i + 1));
+      i = i + 2;
+    } else if a == "--cache" && i + 1 < len(all) {
+      G_CACHE = slash(get(ref all, i + 1));
+      i = i + 2;
+    } else if a == "--skip-diff" {
+      G_SKIP_DIFF = 1;
+      i = i + 1;
+    } else if a == "--skip-corpus" {
+      G_SKIP_CORPUS = 1;
+      i = i + 1;
+    } else if a == "--skip-http-signal" {
+      G_SKIP_HTTP = 1;
+      i = i + 1;
+    } else if a == "--no-instructions" {
+      G_NO_INSTRUCTIONS = 1;
+      i = i + 1;
+    } else if a == "--skip-installer" {
+      G_SKIP_INSTALLER = 1;
+      i = i + 1;
+    } else if a == "--no-machine-elevate" {
+      G_NO_MACHINE_ELEVATE = 1;
+      i = i + 1;
+    } else {
+      errln("usage: seed_gates [--seed0 PATH] [--cache DIR] [--skip-diff] [--skip-corpus] [--skip-http-signal] [--no-instructions] [--skip-installer] [--no-machine-elevate]");
+      exit(2);
+    }
+  }
+
+  let seedc = G_ROOT + "/.build/seedc.exe";
+
+  if len(G_SEED0) == 0 {
+    G_SEED0 = G_ROOT + "/bootstrap/seed0.exe";
+    let a = List[string]();
+    push(ref a, G_SEED0);
+    push(ref a, G_ROOT + "/tools/seed/seedbuild.sd");
+    push(ref a, "--");
+    push(ref a, "build");
+    push(ref a, G_ROOT + "/compiler/seedc.sd");
+    push(ref a, "--out");
+    push(ref a, seedc);
+    if len(G_CACHE) > 0 {
+      push(ref a, "--cache");
+      push(ref a, G_CACHE);
+    }
+    let old_cwd = cwd();
+    chdir(G_ROOT);
+    let rc = run_stream(ref a);
+    chdir(old_cwd);
+    if rc != 0 || !file_exists(seedc) {
+      errln("gates: the compiler build failed");
+      exit(1);
+    }
+  }
+
+  if !file_exists(G_SEED0) {
+    let gcc = find_in_path("gcc.exe");
+    if len(gcc) == 0 {
+      errln("gates: seed0 not found and gcc is not on PATH; see docs/WINDOWS.md");
+      exit(1);
+    }
+    print("gates: building the stage-0 interpreter");
+    let bootstrap = G_ROOT + "/bootstrap";
+    let a = List[string]();
+    push(ref a, gcc);
+    push(ref a, "-std=c11");
+    push(ref a, "-O2");
+    push(ref a, "-Wall");
+    push(ref a, "-Wextra");
+    push(ref a, "-I");
+    push(ref a, bootstrap);
+    push(ref a, "-o");
+    push(ref a, G_SEED0);
+    match read_dir(bootstrap) {
+      Result.Ok(text) => {
+        let ls = split_lines(text);
+        let li = 0;
+        while li < len(ls) {
+          let l = get(ref ls, li);
+          let tab = index_of_sub(l, "\t", 0);
+          let name = l;
+          if tab > 0 { name = l[0 .. tab]; }
+          let n = len(name);
+          if n > 2 && name[n - 2 .. n] == ".c" {
+            push(ref a, bootstrap + "/" + name);
+          }
+          li = li + 1;
+        }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { }
+      }
+    }
+    let old_cwd2 = cwd();
+    chdir(G_ROOT);
+    let rc2 = run_stream(ref a);
+    chdir(old_cwd2);
+    if rc2 != 0 || !file_exists(G_SEED0) {
+      errln("gates: the stage-0 build failed");
+      exit(1);
+    }
+  }
+
+  let failures = List[string]();
+  let no_args = List[string]();
+  let seedc_args = List[string]();
+  push(ref seedc_args, "-Seedc");
+  push(ref seedc_args, seedc);
+
+  {
+    print("gates: Windows import paths (backslash)");
+    let imp_exe = G_ROOT + "/.build/seed_windows_import_path.exe";
+    let imp_ok = 1;
+    if !file_exists(imp_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tests/gates/seed_windows_import_path.sd");
+      push(ref a, imp_exe);
+      push(ref a, "windows");
+      let old_cwd_i = cwd();
+      chdir(G_ROOT);
+      let rc_i = run_stream(ref a);
+      chdir(old_cwd_i);
+      if rc_i != 0 || !file_exists(imp_exe) { imp_ok = 0; }
+    }
+    if imp_ok == 0 {
+      push(ref failures, "Windows import paths (backslash) (windows import path tool build failed)");
+    } else {
+      let ia = List[string]();
+      push(ref ia, imp_exe);
+      push(ref ia, "--seedc");
+      push(ref ia, seedc);
+      let old_cwd_i2 = cwd();
+      chdir(G_ROOT);
+      let rc_i2 = run_stream(ref ia);
+      chdir(old_cwd_i2);
+      if rc_i2 != 0 {
+        push(ref failures, "Windows import paths (backslash) (exit " + str(rc_i2) + ")");
+      }
+    }
+  }
+
+  if G_SKIP_DIFF == 0 {
+    print("gates: stage-0 differential");
+    let diff_exe = G_ROOT + "/.build/seed_bootstrap_diff.exe";
+    let diff_ok = 1;
+    if !file_exists(diff_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tests/gates/seed_bootstrap_diff.sd");
+      push(ref a, diff_exe);
+      push(ref a, "windows");
+      let old_cwd_d = cwd();
+      chdir(G_ROOT);
+      let rc_d = run_stream(ref a);
+      chdir(old_cwd_d);
+      if rc_d != 0 || !file_exists(diff_exe) { diff_ok = 0; }
+    }
+    if diff_ok == 0 {
+      push(ref failures, "stage-0 differential (stage-0 differential tool build failed)");
+    } else {
+      let da = List[string]();
+      push(ref da, diff_exe);
+      push(ref da, "--seed0");
+      push(ref da, G_SEED0);
+      let old_cwd_d2 = cwd();
+      chdir(G_ROOT);
+      let rc_d2 = run_stream(ref da);
+      chdir(old_cwd_d2);
+      if rc_d2 != 0 {
+        push(ref failures, "stage-0 differential (exit " + str(rc_d2) + ")");
+      }
+    }
+  }
+
+  if G_SKIP_CORPUS == 0 {
+    print("gates: Windows PE corpus");
+    let corpus_exe = G_ROOT + "/.build/seed_windows_corpus.exe";
+    let corpus_ok = 1;
+    if !file_exists(corpus_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tests/gates/seed_windows_corpus.sd");
+      push(ref a, corpus_exe);
+      push(ref a, "windows");
+      let old_cwd3 = cwd();
+      chdir(G_ROOT);
+      let rc3 = run_stream(ref a);
+      chdir(old_cwd3);
+      if rc3 != 0 || !file_exists(corpus_exe) { corpus_ok = 0; }
+    }
+    if corpus_ok == 0 {
+      // Mirror the .ps1 throw caught by Invoke-Gate.
+      push(ref failures, "Windows PE corpus (windows corpus tool build failed)");
+    } else {
+      let ca = List[string]();
+      push(ref ca, corpus_exe);
+      push(ref ca, "--seed0");
+      push(ref ca, G_SEED0);
+      if G_NO_INSTRUCTIONS == 0 {
+        if len(find_in_path("objdump.exe")) > 0 {
+          push(ref ca, "--check-instructions");
+        } else {
+          print("gates: objdump not found; corpus runs without -CheckInstructions");
+        }
+      }
+      let old_cwd4 = cwd();
+      chdir(G_ROOT);
+      let rc4 = run_stream(ref ca);
+      chdir(old_cwd4);
+      if rc4 != 0 {
+        push(ref failures, "Windows PE corpus (exit " + str(rc4) + ")");
+      }
+    }
+  }
+
+  if G_SKIP_HTTP == 0 {
+    print("gates: HTTP signal integration");
+    let hs_exe = G_ROOT + "/.build/seed_windows_http_signal.exe";
+    let hs_ok = 1;
+    if !file_exists(hs_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tests/gates/seed_windows_http_signal.sd");
+      push(ref a, hs_exe);
+      push(ref a, "windows");
+      let old_cwd_h = cwd();
+      chdir(G_ROOT);
+      let rc_h = run_stream(ref a);
+      chdir(old_cwd_h);
+      if rc_h != 0 || !file_exists(hs_exe) { hs_ok = 0; }
+    }
+    if hs_ok == 0 {
+      push(ref failures, "HTTP signal integration (HTTP signal tool build failed)");
+    } else {
+      let ha = List[string]();
+      push(ref ha, hs_exe);
+      let old_cwd_h2 = cwd();
+      chdir(G_ROOT);
+      let rc_h2 = run_stream(ref ha);
+      chdir(old_cwd_h2);
+      if rc_h2 != 0 {
+        push(ref failures, "HTTP signal integration (exit " + str(rc_h2) + ")");
+      }
+    }
+    {
+      print("gates: HTTP adoption (containers + alias)");
+      let ha_exe = G_ROOT + "/.build/seed_http_adoption.exe";
+      let ha_ok = 1;
+      if !file_exists(ha_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tests/gates/seed_http_adoption.sd");
+        push(ref a, ha_exe);
+        push(ref a, "windows");
+        let old_cwd_a = cwd();
+        chdir(G_ROOT);
+        let rc_a = run_stream(ref a);
+        chdir(old_cwd_a);
+        if rc_a != 0 || !file_exists(ha_exe) { ha_ok = 0; }
+      }
+      if ha_ok == 0 {
+        push(ref failures, "HTTP adoption (containers + alias) (HTTP adoption tool build failed)");
+      } else {
+        let aa = List[string]();
+        push(ref aa, ha_exe);
+        push(ref aa, seedc);
+        let old_cwd_a2 = cwd();
+        chdir(G_ROOT);
+        let rc_a2 = run_stream(ref aa);
+        chdir(old_cwd_a2);
+        if rc_a2 != 0 {
+          push(ref failures, "HTTP adoption (containers + alias) (exit " + str(rc_a2) + ")");
+        }
+      }
+    }
+  }
+
+  {
+    print("gates: shared library (PE DLL)");
+    let sl_exe = G_ROOT + "/.build/seed_shared_lib.exe";
+    let sl_ok = 1;
+    if !file_exists(sl_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tests/gates/seed_shared_lib.sd");
+      push(ref a, sl_exe);
+      push(ref a, "windows");
+      let old_cwd_s = cwd();
+      chdir(G_ROOT);
+      let rc_s = run_stream(ref a);
+      chdir(old_cwd_s);
+      if rc_s != 0 || !file_exists(sl_exe) { sl_ok = 0; }
+    }
+    if sl_ok == 0 {
+      push(ref failures, "shared library (PE DLL) (shared library tool build failed)");
+    } else {
+      let sa = List[string]();
+      push(ref sa, sl_exe);
+      push(ref sa, "--seedc");
+      push(ref sa, seedc);
+      let old_cwd_s2 = cwd();
+      chdir(G_ROOT);
+      let rc_s2 = run_stream(ref sa);
+      chdir(old_cwd_s2);
+      if rc_s2 != 0 {
+        push(ref failures, "shared library (PE DLL) (exit " + str(rc_s2) + ")");
+      }
+    }
+  }
+
+  {
+    print("gates: Windows sxs majors");
+    let sx_exe = G_ROOT + "/.build/seed_sxs_majors.exe";
+    let sx_ok = 1;
+    if !file_exists(sx_exe) {
+      let a = List[string]();
+      push(ref a, G_SEED0);
+      push(ref a, G_ROOT + "/compiler/seedc.sd");
+      push(ref a, "--");
+      push(ref a, G_ROOT + "/tests/gates/seed_sxs_majors.sd");
+      push(ref a, sx_exe);
+      push(ref a, "windows");
+      let old_cwd_x = cwd();
+      chdir(G_ROOT);
+      let rc_x = run_stream(ref a);
+      chdir(old_cwd_x);
+      if rc_x != 0 || !file_exists(sx_exe) { sx_ok = 0; }
+    }
+    if sx_ok == 0 {
+      push(ref failures, "Windows sxs majors (sxs majors tool build failed)");
+    } else {
+      let xa = List[string]();
+      push(ref xa, sx_exe);
+      push(ref xa, "--seedc");
+      push(ref xa, seedc);
+      let old_cwd_x2 = cwd();
+      chdir(G_ROOT);
+      let rc_x2 = run_stream(ref xa);
+      chdir(old_cwd_x2);
+      if rc_x2 != 0 {
+        push(ref failures, "Windows sxs majors (exit " + str(rc_x2) + ")");
+      }
+    }
+  }
+
+  if G_SKIP_INSTALLER == 0 {
+    {
+      print("gates: Windows packaging (install/uninstall)");
+      let pk_exe = G_ROOT + "/.build/seed_pack_test_win.exe";
+      let pk_ok = 1;
+      if !file_exists(pk_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tests/gates/seed_pack_test_win.sd");
+        push(ref a, pk_exe);
+        push(ref a, "windows");
+        let old_cwd_pk = cwd();
+        chdir(G_ROOT);
+        let rc_pk = run_stream(ref a);
+        chdir(old_cwd_pk);
+        if rc_pk != 0 || !file_exists(pk_exe) { pk_ok = 0; }
+      }
+      if pk_ok == 0 {
+        push(ref failures, "Windows packaging (install/uninstall) (packaging gate tool build failed)");
+      } else {
+        let pa = List[string]();
+        push(ref pa, pk_exe);
+        push(ref pa, "--seedc");
+        push(ref pa, seedc);
+        let old_cwd_pk2 = cwd();
+        chdir(G_ROOT);
+        let rc_pk2 = run_stream(ref pa);
+        chdir(old_cwd_pk2);
+        if rc_pk2 != 0 {
+          push(ref failures, "Windows packaging (install/uninstall) (exit " + str(rc_pk2) + ")");
+        }
+      }
+    }
+    {
+      print("gates: Windows release job");
+      let rt_exe = G_ROOT + "/.build/seed_release_test_win.exe";
+      let rt_ok = 1;
+      if !file_exists(rt_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tests/gates/seed_release_test_win.sd");
+        push(ref a, rt_exe);
+        push(ref a, "windows");
+        let old_cwd_rt = cwd();
+        chdir(G_ROOT);
+        let rc_rt = run_stream(ref a);
+        chdir(old_cwd_rt);
+        if rc_rt != 0 || !file_exists(rt_exe) { rt_ok = 0; }
+      }
+      if rt_ok == 0 {
+        push(ref failures, "Windows release job (release gate tool build failed)");
+      } else {
+        let ra = List[string]();
+        push(ref ra, rt_exe);
+        push(ref ra, "--seedc");
+        push(ref ra, seedc);
+        let old_cwd_rt2 = cwd();
+        chdir(G_ROOT);
+        let rc_rt2 = run_stream(ref ra);
+        chdir(old_cwd_rt2);
+        if rc_rt2 != 0 {
+          push(ref failures, "Windows release job (exit " + str(rc_rt2) + ")");
+        }
+      }
+    }
+    {
+      print("gates: Windows installer preflight (machine)");
+      let mc_exe = G_ROOT + "/.build/seed_machine.exe";
+      let mc_ok = 1;
+      if !file_exists(mc_exe) {
+        let a = List[string]();
+        push(ref a, G_SEED0);
+        push(ref a, G_ROOT + "/compiler/seedc.sd");
+        push(ref a, "--");
+        push(ref a, G_ROOT + "/tests/gates/seed_machine.sd");
+        push(ref a, mc_exe);
+        push(ref a, "windows");
+        let old_cwd_m = cwd();
+        chdir(G_ROOT);
+        let rc_m = run_stream(ref a);
+        chdir(old_cwd_m);
+        if rc_m != 0 || !file_exists(mc_exe) { mc_ok = 0; }
+      }
+      if mc_ok == 0 {
+        push(ref failures, "Windows installer preflight (machine) (machine tool build failed)");
+      } else {
+        let ma = List[string]();
+        push(ref ma, mc_exe);
+        push(ref ma, "--seedc");
+        push(ref ma, seedc);
+        if G_NO_MACHINE_ELEVATE == 1 {
+          push(ref ma, "--no-elevate");
+        }
+        let old_cwd_m2 = cwd();
+        chdir(G_ROOT);
+        let rc_m2 = run_stream(ref ma);
+        chdir(old_cwd_m2);
+        if rc_m2 != 0 {
+          push(ref failures, "Windows installer preflight (machine) (exit " + str(rc_m2) + ")");
+        }
+      }
+    }
+  }
+
+  if len(failures) > 0 {
+    print("gates: failed (" + str(len(failures)) + ")");
+    let fi = 0;
+    while fi < len(failures) {
+      print("  " + get(ref failures, fi));
+      fi = fi + 1;
+    }
+    exit(1);
+  }
+  print("gates: ok");
+}
+
+fn split_lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}

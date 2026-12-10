@@ -86,7 +86,7 @@ records its current status in `../seed-libs/README.md`.
   matters. HTTP static files need Linux `openat2` (kernel 5.6+).
 - **Windows:** supported subset (beta), not full parity; see
   [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). The Windows tooling is
-  Seed: `tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd` and
+  Seed: `tools/seed/seedbuild.sd`, `tests/gates/seed_windows_corpus.sd` and
   `seed-libs/run-tests-windows.sd`; the installer and the installed `seed`
   launcher are Seed plus `bootstrap\seed0.exe` (the launcher is the generated
   `seed.ps1`, so PowerShell 7 is required to run it). Git Bash, MSYS2, GNU make

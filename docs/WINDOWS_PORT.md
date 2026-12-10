@@ -10,7 +10,7 @@
 > measured.
 
 > **Windows path (2026-12-07).** The Windows tooling is Seed:
-> `tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd` and
+> `tools/seed/seedbuild.sd`, `tests/gates/seed_windows_corpus.sd` and
 > `seed-libs/run-tests-windows.sd`; the installer is `tools/seed/seed_install.sd`
 > run by `bootstrap\seed0.exe`, and the installed `seed` launcher is the
 > generated `seed.ps1` (so PowerShell 7 is required to run it). Git Bash, MSYS2,
@@ -239,7 +239,7 @@ Consequências diretas:
 
 - O contrato Windows é **PowerShell 7**, não Git Bash. O build, a instalação,
   os gates e os testes das bibliotecas têm runners `.ps1`
-  (`tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd`,
+  (`tools/seed/seedbuild.sd`, `tests/gates/seed_windows_corpus.sd`,
   `seed-libs/run-tests-windows.sd`). Os scripts POSIX continuam existindo para
   Linux/macOS, mas não são o caminho Windows.
 - Armadilha de PATH: no `cmd`/PowerShell, `timeout` é

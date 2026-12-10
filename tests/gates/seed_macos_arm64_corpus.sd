@@ -1,0 +1,157 @@
+// seed_macos_arm64_corpus.sd — fast M2/M3 slice of the shared native
+// corpus: names the 42 examples that make up the quick arm64 slice and
+// selects the macos-arm64 target for the shared seed_native runner. The
+// complete 293-case corpus remains `make gates-fast-macos`.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  if trim(cap_sh("uname -s")) != "Darwin" ||
+     trim(cap_sh("uname -m")) != "arm64" {
+    print("macos-arm64-corpus: skipped (requires macOS arm64)");
+    return;
+  }
+  if len(which("codesign")) == 0 {
+    errln("macos-arm64-corpus: codesign required");
+    exit(1);
+  }
+
+  let subset = "01_hello 05_file_io 20_lines 49_try_read_file 02_fib " +
+               "03_structs 08_arrays 09_strings 14_control 30_containers " +
+               "33_ptr 19_widths 76_f64_abi 77_f64_format 24_parallel_for " +
+               "25_spawn 26_spawn_buffer 27_join_implicit 28_par_matrix " +
+               "35_task_lexical_scope 79_parallel_reduce 16_const " +
+               "21_fizzbuzz 23_swap 36_assignment_order_array " +
+               "36_storage_widths 44_container_params 47_enum_copy " +
+               "54_average 68_for_list 69_for_list_field 71_match_ref " +
+               "72_for_map 73_string_order 74_long_chain 78_view " +
+               "80_stored_result 81_string_slice_copies " +
+               "85_shared_file_handles rune_arith result_file_bind " +
+               "try_open_bind";
+  let words = 0;
+  let wi = 0;
+  let in_word = 0;
+  while wi < len(subset) {
+    let b = byte_at(subset, wi);
+    if b == 32 {
+      in_word = 0;
+    } else if in_word == 0 {
+      in_word = 1;
+      words = words + 1;
+    }
+    wi = wi + 1;
+  }
+
+  let seedc = G_ROOT + "/.build/seedc";
+  if !file_exists(seedc) {
+    errln("macos-arm64-corpus: .build/seedc is required");
+    exit(1);
+  }
+  let app = G_ROOT + "/.build/seed_native";
+  if !file_exists(app) {
+    let cmd = q(seedc) + " " + q(G_ROOT + "/tests/gates/seed_native.sd") +
+              " " + q(app) + " macos-arm64";
+    if run_sh(cmd) != 0 { exit(1); }
+    chmod_x(app);
+    run_sh("codesign --force --sign - " + q(app) +
+           " >/dev/null 2>&1 || true");
+  }
+  let run_cmd = "SEED_ROOT=" + q(G_ROOT) + " SEEDC=" + q(seedc) +
+                " SEED_TEST_TARGET=macos-arm64 SEED_TEST_SUBSET=" +
+                q(subset) + " " + q(app);
+  let rc = run_sh(run_cmd);
+  if rc == 0 {
+    print("macos-arm64-corpus: ok (" + str(words) +
+          " examples through the shared runner)");
+  }
+  exit(rc);
+}

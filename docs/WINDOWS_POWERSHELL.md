@@ -47,11 +47,11 @@ To build the compiler without installing it:
 .\.build\seed_gates.exe --check-instructions
 ```
 
-`tools/seed/seed_gates.sd` (compiled `seed_gates.exe`) runs:
+`tests/gates/seed_gates.sd` (compiled `seed_gates.exe`) runs:
 
-1. `tools/seed/seed_bootstrap_diff.sd` - the stage-0 differential gate.
-2. `tools/seed/seed_windows_corpus.sd` (compiled `seed_windows_corpus.exe`) — the Windows PE corpus.
-3. `tools/seed/seed_windows_http_signal.sd` (compiled `seed_windows_http_signal.exe`) - the HTTP signal fixture.
+1. `tests/gates/seed_bootstrap_diff.sd` - the stage-0 differential gate.
+2. `tests/gates/seed_windows_corpus.sd` (compiled `seed_windows_corpus.exe`) — the Windows PE corpus.
+3. `tests/gates/seed_windows_http_signal.sd` (compiled `seed_windows_http_signal.exe`) - the HTTP signal fixture.
 
 Useful options: `--skip-diff`, `--skip-corpus`, `--skip-http-signal`, `--no-instructions`,
 `--seed0 PATH`, `--cache DIR`.
@@ -121,5 +121,5 @@ reuses an existing compiler.
 The Linux/macOS behavior matrix (`make gates-*`, the integration suites, the
 dependency store) remains a shell path. The Windows contract does not invoke
 it. A Windows run is complete only when the Seed Windows corpus gate
-(`tools/seed/seed_windows_corpus.sd`) and, when the library surface is in
+(`tests/gates/seed_windows_corpus.sd`) and, when the library surface is in
 scope, `seed-libs/run-tests-windows.sd` are green.

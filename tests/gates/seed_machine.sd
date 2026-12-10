@@ -1,0 +1,749 @@
+import "std.os";
+// seed_machine.sd — installer preflight and per-machine layout gate
+// (port of tests/machine.ps1). The generated installer verifies its
+// own Authenticode signature before copying anything: a tampered
+// setup is refused for every scope, and a machine-wide install
+// additionally requires a trusted signature. This gate exercises
+// the refusal path and the per-user install; with --elevate it
+// relaunches itself through the Windows UAC prompt and performs a
+// real per-machine install, otherwise it asserts the generated
+// contract. Certificate operations go through pwsh (the .ps1 used
+// the Certificate provider cmdlets).
+//
+//   seed_machine [--seedc PATH] [--iscc PATH] [--work DIR]
+//                [--elevate] [--no-elevate]
+//
+// Env: SEED_ROOT (default "."), TEMP/TMP, LOCALAPPDATA.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_WORK = "";
+let G_CLEAN = 0;
+let G_SEEDC = "";
+let G_ISCC = "";
+let G_CERT = "";
+let G_PWSH = "";
+let G_SEQ = 0;
+let G_NO_ELEVATE = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn lower_byte(c: int) -> int {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn contains_ci(s: string, needle: string) -> bool {
+  let i = 0;
+  while i + len(needle) <= len(s) {
+    let j = 0;
+    while j < len(needle) &&
+          lower_byte(byte_at(s, i + j)) == lower_byte(byte_at(needle, j)) {
+      j = j + 1;
+    }
+    if j == len(needle) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln_win(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    errln_win(msg);
+    return;
+  }
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + slash(path) + "\"");
+  process_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  if starts(p, "/") { return p; }
+  if len(p) > 2 && byte_at(p, 1) == 58 { return p; }
+  return slash(cwd()) + "/" + p;
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = split_char(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = slash(trim(get(ref dirs, i)));
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn find_pwsh() -> string {
+  let found = find_in_path("pwsh.exe");
+  if len(found) > 0 { return found; }
+  let local = env("LOCALAPPDATA");
+  if len(local) > 0 {
+    return slash(local) + "/Microsoft/WindowsApps/pwsh.exe";
+  }
+  return "pwsh";
+}
+
+fn ps_quote(s: string) -> string {
+  // Single-quoted PowerShell literal ('' escapes a quote).
+  return "'" + replace_all(s, "'", "''") + "'";
+}
+
+// Runs pwsh -NoProfile -Command <cmd>, capturing stdout to a file in
+// the work dir; returns exit code. Error text (if any) streams to
+// our stderr through the capture err file being discarded by caller.
+fn pwsh_command(cmd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/ps-" + str(G_SEQ) + ".out";
+  let errf = G_WORK + "/ps-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + G_PWSH + "\" -NoProfile -Command \"" +
+                cmd + "\" >\"" + slash(outf) + "\" 2>\"" + slash(errf) + "\"";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let old_cwd = cwd();
+  chdir(G_WORK);
+  let rc = process_run_timeout(argv, 300000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn ps_out() -> string {
+  return read_or_empty(G_WORK + "/ps-" + str(G_SEQ) + ".out");
+}
+
+fn inv_stream(file: string, ref args: List[string], cwd: string) -> int {
+  let a = List[string]();
+  push(ref a, file);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  let old_cwd = cwd();
+  chdir(cwd);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn inv_cap(file: string, ref args: List[string], cwd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/cap-" + str(G_SEQ) + ".out";
+  let errf = G_WORK + "/cap-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + slash(outf) + "\" 2>\"" + slash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 300000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn cap_out() -> string {
+  return read_or_empty(G_WORK + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn trim_end_crlf(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn remove_cert() {
+  if len(G_CERT) == 0 { return; }
+  pwsh_command("Remove-Item -LiteralPath " +
+               ps_quote("Cert:\\CurrentUser\\My\\" + G_CERT) +
+               " -Force -ErrorAction SilentlyContinue");
+  G_CERT = "";
+}
+
+fn cleanup() {
+  remove_cert();
+  if G_CLEAN == 1 { remove_tree(G_WORK); }
+}
+
+fn fail(msg: string) {
+  errln("machine: FAIL - " + msg);
+  cleanup();
+  exit(1);
+}
+
+fn is_admin() -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/whoami-" + str(G_SEQ) + ".txt";
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "whoami /groups >\"" + slash(outf) + "\" 2>nul");
+  process_run(a);
+  let ls = lines_of(read_or_empty(outf));
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if contains_ci(line, "s-1-5-32-544") && contains_ci(line, "enabled") &&
+       !contains_ci(line, "deny only") {
+      return 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn self_path() -> string {
+  let buf = Buf();
+  let i = 0;
+  while i < 1024 {
+    append_u8(ref buf, 0);
+    i = i + 1;
+  }
+  let raw = bytes(buf);
+  let out = "";
+  unsafe {
+    let bp: ptr u8 = bytes_ptr(raw);
+    GetModuleFileNameA(0, bp, 1024);
+    out = str(raw);
+  }
+  return slash(out);
+}
+
+extern fn GetModuleFileNameA(mod: int, buf: ptr u8, size: int) -> int from "kernel32.dll";
+
+fn dir_has_entries(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      if len(trim(t)) > 0 { return 1; }
+      return 0;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn join_lines(text: string, sep: string) -> string {
+  let ls = lines_of(trim_end_crlf(text));
+  let out = "";
+  let i = 0;
+  while i < len(ls) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref ls, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  if env("OS") != "Windows_NT" {
+    print("machine: skipped (requires Windows)");
+    return;
+  }
+  G_PWSH = find_pwsh();
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let seedc_arg = "";
+  let iscc_arg = "";
+  let work_arg = "";
+  let elevate = 0;
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seedc" && ai + 1 < len(all) {
+      seedc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--iscc" && ai + 1 < len(all) {
+      iscc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--work" && ai + 1 < len(all) {
+      work_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--elevate" {
+      elevate = 1;
+      ai = ai + 1;
+    } else if a == "--no-elevate" {
+      G_NO_ELEVATE = 1;
+      ai = ai + 1;
+    } else {
+      errln("usage: seed_machine [--seedc PATH] [--iscc PATH] [--work DIR] [--elevate] [--no-elevate]");
+      exit(2);
+    }
+  }
+  let seedc_given = seedc_arg;
+  if len(seedc_arg) == 0 {
+    seedc_arg = G_ROOT + "/.build/seedc.exe";
+    seedc_given = seedc_arg;
+  }
+  G_SEEDC = absolutize(seedc_arg);
+  if !file_exists(G_SEEDC) {
+    errln("machine: seedc not found: " + seedc_given);
+    exit(1);
+  }
+  if len(iscc_arg) == 0 {
+    let local = env("LOCALAPPDATA");
+    let cands = List[string]();
+    if len(local) > 0 {
+      push(ref cands, slash(local) + "/Programs/Inno Setup 6/ISCC.exe");
+    }
+    push(ref cands, "C:/Program Files (x86)/Inno Setup 6/ISCC.exe");
+    push(ref cands, "C:/Program Files/Inno Setup 6/ISCC.exe");
+    let ci = 0;
+    while ci < len(cands) {
+      if file_exists(get(ref cands, ci)) {
+        iscc_arg = get(ref cands, ci);
+        break;
+      }
+      ci = ci + 1;
+    }
+  }
+  G_ISCC = slash(iscc_arg);
+  if len(G_ISCC) == 0 || !file_exists(G_ISCC) {
+    print("machine: skipped (Inno Setup not installed)");
+    return;
+  }
+
+  if len(work_arg) > 0 {
+    G_WORK = slash(work_arg);
+    G_CLEAN = 0;
+  } else {
+    let tbase = env("TEMP");
+    if len(tbase) == 0 { tbase = "."; }
+    G_WORK = slash(tbase) + "/seed-machine-" + str(clock_epoch_ms()) +
+             "-" + str(clock_monotonic_ms());
+    G_CLEAN = 1;
+  }
+  mkdir_p(G_WORK);
+
+  let admin = is_admin();
+
+  if admin == 0 && elevate == 1 {
+    print("machine: requesting administrator approval (confirm the Windows UAC prompt)");
+    let self = self_path();
+    let child_args = "--elevate --seedc \"" + G_SEEDC +
+                     "\" --iscc \"" + G_ISCC + "\"";
+    if len(work_arg) > 0 {
+      child_args = child_args + " --work \"" + G_WORK + "\"";
+    }
+    let cmd = "try { $p = Start-Process -FilePath " + ps_quote(self) +
+              " -Verb RunAs -Wait -PassThru -ArgumentList " +
+              ps_quote(child_args) +
+              "; exit $p.ExitCode } catch { " +
+              "Write-Output ('ELEVATION-DECLINED: ' + $_.Exception.Message); exit 91 }";
+    let rc = pwsh_command(cmd);
+    let out = trim(ps_out());
+    if starts(out, "ELEVATION-DECLINED:") {
+      fail("elevation was not granted: " +
+           out[len("ELEVATION-DECLINED: ") .. len(out)]);
+    }
+    if rc != 0 { fail("the elevated gate failed (exit " + str(rc) + ")"); }
+    print("machine: ok (elevated run)");
+    cleanup();
+    return;
+  }
+
+  write_file(G_WORK + "/libmath.sd",
+             "pub fn seed_add(a: int, b: int) -> int { return a + b; }\r\n");
+  write_file(G_WORK + "/app.sd",
+             "extern fn seed_add(a: int, b: int) -> int from \"libmath-1.dll\";\n" +
+             "fn main() { unsafe { print(seed_add(2, 3)); } }\r\n");
+  let b1 = List[string]();
+  push(ref b1, "libmath.sd");
+  push(ref b1, "libmath-1.dll");
+  push(ref b1, "windows");
+  push(ref b1, "lib=math@1.2.3");
+  if inv_stream(G_SEEDC, ref b1, G_WORK) != 0 { fail("the DLL did not build"); }
+  let b2 = List[string]();
+  push(ref b2, "app.sd");
+  push(ref b2, "app.exe");
+  push(ref b2, "windows");
+  if inv_stream(G_SEEDC, ref b2, G_WORK) != 0 { fail("the app did not build"); }
+
+  let crc = pwsh_command(
+    "(New-SelfSignedCertificate -Type CodeSigningCert " +
+    "-Subject 'CN=Seed Machine Test' " +
+    "-CertStoreLocation 'Cert:\\CurrentUser\\My').Thumbprint");
+  G_CERT = trim(ps_out());
+  if crc != 0 || len(G_CERT) == 0 {
+    fail("self-signed certificate creation failed");
+  }
+
+  let dist = G_WORK + "/dist";
+  let pack_exe = G_ROOT + "/.build/seed_pack.exe";
+  if !file_exists(pack_exe) {
+    let pba = List[string]();
+    push(ref pba, G_ROOT + "/tools/seed/seed_pack.sd");
+    push(ref pba, pack_exe);
+    push(ref pba, "windows");
+    inv_stream(G_SEEDC, ref pba, G_ROOT);
+  }
+  if !file_exists(pack_exe) { fail("seed pack failed"); }
+  let pa = List[string]();
+  push(ref pa, pack_exe);
+  push(ref pa, "--exe");
+  push(ref pa, G_WORK + "/app.exe");
+  push(ref pa, "--libs");
+  push(ref pa, G_WORK + "/libmath-1.dll");
+  push(ref pa, "--name");
+  push(ref pa, "MachineDemo");
+  push(ref pa, "--version");
+  push(ref pa, "1.0.0");
+  push(ref pa, "--out");
+  push(ref pa, dist);
+  push(ref pa, "--installer");
+  push(ref pa, "--iscc");
+  push(ref pa, G_ISCC);
+  push(ref pa, "--seedc");
+  push(ref pa, G_SEEDC);
+  push(ref pa, "--sign");
+  push(ref pa, "--cert-thumbprint");
+  push(ref pa, G_CERT);
+  if proc_run(pa) != 0 { fail("seed pack failed"); }
+
+  let setup = dist + "/MachineDemo-1.0.0-setup.exe";
+  let script = read_or_empty(dist + "/MachineDemo.iss");
+  let needles = List[string]();
+  push(ref needles, "DefaultDirName={autopf}\\MachineDemo");
+  push(ref needles, "PrivilegesRequiredOverridesAllowed=dialog commandline");
+  push(ref needles, "function PrepareToInstall(var NeedsRestart: Boolean): String;");
+  push(ref needles, "A machine-wide install requires a valid, trusted signature.");
+  push(ref needles, "IsAdminInstallMode()");
+  let ni = 0;
+  while ni < len(needles) {
+    if !contains(script, get(ref needles, ni)) {
+      fail("the generated script lacks: " + get(ref needles, ni));
+    }
+    ni = ni + 1;
+  }
+
+  let user_dir = G_WORK + "/user-install";
+  let user_log = G_WORK + "/user.log";
+  let ua = List[string]();
+  push(ref ua, "/VERYSILENT");
+  push(ref ua, "/SUPPRESSMSGBOXES");
+  push(ref ua, "/NORESTART");
+  push(ref ua, "/CURRENTUSER");
+  push(ref ua, "/DIR=" + user_dir);
+  push(ref ua, "/LOG=" + user_log);
+  let urc = inv_stream(setup, ref ua, G_WORK);
+  if urc != 0 {
+    if file_exists(user_log) {
+      let els = lines_of(read_file(user_log));
+      let shown = 0;
+      let ei = 0;
+      while ei < len(els) && shown < 6 {
+        let line = get(ref els, ei);
+        if contains_ci(line, "preparetoinstall") ||
+           contains_ci(line, "signature") || contains_ci(line, "error") {
+          errln(line);
+          shown = shown + 1;
+        }
+        ei = ei + 1;
+      }
+    }
+    fail("signed per-user install failed (exit " + str(urc) + ")");
+  }
+  if !file_exists(user_dir + "/Seed.libmath-1.dll.manifest") {
+    fail("the per-user install has no side-by-side manifest");
+  }
+  if file_exists(user_dir + "/unins000.exe") {
+    let uni = List[string]();
+    push(ref uni, "/VERYSILENT");
+    push(ref uni, "/SUPPRESSMSGBOXES");
+    push(ref uni, "/NORESTART");
+    inv_stream(user_dir + "/unins000.exe", ref uni, G_WORK);
+  }
+
+  let raw = read_file(setup);
+  let bad = G_WORK + "/tampered-setup.exe";
+  let buf = Buf();
+  let bi = 0;
+  while bi < len(raw) {
+    let bval = byte_at(raw, bi);
+    if bi == 528 { bval = bval ^ 255; }
+    append_u8(ref buf, bval);
+    bi = bi + 1;
+  }
+  let bad_file = open(bad, "w");
+  write(bad_file, bytes(buf));
+  close(bad_file);
+  let bad_dir = G_WORK + "/bad-install";
+  let bad_log = G_WORK + "/bad.log";
+  let ba = List[string]();
+  push(ref ba, "/VERYSILENT");
+  push(ref ba, "/SUPPRESSMSGBOXES");
+  push(ref ba, "/NORESTART");
+  push(ref ba, "/CURRENTUSER");
+  push(ref ba, "/DIR=" + bad_dir);
+  push(ref ba, "/LOG=" + bad_log);
+  let brc = inv_stream(bad, ref ba, G_WORK);
+  if brc == 0 { fail("the installer accepted a tampered setup"); }
+  if dir_has_entries(bad_dir) == 1 {
+    fail("the tampered setup copied files before failing");
+  }
+
+  if admin == 1 && G_NO_ELEVATE == 0 {
+    let cer = G_WORK + "/seed-machine.cer";
+    let exp_rc = pwsh_command(
+      "Export-Certificate -Cert (Get-ChildItem " +
+      ps_quote("Cert:\\CurrentUser\\My\\" + G_CERT) +
+      ") -FilePath " + ps_quote(cer) + " | Out-Null");
+    if exp_rc != 0 { fail("certificate export failed"); }
+    let imp_rc = pwsh_command(
+      "(Import-Certificate -FilePath " + ps_quote(cer) +
+      " -CertStoreLocation 'Cert:\\LocalMachine\\Root').Thumbprint");
+    let trusted = trim(ps_out());
+    if imp_rc != 0 || len(trusted) == 0 {
+      fail("certificate import failed");
+    }
+    let machine_dir = G_WORK + "/machine-install";
+    let machine_log = G_WORK + "/machine.log";
+    let ma = List[string]();
+    push(ref ma, "/VERYSILENT");
+    push(ref ma, "/SUPPRESSMSGBOXES");
+    push(ref ma, "/NORESTART");
+    push(ref ma, "/ALLUSERS");
+    push(ref ma, "/DIR=" + machine_dir);
+    push(ref ma, "/LOG=" + machine_log);
+    let mrc = inv_stream(setup, ref ma, G_WORK);
+    if mrc != 0 {
+      pwsh_command("Remove-Item -LiteralPath " +
+                   ps_quote("Cert:\\LocalMachine\\Root\\" + trusted) +
+                   " -Force -ErrorAction SilentlyContinue");
+      fail("per-machine install failed (exit " + str(mrc) + ")");
+    }
+    if !file_exists(machine_dir + "/Seed.libmath-1.dll.manifest") {
+      pwsh_command("Remove-Item -LiteralPath " +
+                   ps_quote("Cert:\\LocalMachine\\Root\\" + trusted) +
+                   " -Force -ErrorAction SilentlyContinue");
+      fail("the per-machine install has no side-by-side manifest");
+    }
+    let machine_app = machine_dir + "/MachineDemo.exe";
+    if !file_exists(machine_app) {
+      pwsh_command("Remove-Item -LiteralPath " +
+                   ps_quote("Cert:\\LocalMachine\\Root\\" + trusted) +
+                   " -Force -ErrorAction SilentlyContinue");
+      fail("the per-machine install has no app");
+    }
+    let no_args = List[string]();
+    let arc = inv_cap(machine_app, ref no_args, machine_dir);
+    let aout = cap_out();
+    if arc != 0 || join_lines(aout, "\n") != "5" {
+      pwsh_command("Remove-Item -LiteralPath " +
+                   ps_quote("Cert:\\LocalMachine\\Root\\" + trusted) +
+                   " -Force -ErrorAction SilentlyContinue");
+      fail("the per-machine app failed: [" + join_lines(aout, ",") + "]");
+    }
+    let reg_rc = pwsh_command(
+      "if (Get-ChildItem " +
+      ps_quote("HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall") +
+      " | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'MachineDemo' }) " +
+      "{ 'found' } else { 'missing' }");
+    if reg_rc != 0 || trim(ps_out()) != "found" {
+      pwsh_command("Remove-Item -LiteralPath " +
+                   ps_quote("Cert:\\LocalMachine\\Root\\" + trusted) +
+                   " -Force -ErrorAction SilentlyContinue");
+      fail("the per-machine install has no uninstall entry");
+    }
+    if file_exists(machine_dir + "/unins000.exe") {
+      let muni = List[string]();
+      push(ref muni, "/VERYSILENT");
+      push(ref muni, "/SUPPRESSMSGBOXES");
+      push(ref muni, "/NORESTART");
+      inv_stream(machine_dir + "/unins000.exe", ref muni, G_WORK);
+    }
+    pwsh_command("Remove-Item -LiteralPath " +
+                 ps_quote("Cert:\\LocalMachine\\Root\\" + trusted) +
+                 " -Force -ErrorAction SilentlyContinue");
+    print("machine: per-machine install and side-by-side layout verified (elevated runner)");
+  } else {
+    if G_NO_ELEVATE == 1 {
+      print("machine: per-machine install skipped on this runner (contract asserted)");
+    } else {
+      print("machine: per-machine install requires elevation; rerun with -Elevate to confirm the UAC prompt (contract asserted)");
+    }
+  }
+
+  print("machine: ok");
+  cleanup();
+}

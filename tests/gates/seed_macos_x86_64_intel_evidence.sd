@@ -1,0 +1,94 @@
+// seed_macos_x86_64_intel_evidence.sd — record the host and run the full
+// x86-64 gate. Run this on the physical Intel Mac (or any Mac where the
+// x86-64 binaries run natively). It prints the architecture, the OS
+// version and the CPU string first, so the log proves the run was native
+// rather than Rosetta 2, then runs `make macos-x86-64-gates` (smoke,
+// 293-case corpus, self-host fixed point).
+//
+// Env: SEED_ROOT.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  if trim(cap_sh("uname -s")) != "Darwin" {
+    errln("macos-x86-64-intel: requires macOS");
+    exit(1);
+  }
+
+  let arch = trim(cap_sh("uname -m"));
+  print("host-arch: " + arch);
+  print("host-os: " + trim(cap_sh("sw_vers -productVersion 2>/dev/null")));
+  print("host-cpu: " +
+        trim(cap_sh("sysctl -n machdep.cpu.brand_string 2>/dev/null")));
+  if arch == "arm64" {
+    print("NOTE: arm64 host; x86-64 binaries will run through Rosetta 2, not natively.");
+  }
+  print("seed-commit: " + trim(cap_sh("git rev-parse HEAD 2>/dev/null")));
+  print("");
+
+  let rc = run_sh("cd " + q(G_ROOT) + " && make macos-x86-64-gates");
+  exit(rc);
+}

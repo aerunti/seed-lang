@@ -1,0 +1,439 @@
+import "std.os";
+// seed_release_test_win.sd — Windows release-job gate (port of
+// tests/release.ps1). Builds a toy app + versioned DLL, runs the
+// compiled release job with a self-signed certificate (pack, sign,
+// verify, install, run, uninstall) and checks release.json. Skips
+// when Inno Setup is not installed.
+//
+//   seed_release_test_win [--seedc PATH] [--iscc PATH] [--work DIR]
+//
+// Env: SEED_ROOT (default "."), TEMP/TMP, LOCALAPPDATA.
+import "../../tools/seed/vendor/process.sd";
+import "../../tools/seed/vendor/json.sd";
+
+let G_ROOT = ".";
+let G_WORK = "";
+let G_CLEAN = 0;
+let G_SEEDC = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn backslash(p: string) -> string {
+  return replace_all(p, "/", "\\");
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    if len(msg) == 0 {
+      push(ref a, "echo.>&2");
+      proc_run(a);
+      return;
+    }
+    let esc = Buf();
+    let i = 0;
+    while i < len(msg) {
+      let c = byte_at(msg, i);
+      if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+         c == 37 {
+        append_u8(ref esc, 94);
+      }
+      append_u8(ref esc, c);
+      i = i + 1;
+    }
+    push(ref a, "echo " + str(bytes(esc)) + ">&2");
+    proc_run(a);
+    return;
+  }
+  let a2 = List[string]();
+  push(ref a2, "printf");
+  push(ref a2, "%s\n");
+  push(ref a2, msg);
+  proc_run_redirect(a2, 2);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let tries = 0;
+  while tries < 10 {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    push(ref a, "rmdir /s /q \"" + backslash(path) + "\" >nul 2>nul");
+    process_run(a);
+    match read_dir(path) {
+      Result.Ok(t) => {
+        let why = t;
+        if len(why) >= 0 { sleep_ms(100); }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { return; }
+        sleep_ms(100);
+      }
+    }
+    tries = tries + 1;
+  }
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  if starts(p, "/") { return p; }
+  if len(p) > 2 && byte_at(p, 1) == 58 { return p; }
+  return slash(cwd()) + "/" + p;
+}
+
+fn cleanup() {
+  if G_CLEAN == 1 { remove_tree(G_WORK); }
+}
+
+fn fail(msg: string) {
+  errln("release: FAIL - " + msg);
+  cleanup();
+  exit(1);
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = split_char(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = slash(trim(get(ref dirs, i)));
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn inv_stream(file: string, ref args: List[string], cwd: string) -> int {
+  let a = List[string]();
+  push(ref a, file);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  let old_cwd = cwd();
+  chdir(cwd);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn jstr(ref doc: JsonDoc, idx: int, key: string) -> string {
+  let node = json_object_get(ref doc, idx, key);
+  if node >= 0 && json_kind(ref doc, node) == 4 {
+    return json_string(ref doc, node);
+  }
+  return "";
+}
+
+fn jbool(ref doc: JsonDoc, idx: int, key: string) -> int {
+  let node = json_object_get(ref doc, idx, key);
+  if node >= 0 && json_kind(ref doc, node) == 2 { return 1; }
+  return 0;
+}
+
+fn is_hex64(s: string) -> int {
+  if len(s) != 64 { return 0; }
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    let okc = (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+    if !okc { return 0; }
+    i = i + 1;
+  }
+  return 1;
+}
+
+fn main() {
+  if env("OS") != "Windows_NT" {
+    print("release: skipped (requires Windows)");
+    return;
+  }
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let seedc_arg = "";
+  let iscc_arg = "";
+  let work_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seedc" && ai + 1 < len(all) {
+      seedc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--iscc" && ai + 1 < len(all) {
+      iscc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--work" && ai + 1 < len(all) {
+      work_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_release_test_win [--seedc PATH] [--iscc PATH] [--work DIR]");
+      exit(2);
+    }
+  }
+  let seedc_given = seedc_arg;
+  if len(seedc_arg) == 0 {
+    seedc_arg = G_ROOT + "/.build/seedc.exe";
+    seedc_given = seedc_arg;
+  }
+  G_SEEDC = absolutize(seedc_arg);
+  if !file_exists(G_SEEDC) {
+    errln("release: seedc not found: " + seedc_given);
+    exit(1);
+  }
+  if len(iscc_arg) == 0 {
+    let local = env("LOCALAPPDATA");
+    let cands = List[string]();
+    if len(local) > 0 {
+      push(ref cands, slash(local) + "/Programs/Inno Setup 6/ISCC.exe");
+    }
+    push(ref cands, "C:/Program Files (x86)/Inno Setup 6/ISCC.exe");
+    push(ref cands, "C:/Program Files/Inno Setup 6/ISCC.exe");
+    let ci = 0;
+    while ci < len(cands) {
+      if file_exists(get(ref cands, ci)) {
+        iscc_arg = get(ref cands, ci);
+        break;
+      }
+      ci = ci + 1;
+    }
+  }
+  let iscc = slash(iscc_arg);
+  if len(iscc) == 0 || !file_exists(iscc) {
+    print("release: skipped (Inno Setup not installed)");
+    return;
+  }
+
+  if len(work_arg) > 0 {
+    G_WORK = slash(work_arg);
+    G_CLEAN = 0;
+  } else {
+    let tbase = env("TEMP");
+    if len(tbase) == 0 { tbase = "."; }
+    G_WORK = slash(tbase) + "/seed-release-gate-" +
+             str(clock_epoch_ms()) + "-" + str(clock_monotonic_ms());
+    G_CLEAN = 1;
+  }
+  mkdir_p(G_WORK);
+
+  write_file(G_WORK + "/libmath.sd",
+    "pub fn seed_add(a: int, b: int) -> int { return a + b; }\n" +
+    "pub fn seed_mul(a: int, b: int) -> int { return a * b; }\r\n");
+  write_file(G_WORK + "/app.sd",
+    "extern fn seed_add(a: int, b: int) -> int from \"libmath-1.dll\";\n" +
+    "extern fn seed_mul(a: int, b: int) -> int from \"libmath-1.dll\";\n" +
+    "fn main() { unsafe { print(seed_add(2, 3)); print(seed_mul(4, 5)); } }\r\n");
+  let b1 = List[string]();
+  push(ref b1, "libmath.sd");
+  push(ref b1, "libmath-1.dll");
+  push(ref b1, "windows");
+  push(ref b1, "lib=math@1.2.3");
+  if inv_stream(G_SEEDC, ref b1, G_WORK) != 0 { fail("the DLL did not build"); }
+  let b2 = List[string]();
+  push(ref b2, "app.sd");
+  push(ref b2, "app.exe");
+  push(ref b2, "windows");
+  if inv_stream(G_SEEDC, ref b2, G_WORK) != 0 { fail("the app did not build"); }
+
+  let out_dir = G_WORK + "/release";
+  let rel_exe = G_ROOT + "/.build/seed_release_windows.exe";
+  if !file_exists(rel_exe) {
+    let ba = List[string]();
+    push(ref ba, G_ROOT + "/scripts/release/seed_release_windows.sd");
+    push(ref ba, rel_exe);
+    push(ref ba, "windows");
+    let brc = inv_stream(G_SEEDC, ref ba, G_ROOT);
+    if brc != 0 || !file_exists(rel_exe) {
+      fail("release tool build failed");
+    }
+  }
+  let ra = List[string]();
+  push(ref ra, "--exe");
+  push(ref ra, G_WORK + "/app.exe");
+  push(ref ra, "--libs");
+  push(ref ra, G_WORK + "/libmath-1.dll");
+  push(ref ra, "--name");
+  push(ref ra, "ReleaseDemo");
+  push(ref ra, "--version");
+  push(ref ra, "1.0.0");
+  push(ref ra, "--out");
+  push(ref ra, out_dir);
+  push(ref ra, "--seedc");
+  push(ref ra, G_SEEDC);
+  push(ref ra, "--iscc");
+  push(ref ra, iscc);
+  push(ref ra, "--self-signed");
+  push(ref ra, "--expected-output");
+  push(ref ra, "5\n20");
+  // cwd = repo root so the release tool resolves .build helpers
+  // relative to G_ROOT="." exactly like the .ps1 (whose $Root was
+  // the script's parent); SEED_ROOT is honored when set.
+  if inv_stream(rel_exe, ref ra, G_ROOT) != 0 {
+    fail("the release job failed");
+  }
+
+  let record_path = out_dir + "/release.json";
+  if !file_exists(record_path) { fail("release.json was not written"); }
+  let doc = json_new();
+  json_parse_into_fatal(ref doc, read_file(record_path));
+  if jbool(ref doc, 0, "signed") == 0 {
+    fail("release.json does not record a signature");
+  }
+  if jbool(ref doc, 0, "installed") == 0 {
+    fail("release.json does not record the install check");
+  }
+  let output = jstr(ref doc, 0, "output");
+  if output != "5\n20" {
+    fail("release.json output: [" + output + "]");
+  }
+  let signer = jstr(ref doc, 0, "signer");
+  let arts = json_object_get(ref doc, 0, "artifacts");
+  let nart = 0;
+  if arts >= 0 && json_kind(ref doc, arts) == 5 {
+    nart = json_array_len(ref doc, arts);
+  }
+  if nart < 3 { fail("release.json artifacts: " + str(nart)); }
+  let ai2 = 0;
+  while ai2 < nart {
+    let entry = json_array_at(ref doc, arts, ai2);
+    let efile = jstr(ref doc, entry, "file");
+    let esha = jstr(ref doc, entry, "sha256");
+    let esigner = jstr(ref doc, entry, "signer");
+    if is_hex64(esha) == 0 { fail("bad artifact hash: " + efile); }
+    if esigner != signer { fail("signer mismatch: " + efile); }
+    ai2 = ai2 + 1;
+  }
+  let setup = out_dir + "/ReleaseDemo-1.0.0-setup.exe";
+  if !file_exists(setup) { fail("the setup artifact is missing"); }
+
+  print("release: ok");
+  cleanup();
+}

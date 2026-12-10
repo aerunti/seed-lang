@@ -1,0 +1,707 @@
+import "std.os";
+// seed_tasks_threads.sd — a task is a real thread, and the gate can go red.
+//   * "runs WHILE the spawner continues" is shown by the wall clock: twice
+//     the work on two threads takes about half the time (a deferred pool
+//     gives ratio 1). The sequential control must NOT speed up.
+//   * "a task allocates in ITS OWN arena" is deterministic: four tasks ask
+//     for 400 KiB each; one shared desk panics on the second carve.
+// Plus: chunk reuse over 2000 spawns, file/string transfer into workers,
+// escaped values keeping their chunk, sized segments (1000 small escapes),
+// a panicking task not hanging the joiner, bounded nameless dispatch
+// (task_mark/task_pending/task_join_last/task_any_ready/task_join_any),
+// and the refusal of parent-pool access from inside a task function.
+//
+// Env: SEED_ROOT, SEEDC/SEEDC_BIN (prebuilt copy, tests/lib/prebuilt.sh
+// semantics), COLD_CHAIN_ONLY=1 forces the cold build, CC.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEEDC = "";
+let G_TIMEOUT_BIN = "";
+let G_RC = 0;
+let G_COMBINED = "";
+let G_BEST = 999999;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn join_lines(ref xs: List[string], sep: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if get(ref xs, j) < get(ref xs, i) {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn setup_compiler() {
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    let cp = List[string]();
+    push(ref cp, "cp");
+    push(ref cp, pre);
+    push(ref cp, G_TMP + "/seedc");
+    proc_run_shell(cp);
+    chmod_x(G_TMP + "/seedc");
+    G_SEEDC = G_TMP + "/seedc";
+    return;
+  }
+  let ccname = env("CC");
+  if len(ccname) == 0 { ccname = "cc"; }
+  let seed0 = G_TMP + "/seed0";
+  let err1 = G_TMP + "/cc.err";
+  let cc_cmd = q(ccname) + " -O2 -o " + q(seed0) + " " +
+               q(G_ROOT + "/bootstrap") + "/*.c 2>" + q(err1);
+  if run_secs(cc_cmd, 600) != 0 {
+    errln("tasks-threads: FAIL — seed0 did not build");
+    let ls = lines(read_or_empty(err1));
+    let i = 0;
+    while i < len(ls) {
+      errln("  " + get(ref ls, i));
+      i = i + 1;
+    }
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let err2 = G_TMP + "/build.err";
+  let self_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
+                 q(G_ROOT + "/compiler/seedc.sd") + " -- " +
+                 q(G_ROOT + "/compiler/seedc.sd") + " " +
+                 q(G_TMP + "/seedc") + " 2>" + q(err2);
+  if run_secs(self_cmd, 1800) != 0 {
+    errln("tasks-threads: FAIL — the compiler did not build");
+    let ls = lines(read_or_empty(err2));
+    let i = 0;
+    while i < len(ls) {
+      errln("  " + get(ref ls, i));
+      i = i + 1;
+    }
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_x(G_TMP + "/seedc");
+  G_SEEDC = G_TMP + "/seedc";
+}
+
+fn build_prog(name: string, body: string, fail_prefix: string) {
+  // Generated programs use clock_monotonic_ms: std.os gate applies.
+  write_file(G_TMP + "/" + name + ".sd", "import \"std.os\";\n" + body);
+  let cmd = q(G_SEEDC) + " " + q(G_TMP + "/" + name + ".sd") + " " +
+            q(G_TMP + "/" + name + ".elf") + " 2>" +
+            q(G_TMP + "/" + name + ".err");
+  if run_secs(cmd, 300) != 0 {
+    fatal(fail_prefix + trim(read_or_empty(G_TMP + "/" + name + ".err")));
+  }
+  chmod_x(G_TMP + "/" + name + ".elf");
+}
+
+fn run_combined(elf: string, secs: int) {
+  let cmd = q(elf) + " >" + q(G_TMP + "/case.out") + " 2>" +
+            q(G_TMP + "/case.err");
+  G_RC = run_secs(cmd, secs);
+  G_COMBINED = trim(read_or_empty(G_TMP + "/case.out") +
+                    read_or_empty(G_TMP + "/case.err"));
+}
+
+fn best_ms(elf: string) {
+  G_BEST = 999999;
+  let i = 0;
+  while i < 3 {
+    let t0 = clock_monotonic_ms();
+    let rc = run_secs(q(elf) + " >/dev/null 2>&1", 120);
+    if rc != 0 {
+      fatal("tasks-threads: FAIL — " + elf + " did not run");
+    }
+    let ms = clock_monotonic_ms() - t0;
+    if ms < G_BEST { G_BEST = ms; }
+    i = i + 1;
+  }
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("tasks-threads: FAIL — cannot create a temporary directory"); }
+  find_timeout();
+
+  let ncpu = to_int(trim(cap_sh("nproc 2>/dev/null || echo 1")), 1);
+  if ncpu < 2 {
+    fatal("tasks-threads: FAIL — needs at least 2 CPUs to observe a speedup (have " +
+          str(ncpu) + ")");
+  }
+
+  setup_compiler();
+  print("tasks-threads: compiler ready");
+
+  let work = "fn work(n: int) -> int {\n" +
+             "  let s = 0;\n" +
+             "  let i = 0;\n" +
+             "  while i < n {\n" +
+             "    s = s + i % 7;\n" +
+             "    i = i + 1;\n" +
+             "  }\n" +
+             "  return s;\n" +
+             "}\n";
+  build_prog("base", work +
+    "fn main() {\n  print(work(400000000));\n}\n",
+    "tasks-threads: FAIL — base did not compile: ");
+  build_prog("split", work +
+    "fn main() {\n  let a = spawn work(200000000);\n" +
+    "  let b = spawn work(200000000);\n" +
+    "  print(join(a) + join(b));\n}\n",
+    "tasks-threads: FAIL — split did not compile: ");
+  build_prog("seq", work +
+    "fn main() {\n  print(work(200000000) + work(200000000));\n}\n",
+    "tasks-threads: FAIL — seq did not compile: ");
+
+  best_ms(G_TMP + "/base.elf");
+  let base_ms = G_BEST;
+  best_ms(G_TMP + "/seq.elf");
+  let seq_ms = G_BEST;
+  best_ms(G_TMP + "/split.elf");
+  let split_ms = G_BEST;
+  print("tasks-threads: base " + str(base_ms) + "ms, split " +
+        str(split_ms) + "ms, sequential " + str(seq_ms) + "ms");
+
+  if base_ms < 200 {
+    fatal("tasks-threads: FAIL — the baseline is too short to measure (" +
+          str(base_ms) + "ms)");
+  }
+  if split_ms > base_ms * 70 / 100 {
+    errln("tasks-threads: FAIL — two tasks did not run at the same time:");
+    fatal("  " + str(split_ms) + "ms for two halves vs " + str(base_ms) +
+          "ms for the whole (want <= 70%)");
+  }
+  print("tasks-threads: two tasks ran at the same time (" +
+        str(split_ms) + "ms vs " + str(base_ms) + "ms)");
+
+  if seq_ms < base_ms * 85 / 100 {
+    errln("tasks-threads: FAIL — the sequential control was faster than the baseline:");
+    fatal("  " + str(seq_ms) + "ms vs " + str(base_ms) +
+          "ms: the measurement is not measuring the split");
+  }
+  print("tasks-threads: control — sequential halves did not speed up (" +
+        str(seq_ms) + "ms)");
+
+  // each task carves its own arena
+  build_prog("arenas",
+    "fn big(n: int) -> int {\n" +
+    "  let b = buffer(400000);\n" +
+    "  print(mem_live());\n" +
+    "  return len(b) + n;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let a = spawn big(1);\n" +
+    "  let b = spawn big(2);\n" +
+    "  let c = spawn big(3);\n" +
+    "  let d = spawn big(4);\n" +
+    "  print(join(a));\n" +
+    "  print(join(b));\n" +
+    "  print(join(c));\n" +
+    "  print(join(d));\n" +
+    "  print(mem_live());\n" +
+    "}\n",
+    "tasks-threads: FAIL — arenas probe did not compile: ");
+  run_combined(G_TMP + "/arenas.elf", 30);
+  if G_RC != 0 {
+    fatal("tasks-threads: FAIL — four tasks did not get four arenas (rc=" +
+          str(G_RC) + "): " + G_COMBINED);
+  }
+  let got_lines = lines(G_COMBINED);
+  sort_strings(ref got_lines);
+  let got_sorted = join_lines(ref got_lines, "\n");
+  let want_sorted = "0\n400000\n400000\n400000\n400000\n" +
+                    "400001\n400002\n400003\n400004";
+  if got_sorted != want_sorted {
+    errln("tasks-threads: FAIL — arenas: got [" + got_sorted + "]");
+    fatal("  want [" + want_sorted + "]");
+  }
+  print("tasks-threads: four tasks carve four arenas, mem_live back to 0");
+
+  // control: a task asking for more than its chunk fails closed
+  build_prog("toobig",
+    "fn big(n: int) -> int {\n" +
+    "  let b = buffer(9000000);\n" +
+    "  return len(b);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let t = spawn big(1);\n" +
+    "  print(join(t));\n" +
+    "}\n",
+    "tasks-threads: FAIL — the too-big probe did not compile: ");
+  run_combined(G_TMP + "/toobig.elf", 30);
+  if G_RC == 0 {
+    fatal("tasks-threads: FAIL — a task over its chunk succeeded: " +
+          G_COMBINED);
+  }
+  if !contains(G_COMBINED, "out of memory or invalid size") {
+    fatal("tasks-threads: FAIL — wrong failure for the too-big task: " +
+          G_COMBINED);
+  }
+  print("tasks-threads: control — a task over its chunk still fails closed");
+
+  // a finished task gives its chunk back (2000 spawns)
+  build_prog("reuse",
+    "fn f(n: int) -> int {\n" +
+    "  let b = buffer(1000);\n" +
+    "  return len(b) + n;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let i = 0;\n" +
+    "  let s = 0;\n" +
+    "  while i < 2000 {\n" +
+    "    let t = spawn f(i);\n" +
+    "    s = s + join(t);\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  print(s);\n" +
+    "  print(mem_live());\n" +
+    "}\n",
+    "tasks-threads: FAIL — the reuse probe did not compile: ");
+  run_combined(G_TMP + "/reuse.elf", 60);
+  if G_RC != 0 {
+    fatal("tasks-threads: FAIL — 2000 spawns in a loop did not finish (rc=" +
+          str(G_RC) + "): " + G_COMBINED);
+  }
+  if G_COMBINED != "3999000\n0" {
+    fatal("tasks-threads: FAIL — 2000 spawns: got [" + G_COMBINED + "]");
+  }
+  print("tasks-threads: 2000 spawns in a loop reuse one chunk (3999000, mem_live 0)");
+
+  build_prog("spawn_file",
+    "fn consume(f: file) -> int {\n" +
+    "  close(f);\n" +
+    "  return 23;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let f = open(\"/dev/null\", \"w\");\n" +
+    "  let task = spawn consume(f);\n" +
+    "  print(join(task));\n" +
+    "}\n",
+    "tasks-threads: FAIL — moving a file handle to a task did not compile: ");
+  run_combined(G_TMP + "/spawn_file.elf", 30);
+  if G_RC != 0 {
+    fatal("tasks-threads: FAIL — moved file worker failed: " + G_COMBINED);
+  }
+  if G_COMBINED != "23" {
+    fatal("tasks-threads: FAIL — moved file result: [" + G_COMBINED + "]");
+  }
+  print("tasks-threads: file handles move into workers and close once");
+
+  build_prog("spawn_string",
+    "fn measure(s: string) -> int { return len(s); }\n" +
+    "fn main() {\n" +
+    "  let value = \"task\" + \" string\";\n" +
+    "  let first = spawn measure(value);\n" +
+    "  let second = spawn measure(value);\n" +
+    "  print(join(first) + join(second));\n" +
+    "}\n",
+    "tasks-threads: FAIL — copying a string into tasks did not compile: ");
+  run_combined(G_TMP + "/spawn_string.elf", 30);
+  if G_RC != 0 {
+    fatal("tasks-threads: FAIL — spawned string worker failed: " + G_COMBINED);
+  }
+  if G_COMBINED != "22" {
+    fatal("tasks-threads: FAIL — spawned string results: [" + G_COMBINED + "]");
+  }
+  print("tasks-threads: dynamic strings are retained across concurrent workers");
+
+  // control: an escaped value keeps its chunk and stays counted
+  build_prog("escape",
+    "fn fill(n: int) -> bytes {\n" +
+    "  let b = buffer(n);\n" +
+    "  return b;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let t = spawn fill(400000);\n" +
+    "  let b = join(t);\n" +
+    "  print(len(b));\n" +
+    "  print(mem_live());\n" +
+    "}\n",
+    "tasks-threads: FAIL — the escape probe did not compile: ");
+  run_combined(G_TMP + "/escape.elf", 60);
+  if G_RC != 0 || G_COMBINED != "400000\n400000" {
+    errln("tasks-threads: FAIL — a returned buffer must stay live and keep its chunk:");
+    fatal("  rc=" + str(G_RC) + " out=[" + G_COMBINED + "] (want 400000 / 400000)");
+  }
+  print("tasks-threads: control — an escaped value keeps its chunk and stays counted");
+
+  // a small task holds a small arena (sized segments): 1000 escapes of 4 bytes
+  build_prog("manyesc",
+    "fn fill(n: int) -> bytes {\n" +
+    "  let b = buffer(4);\n" +
+    "  b[0] = 65;\n" +
+    "  return b;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let i = 0;\n" +
+    "  let acc = 0;\n" +
+    "  while i < 1000 {\n" +
+    "    let t = spawn fill(i);\n" +
+    "    let b = join(t);\n" +
+    "    acc = acc + b[0];\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  print(acc);\n" +
+    "  print(mem_live());\n" +
+    "}\n",
+    "tasks-threads: FAIL — the escape-loop probe did not compile: ");
+  run_combined(G_TMP + "/manyesc.elf", 120);
+  if G_RC != 0 || G_COMBINED != "65000\n0" {
+    errln("tasks-threads: FAIL — 1000 tasks each returning a 4-byte buffer:");
+    fatal("  rc=" + str(G_RC) + " out=[" + G_COMBINED +
+          "] (want 65000 / 0; the one-chunk arena died at ~500)");
+  }
+  print("tasks-threads: 1000 escaped 4-byte results fit (a small task holds 64 KiB)");
+
+  // a panicking task must not hang the joiner
+  build_prog("panictask",
+    "fn big(n: int) -> int {\n" +
+    "  let b = buffer(9000000);\n" +
+    "  return len(b);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let t = spawn big(1);\n" +
+    "  print(join(t));\n" +
+    "}\n",
+    "tasks-threads: FAIL — the panic probe did not compile: ");
+  run_combined(G_TMP + "/panictask.elf", 30);
+  if G_RC == 124 {
+    fatal("tasks-threads: FAIL — a panicking task hung the joiner (timeout)");
+  }
+  if G_RC == 0 {
+    fatal("tasks-threads: FAIL — the over-chunk task panicked but exited 0: " +
+          G_COMBINED);
+  }
+  if !contains(G_COMBINED, "out of memory or invalid size") {
+    fatal("tasks-threads: FAIL — wrong failure from the panicking task: " +
+          G_COMBINED);
+  }
+  print("tasks-threads: a panicking task ends the program instead of hanging the joiner");
+
+  // nameless scoped tasks support bounded dispatch
+  build_prog("pool",
+    "fn work(n: int) -> int { return n + 1; }\n" +
+    "fn enqueue_one() -> int {\n" +
+    "  spawn work(100);\n" +
+    "  return 0;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let mark = task_mark();\n" +
+    "  enqueue_one();\n" +
+    "  if task_pending(mark) != 0 {\n" +
+    "    die(\"callee did not join its scoped tasks before returning\");\n" +
+    "  }\n" +
+    "  let i = 0;\n" +
+    "  let total = 0;\n" +
+    "  let peak = 0;\n" +
+    "  while i < 10 {\n" +
+    "    while task_pending(mark) >= 3 {\n" +
+    "      total = total + task_join_last(mark);\n" +
+    "    }\n" +
+    "    spawn work(i);\n" +
+    "    i = i + 1;\n" +
+    "    if task_pending(mark) > peak { peak = task_pending(mark); }\n" +
+    "  }\n" +
+    "  while task_pending(mark) > 0 {\n" +
+    "    total = total + task_join_last(mark);\n" +
+    "  }\n" +
+    "  print(total);\n" +
+    "  print(peak);\n" +
+    "  print(task_pending(mark));\n" +
+    "}\n",
+    "tasks-threads: FAIL — bounded task dispatch did not compile: ");
+  run_combined(G_TMP + "/pool.elf", 30);
+  if G_RC != 0 {
+    fatal("tasks-threads: FAIL — bounded task dispatch failed: " + G_COMBINED);
+  }
+  if G_COMBINED != "55\n3\n0" {
+    fatal("tasks-threads: FAIL — bounded task dispatch got [" + G_COMBINED +
+          "] (want 55 / 3 / 0)");
+  }
+  print("tasks-threads: nameless tasks drain at function exit and bounded dispatch caps pending work at 3");
+
+  build_prog("join-any",
+    "fn work(delay_ms: int) -> int {\n" +
+    "  let until = clock_monotonic_ms() + delay_ms;\n" +
+    "  while clock_monotonic_ms() < until { }\n" +
+    "  return delay_ms;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let mark = task_mark();\n" +
+    "  spawn work(10);\n" +
+    "  spawn work(300);\n" +
+    "  let first = task_join_any(mark);\n" +
+    "  if first != 10 { die(\"join_any did not return the first completed task\"); }\n" +
+    "  if task_pending(mark) != 1 { die(\"join_any did not remove one completed task\"); }\n" +
+    "  let second = task_join_any(mark);\n" +
+    "  if second != 300 { die(\"join_any returned the wrong remaining task\"); }\n" +
+    "  if task_pending(mark) != 0 { die(\"join_any did not drain the pool\"); }\n" +
+    "  if task_join_any(mark) != -1 { die(\"join_any empty sentinel mismatch\"); }\n" +
+    "  print(\"ok\");\n" +
+    "}\n",
+    "tasks-threads: FAIL — task_join_any did not compile: ");
+  run_combined(G_TMP + "/join-any.elf", 10);
+  if G_RC != 0 {
+    fatal("tasks-threads: FAIL — task_join_any failed: " + G_COMBINED);
+  }
+  if G_COMBINED != "ok" {
+    fatal("tasks-threads: FAIL — task_join_any returned [" + G_COMBINED + "]");
+  }
+  print("tasks-threads: task_join_any reaps an early completion before a slower newest task");
+
+  build_prog("any-ready",
+    "fn work() -> int {\n" +
+    "  let until = clock_monotonic_ms() + 20;\n" +
+    "  while clock_monotonic_ms() < until { }\n" +
+    "  return 7;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let mark = task_mark();\n" +
+    "  if task_any_ready(mark) { die(\"new task was ready before it ran\"); }\n" +
+    "  spawn work();\n" +
+    "  let until = clock_monotonic_ms() + 1000;\n" +
+    "  while !task_any_ready(mark) && clock_monotonic_ms() < until { }\n" +
+    "  if !task_any_ready(mark) { die(\"completed task was not reported ready\"); }\n" +
+    "  if task_join_any(mark) != 7 { die(\"ready task result mismatch\"); }\n" +
+    "  if task_any_ready(mark) { die(\"empty task range was reported ready\"); }\n" +
+    "  print(\"ok\");\n" +
+    "}\n",
+    "tasks-threads: FAIL — task_any_ready did not compile: ");
+  run_combined(G_TMP + "/any-ready.elf", 10);
+  if G_RC != 0 {
+    fatal("tasks-threads: FAIL — task_any_ready failed: " + G_COMBINED);
+  }
+  if G_COMBINED != "ok" {
+    fatal("tasks-threads: FAIL — task_any_ready returned [" + G_COMBINED + "]");
+  }
+  print("tasks-threads: task_any_ready detects completion without reaping");
+
+  // a task function must be refused when it accesses the shared scoped pool
+  write_file(G_TMP + "/nested-pool.sd",
+    "fn leaf() -> int { return 1; }\n" +
+    "fn nested() -> int {\n" +
+    "  spawn leaf();\n" +
+    "  return 1;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let t = spawn nested();\n" +
+    "  print(join(t));\n" +
+    "}\n");
+  let np_cmd = q(G_SEEDC) + " " + q(G_TMP + "/nested-pool.sd") + " " +
+               q(G_TMP + "/nested-pool.elf") + " >" +
+               q(G_TMP + "/nested-pool.out") + " 2>&1";
+  if run_secs(np_cmd, 120) == 0 {
+    fatal("tasks-threads: FAIL — a task function accessed the shared scoped pool");
+  }
+  let np_out = read_or_empty(G_TMP + "/nested-pool.out");
+  if !contains(np_out, "cannot access the parent task pool") {
+    errln("tasks-threads: FAIL — missing nested task-pool diagnostic");
+    fatal(np_out);
+  }
+  print("tasks-threads: task functions are refused when they access the shared scoped pool");
+
+  print("tasks-threads: ok (tasks overlap (" + str(split_ms) + "ms vs " +
+        str(base_ms) + "ms, sequential control " + str(seq_ms) +
+        "ms); four arenas; 2000 spawn reuse; escaped values; panic handling; task ceiling; bounded nameless dispatch; join-any)");
+  remove_tree(G_TMP);
+}

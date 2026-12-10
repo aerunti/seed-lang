@@ -1,0 +1,510 @@
+import "std.os";
+// seed_seedc_io.sd — I/O runtime of a seedc-generated binary: exact read
+// cap and oversized reads, missing-input failure, short reads from a FIFO,
+// /dev/full write errors, a 1-byte RLIMIT_FSIZE short write, recoverable
+// fstat/read faults under seccomp (stack restore + descriptor hygiene), and
+// confined reads via openat2 (try_read_file_beneath). The compiler runs
+// through the C stage-0 or SEEDC when provided, so the subject is the
+// emitted native runtime. Linux-oriented (seccomp); on other hosts the
+// seccomp wrapper build fails closed.
+//
+// Env: SEED_ROOT, SEED0, SEEDC/SEEDC_BIN, COLD_CHAIN_ONLY=1, CC.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_HOST = "";
+let G_RC = 0;
+let G_ERRTEXT = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn tmo(secs: string) -> string {
+  if len(G_TIMEOUT_BIN) > 0 { return q(G_TIMEOUT_BIN) + " " + secs + " "; }
+  return "";
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln("seedc-io: FAIL " + msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let neg = 0;
+  let i = 0;
+  if byte_at(t, 0) == 45 {
+    neg = 1;
+    i = 1;
+  }
+  if i >= len(t) { return dflt; }
+  let v = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  if neg == 1 { return 0 - v; }
+  return v;
+}
+
+fn setup_compiler() {
+  let seed0 = env("SEED0");
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(seed0) {
+    let built = G_TMP + "/seed0";
+    let cmd = q(env_or_cc()) + " -std=c11 -O2 -Wall -Wextra -I " +
+              q(G_ROOT + "/bootstrap") + " " + q(G_ROOT + "/bootstrap") +
+              "/*.c -o " + q(built);
+    if run_secs(cmd, 600) != 0 { fatal("stage-0 build failed"); }
+    seed0 = built;
+  }
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    G_HOST = q(pre);
+    return;
+  }
+  G_HOST = q(seed0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn build_subject(src: string, out: string, errf: string) -> bool {
+  let cmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " + q(src) + " " +
+            q(out) + " 2>" + q(errf);
+  if run_secs(cmd, 300) != 0 { return false; }
+  chmod_x(out);
+  return true;
+}
+
+fn run_binary(ioelf: string, src: string, dest: string) {
+  let cmd = q(ioelf) + " " + q(src) + " " + q(dest) + " >" +
+            q(G_TMP + "/case.out") + " 2>" + q(G_TMP + "/case.err");
+  G_RC = run_secs(cmd, 5);
+  G_ERRTEXT = trim(read_or_empty(G_TMP + "/case.err"));
+}
+
+fn expect_io_error(label: string) {
+  if G_RC != 1 {
+    fatal(label + ": exit " + str(G_RC) + ", expected 1 (" + G_ERRTEXT + ")");
+  }
+  if !contains(G_ERRTEXT, "I/O error") {
+    fatal(label + ": stderr lacks 'I/O error': " + G_ERRTEXT);
+  }
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
+  find_timeout();
+  setup_compiler();
+
+  let io_path = G_TMP + "/io.elf";
+  write_file(G_TMP + "/io.sd",
+    "fn main() { let a = args(); let content = read_file(get(ref a, 0)); " +
+    "let out = buffer(3); out[0] = 97; out[1] = 98; out[2] = 99; " +
+    "write_file(get(ref a, 1), out); print(len(content)); }\n");
+  if !build_subject(G_TMP + "/io.sd", io_path, G_TMP + "/io.build.err") {
+    fatal("compile of io.sd failed");
+  }
+
+  // 1. normal input and the exact read cap succeed
+  write_file(G_TMP + "/input", "abc");
+  run_sh("head -c 524288 /dev/zero | tr '\\0' 'x' > " + q(G_TMP + "/big"));
+  let srcs = List[string]();
+  push(ref srcs, G_TMP + "/input");
+  push(ref srcs, G_TMP + "/big");
+  let wants = List[string]();
+  push(ref wants, "3");
+  push(ref wants, "524288");
+  let ci = 0;
+  while ci < len(srcs) {
+    run_binary(io_path, get(ref srcs, ci), G_TMP + "/output");
+    if G_RC != 0 {
+      fatal("size " + get(ref wants, ci) + ": exit " + str(G_RC) +
+            " (" + G_ERRTEXT + ")");
+    }
+    if trim(read_or_empty(G_TMP + "/case.out")) != get(ref wants, ci) {
+      fatal("size " + get(ref wants, ci) + ": stdout '" +
+            trim(read_or_empty(G_TMP + "/case.out")) + "', expected '" +
+            get(ref wants, ci) + "'");
+    }
+    if read_or_empty(G_TMP + "/output") != "abc" {
+      fatal("size " + get(ref wants, ci) + ": output file not 'abc'");
+    }
+    ci = ci + 1;
+  }
+
+  // 2. missing input fails closed; oversized reads whole (fstat + loop to EOF)
+  let oversized = G_TMP + "/oversized";
+  run_sh("head -c 524289 /dev/zero | tr '\\0' 'x' > " + q(oversized));
+  run_binary(io_path, G_TMP + "/missing", G_TMP + "/output");
+  expect_io_error("missing input");
+  run_binary(io_path, oversized, G_TMP + "/output");
+  if G_RC != 0 {
+    fatal("oversized input: exit " + str(G_RC) + " (" + G_ERRTEXT + ")");
+  }
+  if trim(read_or_empty(G_TMP + "/case.out")) != "524289" {
+    fatal("oversized input: stdout '" +
+          trim(read_or_empty(G_TMP + "/case.out")) + "', expected '524289'");
+  }
+
+  // 3. a FIFO read collects several short reads
+  let fifo = G_TMP + "/short-read-fifo";
+  run_sh("mkfifo " + q(fifo));
+  let statusf = G_TMP + "/fifo.status";
+  let fifo_cmd = "{ printf abc; sleep 0.2; printf defgh; } > " + q(fifo) +
+                 " & w=$!; " + tmo("5") + q(io_path) + " " + q(fifo) +
+                 " " + q(G_TMP + "/output") + " >" +
+                 q(G_TMP + "/case.out") + " 2>" + q(G_TMP + "/case.err") +
+                 "; r=$?; wait $w; wr=$?; " +
+                 "printf \"%s %s\" \"$r\" \"$wr\" > " + q(statusf);
+  run_sh(fifo_cmd);
+  let st = trim(read_or_empty(statusf));
+  let sp = index_of(st, " ", 0);
+  let frc = to_int(st[0 .. sp], -1);
+  let wrc = to_int(st[sp + 1 .. len(st)], -1);
+  G_RC = frc;
+  G_ERRTEXT = trim(read_or_empty(G_TMP + "/case.err"));
+  if wrc != 0 {
+    if frc != 0 {
+      fatal("short reads: writer failed and binary exited " + str(frc));
+    }
+    fatal("short reads: writer failed");
+  }
+  if frc != 0 {
+    fatal("short reads: exit " + str(frc) + " (" + G_ERRTEXT + ")");
+  }
+  if trim(read_or_empty(G_TMP + "/case.out")) != "8" {
+    fatal("short reads: stdout '" +
+          trim(read_or_empty(G_TMP + "/case.out")) + "', expected '8'");
+  }
+  if read_or_empty(G_TMP + "/output") != "abc" {
+    fatal("short reads: output file not 'abc'");
+  }
+
+  // 4. writing to /dev/full reports the I/O error
+  if run_sh("test -c /dev/full") == 0 {
+    write_file(G_TMP + "/input", "hello");
+    run_binary(io_path, G_TMP + "/input", "/dev/full");
+    expect_io_error("/dev/full");
+  }
+
+  // 5. short write followed by a refused write (RLIMIT_FSIZE=1, SIGXFSZ ignored)
+  write_file(G_TMP + "/limit1.c",
+    "#include <signal.h>\n" +
+    "#include <sys/resource.h>\n" +
+    "#include <unistd.h>\n" +
+    "int main(int argc, char **argv) {\n" +
+    "    struct rlimit rl;\n" +
+    "    signal(SIGXFSZ, SIG_IGN);\n" +
+    "    rl.rlim_cur = rl.rlim_max = 1;\n" +
+    "    if (setrlimit(RLIMIT_FSIZE, &rl) != 0) return 127;\n" +
+    "    execv(argv[1], argv + 1);\n" +
+    "    return 127;\n" +
+    "}\n");
+  let lim_cmd = q(env_or_cc()) + " -std=c11 -O2 -o " +
+                q(G_TMP + "/limit1") + " " + q(G_TMP + "/limit1.c");
+  if run_secs(lim_cmd, 120) != 0 { fatal("limit wrapper build failed"); }
+  write_file(G_TMP + "/limited-input", "hello");
+  // Capture through a pipe: a plain '2> file' fd would itself be subject to
+  // the inherited 1-byte RLIMIT_FSIZE.
+  let cap_cmd = tmo("5") + q(G_TMP + "/limit1") + " " + q(io_path) + " " +
+                q(G_TMP + "/limited-input") + " " +
+                q(G_TMP + "/limited-output") + " 2>&1";
+  let combined = cap_sh(cap_cmd);
+  G_RC = proc_status();
+  G_ERRTEXT = trim(combined);
+  expect_io_error("short write");
+  if read_or_empty(G_TMP + "/limited-output") != "a" {
+    fatal("short write: partial output not exactly 'a'");
+  }
+
+  // 6. recoverable fstat/read faults restore the stack and close failed reads
+  write_file(G_TMP + "/recover.sd",
+    "fn main() {\n" +
+    "    let a = args();\n" +
+    "    let path = get(ref a, 0);\n" +
+    "    let errors = 0;\n" +
+    "    let i = 0;\n" +
+    "    while i < 40 {\n" +
+    "        match try_read_file(path) {\n" +
+    "            Result.Ok(text) => { print(\"unexpected read success\"); }\n" +
+    "            Result.Err(error) => { errors = errors + 1; }\n" +
+    "        }\n" +
+    "        i = i + 1;\n" +
+    "    }\n" +
+    "    let payload = bytes(\"still-open\");\n" +
+    "    write_file(get(ref a, 1), payload);\n" +
+    "    print(errors);\n" +
+    "}\n");
+  let recover_path = G_TMP + "/recover.elf";
+  if !build_subject(G_TMP + "/recover.sd", recover_path,
+                    G_TMP + "/recover.compile.err") {
+    fatal("compile of recover.sd failed");
+  }
+  write_file(G_TMP + "/io_fault.c",
+    "#include <errno.h>\n" +
+    "#include <linux/filter.h>\n" +
+    "#include <linux/seccomp.h>\n" +
+    "#include <stddef.h>\n" +
+    "#include <string.h>\n" +
+    "#include <sys/prctl.h>\n" +
+    "#include <sys/resource.h>\n" +
+    "#include <sys/syscall.h>\n" +
+    "#include <unistd.h>\n" +
+    "int main(int argc, char **argv) {\n" +
+    "    if (argc != 5) return 127;\n" +
+    "    int call = !strcmp(argv[1], \"fstat\") ? SYS_fstat : SYS_read;\n" +
+    "    struct sock_filter filter[] = {\n" +
+    "        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),\n" +
+    "        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, call, 0, 1),\n" +
+    "        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EIO),\n" +
+    "        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)\n" +
+    "    };\n" +
+    "    struct sock_fprog program = {sizeof(filter) / sizeof(filter[0]), filter};\n" +
+    "    struct rlimit descriptors = {16, 16}, cores = {0, 0};\n" +
+    "    if (setrlimit(RLIMIT_NOFILE, &descriptors) || setrlimit(RLIMIT_CORE, &cores) ||\n" +
+    "        prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||\n" +
+    "        prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program)) return 127;\n" +
+    "    execv(argv[2], argv + 2);\n" +
+    "    return 127;\n" +
+    "}\n");
+  let fault_cmd = q(env_or_cc()) + " -std=c11 -O2 -Wall -Wextra -Werror -o " +
+                  q(G_TMP + "/io_fault") + " " + q(G_TMP + "/io_fault.c");
+  if run_secs(fault_cmd, 120) != 0 { fatal("I/O fault wrapper build failed"); }
+  write_file(G_TMP + "/input", "abc");
+  let faults = List[string]();
+  push(ref faults, "fstat");
+  push(ref faults, "read");
+  let fi = 0;
+  while fi < len(faults) {
+    let fault = get(ref faults, fi);
+    let fcmd = tmo("10") + q(G_TMP + "/io_fault") + " " + q(fault) + " " +
+               q(recover_path) + " " + q(G_TMP + "/input") + " " +
+               q(G_TMP + "/recovered-" + fault) + " >" +
+               q(G_TMP + "/recover-" + fault + ".out") + " 2>" +
+               q(G_TMP + "/recover-" + fault + ".err");
+    let frc2 = run_secs(fcmd, 60);
+    if frc2 != 0 {
+      fatal(fault + " recovery: exit " + str(frc2) +
+            " (must restore stack and close failed reads)");
+    }
+    if len(read_or_empty(G_TMP + "/recover-" + fault + ".err")) > 0 {
+      fatal(fault + " recovery: unexpected stderr");
+    }
+    if trim(read_or_empty(G_TMP + "/recover-" + fault + ".out")) != "40" {
+      fatal(fault + " recovery: wrong error count");
+    }
+    if read_or_empty(G_TMP + "/recovered-" + fault) != "still-open" {
+      fatal(fault + " recovery: descriptors leaked or output changed");
+    }
+    fi = fi + 1;
+  }
+
+  // 7. rooted reads use openat2 confinement and check size before allocating
+  run_sh("mkdir -p " + q(G_TMP + "/root/sub") + " " + q(G_TMP + "/outside"));
+  write_file(G_TMP + "/root/sub/file.txt", "safe text");
+  write_file(G_TMP + "/outside/secret.txt", "outside secret");
+  run_sh("ln -s " + q(G_TMP + "/outside/secret.txt") + " " +
+         q(G_TMP + "/root/sub/link.txt"));
+  run_sh("dd if=/dev/zero of=" + q(G_TMP + "/root/large.txt") +
+         " bs=1048577 count=1 status=none");
+  write_file(G_TMP + "/beneath.sd",
+    "import \"std.os\";\nfn main() {\n" +
+    "    let a = args();\n" +
+    "    match try_read_file_beneath(get(ref a, 0), get(ref a, 1)) {\n" +
+    "        Result.Ok(text) => { print(\"OK:\" + text); }\n" +
+    "        Result.Err(error) => { print(\"ERR:\" + error); }\n" +
+    "    }\n" +
+    "}\n");
+  let beneath_path = G_TMP + "/beneath.elf";
+  if !build_subject(G_TMP + "/beneath.sd", beneath_path,
+                    G_TMP + "/beneath.compile.err") {
+    fatal("compile of beneath.sd failed: " +
+          trim(read_or_empty(G_TMP + "/beneath.compile.err")));
+  }
+  let root_dir = G_TMP + "/root";
+  if trim(cap_sh(q(beneath_path) + " " + q(root_dir) +
+                 " sub/file.txt")) != "OK:safe text" {
+    fatal("confined read rejected a regular file");
+  }
+  if trim(cap_sh(q(beneath_path) + " " + q(root_dir) +
+                 " sub/link.txt")) != "ERR:io error" {
+    fatal("confined read followed an escaping symlink");
+  }
+  if trim(cap_sh(q(beneath_path) + " " + q(root_dir) +
+                 " ../outside/secret.txt")) != "ERR:io error" {
+    fatal("confined read accepted parent traversal");
+  }
+  if trim(cap_sh(q(beneath_path) + " " + q(root_dir) +
+                 " large.txt")) != "ERR:file too large" {
+    fatal("confined read exceeded its 1 MiB allocation limit");
+  }
+
+  print("seedc-io: ok (recoverable I/O and confined 1 MiB file reads)");
+  remove_tree(G_TMP);
+}

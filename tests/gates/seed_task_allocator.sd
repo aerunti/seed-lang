@@ -1,0 +1,585 @@
+// seed_task_allocator.sd — allocator registers are preserved across the
+// rt_alloc call, task chunks recycle through the six-segment free list
+// (300 sequential and 300 four-worker batches), fresh and recycled buffer
+// bytes are zero, main-arena mmap growth preserves registers, and the
+// aggregate task ceiling rejects 5000000+4000000. Two applied mutants
+// (current-to-first free-list head, task-growth pop-r9) must be rejected
+// with their exact runtime diagnoses. The emit_call injection hook is the
+// data fixture tests/task_allocator/hook.txt (the text the original script
+// embedded in a heredoc); injection here is a line transform in Seed.
+//
+// Env: SEED_ROOT, SEED0, SEEDC_NATIVE (via native_compiler), CC.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_NC = "";
+let G_TIMEOUT_BIN = "";
+let G_REPL_COUNT = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new: string) -> string {
+  let out = "";
+  let pos = 0;
+  G_REPL_COUNT = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new;
+      pos = at + len(old);
+      G_REPL_COUNT = G_REPL_COUNT + 1;
+    }
+  }
+  return out;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn join_lines(ref xs: List[string], sep: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(xs) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref xs, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn cleanup_tmp(ok: int) {
+  if ok == 1 {
+    let a = List[string]();
+    push(ref a, "rm");
+    push(ref a, "-rf");
+    push(ref a, G_TMP);
+    proc_capture_shell(a);
+    return;
+  }
+  errln("task-allocator: failure artifacts: " + G_TMP);
+}
+
+fn fatal(msg: string) {
+  errln("task-allocator: FAIL " + msg);
+  cleanup_tmp(0);
+  exit(1);
+}
+
+fn files_equal(a: string, b: string) -> bool {
+  return run_sh("cmp -s " + q(a) + " " + q(b)) == 0;
+}
+
+fn file_empty(path: string) -> bool {
+  return run_sh("test ! -s " + q(path)) == 0;
+}
+
+fn inject_hook() {
+  let src = G_TMP + "/base/cg_expr.sd";
+  let hook_lines = lines(read_file(G_ROOT + "/tests/task_allocator/hook.txt"));
+  let ls = lines(read_file(src));
+  let out = List[string]();
+  let active = 0;
+  let headers = 0;
+  let hits = 0;
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if starts(line, "fn emit_call(") {
+      active = 1;
+      headers = headers + 1;
+    }
+    push(ref out, line);
+    if active == 1 && trim(line) == "let kids = node.kids;" {
+      hits = hits + 1;
+      let hi = 0;
+      while hi < len(hook_lines) {
+        push(ref out, get(ref hook_lines, hi));
+        hi = hi + 1;
+      }
+    }
+    if starts(line, "}") { active = 0; }
+    i = i + 1;
+  }
+  if headers != 1 || hits != 1 {
+    fatal("emit_call injection must match exactly once");
+  }
+  write_file(src, join_lines(ref out, "\n") + "\n");
+}
+
+fn transform_first(src: string, dst: string) -> bool {
+  let ls = lines(read_file(src));
+  let out = List[string]();
+  let active = 0;
+  let headers = 0;
+  let hits = 0;
+  let prev = "";
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if starts(line, "pub fn emit_task_stub(") {
+      active = 1;
+      headers = headers + 1;
+    }
+    let outline = line;
+    if active == 1 && contains(line, "e32(ref em, 72);") &&
+       contains(prev, "eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xac); eb(ref em, 0x24);") {
+      outline = replace_all(line, "e32(ref em, 72);", "e32(ref em, 80);");
+      hits = hits + G_REPL_COUNT;
+    }
+    push(ref out, outline);
+    prev = line;
+    if starts(line, "}") { active = 0; }
+    i = i + 1;
+  }
+  if headers != 1 || hits != 1 { return false; }
+  write_file(dst, join_lines(ref out, "\n") + "\n");
+  return true;
+}
+
+fn transform_r9(src: string, dst: string) -> bool {
+  let ls = lines(read_file(src));
+  let out = List[string]();
+  let active = 0;
+  let growth = 0;
+  let headers = 0;
+  let starts_n = 0;
+  let stops = 0;
+  let hits = 0;
+  let i = 0;
+  while i < len(ls) {
+    let line = get(ref ls, i);
+    if starts(line, "pub fn emit_rt_alloc(") {
+      active = 1;
+      headers = headers + 1;
+    }
+    if active == 1 && contains(line, "pjcc(ref em, ref patches, 0x85, gok);") {
+      growth = 1;
+      starts_n = starts_n + 1;
+    }
+    if active == 1 && contains(line, "bindl(ref em, ref labels, gok);") {
+      growth = 0;
+      stops = stops + 1;
+    }
+    let outline = line;
+    if active == 1 && growth == 1 &&
+       contains(line, "eb(ref em, 0x41); eb(ref em, 0x59);") {
+      outline = replace_all(line, "eb(ref em, 0x41); eb(ref em, 0x59);",
+                            "eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 8);");
+      hits = hits + G_REPL_COUNT;
+    }
+    push(ref out, outline);
+    if starts(line, "}") {
+      active = 0;
+      growth = 0;
+    }
+    i = i + 1;
+  }
+  if headers != 1 || starts_n != 1 || stops != 1 || hits != 1 {
+    return false;
+  }
+  write_file(dst, join_lines(ref out, "\n") + "\n");
+  return true;
+}
+
+fn build_variant(variant: string) {
+  let cmd = q(G_NC) + " " + q(G_TMP + "/" + variant + "/seedc.sd") + " " +
+            q(G_TMP + "/" + variant + "/compiler") + " >" +
+            q(G_TMP + "/" + variant + "/build.out") + " 2> " +
+            q(G_TMP + "/" + variant + "/build.err");
+  if run_secs(cmd, 600) != 0 {
+    fatal(variant + " compiler BUILD failed (see " + G_TMP + "/" +
+          variant + "/build.err)");
+  }
+  if !file_empty(G_TMP + "/" + variant + "/build.err") {
+    fatal(variant + " compiler BUILD emitted stderr");
+  }
+  chmod_x(G_TMP + "/" + variant + "/compiler");
+}
+
+fn compile_variant(variant: string, fixture: string) {
+  let cmd = q(G_TMP + "/" + variant + "/compiler") + " " +
+            q(G_TMP + "/" + fixture + ".sd") + " " +
+            q(G_TMP + "/" + variant + "/" + fixture + ".elf") + " >" +
+            q(G_TMP + "/" + variant + "/" + fixture + ".compile.out") +
+            " 2> " + q(G_TMP + "/" + variant + "/" +
+                       fixture + ".compile.err");
+  if run_secs(cmd, 120) != 0 {
+    fatal(variant + " " + fixture + " COMPILE failed (see " + G_TMP +
+          "/" + variant + "/" + fixture + ".compile.err)");
+  }
+  if !file_empty(G_TMP + "/" + variant + "/" + fixture + ".compile.err") {
+    fatal(variant + " " + fixture + " COMPILE emitted stderr");
+  }
+  chmod_x(G_TMP + "/" + variant + "/" + fixture + ".elf");
+}
+
+fn run_case(variant: string, fixture: string, expected: string) {
+  let cmd = "ulimit -c 0; " + q(G_TMP + "/" + variant + "/" +
+            fixture + ".elf") + " >" +
+            q(G_TMP + "/" + variant + "/" + fixture + ".out") + " 2> " +
+            q(G_TMP + "/" + variant + "/" + fixture + ".err");
+  let rc = run_secs(cmd, 45);
+  if rc != 0 {
+    fatal(variant + " " + fixture + " RUNTIME exit " + str(rc) +
+          " (not an accepted mutant rejection)");
+  }
+  if !file_empty(G_TMP + "/" + variant + "/" + fixture + ".err") {
+    fatal(variant + " " + fixture + " RUNTIME emitted stderr");
+  }
+  if !files_equal(G_TMP + "/" + expected + ".expected",
+                  G_TMP + "/" + variant + "/" + fixture + ".out") {
+    run_sh("diff -u " + q(G_TMP + "/" + expected + ".expected") + " " +
+           q(G_TMP + "/" + variant + "/" + fixture + ".out") + " >&2");
+    fatal(variant + " " + fixture + " RUNTIME diagnosis/stdout mismatch");
+  }
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let template = "/tmp/task-allocator.XXXXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 { template = tmpdir + "/task-allocator.XXXXXXXX"; }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
+  find_timeout();
+
+  let seed0 = env("SEED0");
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(seed0) {
+    let mk = List[string]();
+    push(ref mk, "make");
+    push(ref mk, "-C");
+    push(ref mk, G_ROOT + "/bootstrap");
+    push(ref mk, "seed0");
+    proc_run_shell(mk);
+  }
+  let nc_cmd = "SEED_ROOT=" + q(G_ROOT) + " " + q(seed0) + " " +
+               q(G_ROOT + "/tests/gates/native_compiler.sd") + " >" +
+               q(G_TMP + "/native.out") + " 2>" +
+               q(G_TMP + "/native.err");
+  run_sh(nc_cmd);
+  let nc_path = trim(read_or_empty(G_TMP + "/native.out"));
+  let nc_note = trim(read_or_empty(G_TMP + "/native.err"));
+  if len(nc_path) == 0 || !file_exists(nc_path) {
+    let why = nc_note;
+    if len(why) == 0 { why = "unknown"; }
+    fatal("cached native compiler unavailable: " + why);
+  }
+  run_sh("cp " + q(nc_path) + " " + q(G_TMP + "/native"));
+  chmod_x(G_TMP + "/native");
+  G_NC = G_TMP + "/native";
+
+  run_sh("mkdir -p " + q(G_TMP + "/base") + " && cp " +
+         q(G_ROOT + "/compiler") + "/*.sd " + q(G_TMP + "/base") + "/");
+  inject_hook();
+
+  write_file(G_TMP + "/allocator.sd",
+    "fn allocator_probe(n: int) -> int { return -999; }\n" +
+    "fn free_segments() -> int { return -999; }\n" +
+    "fn worker() -> int {\n" +
+    "  let mask = 0;\n" +
+    "  let i = 0;\n" +
+    "  while i < 6 {\n" +
+    "    mask = mask | allocator_probe(50000);\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  return mask;\n" +
+    "}\n" +
+    "fn single() -> int {\n" +
+    "  let t = spawn worker();\n" +
+    "  return join(t);\n" +
+    "}\n" +
+    "fn batch() -> int {\n" +
+    "  let a = spawn worker();\n" +
+    "  let b = spawn worker();\n" +
+    "  let c = spawn worker();\n" +
+    "  let d = spawn worker();\n" +
+    "  let ma = join(a);\n" +
+    "  let mb = join(b);\n" +
+    "  let mc = join(c);\n" +
+    "  let md = join(d);\n" +
+    "  return ma | mb | mc | md;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let mask = single();\n" +
+    "  if mask != 0 { print(\"allocator-mask\"); print(mask); return; }\n" +
+    "  let count = free_segments();\n" +
+    "  if count != 6 { print(\"free-count\"); print(count); return; }\n" +
+    "  print(\"single: mask=0 free=6\");\n" +
+    "  let i = 0;\n" +
+    "  while i < 300 {\n" +
+    "    mask = single();\n" +
+    "    if mask != 0 { print(\"sequential-mask\"); print(mask); return; }\n" +
+    "    count = free_segments();\n" +
+    "    if count != 6 { print(\"sequential-free-count\"); print(count); return; }\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  print(\"sequential: 300 passed\");\n" +
+    "  i = 0;\n" +
+    "  while i < 300 {\n" +
+    "    mask = batch();\n" +
+    "    if mask != 0 { print(\"concurrent-mask\"); print(mask); return; }\n" +
+    "    count = free_segments();\n" +
+    "    if count < 6 || count > 24 { print(\"concurrent-free-count\"); print(count); return; }\n" +
+    "    i = i + 1;\n" +
+    "  }\n" +
+    "  print(\"concurrent: 300 x 4 passed\");\n" +
+    "}\n");
+
+  write_file(G_TMP + "/zero.sd",
+    "fn free_segments() -> int { return -999; }\n" +
+    "fn zero_worker() -> int {\n" +
+    "  let b = buffer(50000);\n" +
+    "  let mask = 0;\n" +
+    "  if u8(b[0]) != 0 { mask = mask | 1; }\n" +
+    "  if u8(b[49999]) != 0 { mask = mask | 2; }\n" +
+    "  b[0] = 17;\n" +
+    "  b[49999] = 93;\n" +
+    "  return mask;\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  print(free_segments());\n" +
+    "  let a = spawn zero_worker();\n" +
+    "  print(join(a));\n" +
+    "  print(free_segments());\n" +
+    "  let b = spawn zero_worker();\n" +
+    "  print(join(b));\n" +
+    "  print(free_segments());\n" +
+    "}\n");
+
+  write_file(G_TMP + "/main_growth.sd",
+    "fn allocator_probe(n: int) -> int { return -999; }\n" +
+    "fn main() {\n" +
+    "  print(allocator_probe(70000000));\n" +
+    "}\n");
+
+  write_file(G_TMP + "/cap.sd",
+    "fn allocator_probe(n: int) -> int { return -999; }\n" +
+    "fn worker() -> int {\n" +
+    "  let a = allocator_probe(5000000);\n" +
+    "  return a | allocator_probe(4000000);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let t = spawn worker();\n" +
+    "  print(join(t));\n" +
+    "}\n");
+
+  write_file(G_TMP + "/main_growth.expected", "0\n");
+  write_file(G_TMP + "/allocator.expected",
+             "single: mask=0 free=6\nsequential: 300 passed\n" +
+             "concurrent: 300 x 4 passed\n");
+  write_file(G_TMP + "/zero.expected", "0\n0\n1\n0\n1\n");
+  write_file(G_TMP + "/first.expected", "free-count\n1\n");
+  write_file(G_TMP + "/r9.expected", "allocator-mask\n8\n");
+
+  build_variant("base");
+  compile_variant("base", "allocator");
+  run_case("base", "allocator", "allocator");
+  compile_variant("base", "zero");
+  run_case("base", "zero", "zero");
+  compile_variant("base", "main_growth");
+  run_case("base", "main_growth", "main_growth");
+  compile_variant("base", "cap");
+  let cap_cmd = "ulimit -c 0; " + q(G_TMP + "/base/cap.elf") + " >" +
+                q(G_TMP + "/base/cap.out") + " 2> " +
+                q(G_TMP + "/base/cap.err");
+  let cap_rc = run_secs(cap_cmd, 45);
+  write_file(G_TMP + "/cap.expected",
+             "seedc: out of memory or invalid size\n");
+  if cap_rc != 1 || !file_empty(G_TMP + "/base/cap.out") ||
+     !files_equal(G_TMP + "/cap.expected", G_TMP + "/base/cap.err") {
+    fatal("aggregate task ceiling: exit=" + str(cap_rc) +
+          ", expected exact memory diagnostic and no stdout");
+  }
+  print("task-allocator: allocator registers, six-segment recycling, 300 sequential and 300 four-worker batches passed");
+  print("task-allocator: fresh and recycled local buffer bytes are zero");
+  print("task-allocator: main mmap growth preserves registers; aggregate task ceiling rejects 5000000+4000000");
+
+  run_sh("mkdir -p " + q(G_TMP + "/first") + " " + q(G_TMP + "/r9") +
+         " && cp " + q(G_TMP + "/base") + "/*.sd " +
+         q(G_TMP + "/first") + "/ && cp " + q(G_TMP + "/base") +
+         "/*.sd " + q(G_TMP + "/r9") + "/");
+  if !transform_first(G_TMP + "/base/cg_io_tasks.sd",
+                      G_TMP + "/first/cg_io_tasks.sd") {
+    fatal("current-to-first mutation must match exactly once");
+  }
+  if !transform_r9(G_TMP + "/base/rt_alloc.sd",
+                   G_TMP + "/r9/rt_alloc.sd") {
+    fatal("task-growth pop-r9 mutation must match exactly once");
+  }
+  if files_equal(G_TMP + "/base/cg_io_tasks.sd",
+                 G_TMP + "/first/cg_io_tasks.sd") {
+    fatal("current-to-first mutation was not applied");
+  }
+  if files_equal(G_TMP + "/base/rt_alloc.sd", G_TMP + "/r9/rt_alloc.sd") {
+    fatal("task-growth pop-r9 mutation was not applied");
+  }
+
+  let variants = List[string]();
+  push(ref variants, "first");
+  push(ref variants, "r9");
+  let vi = 0;
+  while vi < len(variants) {
+    let variant = get(ref variants, vi);
+    build_variant(variant);
+    compile_variant(variant, "allocator");
+    run_case(variant, "allocator", variant);
+    print("task-allocator: rejected applied " + variant +
+          " mutant with exact runtime diagnosis");
+    vi = vi + 1;
+  }
+  print("task-allocator: PASS (r9 mask=8; wrong return head free-count=1)");
+  cleanup_tmp(1);
+}

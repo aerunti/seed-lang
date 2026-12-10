@@ -1,0 +1,509 @@
+// seed_codegen_bce.sd — bounds-fact elimination must not change meaning.
+//
+// Every case compiles twice: the provable shape (`let b = buffer(n)` under a
+// `while i < n` guard) and the refused shape (`let m = n; let b = buffer(m)`).
+// They must agree on stdout and exit status, the byte counts say which one lost
+// its bounds tests, and weak facts must trade each removed memory test for a
+// sign test. The escape section checks `f(ref x)` forms that hand a name to a
+// callee without an `&`.
+//
+// Env: SEED0, SEED_ROOT (native compiler helper).
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_NC = "";
+let G_TIMEOUT_BIN = "";
+let G_STATUS = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn contains(s: string, p: string) -> bool {
+  if len(p) == 0 { return true; }
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_shell(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn ok(msg: string) {
+  print("codegen_bce ok: " + msg);
+}
+
+fn fail(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, "codegen_bce FAIL: " + msg);
+  proc_run_redirect(a, 2);
+  G_STATUS = 1;
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn count_bytes(path: string, pattern: string) -> int {
+  let cmd = "od -An -v -tx1 " + q(path) + " | tr -d ' \\n' | grep -o " +
+            q(pattern) + " | wc -l";
+  return to_int(trim(cap_shell(cmd)), 0);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn join_tokens(ref toks: List[string], from: int) -> string {
+  let out = "";
+  let i = from;
+  while i < len(toks) {
+    if i > from { out = out + " "; }
+    out = out + toks[i];
+    i = i + 1;
+  }
+  return out;
+}
+
+fn split_spaces(s: string) -> List[string] {
+  let out = List[string]();
+  let cur = "";
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 32 || b == 9 || b == 10 || b == 13 {
+      if len(cur) > 0 { push(ref out, cur); cur = ""; }
+    } else {
+      cur = cur + s[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  if len(cur) > 0 { push(ref out, cur); }
+  return out;
+}
+
+fn replace_all(s: string, from: string, to: string) -> string {
+  let out = Buf();
+  let i = 0;
+  while i < len(s) {
+    let found = 0;
+    if i + len(from) <= len(s) {
+      let j = 0;
+      while j < len(from) && byte_at(s, i + j) == byte_at(from, j) { j = j + 1; }
+      if j == len(from) { found = 1; }
+    }
+    if found == 1 {
+      append_bytes(ref out, to);
+      i = i + len(from);
+    } else {
+      append_u8(ref out, byte_at(s, i));
+      i = i + 1;
+    }
+  }
+  return str(bytes(out));
+}
+
+fn nbuf(provable: int) -> string {
+  if provable == 1 { return "  let b = buffer(n);"; }
+  return "  let m = n;\n  let b = buffer(m);";
+}
+
+fn template(name: string) -> string {
+  if name == "basic" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n { b[i] = i * 2; i = i + 1; }\n  let s = 0;\n" +
+    "  let k = 0;\n  while k < n { s = s + u8(b[k]); k = k + 1; }\n  print(s);\n}\n"; }
+  if name == "minus_ok" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n { b[i] = 1; i = i + 1; }\n  let s = 0;\n" +
+    "  let k = 3;\n  while k < n { s = s + u8(b[k - 1]) + u8(b[k - 3]); k = k + 1; }\n" +
+    "  print(s);\n}\n"; }
+  if name == "minus_bad" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n { b[i] = 1; i = i + 1; }\n  let s = 0;\n" +
+    "  let k = 0;\n  while k < n { s = s + u8(b[k - 1]); k = k + 1; }\n" +
+    "  print(s);\n}\n"; }
+  if name == "varstep" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let p = 2;\n  let i = 0;\n  while i < n { b[i] = 3; i = i + p; }\n" +
+    "  print(u8(b[4]));\n}\n"; }
+  if name == "varinit" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let p = 2;\n  let i = p * 2;\n  while i < n { b[i] = 1; i = i + p; }\n" +
+    "  print(u8(b[4]));\n}\n"; }
+  if name == "wrapsub" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let big = 4611686018427387904;\n  let i = 0 - big - big;\n  let p = 1;\n" +
+    "  while i < n { b[i - 1] = 1; i = i + p; }\n  print(0);\n}\n"; }
+  if name == "neg_step" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let p = 0 - 3;\n  let i = 9;\n  while i < n { b[i] = 1; i = i + p; }\n" +
+    "  print(0);\n}\n"; }
+  if name == "neg_init" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let p = 2;\n  let i = p - 6;\n  while i < n { b[i] = 1; i = i + 1; }\n" +
+    "  print(0);\n}\n"; }
+  if name == "step_first" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n {\n    i = i + 1;\n    b[i] = 1;\n  }\n" +
+    "  print(0);\n}\n"; }
+  if name == "realloc" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n {\n    b[i] = 1;\n    if i == 5 { b = buffer(10); }\n" +
+    "    i = i + 1;\n  }\n  print(u8(b[2]));\n}\n"; }
+  if name == "nested" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n {\n    b[i] = i;\n    let j = 0;\n" +
+    "    while j < n {\n      b[j] = b[j] + 1;\n      j = j + 1;\n    }\n" +
+    "    i = i + 1;\n  }\n  let s = 0;\n  let k = 0;\n" +
+    "  while k < n { s = s + u8(b[k]); k = k + 1; }\n  print(s);\n}\n"; }
+  if name == "builtins" { return "fn main() {\n  let n = 8;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n {\n    b[i] = i * 3;\n    print(u8(b[i]));\n" +
+    "    i = i + 1;\n  }\n  print(len(b));\n}\n"; }
+  if name == "shadow" { return "fn main() {\n  let n = 20;\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n { b[i] = 1; i = i + 1; }\n  let s = 0;\n" +
+    "  let j = 0;\n  while j < n {\n    s = s + u8(b[j]);\n" +
+    "    if j == 5 { let i = 2; s = s + u8(b[i]); }\n    j = j + 1;\n  }\n" +
+    "  print(s);\n}\n"; }
+  if name == "param_bound" { return "fn fill(n: int) -> int {\n@NBUF@\n" +
+    "  let i = 0;\n  while i < n { b[i] = 1; i = i + 1; }\n  let s = 0;\n" +
+    "  let k = 0;\n  while k < n { s = s + u8(b[k]); k = k + 1; }\n  return s;\n}\n" +
+    "fn main() { print(fill(20)); }\n"; }
+  return "";
+}
+
+fn escape_template(name: string) -> string {
+  if name == "refbound" { return "fn trim(ref v: int) { v = v + 1; }\nfn main() {\n" +
+    "  let n = 20;\n  let b = buffer(n);\n  trim(ref n);\n  let i = 0;\n" +
+    "  while i < n { b[i] = i * 2; i = i + 1; }\n  let s = 0;\n  let k = 0;\n" +
+    "  while k < n { s = s + u8(b[k]); k = k + 1; }\n  print(s);\n}\n"; }
+  if name == "refindex" { return "fn trim(ref v: int) { v = v + 1; }\nfn main() {\n" +
+    "  let n = 20;\n  let b = buffer(n);\n  let i = 0;\n" +
+    "  while i < n { b[i] = i * 2; i = i + 1; }\n  trim(ref i);\n  let s = 0;\n" +
+    "  let k = 0;\n  while k < n { s = s + u8(b[k]); k = k + 1; }\n  print(s);\n}\n"; }
+  if name == "refbufread" { return "fn touch(ref x: bytes) { print(len(x)); }\nfn main() {\n" +
+    "  let n = 20;\n  let b = buffer(n);\n  let i = 0;\n" +
+    "  while i < n { b[i] = i * 2; i = i + 1; }\n  let s = 0;\n  let k = 0;\n" +
+    "  while k < n { s = s + u8(b[k]); k = k + 1; }\n  touch(ref b);\n  print(s);\n}\n"; }
+  if name == "valuecall" { return "fn peek(v: int) -> int { return v; }\nfn main() {\n" +
+    "  let n = 20;\n  let b = buffer(n);\n  let q = peek(n);\n  let i = 0;\n" +
+    "  while i < n { b[i] = i * 2; i = i + 1; }\n  let s = 0;\n  let k = 0;\n" +
+    "  while k < n { s = s + u8(b[k]); k = k + 1; }\n  print(s + q - 20);\n}\n"; }
+  return "";
+}
+
+fn write_program(path: string, text: string) {
+  write_file(path, text);
+}
+
+fn compile_prog(src: string, out: string, errfile: string) -> bool {
+  let cmd = q(G_NC) + " " + q(src) + " " + q(out) + " 2>" + q(errfile);
+  if run_secs(cmd, 600) != 0 { return false; }
+  if !file_exists(out) { return false; }
+  chmod_x(out);
+  return true;
+}
+
+fn run_prog(name: string, ms: int) -> string {
+  let cmd = "cd " + q(G_TMP) + " && ./" + name + ".elf 2>&1";
+  return cap_shell(cmd);
+}
+
+fn run_rc(name: string, ms: int) -> int {
+  let cmd = "cd " + q(G_TMP) + " && ./" + name + ".elf >/dev/null 2>&1";
+  return run_secs(cmd, ms / 1000);
+}
+
+fn flat_output(raw: string) -> string {
+  let t = trim(raw);
+  let out = Buf();
+  let i = 0;
+  while i < len(t) {
+    if byte_at(t, i) == 10 { append_u8(ref out, 32); } else { append_u8(ref out, byte_at(t, i)); }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn is_weak(name: string) -> bool {
+  return name == "varstep" || name == "varinit" || name == "neg_step" || name == "neg_init";
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("codegen_bce FAIL: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+
+  if !file_exists(G_ROOT + "/bootstrap/seed0") {
+    run_secs("make -C " + q(G_ROOT + "/bootstrap") + " seed0", 600);
+  }
+  let seed0 = env("SEED0");
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  let nc_cmd = "SEED_ROOT=" + q(G_ROOT) + " " + q(seed0) + " " +
+               q(G_ROOT + "/tests/gates/native_compiler.sd") +
+               " >" + q(G_TMP + "/nc.path") + " 2>" + q(G_TMP + "/nc.err");
+  run_secs(nc_cmd, 1800);
+  G_NC = trim(read_or_empty(G_TMP + "/nc.path"));
+  if len(G_NC) == 0 || !file_exists(G_NC) {
+    fail("no native compiler to test (" + trim(read_or_empty(G_TMP + "/nc.err")) + ")");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("codegen_bce: compiler: " + trim(read_or_empty(G_TMP + "/nc.err")));
+
+  let cases = List[string]();
+  push(ref cases, "basic 0 2 380");
+  push(ref cases, "minus_ok 0 3 34");
+  push(ref cases, "minus_bad 1 2 PANIC");
+  push(ref cases, "varstep 1 2 3");
+  push(ref cases, "varinit 1 2 1");
+  push(ref cases, "wrapsub 1 1 PANIC");
+  push(ref cases, "neg_step 0 1 PANIC");
+  push(ref cases, "neg_init 0 1 PANIC");
+  push(ref cases, "step_first 1 1 PANIC");
+  push(ref cases, "realloc 2 2 PANIC");
+  push(ref cases, "nested 2 4 400");
+  push(ref cases, "builtins 0 2 0 3 6 9 12 15 18 21 8");
+  push(ref cases, "shadow 2 3 21");
+  push(ref cases, "param_bound 0 2 20");
+
+  let n_cases = 0;
+  let ci = 0;
+  while ci < len(cases) {
+    let toks = split_spaces(cases[ci]);
+    let c = toks[0];
+    let t_elim = to_int(toks[1], 0);
+    let t_ref = to_int(toks[2], 0);
+    let want = join_tokens(ref toks, 3);
+    n_cases = n_cases + 1;
+    let tpl = template(c);
+    write_program(G_TMP + "/" + c + ".sd", replace_all(tpl, "@NBUF@", nbuf(1)));
+    write_program(G_TMP + "/" + c + "_ref.sd", replace_all(tpl, "@NBUF@", nbuf(0)));
+    if !compile_prog(G_TMP + "/" + c + ".sd", G_TMP + "/" + c + ".elf", G_TMP + "/" + c + ".cerr") {
+      fail(c + ": the provable variant did not compile: " + trim(read_or_empty(G_TMP + "/" + c + ".cerr")));
+      ci = ci + 1;
+      continue;
+    }
+    if !compile_prog(G_TMP + "/" + c + "_ref.sd", G_TMP + "/" + c + "_ref.elf", G_TMP + "/" + c + ".rerr") {
+      fail(c + ": the refused variant did not compile: " + trim(read_or_empty(G_TMP + "/" + c + ".rerr")));
+      ci = ci + 1;
+      continue;
+    }
+    let o1 = flat_output(run_prog(c, 600000));
+    let r1 = run_rc(c, 600000);
+    let o2 = flat_output(run_prog(c + "_ref", 600000));
+    let r2 = run_rc(c + "_ref", 600000);
+    let n1 = count_bytes(G_TMP + "/" + c + ".elf", "483b0172");
+    let n2 = count_bytes(G_TMP + "/" + c + "_ref.elf", "483b0172");
+
+    if o1 != o2 || str(r1) != str(r2) {
+      fail(c + ": the elimination changed the program -- [" + o1 + "] exit " + str(r1) +
+           " against the refused [" + o2 + "] exit " + str(r2));
+    } else {
+      ok(c + ": the proven and the refused build agree ([" + o1 + "] exit " + str(r1) + ")");
+    }
+    if want == "PANIC" {
+      if contains(o1, "index out of bounds") {
+        if r1 == 1 { ok(c + ": out of range, and the bounds test is what says so (exit 1)"); }
+        else { fail(c + ": printed the bounds panic but exited " + str(r1) + ", want 1"); }
+      } else {
+        fail(c + ": expected the bounds panic, got [" + o1 + "] exit " + str(r1));
+      }
+    } else if o1 == want {
+      ok(c + ": answers " + want);
+    } else {
+      fail(c + ": answered [" + o1 + "], want [" + want + "]");
+    }
+    if n1 == t_elim && n2 == t_ref {
+      if n1 < n2 {
+        ok(c + ": " + str(n2 - n1) + " of " + str(n2) +
+           " tests removed where the guard proves the index (" + str(n1) +
+           " left), " + str(n2) + " in the refused build");
+      } else {
+        ok(c + ": " + str(n1) + " tests in both, as expected for a shape the analysis refuses");
+      }
+    } else {
+      fail(c + ": bounds tests " + str(n1) + "/" + str(n2) + ", want " + str(t_elim) +
+           "/" + str(t_ref) + " -- the elimination fired where it should refuse or stopped firing");
+    }
+    if is_weak(c) {
+      let ns = count_bytes(G_TMP + "/" + c + ".elf", "4885c079");
+      let ns2 = count_bytes(G_TMP + "/" + c + "_ref.elf", "4885c079");
+      if ns - ns2 == n2 - n1 && ns > ns2 {
+        ok(c + ": " + str(ns - ns2) + " sign test(s) in place of the " + str(n2 - n1) +
+           " memory test(s) it replaced");
+      } else {
+        fail(c + ": sign tests " + str(ns) + " against " + str(ns2) + " in the refused build, with " +
+             str(n2 - n1) + " memory test(s) removed");
+      }
+    }
+    ci = ci + 1;
+  }
+
+  let esc = List[string]();
+  push(ref esc, "refbound 2 PANIC");
+  push(ref esc, "refindex 1 380");
+  push(ref esc, "refbufread 2 20 380");
+  push(ref esc, "valuecall 0 380");
+  let n_esc = 0;
+  let ei = 0;
+  while ei < len(esc) {
+    let toks = split_spaces(esc[ei]);
+    let c = toks[0];
+    let t_esc = to_int(toks[1], 0);
+    let want = join_tokens(ref toks, 2);
+    n_esc = n_esc + 1;
+    write_program(G_TMP + "/esc_" + c + ".sd", escape_template(c));
+    if !compile_prog(G_TMP + "/esc_" + c + ".sd", G_TMP + "/esc_" + c + ".elf",
+                     G_TMP + "/esc_" + c + ".cerr") {
+      fail(c + ": did not compile: " + trim(read_or_empty(G_TMP + "/esc_" + c + ".cerr")));
+      ei = ei + 1;
+      continue;
+    }
+    let raw = cap_shell("cd " + q(G_TMP) + " && " + q(G_TMP + "/esc_" + c + ".elf") + " 2>&1");
+    let eo = flat_output(raw);
+    let er = run_rc("esc_" + c, 60000);
+    let en = count_bytes(G_TMP + "/esc_" + c + ".elf", "483b0172");
+    if want == "PANIC" {
+      if contains(eo, "index out of bounds") {
+        if er == 1 { ok(c + ": the escaped bound moved past the buffer and the bounds test is what says so (exit 1)"); }
+        else { fail(c + ": printed the bounds panic but exited " + str(er) + ", want 1"); }
+      } else {
+        fail(c + ": expected the bounds panic, got [" + eo + "] exit " + str(er));
+      }
+    } else if eo == want {
+      ok(c + ": answers " + want + " with the escape in place");
+    } else {
+      fail(c + ": answered [" + eo + "] exit " + str(er) + ", want [" + want + "]");
+    }
+    if en == t_esc {
+      ok(c + ": " + str(en) + " bounds test(s) left, as the veto promises");
+    } else {
+      fail(c + ": " + str(en) + " bounds test(s), want " + str(t_esc) +
+           " -- the guard fired through an escape, or refused a shape it may prove");
+    }
+    ei = ei + 1;
+  }
+
+  remove_tree(G_TMP);
+  if G_STATUS != 0 { exit(1); }
+  print("codegen_bce: ok (" + str(n_cases) +
+        " buffer-and-guard shapes compiled both proven and refused with equal results; " +
+        str(n_esc) + " programs whose fact leaves through a ref parameter keep their tests)");
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

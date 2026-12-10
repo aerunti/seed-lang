@@ -46,7 +46,7 @@ Run the Windows regression matrix with:
 
 The Windows path is PowerShell 7 only. It does not require Git Bash, MSYS2,
 GNU make or the POSIX shell tools. The commands are in
-[`WINDOWS_POWERSHELL.md`](WINDOWS_POWERSHELL.md). `tools/seed/seed_gates.sd` runs the stage-0
+[`WINDOWS_POWERSHELL.md`](WINDOWS_POWERSHELL.md). `tests/gates/seed_gates.sd` runs the stage-0
 differential, the PE corpus and the HTTP signal integration; the individual
 runners remain available for diagnosis.
 

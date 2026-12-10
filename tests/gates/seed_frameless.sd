@@ -1,0 +1,212 @@
+// seed_frameless.sd — scalar frameless path and its defined recursion failure.
+//
+// Compiles tests/frameless.sd and compares its stdout with frameless.expected,
+// then compiles tests/negative/stack_overflow.sd and requires exit 1 with the
+// `seedc: stack overflow` diagnostic.
+//
+//   seed_frameless [COMPILER]
+//
+// COMPILER defaults to $SEEDC / $SEEDC_BIN / .build/seedc.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_COMPILER = "";
+let G_TARGET = "";
+let G_MACOS = 0;
+let G_TIMEOUT_BIN = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn contains(s: string, p: string) -> bool {
+  if len(p) == 0 { return true; }
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn sign(path: string) {
+  if G_MACOS == 0 { return; }
+  let a = List[string]();
+  push(ref a, "codesign");
+  push(ref a, "--force");
+  push(ref a, "--sign");
+  push(ref a, "-");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_TARGET = env("SEED_TEST_TARGET");
+  if G_TARGET == "macos-arm64" || G_TARGET == "macos-x86-64" { G_MACOS = 1; }
+
+  let a = args();
+  if len(a) > 0 { G_COMPILER = a[0]; }
+  if len(G_COMPILER) == 0 { G_COMPILER = env("SEEDC"); }
+  if len(G_COMPILER) == 0 { G_COMPILER = env("SEEDC_BIN"); }
+  if len(G_COMPILER) == 0 { G_COMPILER = G_ROOT + "/.build/seedc"; }
+  if !file_exists(G_COMPILER) { print("frameless: compiler not found: " + G_COMPILER); exit(1); }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("frameless: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+
+  let c1 = q(G_COMPILER) + " " + q(G_ROOT + "/tests/frameless.sd") + " " +
+           q(G_TMP + "/program");
+  if len(G_TARGET) > 0 { c1 = c1 + " " + q(G_TARGET); }
+  if run_secs(c1, 600) != 0 {
+    print("frameless: FAIL -- tests/frameless.sd did not compile");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_x(G_TMP + "/program");
+  sign(G_TMP + "/program");
+  run_secs("cd " + q(G_TMP) + " && ./program >" + q(G_TMP + "/output"), 600);
+  if read_or_empty(G_ROOT + "/tests/frameless.expected") != read_or_empty(G_TMP + "/output") {
+    print("frameless: FAIL -- output differs from tests/frameless.expected");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+
+  let c2 = q(G_COMPILER) + " " + q(G_ROOT + "/tests/negative/stack_overflow.sd") + " " +
+           q(G_TMP + "/overflow");
+  if len(G_TARGET) > 0 { c2 = c2 + " " + q(G_TARGET); }
+  if run_secs(c2, 600) != 0 {
+    print("frameless: FAIL -- tests/negative/stack_overflow.sd did not compile");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_x(G_TMP + "/overflow");
+  sign(G_TMP + "/overflow");
+  let rc = run_secs("cd " + q(G_TMP) + " && ./overflow >" + q(G_TMP + "/stdout") +
+                    " 2>" + q(G_TMP + "/stderr"), 10);
+  if rc != 1 {
+    print("frameless: FAIL -- the recursion failure exited " + str(rc) + ", want 1");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if !contains(read_or_empty(G_TMP + "/stderr"), "seedc: stack overflow") {
+    print("frameless: FAIL -- the recursion failure lost its diagnostic");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  remove_tree(G_TMP);
+  print("frameless: ok");
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

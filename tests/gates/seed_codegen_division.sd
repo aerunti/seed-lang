@@ -1,0 +1,429 @@
+// seed_codegen_division.sd — the §6.1 division table and its byte assertions.
+//
+// The §6.1 rule: integer division truncates toward zero, `%` keeps the
+// dividend's sign, and results wrap as int64 (INT_MIN / -1 is INT_MIN, not a
+// fault). The table covers powers of two, other constants, negatives and the
+// extremes. The byte section proves the power-of-two reduction reaches the
+// emitted bytes (no idiv, shift present) and its control (`% 251`) keeps the
+// general divide.
+//
+// Env: SEED0, SEED_ROOT (native compiler helper).
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_NC = "";
+let G_TIMEOUT_BIN = "";
+let G_STATUS = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn contains(s: string, p: string) -> bool {
+  if len(p) == 0 { return true; }
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_shell(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn ok(msg: string) {
+  print("codegen_division ok: " + msg);
+}
+
+fn fail(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, "codegen_division FAIL: " + msg);
+  proc_run_redirect(a, 2);
+  G_STATUS = 1;
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  if byte_at(t, 0) == 45 { i = 1; }
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn count_bytes(path: string, pattern: string) -> int {
+  let cmd = "od -An -tx1 -v " + q(path) + " | tr -d ' \\n\\t' | grep -o " +
+            q(pattern) + " | wc -l";
+  return to_int(trim(cap_shell(cmd)), 0);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn int_min() -> int {
+  return 0 - 9223372036854775807 - 1;
+}
+
+fn int_max() -> int {
+  return 9223372036854775807;
+}
+
+fn expected_qr(x: int, d: int) -> string {
+  let qv = 0;
+  if d == 0 - 1 { qv = 0 - x; }
+  else { qv = x / d; }
+  let r = x - d * qv;
+  return str(qv) + " " + str(r);
+}
+
+fn split_pair(s: string) -> List[string] {
+  let out = List[string]();
+  let at = 0;
+  while at < len(s) && byte_at(s, at) != 32 { at = at + 1; }
+  push(ref out, s[0 .. at]);
+  if at < len(s) { push(ref out, trim(s[at + 1 .. len(s)])); }
+  else { push(ref out, ""); }
+  return out;
+}
+
+fn compile_sd(src: string, out: string) -> bool {
+  let cmd = q(G_NC) + " " + q(src) + " " + q(out) + " >" + q(out + ".build.err") +
+            " 2>&1";
+  if run_secs(cmd, 120) != 0 { return false; }
+  chmod_x(out);
+  return true;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("codegen_division FAIL: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+
+  if !file_exists(G_ROOT + "/bootstrap/seed0") {
+    run_secs("make -C " + q(G_ROOT + "/bootstrap") + " seed0", 600);
+  }
+  let seed0 = env("SEED0");
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  let nc_cmd = "SEED_ROOT=" + q(G_ROOT) + " " + q(seed0) + " " +
+               q(G_ROOT + "/tests/gates/native_compiler.sd") +
+               " >" + q(G_TMP + "/nc.path") + " 2>" + q(G_TMP + "/nc.err");
+  run_secs(nc_cmd, 1800);
+  G_NC = trim(read_or_empty(G_TMP + "/nc.path"));
+  if len(G_NC) == 0 || !file_exists(G_NC) {
+    fail("no native compiler to test (" + trim(read_or_empty(G_TMP + "/nc.err")) + ")");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("codegen_division: compiler: " + trim(read_or_empty(G_TMP + "/nc.err")));
+
+  let pairs = List[string]();
+  push(ref pairs, "7|2");
+  push(ref pairs, "0 - 7|2");
+  push(ref pairs, "9|8");
+  push(ref pairs, "0 - 9|8");
+  push(ref pairs, "0 - 8|4");
+  push(ref pairs, "0 - 3|2");
+  push(ref pairs, "1|2");
+  push(ref pairs, "0 - 1|2");
+  push(ref pairs, "12345678|1024");
+  push(ref pairs, "0 - 12345678|1024");
+  push(ref pairs, "0 - 999999999999|64");
+  push(ref pairs, str(int_max()) + "|2");
+  push(ref pairs, str(int_min()) + "|2");
+  push(ref pairs, str(int_min()) + "|8");
+  push(ref pairs, str(int_min()) + "|4096");
+  push(ref pairs, "0|2");
+  push(ref pairs, "7|1");
+  push(ref pairs, "0 - 7|1");
+  push(ref pairs, "12345678|3");
+  push(ref pairs, "12345678|251");
+  push(ref pairs, "12345677|7");
+  push(ref pairs, "0 - 7|-2");
+  push(ref pairs, str(int_min()) + "|-2");
+  push(ref pairs, str(int_min()) + "|-1");
+  push(ref pairs, str(int_max()) + "|-1");
+  push(ref pairs, "0 - 1|-1");
+
+  // Build the table program. A pair is "dividend divisor"; the dividend may be
+  // the expression "0 - N", so split on the LAST space.
+  let src = "fn main() {\n";
+  let i = 0;
+  while i < len(pairs) {
+    let p = pairs[i];
+    let cut = 0;
+    let k = 0;
+    while k < len(p) {
+      if byte_at(p, k) == 124 { cut = k; k = len(p); } else { k = k + 1; }
+    }
+    let xtext = p[0 .. cut];
+    let dtext = p[cut + 1 .. len(p)];
+    src = src + "  let v" + str(i) + " = " + xtext + ";\n";
+    src = src + "  print(v" + str(i) + " / " + dtext + ");\n";
+    src = src + "  print(v" + str(i) + " % " + dtext + ");\n";
+    i = i + 1;
+  }
+  src = src + "}\n";
+  write_file(G_TMP + "/div.sd", src);
+  if compile_sd(G_TMP + "/div.sd", G_TMP + "/div") {
+    let rc = run_secs("cd " + q(G_TMP) + " && ./div >" + q(G_TMP + "/div.out") +
+                      " 2>" + q(G_TMP + "/div.err"), 120);
+    if rc != 0 {
+      fail("the table binary died (exit " + str(rc) + "): " +
+           trim(read_or_empty(G_TMP + "/div.err")));
+    } else {
+      let outs = lines(read_or_empty(G_TMP + "/div.out"));
+      let bad = 0;
+      let idx = 0;
+      while idx < len(pairs) {
+        let p = pairs[idx];
+        let cut = 0;
+        let k = 0;
+        while k < len(p) {
+          if byte_at(p, k) == 124 { cut = k; k = len(p); } else { k = k + 1; }
+        }
+        let x = eval_int(p[0 .. cut]);
+        let d = eval_int(p[cut + 1 .. len(p)]);
+        let want = expected_qr(x, d);
+        let want_toks = split_pair(want);
+        let gotq = get_line(ref outs, 2 * idx);
+        let gotr = get_line(ref outs, 2 * idx + 1);
+        if gotq != want_toks[0] || gotr != want_toks[1] {
+          bad = bad + 1;
+          if bad == 1 {
+            fail("table pair (" + p + "): got [" + gotq + ", " + gotr +
+                 "], want [" + want_toks[0] + ", " + want_toks[1] + "]");
+          }
+        }
+        idx = idx + 1;
+      }
+      if bad == 0 {
+        ok("the native compiler follows the rules of §6.1 on all " + str(len(pairs)) + " pairs");
+      } else {
+        fail(str(bad) + " of " + str(len(pairs)) + " table pairs disagreed with the documented rule");
+      }
+
+      let p7 = pair_index(ref pairs, "0 - 7|2");
+      if p7 >= 0 {
+        let got = get_line(ref outs, 2 * p7) + " " + get_line(ref outs, 2 * p7 + 1) + " ";
+        if got == "0 - 3 0 - 1 " || got == "-3 -1 " {
+          ok("-7 / 2 truncates toward zero (-3, remainder -1)");
+        } else {
+          fail("negative dividend truncated wrong: [" + got + "]");
+        }
+      } else {
+        fail("the pair (-7, 2) is no longer in the table");
+      }
+      let pmin = pair_index(ref pairs, str(int_min()) + "|-1");
+      if pmin >= 0 {
+        let got = get_line(ref outs, 2 * pmin);
+        if got == str(int_min()) {
+          ok("INT_MIN / -1 wraps to INT_MIN instead of faulting");
+        } else {
+          fail("INT_MIN / -1 answered " + got + ", not INT_MIN");
+        }
+      } else {
+        fail("the pair (INT_MIN, -1) is no longer in the table");
+      }
+    }
+  } else {
+    fail("seedc did not compile div.sd: " + trim(read_or_empty(G_TMP + "/div.build.err")));
+  }
+
+  // Power-of-two bytes.
+  let body = "fn main() {\n  let a = 12345678;\n  let b = 0 - 12345678;";
+  let ds = List[string]();
+  push(ref ds, "2");
+  push(ref ds, "4");
+  push(ref ds, "8");
+  push(ref ds, "1024");
+  let di = 0;
+  while di < len(ds) {
+    body = body + "\n  print(a / " + ds[di] + ");\n  print(b % " + ds[di] + ");";
+    di = di + 1;
+  }
+  body = body + "\n}\n";
+  write_file(G_TMP + "/pow2.sd", body);
+  if compile_sd(G_TMP + "/pow2.sd", G_TMP + "/pow2") {
+    let idiv = count_bytes(G_TMP + "/pow2", "48f7fb");
+    let sar = count_bytes(G_TMP + "/pow2", "48c1f8");
+    if idiv == 0 { ok("no divide reaches the bytes for power-of-two constants (idiv=0)"); }
+    else { fail("seedc still divides by a power-of-two constant (idiv=" + str(idiv) + ")"); }
+    if sar > 0 { ok("the reduction is present in the emitted bytes (sar-imm=" + str(sar) + ")"); }
+    else { fail("seedc emits no shift either, so the mirror is not being reached at all"); }
+  } else {
+    fail("seedc did not compile pow2.sd");
+  }
+
+  write_file(G_TMP + "/div251.sd",
+    "fn main() {\n  let v0 = 12345678;\n  print(v0 / 251);\n  print(v0 % 251);\n}\n");
+  if compile_sd(G_TMP + "/div251.sd", G_TMP + "/div251") {
+    let idiv = count_bytes(G_TMP + "/div251", "48f7fb");
+    if idiv > 0 { ok("a non-power-of-two constant still divides (idiv=" + str(idiv) + ")"); }
+    else { fail("the %251 negative control found no divide: either the magic multiply landed (then update this expectation) or the counted pattern moved"); }
+  } else {
+    fail("seedc did not compile div251.sd");
+  }
+
+  remove_tree(G_TMP);
+  if G_STATUS != 0 { exit(1); }
+}
+
+fn eval_int(text: string) -> int {
+  let t = trim(text);
+  if starts(t, "0 - ") {
+    let inner = trim(t[4 .. len(t)]);
+    return 0 - to_int(inner, 0);
+  }
+  return to_int(t, 0);
+}
+
+fn get_line(ref xs: List[string], idx: int) -> string {
+  if idx < 0 || idx >= len(xs) { return ""; }
+  return xs[idx];
+}
+
+fn pair_index(ref xs: List[string], want: string) -> int {
+  let i = 0;
+  while i < len(xs) {
+    if xs[i] == want { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

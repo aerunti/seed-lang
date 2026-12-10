@@ -1,6 +1,6 @@
 // 70_exit.sd — exit(code) terminates with that status, without unwinding and
 // without running destructors. Gated by the exit-status list in
-// tools/seed/seed_native.sd, not by the positive goldens (its status is 7).
+// tests/gates/seed_native.sd, not by the positive goldens (its status is 7).
 fn main() {
   print("before");
   exit(7);

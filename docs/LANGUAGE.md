@@ -1351,7 +1351,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Module forms | 1 | `import` + `pub` |
 | Fatal error forms | 2 | `die`, `exit` |
 
-The Seed program [`../tools/seed/concept_budget.sd`](../tools/seed/concept_budget.sd)
+The Seed program [`../tests/gates/concept_budget.sd`](../tests/gates/concept_budget.sd)
 counts the reviewed baseline `spec/surface.txt` and the target ABI baseline
 `spec/target-abi.txt`, and fails if either budget overflows or if a name appears
 in both. Target ABI names do not enter the language budget. Std types
@@ -1360,7 +1360,7 @@ R1 added **one type form** (type with parameters) for the std,
 raising the budget of forms from 5 to 6; R2 added **enum**, raising it
 to 7. The consumer is `seedc`, and the reasoning is in the `R1_DECISION` and
 `R2_DECISION` records. The gate
-[`../tools/seed/doc_consistency.sd`](../tools/seed/doc_consistency.sd) keeps this
+[`../tests/gates/doc_consistency.sd`](../tests/gates/doc_consistency.sd) keeps this
 table, the grammar and `spec/budget.json` coherent.
 
 ## 11. Complete example

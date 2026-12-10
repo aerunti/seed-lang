@@ -1,0 +1,356 @@
+// seed_run_broad_macos.sd — the host-agnostic half of gates-broad,
+// natively on macOS: the behavior gates (truncation, intersections,
+// http-adoption, diagnostics, parked, surface coverage, and the rest of
+// the portable Seed-tool set) run with SEEDC pointed at the macos_seedc
+// shim over seed0, so every probe is compiled by the Seed compiler
+// source for the selected target and run natively. SEED_MACOS_TARGET
+// picks macos-arm64 (default) or macos-x86-64; an x86-64 run on Apple
+// Silicon executes through Rosetta 2. Host-tooling checks against the
+// Linux ELF (symbols, install-check, codegen byte patterns) have no
+// macOS equivalent and stay with the Linux gate; docs/PLATFORMS.md
+// records which is which.
+//
+// Env: SEED_ROOT, SEED_MACOS_TARGET.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_ENV_PREFIX = "";
+let G_TARGET = "macos-arm64";
+let G_PASS = 0;
+let G_FAIL = 0;
+let G_FAILED = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn err_prefixed(path: string) {
+  if !file_exists(path) { return; }
+  let ls = lines(read_or_empty(path));
+  let i = 0;
+  while i < len(ls) {
+    errln("  " + get(ref ls, i));
+    i = i + 1;
+  }
+}
+
+fn ensure_tool(bin_name: string, src_rel: string, shim: string) {
+  let bin = G_ROOT + "/.build/" + bin_name;
+  if file_exists(bin) { return; }
+  let cmd = "cd " + q(G_ROOT) + " && " + G_ENV_PREFIX + q(shim) + " " +
+            q(G_ROOT + "/" + src_rel) + " " + q(bin) + " " + G_TARGET;
+  if run_secs(cmd, 600) != 0 {
+    errln("broad-macos: FAIL - could not build " + bin_name);
+    exit(1);
+  }
+  chmod_x(bin);
+}
+
+fn run_gate(name: string, cmd: string) {
+  let log = G_TMP + "/" + name + ".log";
+  let full = G_ENV_PREFIX + cmd + " >" + q(log) + " 2>&1";
+  let rc = run_secs(full, 1800);
+  let ls = lines(read_or_empty(log));
+  if rc == 0 {
+    let last = "";
+    if len(ls) > 0 { last = get(ref ls, len(ls) - 1); }
+    print("broad-macos: ok - " + name + " (" + last + ")");
+    G_PASS = G_PASS + 1;
+    return;
+  }
+  print("broad-macos: FAIL - " + name);
+  let start = len(ls) - 12;
+  if start < 0 { start = 0; }
+  let i = start;
+  while i < len(ls) {
+    print("  " + get(ref ls, i));
+    i = i + 1;
+  }
+  G_FAIL = G_FAIL + 1;
+  G_FAILED = G_FAILED + " " + name;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  let want = env("SEED_MACOS_TARGET");
+  if want == "macos-x86-64" { G_TARGET = want; }
+  let host_arch = trim(cap_sh("uname -m"));
+  if trim(cap_sh("uname -s")) != "Darwin" ||
+     (G_TARGET == "macos-arm64" && host_arch != "arm64") ||
+     (G_TARGET == "macos-x86-64" && host_arch != "x86_64" &&
+      host_arch != "arm64") {
+    print("broad-macos: skipped (requires macOS " +
+          G_TARGET[6 .. len(G_TARGET)] + ")");
+    return;
+  }
+  if G_TARGET == "macos-x86-64" && host_arch == "arm64" {
+    print("broad-macos: host arm64 (Rosetta 2)");
+  }
+  if G_TARGET == "macos-arm64" && len(which("codesign")) == 0 {
+    errln("broad-macos: codesign required");
+    exit(1);
+  }
+
+  let template = "/tmp/seed-broad-macos.XXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 { template = tmpdir + "/seed-broad-macos.XXXXXX"; }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("broad-macos: cannot create a temporary directory");
+    exit(1);
+  }
+
+  let boot_log = G_TMP + "/bootstrap.log";
+  let mk_cmd = "make -C " + q(G_ROOT + "/bootstrap") + " seed0 >" +
+               q(boot_log) + " 2>&1";
+  if run_sh(mk_cmd) != 0 {
+    errln("broad-macos: FAIL - seed0 did not build");
+    err_prefixed(boot_log);
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  find_timeout();
+
+  // macOS has no timeout(1). The behavior gates call it with integer
+  // seconds, so a tiny POSIX shim keeps those gates available here.
+  run_sh("mkdir -p " + q(G_TMP + "/bin"));
+  write_file(G_TMP + "/bin/timeout",
+    "#!/bin/sh\n" +
+    "d=$1\n" +
+    "shift\n" +
+    "\"$@\" &\n" +
+    "pid=$!\n" +
+    "( sleep \"$d\"; kill -TERM \"$pid\" 2>/dev/null ) &\n" +
+    "watch=$!\n" +
+    "wait \"$pid\"\n" +
+    "rc=$?\n" +
+    "kill \"$watch\" 2>/dev/null\n" +
+    "exit \"$rc\"\n");
+  chmod_x(G_TMP + "/bin/timeout");
+
+  let shim_name = "macos_seedc";
+  if G_TARGET == "macos-x86-64" { shim_name = "macos_seedc_x86_64"; }
+  let shim = G_ROOT + "/.build/" + shim_name;
+  if !file_exists(shim) {
+    run_sh("mkdir -p " + q(G_ROOT + "/.build"));
+    let shim_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
+                   q(G_ROOT + "/compiler/seedc.sd") + " -- " +
+                   q(G_ROOT + "/tests/gates/macos_seedc.sd") + " " +
+                   q(shim) + " " + G_TARGET;
+    if run_secs(shim_cmd, 600) != 0 {
+      errln("broad-macos: FAIL - could not build the macos_seedc shim");
+      remove_tree(G_TMP);
+      exit(1);
+    }
+    chmod_x(shim);
+    if G_TARGET == "macos-arm64" {
+      run_sh("codesign --force --sign - " + q(shim) + " >/dev/null 2>&1");
+    }
+  }
+  let old_path = env("PATH");
+  G_ENV_PREFIX = "SEED_ROOT=" + q(G_ROOT) +
+                 " SEED_LANG_ROOT=" + q(G_ROOT) +
+                 " SEED_MACOS_SEED0=" + q(seed0) +
+                 " SEEDC=" + q(shim) +
+                 " SEEDC_BIN=" + q(shim) +
+                 " SEED_MACOS_TARGET=" + q(G_TARGET) +
+                 " SEED_TEST_TARGET=" + q(G_TARGET) +
+                 " SEED_SURFACE_HOST=macos" +
+                 " SEED_RUNNER=" + q(G_ROOT + "/.build/seed_run") +
+                 " SEED_TEST_RUNNER=" + q(G_ROOT + "/.build/seed_test") +
+                 " SEED_DOC_TOOL=" + q(G_ROOT + "/tools/seed_doc.sd") +
+                 " PATH=" + q(G_TMP + "/bin:" + old_path) + " ";
+
+  ensure_tool("seed_truncation", "tests/gates/seed_truncation.sd", shim);
+  ensure_tool("seed_intersections", "tests/gates/seed_intersections.sd",
+              shim);
+  ensure_tool("seed_http_adoption", "tests/gates/seed_http_adoption.sd",
+              shim);
+  ensure_tool("seed_diagnostics", "tests/gates/seed_diagnostics.sd", shim);
+  ensure_tool("seed_parked", "tests/gates/seed_parked.sd", shim);
+  ensure_tool("seed_surface_coverage", "tests/gates/surface_coverage.sd",
+              shim);
+
+  run_gate("truncation", q(G_ROOT + "/.build/seed_truncation"));
+  run_gate("intersections", q(G_ROOT + "/.build/seed_intersections"));
+  run_gate("http-adoption", q(G_ROOT + "/.build/seed_http_adoption"));
+  run_gate("diagnostics", q(G_ROOT + "/.build/seed_diagnostics"));
+  run_gate("parked", q(G_ROOT + "/.build/seed_parked"));
+  run_gate("surface-coverage",
+           "cd " + q(G_ROOT) + " && " +
+           q(G_ROOT + "/.build/seed_surface_coverage"));
+
+  print("broad-macos: pass=" + str(G_PASS) + " fail=" + str(G_FAIL));
+  remove_tree(G_TMP);
+  if G_FAIL != 0 {
+    errln("broad-macos: FAIL -" + G_FAILED);
+    exit(1);
+  }
+  print("broad-macos: ok (behavior gates run through the " + G_TARGET + " Mach-O backend)");
+}

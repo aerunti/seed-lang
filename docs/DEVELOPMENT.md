@@ -124,7 +124,7 @@ A `[package] kind = "lib"` project publishes `build/lib<name>.so.<version>`
 with `lib<name>.so.<major>` and `lib<name>.so` symlinks.
 `make shared-lib` is the Linux gate and `gates-fast` includes it;
 `make macos-arm64-shared` is the macOS arm64 gate (skipped elsewhere);
-`tools/seed/seed_shared_lib.sd` (Windows branch) is the Windows gate and `seed_gates` includes it.
+`tests/gates/seed_shared_lib.sd` (Windows branch) is the Windows gate and `seed_gates` includes it.
 The macOS image is built through `seed0`, which is also the existing arm64
 smoke route. The slices are limited to root-module exports and scalar
 signatures: relocated global string/Buf/List data, the Windows `seed pkg`
@@ -185,10 +185,10 @@ seedc lib.sd libmath.1.2.3.dylib shared-macos-arm64 lib=math@1.2.3
   ordinary apps.
 - The Windows release job (`scripts/release/seed_release_windows.sd`) packs, signs, verifies,
   installs, runs and uninstalls an app and records `release.json`;
-  `tools/seed/seed_sxs_majors.sd` covers two major versions side by side.
+  `tests/gates/seed_sxs_majors.sd` covers two major versions side by side.
 - The generated installer verifies its own Authenticode signature before
   copying anything: a tampered setup is refused for every scope and a
-  machine-wide install needs a trusted signature. `tools/seed/seed_machine.sd` exercises
+  machine-wide install needs a trusted signature. `tests/gates/seed_machine.sd` exercises
   the per-user install, the tampered refusal and the machine contract, and does
   a real `/ALLUSERS` install plus per-machine SxS check on an elevated runner.
 

@@ -1,0 +1,401 @@
+import "std.os";
+// seed_seeddeps_test.sd — dependency/store integrity of seeddeps.sd:
+// canonical resolve lock, install/verify of a good store, a symlinked
+// ancestor of a dependency (not only a symlink inside it), a lock that
+// diverged from the manifest, a tampered store, '..' path refusal and
+// the 64-file limit, plus install-bin keyed by name/version/target/abi.
+//
+// Env: SEED_ROOT, SEEDC (default .build/seedc, built via make toolchain
+// when absent). External tool: jq (as the shell original required).
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_DEPS = "";
+let G_PASS = 0;
+let G_FAIL = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "+x");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn ok() {
+  G_PASS = G_PASS + 1;
+}
+
+fn bad(name: string, detail: string) {
+  print("FAIL " + name);
+  if len(detail) > 0 { print("  " + detail); }
+  G_FAIL = G_FAIL + 1;
+}
+
+fn mkproj(p: string) {
+  run_sh("mkdir -p " + q(p + "/lib/lib"));
+  write_file(p + "/seed.toml",
+    "[package]\nname = \"proj\"\nversion = \"0.1.0\"\n\n" +
+    "[dependencies]\nlib = \"lib/lib\"\n");
+  write_file(p + "/lib/lib/add.sd",
+    "fn add(a: int, b: int) -> int {\n  return a + b;\n}\n");
+}
+
+fn deps_quiet(args: string) -> int {
+  return run_sh(q(G_DEPS) + " " + args + " >/dev/null 2>&1");
+}
+
+fn deps_files(args: string) -> int {
+  return run_sh(q(G_DEPS) + " " + args + " >" + q(G_TMP + "/out") +
+                " 2>" + q(G_TMP + "/err"));
+}
+
+fn out_err() -> string {
+  return read_or_empty(G_TMP + "/out") + read_or_empty(G_TMP + "/err");
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  let seedc = env("SEEDC");
+  if len(seedc) == 0 { seedc = G_ROOT + "/.build/seedc"; }
+  if !file_exists(seedc) {
+    run_sh("make -C " + q(G_ROOT) + " toolchain >/dev/null 2>&1");
+    if !file_exists(seedc) {
+      errln("seeddeps: compiler not found: " + seedc);
+      exit(1);
+    }
+  }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("seeddeps: failed to create a temporary directory");
+    exit(1);
+  }
+
+  G_DEPS = G_TMP + "/seeddeps";
+  if run_sh(q(seedc) + " " + q(G_ROOT + "/tools/seed/seeddeps.sd") +
+            " " + q(G_DEPS)) != 0 {
+    errln("seeddeps: cannot compile tools/seed/seeddeps.sd");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_x(G_DEPS);
+
+  // 1. resolve: canonical lock, one dependency, one source
+  let p1 = G_TMP + "/happy";
+  mkproj(p1);
+  let lock1 = p1 + "/seed.lock";
+  if deps_files("resolve " + q(p1)) == 0 && file_exists(lock1) &&
+     trim(cap_sh("jq '.dependencies | length' " + q(lock1))) == "1" &&
+     trim(cap_sh("jq '[.dependencies[].files | length] | add' " +
+                 q(lock1))) == "1" {
+    ok();
+  } else {
+    bad("resolve did not write the expected lock", trim(out_err()));
+  }
+
+  // 2. install and verify a good store
+  let store1 = G_TMP + "/store";
+  if deps_files("install " + q(p1) + " --store " + q(store1)) == 0 &&
+     deps_files("verify " + q(p1) + " --store " + q(store1)) == 0 {
+    ok();
+  } else {
+    bad("install/verify of a good store failed", trim(out_err()));
+  }
+
+  // 3. a symlinked ancestor of the dependency path is refused
+  let p3 = G_TMP + "/ancestor";
+  mkproj(p3);
+  run_sh("mkdir -p " + q(G_TMP + "/outside"));
+  run_sh("cp -r " + q(p3 + "/lib/lib/.") + " " + q(G_TMP + "/outside/"));
+  remove_tree(p3 + "/lib");
+  run_sh("ln -s " + q(G_TMP + "/outside") + " " + q(p3 + "/lib"));
+  let out3 = cap_sh(q(G_DEPS) + " resolve " + q(p3) + " 2>&1");
+  if proc_status() == 0 {
+    bad("symlinked ancestor accepted", trim(out3));
+  } else if contains(out3, "symlink in dependency path") &&
+            !file_exists(p3 + "/seed.lock") {
+    ok();
+  } else {
+    bad("symlinked ancestor refused without the expected diagnostic",
+        trim(out3));
+  }
+
+  // 4. a symlink inside the dependency is refused (existing rule, kept)
+  let p4 = G_TMP + "/inside";
+  mkproj(p4);
+  run_sh("ln -s add.sd " + q(p4 + "/lib/lib/alias.sd"));
+  let out4 = cap_sh(q(G_DEPS) + " resolve " + q(p4) + " 2>&1");
+  if proc_status() == 0 {
+    bad("symlink inside the dependency accepted", trim(out4));
+  } else if contains(out4, "symlink in dependency") {
+    ok();
+  } else {
+    bad("symlink inside refused without the expected diagnostic",
+        trim(out4));
+  }
+
+  // 5. a path with '..' is refused before any scan
+  let p5 = G_TMP + "/dotdot";
+  mkproj(p5);
+  write_file(p5 + "/seed.toml",
+             replace_all(read_file(p5 + "/seed.toml"),
+                         "lib = \"lib/lib\"", "lib = \"../outside\""));
+  let out5 = cap_sh(q(G_DEPS) + " resolve " + q(p5) + " 2>&1");
+  if proc_status() == 0 {
+    bad("path with '..' accepted", trim(out5));
+  } else if contains(out5, "path with '..'") {
+    ok();
+  } else {
+    bad("path with '..' refused without the expected diagnostic",
+        trim(out5));
+  }
+
+  // 6. install refuses when the dependency changed after resolve
+  let p6 = G_TMP + "/diverged";
+  mkproj(p6);
+  let store2 = G_TMP + "/store2";
+  deps_quiet("resolve " + q(p6));
+  deps_quiet("install " + q(p6) + " --store " + q(store2));
+  write_file(p6 + "/lib/lib/add.sd",
+             read_file(p6 + "/lib/lib/add.sd") +
+             "\nfn extra() -> int { return 1; }\n");
+  let out6 = cap_sh(q(G_DEPS) + " install " + q(p6) + " --store " +
+                    q(store2) + " 2>&1");
+  if proc_status() == 0 {
+    bad("diverged dependency installed", trim(out6));
+  } else if contains(out6, "manifest or dependencies differ") {
+    ok();
+  } else {
+    bad("diverged dependency refused without the expected diagnostic",
+        trim(out6));
+  }
+
+  // 7. verify catches a tampered store
+  let p7 = G_TMP + "/tampered";
+  mkproj(p7);
+  let store3 = G_TMP + "/store3";
+  deps_quiet("resolve " + q(p7));
+  deps_quiet("install " + q(p7) + " --store " + q(store3));
+  let entry = trim(cap_sh("find " + q(store3) +
+                          " -maxdepth 1 -type d -name 'lib-*' | head -1"));
+  write_file(entry + "/add.sd",
+             read_file(entry + "/add.sd") + "// tampered\n");
+  let out7 = cap_sh(q(G_DEPS) + " verify " + q(p7) + " --store " +
+                    q(store3) + " 2>&1");
+  if proc_status() == 0 {
+    bad("tampered store verified", trim(out7));
+  } else if contains(out7, "inconsistent store") {
+    ok();
+  } else {
+    bad("tampered store refused without the expected diagnostic",
+        trim(out7));
+  }
+
+  // 8. the 64-file limit is enforced
+  let p8 = G_TMP + "/many";
+  mkproj(p8);
+  let fi = 1;
+  while fi <= 64 {
+    write_file(p8 + "/lib/lib/f" + str(fi) + ".sd", "");
+    fi = fi + 1;
+  }
+  let out8 = cap_sh(q(G_DEPS) + " resolve " + q(p8) + " 2>&1");
+  if proc_status() == 0 {
+    bad("dependency over the file limit accepted", trim(out8));
+  } else if contains(out8, "more than 64 files") {
+    ok();
+  } else {
+    bad("file limit refused without the expected diagnostic", trim(out8));
+  }
+
+  // 9. install-bin keys the artifact by name, version, target and abi
+  let p9 = G_TMP + "/binproj";
+  mkproj(p9);
+  if deps_files("resolve " + q(p9)) != 0 {
+    bad("binproj resolve failed", trim(read_or_empty(G_TMP + "/err")));
+  }
+  write_file(G_TMP + "/appbin", "binary");
+  run_sh("chmod 755 " + q(G_TMP + "/appbin"));
+  let binstore = G_TMP + "/binstore";
+  if deps_files("install-bin " + q(p9) + " " + q(G_TMP + "/appbin") +
+                " --store " + q(binstore) +
+                " --target x86_64-linux --abi seed-abi-1") == 0 {
+    let found = 0;
+    let bindir = binstore + "/bin";
+    match read_dir(bindir) {
+      Result.Ok(text) => {
+        let ls = lines(text);
+        let i = 0;
+        while i < len(ls) {
+          let l = get(ref ls, i);
+          let tab = index_of(l, "\t", 0);
+          let name = l;
+          if tab > 0 { name = l[0 .. tab]; }
+          if starts(name, "proj-0.1.0-x86_64-linux-seed-abi-1-") {
+            found = 1;
+          }
+          i = i + 1;
+        }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { found = 0; }
+      }
+    }
+    let binaries_n = trim(cap_sh("jq -r '.binaries | length // 0' " +
+                                 q(p9 + "/seed.lock") + " 2>/dev/null"));
+    if found == 1 && binaries_n == "1" {
+      ok();
+    } else {
+      bad("install-bin did not use the versioned target/abi key",
+          trim(read_or_empty(G_TMP + "/out")));
+    }
+  } else {
+    bad("install-bin failed", trim(out_err()));
+  }
+
+  print("seeddeps: pass=" + str(G_PASS) + " fail=" + str(G_FAIL));
+  remove_tree(G_TMP);
+  if G_FAIL != 0 {
+    print("seeddeps: failed");
+    exit(1);
+  }
+  print("seeddeps: ok (resolve, install, verify, ancestor/symlink, diverged lock, tampered store, limits, install-bin key)");
+}

@@ -1,0 +1,355 @@
+import "std.os";
+// seed_check_links.sd — fail the site build on broken internal
+// links (port of site/scripts/check_links.ps1).
+//
+//   seed_check_links [--public-dir DIR]
+//
+// Only local href/src values are checked. /downloads/ is served
+// outside the site release by the deploy step, so it is checked on
+// the server, not here.
+//
+// Env: SEED_ROOT (default ".").
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_PUB = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln(msg: string) {
+  if env("OS") == "Windows_NT" {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    if len(msg) == 0 {
+      push(ref a, "echo.>&2");
+      proc_run(a);
+      return;
+    }
+    let esc = Buf();
+    let i = 0;
+    while i < len(msg) {
+      let c = byte_at(msg, i);
+      if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+         c == 37 {
+        append_u8(ref esc, 94);
+      }
+      append_u8(ref esc, c);
+      i = i + 1;
+    }
+    push(ref a, "echo " + str(bytes(esc)) + ">&2");
+    proc_run(a);
+    return;
+  }
+  let a2 = List[string]();
+  push(ref a2, "printf");
+  push(ref a2, "%s\n");
+  push(ref a2, msg);
+  proc_run_redirect(a2, 2);
+}
+
+fn fail1(msg: string) {
+  errln(msg);
+  exit(1);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  let rooted = starts(p, "/") ||
+               (len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47);
+  if !rooted {
+    p = slash(cwd()) + "/" + p;
+  }
+  let prefix = "";
+  if len(p) > 2 && byte_at(p, 1) == 58 && byte_at(p, 2) == 47 {
+    prefix = p[0 .. 3];
+    p = p[3 .. len(p)];
+  } else if starts(p, "/") {
+    prefix = "/";
+  }
+  let parts = split_char(p, 47);
+  let segs = List[string]();
+  let idx = 0;
+  while idx < len(parts) {
+    let seg = get(ref parts, idx);
+    idx = idx + 1;
+    if seg == "" || seg == "." {
+    } else if seg == ".." {
+      if len(segs) > 0 {
+        let cut = List[string]();
+        let k = 0;
+        while k < len(segs) - 1 {
+          push(ref cut, get(ref segs, k));
+          k = k + 1;
+        }
+        segs = cut;
+      }
+    } else {
+      push(ref segs, seg);
+    }
+  }
+  let out = prefix;
+  let n = 0;
+  while n < len(segs) {
+    if n > 0 { out = out + "/"; }
+    out = out + get(ref segs, n);
+    n = n + 1;
+  }
+  return out;
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn is_dir(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      let why = t;
+      if len(why) >= 0 { return 1; }
+      return 1;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn has_extension(path: string) -> int {
+  let i = len(path) - 1;
+  while i >= 0 {
+    if byte_at(path, i) == 47 { return 0; }
+    if byte_at(path, i) == 46 { return 1; }
+    i = i - 1;
+  }
+  return 0;
+}
+
+fn walk_html(dir: string, ref out: List[string]) {
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = lines_of(text);
+      let i = 0;
+      while i < len(ls) {
+        let l = get(ref ls, i);
+        let tab = index_of_sub(l, "\t", 0);
+        if tab > 0 {
+          let name = l[0 .. tab];
+          let rest = l[tab + 1 .. len(l)];
+          let tab2 = index_of_sub(rest, "\t", 0);
+          let kind = rest;
+          if tab2 >= 0 { kind = rest[tab2 + 1 .. len(rest)]; }
+          if kind == "d" {
+            walk_html(dir + "/" + name, ref out);
+          } else if ends(name, ".html") {
+            push(ref out, dir + "/" + name);
+          }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { }
+    }
+  }
+}
+
+fn match_at(s: string, i: int, prefix: string) -> int {
+  if i + len(prefix) > len(s) { return 0; }
+  let j = 0;
+  while j < len(prefix) {
+    if byte_at(s, i + j) != byte_at(prefix, j) { return 0; }
+    j = j + 1;
+  }
+  return 1;
+}
+
+fn check_file(file: string, ref broken: List[string]) {
+  let html = read_file(file);
+  let i = 0;
+  while i < len(html) {
+    let is_href = match_at(html, i, "href=\"/");
+    let is_src = match_at(html, i, "src=\"/");
+    if is_href == 1 || is_src == 1 {
+      let vstart = i + 6;
+      if is_src == 1 { vstart = i + 5; }
+      let j = vstart;
+      while j < len(html) && byte_at(html, j) != 34 &&
+            byte_at(html, j) != 35 && byte_at(html, j) != 63 {
+        j = j + 1;
+      }
+      let path = html[vstart .. j];
+      if !starts(path, "/downloads/") {
+        let candidate = "";
+        if path == "/" {
+          candidate = G_PUB + "/index.html";
+        } else {
+          let rel = path[1 .. len(path)];
+          candidate = G_PUB + "/" + rel;
+          if is_dir(candidate) == 1 {
+            candidate = candidate + "/index.html";
+          } else if has_extension(candidate) == 0 {
+            candidate = candidate + "/index.html";
+          }
+        }
+        if !file_exists(candidate) {
+          push(ref broken, file + ": " + path);
+        }
+      }
+      i = j;
+    } else {
+      i = i + 1;
+    }
+  }
+}
+
+fn main() {
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let pub_arg = "public";
+  if len(all) > 0 {
+    if len(all) == 2 && get(ref all, 0) == "--public-dir" {
+      pub_arg = get(ref all, 1);
+    } else {
+      errln("usage: seed_check_links [--public-dir DIR]");
+      exit(2);
+    }
+  }
+  let pub = slash(pub_arg);
+  let rooted = starts(pub, "/") ||
+               (len(pub) > 2 && byte_at(pub, 1) == 58);
+  if !rooted { pub = G_ROOT + "/" + pub; }
+  G_PUB = absolutize(pub);
+  if is_dir(G_PUB) == 0 {
+    fail1("check-links: public directory not found: " + G_PUB);
+  }
+
+  let files = List[string]();
+  walk_html(G_PUB, ref files);
+  let broken = List[string]();
+  let fi = 0;
+  while fi < len(files) {
+    check_file(get(ref files, fi), ref broken);
+    fi = fi + 1;
+  }
+  if len(broken) > 0 {
+    errln("check-links: " + str(len(broken)) +
+          " broken internal link(s)");
+    let bi = 0;
+    while bi < len(broken) {
+      errln("  " + get(ref broken, bi));
+      bi = bi + 1;
+    }
+    exit(1);
+  }
+  print("check-links: ok (" + str(len(files)) +
+        " pages, no broken internal links)");
+}

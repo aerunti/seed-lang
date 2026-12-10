@@ -17,7 +17,7 @@ spec/SPEC.md        frozen contract (logstats CLI, output, exit codes)
 spec/ENVIRONMENT.md toolchains, build contract, per-language notes
 spec/cases/         22 acceptance cases (inputs + expected bytes)
 spec/perf.expected  expected output for the 100k-line performance case
-tools/seed/seed_devtime.sd  acceptance, performance, measurement and status harness (Seed tool)
+../seed-bench/devtime/seed_devtime.sd  acceptance, performance, measurement and status harness (Seed tool)
 impl/c|go|rust|seed four reference implementations of the same spec
 friction/           minimal repros for the language gaps found by the bench
 PROTOCOL.md         how to run a new development-time session

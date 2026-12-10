@@ -101,11 +101,11 @@ M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_net.sh`, `tests/macos_arm64_ffi.sh` and
 `tests/macos_arm64_libs.sh`. These reuse the shared runners with a target
 switch instead of duplicating case lists: the corpus slice calls
-`tools/seed/seed_native.sd` with `SEED_TEST_SUBSET` and the libs gate calls the
+`tests/gates/seed_native.sd` with `SEED_TEST_SUBSET` and the libs gate calls the
 `seed-libs/tests/lib/units.sh` driver; the Mach-O structural checks (load
 commands, dyld binds, codesign) are the arm64-specific parts.
 The gates-fast corpus also runs natively: `make gates-fast-macos` drives the
-same `tools/seed/seed_native.sd` case list and goldens through
+same `tests/gates/seed_native.sd` case list and goldens through
 `SEED_TEST_TARGET=macos-arm64` (each case is an arm64 Mach-O, signed ad hoc and
 run, not an ELF), and `surface-exists` checks the declared builtins through
 seed0. Result: 293 cases pass, 0 fail, 0 skips, including the defined

@@ -1,0 +1,336 @@
+// seed_limits.sd — compiler nesting/chain limits.
+//
+// The accepted side asserts the program output, not only the exit status:
+// 1000 nested parentheses print 1, a 4000-term chain prints 4000, an 800-link
+// index chain prints 801. The refused side (1200 parentheses, 5000 terms) must
+// exit 1 with `seedc: stack overflow` and leave no binary. A control runs the
+// accepted program against a wrong expected value and requires the check to
+// fail, so a harness that only looks at exit status cannot pass.
+//
+// Env: SEEDC (prebuilt), COLD_CHAIN_ONLY, SEED_TEST_TARGET, timeouts, SEED_ROOT.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_TARGET = "";
+let G_MACOS = 0;
+let G_CASE_TIMEOUT = 120;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn contains(s: string, p: string) -> bool {
+  if len(p) == 0 { return true; }
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn sign(path: string) {
+  if G_MACOS == 0 { return; }
+  let a = List[string]();
+  push(ref a, "codesign");
+  push(ref a, "--force");
+  push(ref a, "--sign");
+  push(ref a, "-");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn repeat(s: string, n: int) -> string {
+  let out = "";
+  let i = 0;
+  while i < n {
+    out = out + s;
+    i = i + 1;
+  }
+  return out;
+}
+
+fn gen_parens(n: int, path: string) {
+  write_file(path, "fn main() { let x = " + repeat("(", n) + "1" +
+                   repeat(")", n) + "; print(x); }\n");
+}
+
+fn gen_chain(n: int, path: string) {
+  let body = "1";
+  let i = 1;
+  while i < n {
+    body = body + " + 1";
+    i = i + 1;
+  }
+  write_file(path, "fn main() { let x = " + body + "; print(x); }\n");
+}
+
+fn gen_index(n: int, path: string) {
+  let body = "fn main() { let l = [1]; let y = 1";
+  let i = 0;
+  while i < n {
+    body = body + " + l[0]";
+    i = i + 1;
+  }
+  write_file(path, body + "; print(y); }\n");
+}
+
+fn setup_compiler() -> bool {
+  let seedc = G_TMP + "/seedc";
+  let pre = env("SEEDC");
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    let cp = List[string]();
+    push(ref cp, "cp");
+    push(ref cp, pre);
+    push(ref cp, seedc);
+    proc_run_shell(cp);
+    chmod_x(seedc);
+    print("limits: using prebuilt compiler");
+    return true;
+  }
+  print("limits: building the compiler from the cold chain");
+  let seed0 = G_ROOT + "/bootstrap/seed0";
+  if !file_exists(seed0) {
+    if run_secs("make -C " + q(G_ROOT + "/bootstrap") + " seed0", 600) != 0 {
+      print("limits: FAIL -- stage-0 build failed");
+      return false;
+    }
+  }
+  let cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " compiler/seedc.sd -- " +
+            "compiler/seedc.sd " + q(seedc);
+  if len(G_TARGET) > 0 { cmd = cmd + " " + q(G_TARGET); }
+  cmd = cmd + " 2>" + q(G_TMP + "/self.err");
+  if run_secs(cmd, 600) != 0 {
+    print("limits: FAIL -- seedc did not compile under seed0");
+    print("  " + read_or_empty(G_TMP + "/self.err"));
+    return false;
+  }
+  chmod_x(seedc);
+  sign(seedc);
+  return true;
+}
+
+fn run_one(compiler: string, src: string, want: string) -> bool {
+  remove(G_TMP + "/p.elf");
+  let cmd = q(compiler) + " " + q(src) + " " + q(G_TMP + "/p.elf");
+  if len(G_TARGET) > 0 { cmd = cmd + " " + q(G_TARGET); }
+  if run_secs(cmd, G_CASE_TIMEOUT) != 0 { return false; }
+  if !file_exists(G_TMP + "/p.elf") { return false; }
+  chmod_x(G_TMP + "/p.elf");
+  sign(G_TMP + "/p.elf");
+  let runcmd = "cd " + q(G_TMP) + " && ./p.elf >" + q(G_TMP + "/p.out") +
+               " 2>" + q(G_TMP + "/p.err");
+  if run_secs(runcmd, 60) != 0 { return false; }
+  return trim(read_or_empty(G_TMP + "/p.out")) == want;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_TARGET = env("SEED_TEST_TARGET");
+  if G_TARGET == "macos-arm64" || G_TARGET == "macos-x86-64" { G_MACOS = 1; }
+  G_CASE_TIMEOUT = to_int(env("SEED_TEST_CASE_TIMEOUT"), 120);
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("limits: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+
+  gen_parens(800, G_TMP + "/p800.sd");
+  gen_chain(4000, G_TMP + "/c4000.sd");
+  gen_index(800, G_TMP + "/i800.sd");
+  gen_parens(1000, G_TMP + "/p1000.sd");
+  gen_parens(1200, G_TMP + "/p1200.sd");
+  gen_chain(5000, G_TMP + "/c5000.sd");
+
+  if !setup_compiler() { remove_tree(G_TMP); exit(1); }
+  let seedc = G_TMP + "/seedc";
+  let fail = 0;
+
+  if run_one(seedc, G_TMP + "/p800.sd", "2") {
+    print("limits: FAIL -- control: the output assertion accepted a wrong value");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("limits: ok -- control: a wrong output is detected");
+  if !run_one(seedc, G_TMP + "/p1000.sd", "1") {
+    print("limits: FAIL -- 1000 nested parentheses did not compile to a working program");
+    fail = 1;
+  }
+  if !run_one(seedc, G_TMP + "/c4000.sd", "4000") {
+    print("limits: FAIL -- a 4000-term chain did not compile to a working program");
+    fail = 1;
+  }
+  if !run_one(seedc, G_TMP + "/i800.sd", "801") {
+    print("limits: FAIL -- an 800-link index chain did not compile to a working program");
+    fail = 1;
+  }
+
+  let bads = List[string]();
+  push(ref bads, "p1200");
+  push(ref bads, "c5000");
+  let i = 0;
+  while i < len(bads) {
+    let bad = bads[i];
+    remove(G_TMP + "/p.elf");
+    let cmd = q(seedc) + " " + q(G_TMP + "/" + bad + ".sd") + " " + q(G_TMP + "/p.elf");
+    if len(G_TARGET) > 0 { cmd = cmd + " " + q(G_TARGET); }
+    cmd = cmd + " 2>" + q(G_TMP + "/" + bad + ".err");
+    let rc = run_secs(cmd, G_CASE_TIMEOUT);
+    if rc != 1 || !contains(read_or_empty(G_TMP + "/" + bad + ".err"), "seedc: stack overflow") {
+      print("limits: FAIL -- " + bad +
+            " should be refused with the stack-overflow message (rc=" + str(rc) + ")");
+      print("  " + first_lines(read_or_empty(G_TMP + "/" + bad + ".err"), 2));
+      fail = 1;
+    }
+    if file_exists(G_TMP + "/p.elf") {
+      print("limits: FAIL -- " + bad + " left a binary behind");
+      fail = 1;
+    }
+    i = i + 1;
+  }
+
+  remove_tree(G_TMP);
+  if fail != 0 { print("limits: FAIL"); exit(1); }
+  print("limits: ok (1000 nested parentheses, 4000-term chain, 800 index links compile " +
+        "and run; 1200 parentheses and 5000 terms refused, no binary left)");
+}
+
+fn first_lines(s: string, n: int) -> string {
+  let out = "";
+  let at = 0;
+  let count = 0;
+  while at < len(s) && count < n {
+    let start = at;
+    while at < len(s) && byte_at(s, at) != 10 { at = at + 1; }
+    if count > 0 { out = out + "\n"; }
+    out = out + s[start .. at];
+    if at < len(s) { at = at + 1; }
+    count = count + 1;
+  }
+  return out;
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

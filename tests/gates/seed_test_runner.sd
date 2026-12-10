@@ -1,0 +1,296 @@
+import "std.os";
+// seed_test_runner.sd — regression test for tools/seed/seed_test.sd:
+// simple tests, case tests, TAP output, filtering, symlink refusal,
+// timeout reporting and the failure path.
+//
+// Env: SEED_ROOT, SEEDC, SEED_APP (runner path), SEED_TEST_TARGET.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn has_line(text: string, want: string) -> bool {
+  let ls = lines(text);
+  let i = 0;
+  while i < len(ls) {
+    if get(ref ls, i) == want { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn contains(s: string, p: string) -> bool {
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    let ok = 1;
+    while j < len(p) {
+      if byte_at(s, i + j) != byte_at(p, j) { ok = 0; }
+      j = j + 1;
+    }
+    if ok == 1 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn mk_project(dir: string) {
+  run_sh("mkdir -p " + q(dir + "/src") + " " + q(dir + "/tests"));
+  write_file(dir + "/seed.toml",
+             "[package]\nname = \"runnerproj\"\nversion = \"0.1.0\"\n");
+  write_file(dir + "/src/main.sd", "fn main() { print(\"hello\"); }\n");
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let seedc = env("SEEDC");
+  if len(seedc) == 0 { seedc = G_ROOT + "/.build/seedc"; }
+  let runner = env("SEED_APP");
+  if len(runner) == 0 { runner = G_ROOT + "/.build/seed_test"; }
+  let target = env("SEED_TEST_TARGET");
+  if len(target) == 0 && trim(cap_sh("uname -s")) == "Darwin" {
+    target = "macos-arm64";
+  }
+  if !file_exists(seedc) {
+    errln("seed_test_runner: compiler not found: " + seedc);
+    exit(1);
+  }
+  if !file_exists(runner) {
+    let suffix = "";
+    if len(target) > 0 { suffix = " " + q(target); }
+    let cmd = q(seedc) + " " + q(G_ROOT + "/tools/seed/seed_test.sd") +
+              " " + q(runner) + suffix;
+    if run_sh(cmd) != 0 {
+      errln("seed_test_runner: cannot compile the runner");
+      exit(1);
+    }
+    chmod_x(runner);
+    if len(target) > 0 {
+      run_sh("codesign --force --sign - " + q(runner) +
+             " >/dev/null 2>&1 || true");
+    }
+  }
+
+  let template = "/tmp/seed-test-runner.XXXXXXXX";
+  let tmpdir = env("TMPDIR");
+  if len(tmpdir) > 0 {
+    template = tmpdir + "/seed-test-runner.XXXXXXXX";
+  }
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  push(ref mt, template);
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("seed_test_runner: cannot create a temporary directory");
+    exit(1);
+  }
+
+  let pass = G_TMP + "/pass";
+  mk_project(pass);
+  write_file(pass + "/tests/smoke.sd", "fn main() { print(\"smoke\"); }\n");
+  run_sh("mkdir -p " + q(pass + "/tests/case"));
+  write_file(pass + "/tests/case/test.sd",
+             "fn main() { print(len(args())); }\n");
+  write_file(pass + "/tests/case/args", "one\ntwo\n");
+  write_file(pass + "/tests/case/expected.stdout", "2\n");
+
+  let base_args = " --project " + q(pass) + " --seedc " + q(seedc);
+  let out = cap_sh(q(runner) + base_args + " --format tap 2>/dev/null");
+  let rc = proc_status();
+  if rc != 0 {
+    errln("seed_test_runner: passing project exited " + str(rc));
+    errln(out);
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if !has_line(out, "ok 1 - tests/smoke.sd") {
+    fatal("seed_test_runner: missing simple ok");
+  }
+  if !has_line(out, "ok 2 - tests/case/") {
+    fatal("seed_test_runner: missing case ok");
+  }
+  if !has_line(out, "# fail 0") {
+    fatal("seed_test_runner: wrong summary");
+  }
+
+  let listed = trim(cap_sh(q(runner) + base_args + " --list"));
+  if listed != "smoke\ncase" {
+    fatal("seed_test_runner: list mismatch: [" + listed + "]");
+  }
+
+  let filtered = cap_sh(q(runner) + base_args +
+                        " --format tap --filter '^case$' 2>/dev/null");
+  if !has_line(filtered, "1..1") {
+    fatal("seed_test_runner: filter plan mismatch");
+  }
+  if !has_line(filtered, "ok 1 - tests/case/") {
+    fatal("seed_test_runner: filter output mismatch");
+  }
+
+  run_sh("ln -s " + q(pass + "/tests/smoke.sd") + " " +
+         q(pass + "/tests/link.sd"));
+  cap_sh(q(runner) + base_args + " --list >/dev/null 2>&1");
+  if proc_status() != 2 {
+    fatal("seed_test_runner: symlinked test exited " +
+          str(proc_status()) + ", want 2");
+  }
+  run_sh("rm -f " + q(pass + "/tests/link.sd"));
+
+  if len(trim(cap_sh("command -v timeout"))) > 0 {
+    run_sh("mkdir -p " + q(pass + "/tests/slow"));
+    write_file(pass + "/tests/slow/test.sd",
+               "import \"std.os\";\nfn main() { sleep_ms(2000); print(\"late\"); }\n");
+    write_file(pass + "/tests/slow/expected.stdout", "late\n");
+    let sout = cap_sh(q(runner) + base_args +
+                      " --format tap --filter '^slow$' --timeout 1" +
+                      " 2>/dev/null");
+    let src2 = proc_status();
+    if src2 != 1 {
+      fatal("seed_test_runner: timeout exited " + str(src2) + ", want 1");
+    }
+    if !contains(sout, "timeout") {
+      fatal("seed_test_runner: timeout reason missing");
+    }
+    run_sh("rm -rf " + q(pass + "/tests/slow"));
+  }
+
+  let failp = G_TMP + "/fail";
+  mk_project(failp);
+  run_sh("mkdir -p " + q(failp + "/tests/bad"));
+  write_file(failp + "/tests/bad/test.sd",
+             "fn main() { print(\"no\"); }\n");
+  write_file(failp + "/tests/bad/expected.stdout", "yes\n");
+  let fout = cap_sh(q(runner) + " --project " + q(failp) +
+                    " --seedc " + q(seedc) +
+                    " --format tap 2>/dev/null");
+  let frc = proc_status();
+  if frc != 1 {
+    errln("seed_test_runner: failing project exited " + str(frc));
+    errln(fout);
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if !has_line(fout, "not ok 1 - tests/bad/") {
+    fatal("seed_test_runner: missing not ok");
+  }
+  if !contains(fout, "stdout differs") {
+    fatal("seed_test_runner: missing diff reason");
+  }
+
+  print("seed test runner: ok");
+  remove_tree(G_TMP);
+}

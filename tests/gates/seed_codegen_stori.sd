@@ -1,0 +1,323 @@
+// seed_codegen_stori.sd — a literal byte value is written, not carried.
+//
+// `b[i] = literal` folds to `movb $imm,(%rdx,%rax,1)`; a value that is a
+// variable, a call, or `0 - 1` keeps the round-trip through a register. The
+// answer is asserted in every case (the fold may change bytes, never meaning),
+// and the byte counts pin both directions, including the negative controls.
+//
+// Env: SEED0, SEED_ROOT (native compiler helper).
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_NC = "";
+let G_TIMEOUT_BIN = "";
+let G_STATUS = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = names[i];
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_shell(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn ok(msg: string) {
+  print("codegen_stori ok: " + msg);
+}
+
+fn fail(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, "codegen_stori FAIL: " + msg);
+  proc_run_redirect(a, 2);
+  G_STATUS = 1;
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn count_bytes(path: string, pattern: string) -> int {
+  let cmd = "od -An -v -tx1 " + q(path) + " | tr -d ' \\n' | grep -o " +
+            q(pattern) + " | wc -l";
+  return to_int(trim(cap_shell(cmd)), 0);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn template(name: string) -> string {
+  if name == "lit" { return "fn main() {\n  let b = buffer(4);\n  let v = 9;\n" +
+    "  b[0] = 5;\n  b[1] = 4;\n  b[2] = 6;\n" +
+    "  print(u8(b[0]) + u8(b[1]) + u8(b[2]) + v);\n}\n"; }
+  if name == "var" { return "fn main() {\n  let b = buffer(4);\n  let v = 9;\n" +
+    "  let x = 5;\n  let y = 4;\n  let z = 6;\n  b[0] = x;\n  b[1] = y;\n" +
+    "  b[2] = z;\n  print(u8(b[0]) + u8(b[1]) + u8(b[2]) + v);\n}\n"; }
+  if name == "mixed" { return "fn main() {\n  let b = buffer(4);\n  let v = 9;\n" +
+    "  b[0] = 1;\n  b[1] = v;\n  b[2] = 0;\n  b[3] = v + 1;\n" +
+    "  print(u8(b[0]) + u8(b[1]) + u8(b[2]) + u8(b[3]));\n}\n"; }
+  if name == "edge" { return "fn main() {\n  let b = buffer(3);\n  b[0] = 255;\n" +
+    "  b[1] = 0;\n  b[2] = 128;\n  print(u8(b[0]));\n  print(u8(b[1]));\n" +
+    "  print(u8(b[2]));\n}\n"; }
+  if name == "neg" { return "fn eight() -> int { return 7; }\nfn main() {\n" +
+    "  let b = buffer(3);\n  b[0] = 0 - 1;\n  b[1] = 255;\n  b[2] = eight();\n" +
+    "  print(u8(b[0]) + u8(b[1]) + u8(b[2]));\n}\n"; }
+  if name == "loop" { return "fn main() {\n  let n = 5;\n  let b = buffer(n);\n" +
+    "  let i = 0;\n  while i < n { b[i] = 1; i = i + 1; }\n  let s = 0;\n" +
+    "  let k = 0;\n  while k < n { s = s + u8(b[k]); k = k + 1; }\n  print(s);\n}\n"; }
+  if name == "param" { return "fn fill(b: bytes) {\n  b[0] = 5;\n  b[1] = 7;\n" +
+    "  print(u8(b[0]) + u8(b[1]));\n}\nfn main() {\n  let x = buffer(4);\n" +
+    "  fill(x);\n}\n"; }
+  if name == "arr" { return "fn main() {\n  let a = [0, 0, 0];\n  let i = 0;\n" +
+    "  while i < 3 { a[i] = 7; i = i + 1; }\n" +
+    "  print(a[0] + a[1] + a[2]);\n}\n"; }
+  if name == "loopv" { return "fn main() {\n  let n = 5;\n  let b = buffer(9);\n" +
+    "  let i = 0;\n  while i < n { b[i] = 1; i = i + 1; }\n  let s = 0;\n" +
+    "  let k = 0;\n  while k < n { s = s + u8(b[k]); k = k + 1; }\n  print(s);\n}\n"; }
+  return "";
+}
+
+fn split_spaces(s: string) -> List[string] {
+  let out = List[string]();
+  let cur = "";
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 32 || b == 9 || b == 10 || b == 13 {
+      if len(cur) > 0 { push(ref out, cur); cur = ""; }
+    } else {
+      cur = cur + s[i .. i + 1];
+    }
+    i = i + 1;
+  }
+  if len(cur) > 0 { push(ref out, cur); }
+  return out;
+}
+
+fn join_tokens(ref toks: List[string], from: int) -> string {
+  let out = "";
+  let i = from;
+  while i < len(toks) {
+    if i > from { out = out + " "; }
+    out = out + toks[i];
+    i = i + 1;
+  }
+  return out;
+}
+
+fn flat_output(raw: string) -> string {
+  let t = trim(raw);
+  let out = Buf();
+  let i = 0;
+  while i < len(t) {
+    if byte_at(t, i) == 10 { append_u8(ref out, 32); }
+    else { append_u8(ref out, byte_at(t, i)); }
+    i = i + 1;
+  }
+  return str(bytes(out));
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { print("codegen_stori FAIL: cannot create a temporary directory"); exit(1); }
+  find_timeout();
+
+  if !file_exists(G_ROOT + "/bootstrap/seed0") {
+    run_secs("make -C " + q(G_ROOT + "/bootstrap") + " seed0", 600);
+  }
+  let seed0 = env("SEED0");
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  let nc_cmd = "SEED_ROOT=" + q(G_ROOT) + " " + q(seed0) + " " +
+               q(G_ROOT + "/tests/gates/native_compiler.sd") +
+               " >" + q(G_TMP + "/nc.path") + " 2>" + q(G_TMP + "/nc.err");
+  run_secs(nc_cmd, 1800);
+  G_NC = trim(read_or_empty(G_TMP + "/nc.path"));
+  if len(G_NC) == 0 || !file_exists(G_NC) {
+    fail("no native compiler to test (" + trim(read_or_empty(G_TMP + "/nc.err")) + ")");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("codegen_stori: compiler: " + trim(read_or_empty(G_TMP + "/nc.err")));
+
+  let cases = List[string]();
+  push(ref cases, "lit 3 0 24");
+  push(ref cases, "var 0 3 24");
+  push(ref cases, "mixed 2 2 20");
+  push(ref cases, "edge 3 0 255 0 128");
+  push(ref cases, "neg 1 2 517");
+  push(ref cases, "loop 0 0 5");
+  push(ref cases, "loopv 1 0 5");
+  push(ref cases, "param 2 0 12");
+  push(ref cases, "arr 0 0 21");
+
+  let ci = 0;
+  while ci < len(cases) {
+    let toks = split_spaces(cases[ci]);
+    let c = toks[0];
+    let want_f = to_int(toks[1], 0);
+    let want_r = to_int(toks[2], 0);
+    let want = join_tokens(ref toks, 3);
+    let src = G_TMP + "/" + c + ".sd";
+    write_file(src, template(c));
+    let cmd = q(G_NC) + " " + q(src) + " " + q(G_TMP + "/" + c + ".elf") +
+              " 2>" + q(G_TMP + "/" + c + ".cerr");
+    if run_secs(cmd, 600) != 0 {
+      fail(c + ": did not compile: " + trim(read_or_empty(G_TMP + "/" + c + ".cerr")));
+      ci = ci + 1;
+      continue;
+    }
+    chmod_x(G_TMP + "/" + c + ".elf");
+    let runcmd = "cd " + q(G_TMP) + " && ./" + c + ".elf 2>&1";
+    let got = flat_output(cap_shell(runcmd));
+    let rc = run_secs("cd " + q(G_TMP) + " && ./" + c + ".elf >/dev/null 2>&1", 60);
+    let nf = count_bytes(G_TMP + "/" + c + ".elf", "c60402");
+    let nr = count_bytes(G_TMP + "/" + c + ".elf", "880c02");
+
+    if rc != 0 {
+      fail(c + ": exited " + str(rc) + ": [" + got + "]");
+    } else if got != want {
+      fail(c + ": answered [" + got + "], want [" + want + "]");
+    } else {
+      ok(c + ": answers " + want);
+    }
+    if nf == want_f && nr == want_r {
+      if want_f > 0 && want_r > 0 {
+        ok(c + ": " + str(nf) + " store(s) folded, " + str(nr) +
+           " still carrying a value that is not a literal");
+      } else if want_f > 0 {
+        ok(c + ": all " + str(nf) + " literal store(s) folded, no value round-trip left");
+      } else {
+        ok(c + ": " + str(nr) + " round-trip store(s) and nothing folded, as the shape requires");
+      }
+    } else {
+      fail(c + ": folded " + str(nf) + "/" + str(want_f) + ", round-trip " + str(nr) +
+           "/" + str(want_r) + " -- either the fold fired on a value that is not a literal, or it stopped firing on one that is");
+    }
+    ci = ci + 1;
+  }
+
+  remove_tree(G_TMP);
+  if G_STATUS != 0 { exit(1); }
+  print("codegen_stori: ok (eight shapes of byte assignment: the literal ones lose three instructions apiece to an immediate store, the rest keep the round-trip, and every answer is the answer the round-trip writes)");
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}

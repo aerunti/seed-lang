@@ -1,0 +1,987 @@
+import "std.os";
+// seed_pack_test_win.sd — Windows distribution gate (port of
+// tests/pack.ps1). Builds a toy app + Seed DLL, runs seed pack to
+// produce the portable ZIP and the Inno Setup installer, installs
+// it silently for the current user, checks the Programs and
+// Features entry and the installed program, then uninstalls it and
+// checks that the files and the entry are gone. Skips (exit 0) when
+// Inno Setup is not installed.
+//
+//   seed_pack_test_win [--seedc PATH] [--iscc PATH] [--work DIR]
+//
+// Env: SEED_ROOT (default "."), TEMP/TMP, LOCALAPPDATA.
+import "../../tools/seed/vendor/process.sd";
+import "../../tools/seed/vendor/json.sd";
+import "../../tools/seed/vendor/sha256.sd";
+
+let G_ROOT = ".";
+let G_WORK = "";
+let G_CLEAN = 0;
+let G_SEEDC = "";
+let G_PWSH = "";
+let G_CERT = "";
+let G_SEQ = 0;
+let G_ICO_STR = "";
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of_sub(s: string, sub: string, from: int) -> int {
+  if len(sub) == 0 { return from; }
+  let i = from;
+  while i + len(sub) <= len(s) {
+    let j = 0;
+    while j < len(sub) && byte_at(s, i + j) == byte_at(sub, j) { j = j + 1; }
+    if j == len(sub) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of_sub(s, p, 0) >= 0;
+}
+
+fn lower_byte(c: int) -> int {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn lower(s: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(s) {
+    out = out + str(rune(lower_byte(byte_at(s, i))));
+    i = i + 1;
+  }
+  return out;
+}
+
+fn replace_all(s: string, old: string, new_s: string) -> string {
+  let out = "";
+  let pos = 0;
+  while pos < len(s) {
+    let at = index_of_sub(s, old, pos);
+    if at < 0 {
+      out = out + s[pos .. len(s)];
+      pos = len(s);
+    } else {
+      out = out + s[pos .. at] + new_s;
+      pos = at + len(old);
+    }
+  }
+  return out;
+}
+
+fn slash(p: string) -> string {
+  return replace_all(p, "\\", "/");
+}
+
+fn backslash(p: string) -> string {
+  return replace_all(p, "/", "\\");
+}
+
+fn split_char(s: string, ch: int) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == ch {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref out, s[start .. len(s)]);
+  return out;
+}
+
+fn lines_of(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      let line = s[start .. i];
+      if len(line) > 0 && byte_at(line, len(line) - 1) == 13 {
+        line = line[0 .. len(line) - 1];
+      }
+      push(ref out, line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  if len(msg) == 0 {
+    push(ref a, "echo.>&2");
+    proc_run(a);
+    return;
+  }
+  let esc = Buf();
+  let i = 0;
+  while i < len(msg) {
+    let c = byte_at(msg, i);
+    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
+       c == 37 {
+      append_u8(ref esc, 94);
+    }
+    append_u8(ref esc, c);
+    i = i + 1;
+  }
+  push(ref a, "echo " + str(bytes(esc)) + ">&2");
+  proc_run(a);
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i <= len(p) {
+    if i == len(p) || byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  let cum = "";
+  if starts(p, "/") { cum = "/"; }
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 {
+        cum = part;
+      } else if cum == "/" {
+        cum = "/" + part;
+      } else {
+        cum = cum + "/" + part;
+      }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let tries = 0;
+  while tries < 10 {
+    let a = List[string]();
+    push(ref a, "cmd");
+    push(ref a, "/c");
+    push(ref a, "rmdir /s /q \"" + backslash(path) + "\" >nul 2>nul");
+    process_run(a);
+    match read_dir(path) {
+      Result.Ok(t) => {
+        let why = t;
+        if len(why) >= 0 { sleep_ms(100); }
+      }
+      Result.Err(e) => {
+        let why = e;
+        if len(why) == 0 { return; }
+        sleep_ms(100);
+      }
+    }
+    tries = tries + 1;
+  }
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn absolutize(path: string) -> string {
+  let p = slash(path);
+  if starts(p, "/") { return p; }
+  if len(p) > 2 && byte_at(p, 1) == 58 { return p; }
+  return slash(cwd()) + "/" + p;
+}
+
+fn is_dir(path: string) -> int {
+  match read_dir(path) {
+    Result.Ok(t) => {
+      if len(trim(t)) > 0 { return 1; }
+      return 0;
+    }
+    Result.Err(e) => {
+      let why = e;
+      if len(why) == 0 { return 0; }
+      return 0;
+    }
+  }
+}
+
+fn find_in_path(name: string) -> string {
+  let dirs = split_char(env("PATH"), 59);
+  let i = 0;
+  while i < len(dirs) {
+    let dir = slash(trim(get(ref dirs, i)));
+    if len(dir) > 0 {
+      let cand = dir + "/" + name;
+      if file_exists(cand) { return cand; }
+      if file_exists(cand + ".exe") { return cand + ".exe"; }
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn find_pwsh() -> string {
+  let found = find_in_path("pwsh.exe");
+  if len(found) > 0 { return found; }
+  let local = env("LOCALAPPDATA");
+  if len(local) > 0 {
+    return slash(local) + "/Microsoft/WindowsApps/pwsh.exe";
+  }
+  return "pwsh";
+}
+
+fn ps_quote(s: string) -> string {
+  return "'" + replace_all(s, "'", "''") + "'";
+}
+
+fn pwsh_command(cmd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/ps-" + str(G_SEQ) + ".out";
+  let errf = G_WORK + "/ps-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + G_PWSH + "\" -NoProfile -Command \"" +
+                cmd + "\" >\"" + backslash(outf) + "\" 2>\"" +
+                backslash(errf) + "\"";
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let old_cwd = cwd();
+  chdir(G_WORK);
+  let rc = process_run_timeout(argv, 600000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn ps_out() -> string {
+  return read_or_empty(G_WORK + "/ps-" + str(G_SEQ) + ".out");
+}
+
+fn inv_stream(file: string, ref args: List[string], cwd: string) -> int {
+  let a = List[string]();
+  push(ref a, file);
+  let i = 0;
+  while i < len(args) {
+    push(ref a, get(ref args, i));
+    i = i + 1;
+  }
+  let old_cwd = cwd();
+  chdir(cwd);
+  let rc = proc_run(a);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn inv_cap(file: string, ref args: List[string], cwd: string) -> int {
+  G_SEQ = G_SEQ + 1;
+  let outf = G_WORK + "/cap-" + str(G_SEQ) + ".out";
+  let errf = G_WORK + "/cap-" + str(G_SEQ) + ".err";
+  let cmdline = "\"" + file + "\"";
+  let i = 0;
+  while i < len(args) {
+    cmdline = cmdline + " \"" + get(ref args, i) + "\"";
+    i = i + 1;
+  }
+  cmdline = cmdline + " >\"" + backslash(outf) + "\" 2>\"" +
+            backslash(errf) + "\"";
+  let old_cwd = cwd();
+  chdir(cwd);
+  let argv = List[string]();
+  push(ref argv, "cmd");
+  push(ref argv, "/c");
+  push(ref argv, cmdline);
+  let rc = process_run_timeout(argv, 600000);
+  chdir(old_cwd);
+  return rc;
+}
+
+fn cap_out() -> string {
+  return read_or_empty(G_WORK + "/cap-" + str(G_SEQ) + ".out");
+}
+
+fn trim_end_crlf(s: string) -> string {
+  let b = len(s);
+  while b > 0 && (byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[0 .. b];
+}
+
+fn join_lines(text: string, sep: string) -> string {
+  let ls = lines_of(trim_end_crlf(text));
+  let out = "";
+  let i = 0;
+  while i < len(ls) {
+    if i > 0 { out = out + sep; }
+    out = out + get(ref ls, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn remove_cert() {
+  if len(G_CERT) == 0 { return; }
+  pwsh_command("Remove-Item -LiteralPath " +
+               ps_quote("Cert:\\CurrentUser\\My\\" + G_CERT) +
+               " -Force -ErrorAction SilentlyContinue");
+  G_CERT = "";
+}
+
+fn cleanup() {
+  remove_cert();
+  if G_CLEAN == 1 { remove_tree(G_WORK); }
+}
+
+fn fail(msg: string) {
+  errln("pack: FAIL - " + msg);
+  cleanup();
+  exit(1);
+}
+
+fn w_u16(data: string, off: int) -> int {
+  return byte_at(data, off) | (byte_at(data, off + 1) << 8);
+}
+
+fn w_u32(data: string, off: int) -> int {
+  return byte_at(data, off) | (byte_at(data, off + 1) << 8) |
+         (byte_at(data, off + 2) << 16) | (byte_at(data, off + 3) << 24);
+}
+
+fn w_resource_off(data: string) -> int {
+  if len(data) < 512 { return 0 - 1; }
+  let lfanew = w_u32(data, 60);
+  let opt = lfanew + 24;
+  let rva = w_u32(data, opt + 128);
+  if rva == 0 { return 0 - 1; }
+  let optsz = w_u16(data, lfanew + 20);
+  let nsec = w_u16(data, lfanew + 6);
+  let soff = opt + optsz;
+  let s = 0;
+  while s < nsec {
+    let o = soff + s * 40;
+    let vaddr = w_u32(data, o + 12);
+    let vsize = w_u32(data, o + 8);
+    let rawsize = w_u32(data, o + 16);
+    let rawptr = w_u32(data, o + 20);
+    let span = vsize;
+    if rawsize > span { span = rawsize; }
+    if rva >= vaddr && rva < vaddr + span {
+      return rawptr + (rva - vaddr);
+    }
+    s = s + 1;
+  }
+  return 0 - 1;
+}
+
+fn w_wide_at(data: string, off: int) -> string {
+  let out = "";
+  let i = off;
+  while i + 1 < len(data) {
+    let u = byte_at(data, i) | (byte_at(data, i + 1) << 8);
+    if u == 0 { break; }
+    if u < 32 || u >= 127 { break; }
+    out = out + str(rune(u));
+    i = i + 2;
+  }
+  return out;
+}
+
+fn w_find_key_from(data: string, key: string, from: int) -> int {
+  let k = from;
+  while k + 2 * len(key) <= len(data) {
+    let j = 0;
+    while j < len(key) && byte_at(data, k + j * 2) == byte_at(key, j) &&
+          byte_at(data, k + j * 2 + 1) == 0 {
+      j = j + 1;
+    }
+    if j == len(key) { return k; }
+    k = k + 1;
+  }
+  return 0 - 1;
+}
+
+fn w_version_field(data: string, key: string) -> string {
+  let res = w_resource_off(data);
+  let start = 0;
+  if res > 0 { start = res; }
+  let i = start;
+  while true {
+    let found = w_find_key_from(data, key, i);
+    if found < 0 { return ""; }
+    let vpos = found + 2 * len(key) + 2;
+    let tries = 0;
+    while tries < 4 {
+      let val = w_wide_at(data, vpos + tries * 2);
+      if len(val) > 0 { return val; }
+      tries = tries + 1;
+    }
+    i = found + 2;
+  }
+  return "";
+}
+
+fn w_b64_val(c: int) -> int {
+  let alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let i = 0;
+  while i < len(alpha) {
+    if byte_at(alpha, i) == c { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn w_decode_b64_into(s: string, ref out: Buf) {
+  let acc = 0;
+  let nbits = 0;
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c == 61 { break; }
+    let v = w_b64_val(c);
+    if v >= 0 {
+      acc = (acc << 6) | v;
+      nbits = nbits + 6;
+      if nbits >= 8 {
+        nbits = nbits - 8;
+        append_u8(ref out, (acc >> nbits) & 255);
+      }
+    }
+    i = i + 1;
+  }
+}
+
+fn w_contains_img(data: string, needle: bytes) -> int {
+  if len(needle) == 0 { return 1; }
+  let i = 0;
+  while i + len(needle) <= len(data) {
+    let j = 0;
+    while j < len(needle) && byte_at(data, i + j) == needle[j] {
+      j = j + 1;
+    }
+    if j == len(needle) { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn w_has_icon(exe_path: string) -> int {
+  let data = read_file(exe_path);
+  let img = Buf();
+  let ii = 22;
+  while ii < 54 && ii < len(G_ICO_STR) {
+    append_u8(ref img, byte_at(G_ICO_STR, ii));
+    ii = ii + 1;
+  }
+  return w_contains_img(data, bytes(img));
+}
+
+fn build_tool(src: string, exe: string, what: string) {
+  if file_exists(exe) { return; }
+  let a = List[string]();
+  push(ref a, src);
+  push(ref a, exe);
+  push(ref a, "windows");
+  let rc = inv_stream(G_SEEDC, ref a, G_ROOT);
+  if rc != 0 || !file_exists(exe) { fail(what); }
+}
+
+fn main() {
+  if env("OS") != "Windows_NT" {
+    print("pack: skipped (requires Windows)");
+    return;
+  }
+  G_PWSH = find_pwsh();
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  let all = args();
+  let seedc_arg = "";
+  let iscc_arg = "";
+  let work_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--seedc" && ai + 1 < len(all) {
+      seedc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--iscc" && ai + 1 < len(all) {
+      iscc_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else if a == "--work" && ai + 1 < len(all) {
+      work_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_pack_test_win [--seedc PATH] [--iscc PATH] [--work DIR]");
+      exit(2);
+    }
+  }
+  let seedc_given = seedc_arg;
+  if len(seedc_arg) == 0 {
+    seedc_arg = G_ROOT + "/.build/seedc.exe";
+    seedc_given = seedc_arg;
+  }
+  G_SEEDC = absolutize(seedc_arg);
+  if !file_exists(G_SEEDC) {
+    errln("pack: seedc not found: " + seedc_given);
+    exit(1);
+  }
+  if len(iscc_arg) == 0 {
+    let local = env("LOCALAPPDATA");
+    let cands = List[string]();
+    if len(local) > 0 {
+      push(ref cands, slash(local) + "/Programs/Inno Setup 6/ISCC.exe");
+    }
+    push(ref cands, "C:/Program Files (x86)/Inno Setup 6/ISCC.exe");
+    push(ref cands, "C:/Program Files/Inno Setup 6/ISCC.exe");
+    let ci = 0;
+    while ci < len(cands) {
+      if file_exists(get(ref cands, ci)) {
+        iscc_arg = get(ref cands, ci);
+        break;
+      }
+      ci = ci + 1;
+    }
+  }
+  let iscc = slash(iscc_arg);
+  if len(iscc) == 0 || !file_exists(iscc) {
+    print("pack: skipped (Inno Setup not installed)");
+    return;
+  }
+
+  if len(work_arg) > 0 {
+    G_WORK = slash(work_arg);
+    G_CLEAN = 0;
+  } else {
+    let tbase = env("TEMP");
+    if len(tbase) == 0 { tbase = "."; }
+    G_WORK = slash(tbase) + "/seed-pack-" + str(clock_epoch_ms()) +
+             "-" + str(clock_monotonic_ms());
+    G_CLEAN = 1;
+  }
+  mkdir_p(G_WORK);
+
+  write_file(G_WORK + "/libmath.sd",
+    "pub fn seed_add(a: int, b: int) -> int { return a + b; }\n" +
+    "pub fn seed_mul(a: int, b: int) -> int { return a * b; }\r\n");
+  write_file(G_WORK + "/app.sd",
+    "extern fn seed_add(a: int, b: int) -> int from \"libmath-1.dll\";\n" +
+    "extern fn seed_mul(a: int, b: int) -> int from \"libmath-1.dll\";\n" +
+    "\n" +
+    "fn main() {\n" +
+    "  unsafe {\n" +
+    "    print(seed_add(2, 3));\n" +
+    "    print(seed_mul(4, 5));\n" +
+    "  }\n" +
+    "}\r\n");
+  let b1 = List[string]();
+  push(ref b1, "libmath.sd");
+  push(ref b1, "libmath-1.dll");
+  push(ref b1, "windows");
+  push(ref b1, "lib=math@1.2.3");
+  if inv_stream(G_SEEDC, ref b1, G_WORK) != 0 { fail("the DLL did not build"); }
+  let ico = Buf();
+  w_decode_b64_into(
+    "AAABAAEAEBAAAAEAIACzAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAAAFzUkdCAK7OHOkAAAAEZ0FNQQAAsY8L/GEFAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAASElEQVQ4T2NgiLL5TxHGECAVYwiQijEEomz+4wPoajEMIAbgNIAUMAgNIBVgGECqIYPUAGINQdGDbgAhQ9DVYjWAJIwhQCIGAIrRnWEjGS13AAAAAElFTkSuQmCC",
+    ref ico);
+  let ico_file = open(G_WORK + "/app.ico", "w");
+  write(ico_file, bytes(ico));
+  close(ico_file);
+  G_ICO_STR = read_file(G_WORK + "/app.ico");
+  let b2 = List[string]();
+  push(ref b2, "app.sd");
+  push(ref b2, "app.exe");
+  push(ref b2, "windows");
+  push(ref b2, "icon=" + G_WORK + "/app.ico");
+  if inv_stream(G_SEEDC, ref b2, G_WORK) != 0 { fail("the app did not build"); }
+
+  let dist = G_WORK + "/dist";
+  let ccrc = pwsh_command(
+    "(New-SelfSignedCertificate -Type CodeSigningCert " +
+    "-Subject 'CN=Seed Pack Test' " +
+    "-CertStoreLocation 'Cert:\\CurrentUser\\My').Thumbprint");
+  G_CERT = trim(ps_out());
+  if ccrc != 0 || len(G_CERT) == 0 {
+    fail("self-signed certificate creation failed");
+  }
+  let pack_exe = G_ROOT + "/.build/seed_pack.exe";
+  build_tool(G_ROOT + "/tools/seed/seed_pack.sd", pack_exe,
+             "seed pack tool build failed");
+  let pa = List[string]();
+  push(ref pa, pack_exe);
+  push(ref pa, "--exe");
+  push(ref pa, G_WORK + "/app.exe");
+  push(ref pa, "--libs");
+  push(ref pa, G_WORK + "/libmath-1.dll");
+  push(ref pa, "--name");
+  push(ref pa, "SeedPackDemo");
+  push(ref pa, "--version");
+  push(ref pa, "1.0.0");
+  push(ref pa, "--publisher");
+  push(ref pa, "Seed");
+  push(ref pa, "--out");
+  push(ref pa, dist);
+  push(ref pa, "--installer");
+  push(ref pa, "--iscc");
+  push(ref pa, iscc);
+  push(ref pa, "--seedc");
+  push(ref pa, G_SEEDC);
+  push(ref pa, "--icon");
+  push(ref pa, G_WORK + "/app.ico");
+  push(ref pa, "--sign");
+  push(ref pa, "--cert-thumbprint");
+  push(ref pa, G_CERT);
+  if proc_run(pa) != 0 { fail("seed pack failed"); }
+
+  let setup = dist + "/SeedPackDemo-1.0.0-setup.exe";
+  let zip = dist + "/SeedPackDemo-1.0.0-x86_64-windows.zip";
+  let payload_dir = dist + "/SeedPackDemo-1.0.0-x86_64-windows";
+  let manifest_path = payload_dir + "/manifest.json";
+  let iss_path = dist + "/SeedPackDemo.iss";
+  let outs = List[string]();
+  push(ref outs, setup);
+  push(ref outs, zip);
+  push(ref outs, manifest_path);
+  push(ref outs, iss_path);
+  let oi = 0;
+  while oi < len(outs) {
+    if !file_exists(get(ref outs, oi)) {
+      fail("missing output: " + get(ref outs, oi));
+    }
+    oi = oi + 1;
+  }
+
+  let doc = json_new();
+  json_parse_into_fatal(ref doc, read_file(manifest_path));
+  let jname = json_str_field(ref doc, "name");
+  let jver = json_str_field(ref doc, "version");
+  let jtgt = json_str_field(ref doc, "target");
+  if jname != "SeedPackDemo" || jver != "1.0.0" ||
+     jtgt != "x86_64-windows" {
+    fail("manifest identity is wrong");
+  }
+  let files_node = json_object_get(ref doc, 0, "files");
+  if files_node >= 0 && json_kind(ref doc, files_node) == 6 {
+    let nf = json_object_len(ref doc, files_node);
+    let fi = 0;
+    while fi < nf {
+      let fname = json_object_key(ref doc, files_node, fi);
+      let fnode = json_object_at(ref doc, files_node, fi);
+      let want = "";
+      if json_kind(ref doc, fnode) == 4 { want = json_string(ref doc, fnode); }
+      let fpath = payload_dir + "/" + fname;
+      let hash = "sha256:" + sha256_hex(read_file(fpath));
+      if want != hash { fail("manifest hash mismatch for " + fname); }
+      fi = fi + 1;
+    }
+  }
+  let libs_node = json_object_get(ref doc, 0, "libraries");
+  let nlibs = 0;
+  if libs_node >= 0 && json_kind(ref doc, libs_node) == 5 {
+    nlibs = json_array_len(ref doc, libs_node);
+  }
+  if nlibs != 1 { fail("the manifest does not record the shipped library"); }
+  let lib0 = json_array_at(ref doc, libs_node, 0);
+  let lname0 = "";
+  let lver0 = "";
+  let nnode = json_object_get(ref doc, lib0, "name");
+  if nnode >= 0 && json_kind(ref doc, nnode) == 4 {
+    lname0 = json_string(ref doc, nnode);
+  }
+  let vnode = json_object_get(ref doc, lib0, "version");
+  if vnode >= 0 && json_kind(ref doc, vnode) == 4 {
+    lver0 = json_string(ref doc, vnode);
+  }
+  if lname0 != "libmath-1.dll" {
+    fail("manifest library name: [" + lname0 + "]");
+  }
+  if lver0 != "1.2" {
+    fail("manifest library version: [" + lver0 + "]");
+  }
+  let dll_data = read_file(G_WORK + "/libmath-1.dll");
+  let fv = w_version_field(dll_data, "FileVersion");
+  if fv != "1.2.3" { fail("packaged DLL FileVersion: [" + fv + "]"); }
+  let app_text = read_file(G_WORK + "/app.exe");
+  if !contains(app_text, "name=\"Seed.libmath-1.dll\"") {
+    fail("the executable manifest has no library dependency");
+  }
+  let asm_path = payload_dir + "/Seed.libmath-1.dll.manifest";
+  if !file_exists(asm_path) {
+    fail("seed pack did not write the assembly manifest");
+  }
+  let asm_text = read_file(asm_path);
+  if !contains(asm_text, "name=\"Seed.libmath-1.dll\"") {
+    fail("the assembly manifest identity is wrong");
+  }
+  if !contains(asm_text, "<file name=\"libmath-1.dll\"/>") {
+    fail("the assembly manifest does not list the DLL");
+  }
+
+  let signed = List[string]();
+  push(ref signed, payload_dir + "/SeedPackDemo.exe");
+  push(ref signed, payload_dir + "/libmath-1.dll");
+  push(ref signed, setup);
+  let si2 = 0;
+  while si2 < len(signed) {
+    let sp = get(ref signed, si2);
+    pwsh_command("(Get-AuthenticodeSignature -LiteralPath " +
+                 ps_quote(sp) + ").SignerCertificate.Thumbprint");
+    let signer = trim(ps_out());
+    if len(signer) == 0 || lower(signer) != lower(G_CERT) {
+      fail("missing or wrong signature: " + sp);
+    }
+    si2 = si2 + 1;
+  }
+  let tampered = G_WORK + "/tampered.exe";
+  let tdata = read_file(payload_dir + "/SeedPackDemo.exe");
+  let tbuf = Buf();
+  let ti = 0;
+  while ti < len(tdata) {
+    let bv = byte_at(tdata, ti);
+    if ti == 528 { bv = bv ^ 255; }
+    append_u8(ref tbuf, bv);
+    ti = ti + 1;
+  }
+  let tf = open(tampered, "w");
+  write(tf, bytes(tbuf));
+  close(tf);
+  pwsh_command("(Get-AuthenticodeSignature -LiteralPath " +
+               ps_quote(tampered) + ").Status");
+  if trim(ps_out()) != "HashMismatch" {
+    fail("a tampered executable still verifies");
+  }
+  remove_cert();
+
+  write_file(G_WORK + "/libother.sd",
+             "pub fn seed_add(a: int, b: int) -> int { return a + b; }\r\n");
+  let b3 = List[string]();
+  push(ref b3, G_WORK + "/libother.sd");
+  push(ref b3, G_WORK + "/libother.dll");
+  push(ref b3, "windows");
+  let rc3 = inv_stream(G_SEEDC, ref b3, G_WORK);
+  if rc3 != 0 { fail("the unrelated DLL did not build"); }
+  let wa = List[string]();
+  push(ref wa, pack_exe);
+  push(ref wa, "--exe");
+  push(ref wa, G_WORK + "/app.exe");
+  push(ref wa, "--libs");
+  push(ref wa, G_WORK + "/libother.dll");
+  push(ref wa, "--name");
+  push(ref wa, "SeedPackWrong");
+  push(ref wa, "--version");
+  push(ref wa, "1.0.0");
+  push(ref wa, "--out");
+  push(ref wa, G_WORK + "/dist-wrong");
+  push(ref wa, "--seedc");
+  push(ref wa, G_SEEDC);
+  let wrc = inv_cap(pack_exe, ref wa, G_WORK);
+  if wrc == 0 { fail("seed pack accepted an unrelated library"); }
+
+  // A kind = "lib" project publishes a major-versioned DLL name.
+  let proj = G_WORK + "/libproj";
+  mkdir_p(proj + "/src");
+  write_file(proj + "/seed.toml",
+    "[package]\n" +
+    "name = \"winlib\"\n" +
+    "version = \"2.3.4\"\n" +
+    "kind = \"lib\"\n" +
+    "\n" +
+    "[dependencies]\r\n");
+  write_file(proj + "/seed.lock",
+             "{\"dependencies\":{},\"package\":{\"name\":\"winlib\",\"version\":\"2.3.4\"}}\r\n");
+  write_file(proj + "/src/winlib.sd",
+             "pub fn winlib_add(a: int, b: int) -> int { return a + b; }\r\n");
+  let proj_tool = G_ROOT + "/.build/seed_project.exe";
+  build_tool(G_ROOT + "/tools/seed/seed_project.sd", proj_tool,
+             "seed_project build failed");
+  let env_pre = "set \"SEEDC_BIN=" + G_SEEDC + "\"&" +
+                "set \"SEED_ROOT=" + G_ROOT + "\"&" +
+                "set \"SEED_PROJECT_CACHE=" + G_WORK + "/projcache\"&";
+  G_SEQ = G_SEQ + 1;
+  let poutf = G_WORK + "/cap-" + str(G_SEQ) + ".out";
+  let perrf = G_WORK + "/cap-" + str(G_SEQ) + ".err";
+  let pline = env_pre + "\"" + proj_tool + "\" build \"" + proj +
+              "\" >\"" + backslash(poutf) + "\" 2>\"" + backslash(perrf) + "\"";
+  let pargv = List[string]();
+  push(ref pargv, "cmd");
+  push(ref pargv, "/c");
+  push(ref pargv, pline);
+  let old_cwd_p = cwd();
+  chdir(G_WORK);
+  let prc = process_run_timeout(pargv, 600000);
+  chdir(old_cwd_p);
+  if prc != 0 { fail("the kind=lib project did not build"); }
+  let lib_out = proj + "/build/libwinlib-2.dll";
+  if !file_exists(lib_out) {
+    fail("the project did not publish libwinlib-2.dll");
+  }
+  let lib_info = G_WORK + "/winlib.info";
+  let lia = List[string]();
+  push(ref lia, "--lib-info");
+  push(ref lia, lib_out);
+  push(ref lia, lib_info);
+  let lirc = inv_stream(G_SEEDC, ref lia, G_WORK);
+  if lirc != 0 { fail("lib-info failed on the project DLL"); }
+  let info_text = read_or_empty(lib_info);
+  if !contains(info_text, "name=libwinlib-2.dll") {
+    fail("project DLL identity: [" + info_text + "]");
+  }
+  if !contains(info_text, "version=2.3") {
+    fail("project DLL version: [" + info_text + "]");
+  }
+  let proj_data = read_file(lib_out);
+  let pfv = w_version_field(proj_data, "FileVersion");
+  if pfv != "2.3.4" { fail("project DLL FileVersion: [" + pfv + "]"); }
+  let ppn = w_version_field(proj_data, "ProductName");
+  if ppn != "libwinlib-2.dll" {
+    fail("project DLL ProductName: [" + ppn + "]");
+  }
+
+  let iss = read_or_empty(iss_path);
+  let needles = List[string]();
+  push(ref needles, "DefaultDirName={autopf}\\SeedPackDemo");
+  push(ref needles, "PrivilegesRequiredOverridesAllowed=dialog commandline");
+  push(ref needles, "CreateUninstallRegKey=yes");
+  push(ref needles, "UninstallDisplayIcon={app}\\SeedPackDemo.exe");
+  let ni2 = 0;
+  while ni2 < len(needles) {
+    if !contains(iss, get(ref needles, ni2)) {
+      fail("the Inno script lacks: " + get(ref needles, ni2));
+    }
+    ni2 = ni2 + 1;
+  }
+  if !contains(iss, "SetupIconFile=") {
+    fail("the Inno script has no SetupIconFile");
+  }
+
+  let install_dir = G_WORK + "/installed";
+  let ia = List[string]();
+  push(ref ia, "/VERYSILENT");
+  push(ref ia, "/SUPPRESSMSGBOXES");
+  push(ref ia, "/NORESTART");
+  push(ref ia, "/CURRENTUSER");
+  push(ref ia, "/DIR=" + install_dir);
+  let irc = inv_stream(setup, ref ia, G_WORK);
+  if irc != 0 { fail("the installer failed (exit " + str(irc) + ")"); }
+  let app = install_dir + "/SeedPackDemo.exe";
+  if !file_exists(app) { fail("the installer did not place the app"); }
+  if !file_exists(install_dir + "/libmath-1.dll") {
+    fail("the installer did not place the DLL");
+  }
+  if !file_exists(install_dir + "/Seed.libmath-1.dll.manifest") {
+    fail("the installer did not place the assembly manifest");
+  }
+  let no_args = List[string]();
+  let arc = inv_cap(app, ref no_args, install_dir);
+  if arc != 0 { fail("the installed app failed (exit " + str(arc) + ")"); }
+  let aout = cap_out();
+  if join_lines(aout, "\n") != "5\n20" {
+    fail("unexpected output: [" + join_lines(aout, ",") + "]");
+  }
+  if w_has_icon(app) == 0 { fail("the installed app has no embedded icon"); }
+  if w_has_icon(setup) == 0 { fail("the installer has no icon"); }
+
+  pwsh_command(
+    "$e = Get-ChildItem " +
+    ps_quote("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall") +
+    " | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'SeedPackDemo' }" +
+    " | Select-Object -First 1; if ($e) { 'found' } else { 'missing' }");
+  if trim(ps_out()) != "found" {
+    fail("no Programs and Features entry for the per-user install");
+  }
+  pwsh_command(
+    "$e = Get-ChildItem " +
+    ps_quote("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall") +
+    " | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'SeedPackDemo' }" +
+    " | Select-Object -First 1; (Get-ItemProperty $e.PSPath).UninstallString");
+  if len(trim(ps_out())) == 0 {
+    fail("the uninstall entry has no command");
+  }
+  pwsh_command(
+    "$e = Get-ChildItem " +
+    ps_quote("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall") +
+    " | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'SeedPackDemo' }" +
+    " | Select-Object -First 1; (Get-ItemProperty $e.PSPath).DisplayVersion");
+  if trim(ps_out()) != "1.0.0" {
+    fail("the uninstall entry has the wrong version");
+  }
+
+  let uninstaller = install_dir + "/unins000.exe";
+  if !file_exists(uninstaller) { fail("the uninstaller is missing"); }
+  let ua = List[string]();
+  push(ref ua, "/VERYSILENT");
+  push(ref ua, "/SUPPRESSMSGBOXES");
+  push(ref ua, "/NORESTART");
+  let urc = inv_stream(uninstaller, ref ua, G_WORK);
+  if urc != 0 { fail("the uninstaller failed (exit " + str(urc) + ")"); }
+  sleep_ms(300);
+  let wait_left = clock_monotonic_ms() + 5000;
+  while clock_monotonic_ms() < wait_left && is_dir(install_dir) == 1 {
+    sleep_ms(100);
+  }
+  if is_dir(install_dir) == 1 {
+    fail("the uninstaller left files behind");
+  }
+  pwsh_command(
+    "$e = Get-ChildItem " +
+    ps_quote("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall") +
+    " | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'SeedPackDemo' }" +
+    " | Select-Object -First 1; if ($e) { 'found' } else { 'missing' }");
+  if trim(ps_out()) != "missing" {
+    fail("the uninstaller left the Programs and Features entry");
+  }
+
+  print("pack: ok");
+  cleanup();
+}
+
+fn json_str_field(ref doc: JsonDoc, key: string) -> string {
+  let node = json_object_get(ref doc, 0, key);
+  if node >= 0 && json_kind(ref doc, node) == 4 {
+    return json_string(ref doc, node);
+  }
+  return "";
+}

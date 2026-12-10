@@ -120,7 +120,7 @@ library the app does not import (an ABI mismatch); each shipped library's
 manifest `Seed.libNAME-MAJOR.dll.manifest`, which the application manifest's
 `dependency` element resolves side by side.
 Inno Setup is a **release-time** tool (`-Iscc PATH`, or the default per-user
-install); installed apps need no Seed toolchain. `tools/seed/seed_pack_test_win.sd` covers
+install); installed apps need no Seed toolchain. `tests/gates/seed_pack_test_win.sd` covers
 build → pack → per-user install → Programs and Features → run → uninstall.
 
 `-Icon app.ico` embeds the icon in the app and uses it for the setup; a
@@ -128,7 +128,7 @@ build → pack → per-user install → Programs and Features → run → uninst
 payload executables/DLLs and the setup with `Set-AuthenticodeSignature`; pass
 `-CertificateThumbprint` (default: the first code-signing certificate in
 `Cert:\CurrentUser\My`) and `-TimestampServer` for a production release. The
-manifest records the signed bytes. `tools/seed/seed_pack_test_win.sd` uses a self-signed test
+manifest records the signed bytes. `tests/gates/seed_pack_test_win.sd` uses a self-signed test
 certificate and asserts that a tampered copy fails verification. How to obtain
 a production certificate — including the free SignPath Foundation route for
 open source — is in [CODE_SIGNING.md](CODE_SIGNING.md).
@@ -144,7 +144,7 @@ For a complete release, use the job:
 It runs pack → sign → verify → silent per-user install → run → uninstall and
 writes `release/release.json` with each artifact's SHA-256, signer thumbprint
 and verification status. `--self-signed` creates a throwaway certificate for
-gates (`tools/seed/seed_release_test_win.sd`). `tools/seed/seed_sxs_majors.sd` proves two major versions
+gates (`tests/gates/seed_release_test_win.sd`). `tests/gates/seed_sxs_majors.sd` proves two major versions
 (`libname-1.dll`, `libname-2.dll`) coexist in one directory with two apps.
 
 ### Installer signature preflight and scopes
@@ -163,11 +163,11 @@ payload, so a tampered installer is refused for **every** scope:
 
 The child PowerShell resets `PSModulePath` to the Windows PowerShell module
 directory so the check works even when Setup was launched from a PowerShell 7
-session. `tools/seed/seed_machine.sd` covers the signed per-user install, the tampered
+session. `tests/gates/seed_machine.sd` covers the signed per-user install, the tampered
 refusal (no files copied) and the machine contract; on an elevated runner it
 imports the throwaway certificate into `LocalMachine\Root`, performs a real
 `/ALLUSERS` install, runs the app and checks the per-machine SxS layout and
-uninstall entry. `tools/seed/seed_machine.sd --elevate` requests that elevation through
+uninstall entry. `tests/gates/seed_machine.sd --elevate` requests that elevation through
 the normal Windows UAC consent window (one confirmation) and then runs the
 elevated check; without it the gate asserts the contract only.
 

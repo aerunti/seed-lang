@@ -1,0 +1,252 @@
+// seed_seedc_alloc.sd — allocator limits in binaries emitted by seedc.
+// Contract since the arena-growth slice: allocations past the initial
+// 64 MiB arena succeed (rt_alloc maps a fresh region); only invalid sizes
+// — negative or overflowing — fail closed with the memory diagnostic.
+//
+// Env: SEED_ROOT, SEED0, SEEDC/SEEDC_BIN, CC.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_HOST = "";
+let G_RC = 0;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln("seedc-alloc: FAIL " + msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn env_or_cc() -> string {
+  let c = env("CC");
+  if len(c) == 0 { return "cc"; }
+  return c;
+}
+
+fn setup_compiler() {
+  let seed0 = env("SEED0");
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(seed0) {
+    let built = G_TMP + "/seed0";
+    let cmd = q(env_or_cc()) + " -std=c11 -O2 -Wall -Wextra -I " +
+              q(G_ROOT + "/bootstrap") + " " + q(G_ROOT + "/bootstrap") +
+              "/*.c -o " + q(built);
+    if run_secs(cmd, 600) != 0 { fatal("stage-0 build failed"); }
+    seed0 = built;
+  }
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    G_HOST = q(pre);
+    return;
+  }
+  G_HOST = q(seed0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+}
+
+fn run_source(code: string) {
+  write_file(G_TMP + "/allocation.sd", code + "\n");
+  let cmd = "cd " + q(G_ROOT) + " && " + G_HOST + " " +
+            q(G_TMP + "/allocation.sd") + " " +
+            q(G_TMP + "/allocation.elf") + " >/dev/null 2>&1";
+  if run_secs(cmd, 300) != 0 {
+    fatal("compile failed for: " + code);
+  }
+  chmod_x(G_TMP + "/allocation.elf");
+  let run_cmd = q(G_TMP + "/allocation.elf") + " >" +
+                q(G_TMP + "/case.out") + " 2>" + q(G_TMP + "/case.err");
+  G_RC = run_secs(run_cmd, 30);
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
+  find_timeout();
+  setup_compiler();
+
+  run_source("fn main() { let b = buffer(67108864); print(len(b)); }");
+  if G_RC != 0 {
+    fatal("arena limit: exit " + str(G_RC) + " (" +
+          trim(read_or_empty(G_TMP + "/case.err")) + ")");
+  }
+  if trim(read_or_empty(G_TMP + "/case.out")) != "67108864" {
+    fatal("arena limit: stdout '" +
+          trim(read_or_empty(G_TMP + "/case.out")) + "'");
+  }
+
+  run_source("fn main() { let b = buffer(67108865); print(len(b)); }");
+  if G_RC != 0 {
+    fatal("arena growth: exit " + str(G_RC) + " (" +
+          trim(read_or_empty(G_TMP + "/case.err")) + ")");
+  }
+  if trim(read_or_empty(G_TMP + "/case.out")) != "67108865" {
+    fatal("arena growth: stdout '" +
+          trim(read_or_empty(G_TMP + "/case.out")) + "'");
+  }
+
+  let sizes = List[string]();
+  push(ref sizes, "-1");
+  push(ref sizes, "9223372036854775807");
+  let si = 0;
+  while si < len(sizes) {
+    let size = get(ref sizes, si);
+    run_source("fn main() { let b = buffer(" + size +
+               "); print(len(b)); }");
+    if G_RC != 1 {
+      fatal("size " + size + ": exit " + str(G_RC) + ", expected 1");
+    }
+    if !contains(read_or_empty(G_TMP + "/case.err"), "out of memory") {
+      fatal("size " + size + ": stderr lacks 'out of memory'");
+    }
+    si = si + 1;
+  }
+
+  run_source("fn main() { let i = 0; while i < 34 { let b = buffer(2097152); i = i + 1; } }");
+  if G_RC != 0 {
+    fatal("repeated growth: exit " + str(G_RC) + " (" +
+          trim(read_or_empty(G_TMP + "/case.err")) + ")");
+  }
+
+  print("seedc-alloc: ok");
+  remove_tree(G_TMP);
+}

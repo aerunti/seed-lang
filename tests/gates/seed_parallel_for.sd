@@ -1,0 +1,607 @@
+import "std.os";
+// seed_parallel_for.sd — `parallel for` runs its blocks on real threads:
+// every iteration runs exactly once, the blocks overlap in wall-clock time
+// (plain-loop control must not speed up), the corpus cases print their
+// goldens, the index cursor is a lock xadd in the emitted code, small
+// ranges run in the caller flow, the index survives allocating calls, a
+// parallel loop inside a task is refused (directly and through a helper),
+// and reduce folds exactly through the one accepted shape.
+//
+// Env: SEED_ROOT, SEEDC/SEEDC_BIN (prebuilt copy), COLD_CHAIN_ONLY=1, CC.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEEDC = "";
+let G_TIMEOUT_BIN = "";
+let G_RC = 0;
+let G_COMBINED = "";
+let G_BEST = 999999;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn setup_compiler() {
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    let cp = List[string]();
+    push(ref cp, "cp");
+    push(ref cp, pre);
+    push(ref cp, G_TMP + "/seedc");
+    proc_run_shell(cp);
+    chmod_x(G_TMP + "/seedc");
+    G_SEEDC = G_TMP + "/seedc";
+    print("parallel-for: using prebuilt compiler");
+    return;
+  }
+  let ccname = env("CC");
+  if len(ccname) == 0 { ccname = "cc"; }
+  let seed0 = G_TMP + "/seed0";
+  let err1 = G_TMP + "/cc.err";
+  let cc_cmd = q(ccname) + " -O2 -o " + q(seed0) + " " +
+               q(G_ROOT + "/bootstrap") + "/*.c 2>" + q(err1);
+  if run_secs(cc_cmd, 600) != 0 {
+    errln("parallel-for: FAIL — seed0 did not build");
+    errln("  " + trim(read_or_empty(err1)));
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let err2 = G_TMP + "/build.err";
+  let self_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
+                 q(G_ROOT + "/compiler/seedc.sd") + " -- " +
+                 q(G_ROOT + "/compiler/seedc.sd") + " " +
+                 q(G_TMP + "/seedc") + " 2>" + q(err2);
+  if run_secs(self_cmd, 1800) != 0 {
+    errln("parallel-for: FAIL — the compiler did not build");
+    errln("  " + trim(read_or_empty(err2)));
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  chmod_x(G_TMP + "/seedc");
+  G_SEEDC = G_TMP + "/seedc";
+  print("parallel-for: compiler from the cold chain");
+}
+
+fn build_prog(name: string, body: string) {
+  write_file(G_TMP + "/" + name + ".sd", body);
+  let cmd = q(G_SEEDC) + " " + q(G_TMP + "/" + name + ".sd") + " " +
+            q(G_TMP + "/" + name + ".elf") + " 2>" +
+            q(G_TMP + "/" + name + ".err");
+  if run_secs(cmd, 300) != 0 {
+    fatal("parallel-for: FAIL — " + name + " did not compile: " +
+          trim(read_or_empty(G_TMP + "/" + name + ".err")));
+  }
+  chmod_x(G_TMP + "/" + name + ".elf");
+}
+
+fn compile_only(name: string, body: string, outf: string) -> int {
+  write_file(G_TMP + "/" + name + ".sd", body);
+  let cmd = q(G_SEEDC) + " " + q(G_TMP + "/" + name + ".sd") + " " +
+            q(G_TMP + "/" + name + ".elf") + " >" + q(outf) + " 2>&1";
+  return run_secs(cmd, 120);
+}
+
+fn run_combined(elf: string, secs: int) {
+  let cmd = q(elf) + " >" + q(G_TMP + "/case.out") + " 2>" +
+            q(G_TMP + "/case.err");
+  G_RC = run_secs(cmd, secs);
+  G_COMBINED = trim(read_or_empty(G_TMP + "/case.out") +
+                    read_or_empty(G_TMP + "/case.err"));
+}
+
+fn best_ms(elf: string) {
+  G_BEST = 999999;
+  let i = 0;
+  while i < 3 {
+    let t0 = clock_monotonic_ms();
+    let rc = run_secs(q(elf) + " >/dev/null 2>&1", 120);
+    if rc != 0 {
+      fatal("parallel-for: FAIL — " + elf + " did not run");
+    }
+    let ms = clock_monotonic_ms() - t0;
+    if ms < G_BEST { G_BEST = ms; }
+    i = i + 1;
+  }
+}
+
+fn repeat(s: string, n: int) -> string {
+  let out = "";
+  let i = 0;
+  while i < n {
+    out = out + s;
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("parallel-for: FAIL — cannot create a temporary directory"); }
+  find_timeout();
+
+  let ncpu = to_int(trim(cap_sh("nproc 2>/dev/null || echo 1")), 1);
+  if ncpu < 2 {
+    fatal("parallel-for: FAIL — needs at least 2 CPUs to observe a speedup (have " +
+          str(ncpu) + ")");
+  }
+
+  setup_compiler();
+
+  // every iteration exactly once
+  let zeros = repeat("0, ", 63) + "0";
+  build_prog("once",
+    "fn main() {\n" +
+    "  let hits: [64]int = [" + zeros + "];\n" +
+    "  parallel for i in 0..64 {\n" +
+    "    hits[i] = hits[i] + 1;\n" +
+    "  }\n" +
+    "  let bad = 0;\n" +
+    "  for i in 0..64 {\n" +
+    "    if hits[i] != 1 {\n" +
+    "      bad = bad + 1;\n" +
+    "    }\n" +
+    "  }\n" +
+    "  print(bad);\n" +
+    "  print(mem_live());\n" +
+    "}\n");
+  run_combined(G_TMP + "/once.elf", 30);
+  if G_RC != 0 || G_COMBINED != "0\n0" {
+    fatal("parallel-for: FAIL — 64 blocks did not each run exactly once (rc=" +
+          str(G_RC) + " out=[" + G_COMBINED + "])");
+  }
+  print("parallel-for: 64 blocks each ran exactly once");
+
+  // the blocks run at the same time
+  let heavy = "fn heavy(k: int) -> int {\n" +
+              "  let s = 0;\n" +
+              "  let i = 0;\n" +
+              "  while i < 50000000 {\n" +
+              "    s = s + i % 7;\n" +
+              "    i = i + 1;\n" +
+              "  }\n" +
+              "  return s + k;\n" +
+              "}\n";
+  build_prog("plain", heavy +
+    "fn main() {\n" +
+    "  let a: [8]int = [0, 0, 0, 0, 0, 0, 0, 0];\n" +
+    "  for i in 0..8 {\n" +
+    "    a[i] = heavy(i);\n" +
+    "  }\n" +
+    "  let t = 0;\n" +
+    "  for i in 0..8 {\n" +
+    "    t = t + a[i];\n" +
+    "  }\n" +
+    "  print(t);\n" +
+    "}\n");
+  build_prog("par", heavy +
+    "fn main() {\n" +
+    "  let a: [8]int = [0, 0, 0, 0, 0, 0, 0, 0];\n" +
+    "  parallel for i in 0..8 {\n" +
+    "    a[i] = heavy(i);\n" +
+    "  }\n" +
+    "  let t = 0;\n" +
+    "  for i in 0..8 {\n" +
+    "    t = t + a[i];\n" +
+    "  }\n" +
+    "  print(t);\n" +
+    "}\n");
+
+  best_ms(G_TMP + "/plain.elf");
+  let plain_ms = G_BEST;
+  best_ms(G_TMP + "/par.elf");
+  let par_ms = G_BEST;
+  run_combined(G_TMP + "/plain.elf", 60);
+  let o1 = G_COMBINED;
+  run_combined(G_TMP + "/par.elf", 60);
+  let o2 = G_COMBINED;
+  if o1 != o2 {
+    fatal("parallel-for: FAIL — the parallel loop printed [" + o2 +
+          "], the plain loop [" + o1 + "]");
+  }
+  print("parallel-for: plain " + str(plain_ms) + "ms, parallel " +
+        str(par_ms) + "ms (both print " + o1 + ")");
+  if plain_ms < 200 {
+    fatal("parallel-for: FAIL — the baseline is too short to measure (" +
+          str(plain_ms) + "ms)");
+  }
+  if par_ms > plain_ms * 70 / 100 {
+    errln("parallel-for: FAIL — the blocks did not run at the same time:");
+    fatal("  " + str(par_ms) + "ms parallel vs " + str(plain_ms) +
+          "ms plain (want <= 70%)");
+  }
+  print("parallel-for: the blocks ran at the same time");
+
+  best_ms(G_TMP + "/plain.elf");
+  let plain2_ms = G_BEST;
+  if plain2_ms < plain_ms * 85 / 100 {
+    fatal("parallel-for: FAIL — a repeated plain measurement moved from " +
+          str(plain_ms) + "ms to " + str(plain2_ms) +
+          "ms: the timer is not stable");
+  }
+  print("parallel-for: control — the plain loop stays at " +
+        str(plain2_ms) + "ms");
+
+  // the corpus's own cases
+  let examples = List[string]();
+  push(ref examples, "24_parallel_for");
+  push(ref examples, "28_par_matrix");
+  let ei = 0;
+  while ei < len(examples) {
+    let ex = get(ref examples, ei);
+    let ccmd = q(G_SEEDC) + " " + q(G_ROOT + "/examples/" + ex + ".sd") +
+               " " + q(G_TMP + "/" + ex + ".elf") +
+               " >/dev/null 2>&1";
+    if run_secs(ccmd, 120) != 0 {
+      fatal("parallel-for: FAIL — " + ex + " did not compile");
+    }
+    chmod_x(G_TMP + "/" + ex + ".elf");
+    run_combined(G_TMP + "/" + ex + ".elf", 30);
+    let want = trim(read_or_empty(G_ROOT + "/examples/" + ex + ".out"));
+    if G_COMBINED != want {
+      fatal("parallel-for: FAIL — " + ex + ": got [" + G_COMBINED +
+            "] want [" + want + "]");
+    }
+    ei = ei + 1;
+  }
+  print("parallel-for: 24_parallel_for and 28_par_matrix print their goldens");
+
+  // the index cursor is a lock xadd in the emitted code
+  let lock_cmd = q(G_SEEDC) + " " + q(G_TMP + "/par.sd") + " " +
+                 q(G_TMP + "/lock.elf") + " >/dev/null 2>&1";
+  if run_secs(lock_cmd, 120) != 0 {
+    fatal("parallel-for: FAIL — could not rebuild the probe");
+  }
+  let hex = cap_sh("od -A n -t x1 -v " + q(G_TMP + "/lock.elf") +
+                   " | tr -d ' \\n'");
+  if !contains(hex, "f0480fc1") {
+    fatal("parallel-for: FAIL — no lock xadd in the parallel loop's code: the index cursor is not atomic");
+  }
+  print("parallel-for: control — the index cursor is a lock xadd");
+
+  // small ranges are not a pessimization
+  build_prog("tiny",
+    "fn main() {\n" +
+    "  let a: [2]int = [0, 0];\n" +
+    "  let r = 0;\n" +
+    "  while r < 2000 {\n" +
+    "    parallel for i in 0..2 {\n" +
+    "      a[i] = i;\n" +
+    "    }\n" +
+    "    r = r + 1;\n" +
+    "  }\n" +
+    "  print(a[1]);\n" +
+    "}\n");
+  let t0 = clock_monotonic_ms();
+  run_combined(G_TMP + "/tiny.elf", 120);
+  let tiny_ms = clock_monotonic_ms() - t0;
+  if G_RC != 0 || G_COMBINED != "1" {
+    fatal("parallel-for: FAIL — the small-range probe printed [" +
+          G_COMBINED + "] (rc=" + str(G_RC) + ")");
+  }
+  if tiny_ms > 30 {
+    errln("parallel-for: FAIL — 2000 small parallel loops cost " +
+          str(tiny_ms) + "ms: they are");
+    fatal("  cloning a block per iteration instead of running one flow (want <= 30ms)");
+  }
+  print("parallel-for: 2000 small loops cost " + str(tiny_ms) +
+        "ms (the caller runs them, no clone)");
+
+  // the loop index survives calls that allocate
+  build_prog("r13",
+    "fn work(k: int) -> int {\n" +
+    "  let b = buffer(300);\n" +
+    "  let s = str(k);\n" +
+    "  return len(b) + len(s);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let hits: [8]int = [0, 0, 0, 0, 0, 0, 0, 0];\n" +
+    "  parallel for i in 0..8 {\n" +
+    "    hits[i] = work(i) + i;\n" +
+    "  }\n" +
+    "  let sum = 0;\n" +
+    "  for i in 0..8 {\n" +
+    "    sum = sum + hits[i];\n" +
+    "  }\n" +
+    "  print(sum);\n" +
+    "}\n");
+  run_combined(G_TMP + "/r13.elf", 30);
+  if G_RC != 0 || G_COMBINED != "2436" {
+    errln("parallel-for: FAIL — the index did not survive allocating calls: [" +
+          G_COMBINED + "] (rc=" + str(G_RC) + ")");
+    fatal("  want 2436 (8*(300+1) + 0+..+7); a clobbered r13 shows up as a wrong index");
+  }
+  print("parallel-for: the loop index survives calls that allocate and format");
+
+  // a parallel loop inside a task is refused (directly)
+  let nest_body =
+    "fn work(n: int) -> int {\n" +
+    "  let a: [4]int = [0, 0, 0, 0];\n" +
+    "  parallel for i in 0..4 {\n" +
+    "    a[i] = i + n;\n" +
+    "  }\n" +
+    "  return a[3];\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let t = spawn work(10);\n" +
+    "  print(join(t));\n" +
+    "}\n";
+  if compile_only("nest", nest_body, G_TMP + "/nest.out") == 0 {
+    errln("parallel-for: FAIL — a parallel loop inside a task was accepted:");
+    fatal("  it panics at run time on the task's own chunk (that is how it was found)");
+  }
+  if !contains(read_or_empty(G_TMP + "/nest.out"), "has no arena") {
+    fatal("parallel-for: FAIL — wrong refusal for the nested case: " +
+          trim(read_or_empty(G_TMP + "/nest.out")));
+  }
+  print("parallel-for: a parallel loop inside a task is refused");
+
+  // ... and through a helper, caught at run time with the same message
+  build_prog("indirect",
+    "fn helper(n: int) -> int {\n" +
+    "  let a: [4]int = [0, 0, 0, 0];\n" +
+    "  parallel for i in 0..3 {\n" +
+    "    a[i] = i + n;\n" +
+    "  }\n" +
+    "  return a[3];\n" +
+    "}\n" +
+    "fn work(n: int) -> int {\n" +
+    "  return helper(n);\n" +
+    "}\n" +
+    "fn main() {\n" +
+    "  let t = spawn work(10);\n" +
+    "  print(join(t));\n" +
+    "}\n");
+  run_combined(G_TMP + "/indirect.elf", 30);
+  if G_RC == 124 {
+    fatal("parallel-for: FAIL — a parallel loop in a task's helper hung");
+  }
+  if G_RC == 0 {
+    fatal("parallel-for: FAIL — a parallel loop in a task's helper ran: " +
+          G_COMBINED);
+  }
+  if !contains(G_COMBINED, "has no arena") {
+    fatal("parallel-for: FAIL — wrong failure from the helper case: " +
+          G_COMBINED);
+  }
+  print("parallel-for: the same loop in a helper is caught at run time with the same message");
+
+  // reduce: exact, and only through the accepted shape
+  build_prog("reduce",
+    "fn main() {\n" +
+    "  let total = 0;\n" +
+    "  parallel for k in 0..4000 reduce(total) {\n" +
+    "    total = total + 1;\n" +
+    "  }\n" +
+    "  print(total);\n" +
+    "}\n");
+  let ri = 0;
+  while ri < 3 {
+    run_combined(G_TMP + "/reduce.elf", 60);
+    if G_RC != 0 || G_COMBINED != "4000" {
+      fatal("parallel-for: FAIL - the reduction lost an update: [" +
+            G_COMBINED + "] (rc=" + str(G_RC) + "), want 4000");
+    }
+    ri = ri + 1;
+  }
+  let rhex = cap_sh("od -A n -t x1 -v " + q(G_TMP + "/reduce.elf") +
+                    " | tr -d ' \\n'");
+  if !contains(rhex, "f0480185") {
+    fatal("parallel-for: FAIL - the reduction is not a lock add (plain adds race)");
+  }
+  print("parallel-for: a 4000-iteration reduction is exact and folds with a lock add");
+
+  let bads = List[string]();
+  push(ref bads, "total = total * 2;");
+  push(ref bads, "total = 1;");
+  push(ref bads, "total = a[k] + total;");
+  let bi = 0;
+  while bi < len(bads) {
+    let bad = get(ref bads, bi);
+    let body = "fn main() {\n" +
+               "  let a: [8]int = [0, 0, 0, 0, 0, 0, 0, 0];\n" +
+               "  let total = 0;\n" +
+               "  parallel for k in 0..8 reduce(total) {\n" +
+               "    " + bad + "\n" +
+               "  }\n" +
+               "  print(total);\n" +
+               "}\n";
+    if compile_only("badred", body, G_TMP + "/badred.out") == 0 {
+      fatal("parallel-for: FAIL - the reduction shape accepted '" + bad + "'");
+    }
+    if !contains(read_or_empty(G_TMP + "/badred.out"), "is written only as") {
+      fatal("parallel-for: FAIL - wrong refusal for '" + bad + "': " +
+            trim(read_or_empty(G_TMP + "/badred.out")));
+    }
+    bi = bi + 1;
+  }
+  print("parallel-for: a reduction write outside 'total = total + expr' is refused");
+
+  let nored_body =
+    "fn main() {\n" +
+    "  let a: [8]int = [0, 0, 0, 0, 0, 0, 0, 0];\n" +
+    "  let total = 0;\n" +
+    "  parallel for k in 0..8 {\n" +
+    "    total = total + a[k];\n" +
+    "  }\n" +
+    "  print(total);\n" +
+    "}\n";
+  if compile_only("nored", nored_body, G_TMP + "/nored.out") == 0 {
+    fatal("parallel-for: FAIL - an outer variable was writable without 'reduce'");
+  }
+  if !contains(read_or_empty(G_TMP + "/nored.out"), "parallel loop cannot") {
+    fatal("parallel-for: FAIL - wrong refusal without reduce: " +
+          trim(read_or_empty(G_TMP + "/nored.out")));
+  }
+  print("parallel-for: writing an outer variable without 'reduce' is still refused");
+
+  print("parallel-for: ok (64 blocks once each; blocks overlap (" +
+        str(par_ms) + "ms vs " + str(plain_ms) +
+        "ms); 24_parallel_for and 28_par_matrix unchanged; small ranges spawn no helpers (the caller works); the index survives allocating calls; a nested parallel loop is refused (directly and through a helper); the cursor is atomic; a reduction is exact and shape-checked)");
+  remove_tree(G_TMP);
+}

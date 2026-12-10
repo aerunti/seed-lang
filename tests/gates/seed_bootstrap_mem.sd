@@ -1,0 +1,195 @@
+// seed_bootstrap_mem.sd — memory-proportionality probe: the
+// allocation-heavy loop must produce the recorded golden value file and
+// keep peak RSS under MEM_LIMIT_KB (default 65536 = 64 MiB). The peak
+// comes from /proc VmHWM sampled by a small perl watcher until the
+// probe exits.
+//
+// Env: SEED_ROOT, SEED0_BIN/SEED0, MEM_LIMIT_KB.
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn run_sh(cmd: string) -> int {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn cap_sh(cmd: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_capture(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let v = 0;
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    v = v * 10 + (b - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+
+  let seed0 = env("SEED0_BIN");
+  if len(seed0) == 0 { seed0 = env("SEED0"); }
+  if len(seed0) == 0 { seed0 = G_ROOT + "/bootstrap/seed0"; }
+  if !file_exists(seed0) {
+    run_sh("make -C " + q(G_ROOT + "/bootstrap") + " seed0 >/dev/null 2>&1");
+    if file_exists(G_ROOT + "/bootstrap/seed0") {
+      seed0 = G_ROOT + "/bootstrap/seed0";
+    }
+  }
+
+  let limit_env = env("MEM_LIMIT_KB");
+  let limit = 65536;
+  if len(limit_env) > 0 { limit = to_int(limit_env, 65536); }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 {
+    errln("seed0 mem probe: cannot create a temporary directory");
+    exit(1);
+  }
+
+  let sampler = G_TMP + "/sample.pl";
+  write_file(sampler,
+    "my $pid = fork();\n" +
+    "if ($pid == 0) { exec @ARGV; exit 127; }\n" +
+    "my $peak = 0;\n" +
+    "while (1) {\n" +
+    "  if (open(my $fh, '<', \"/proc/$pid/status\")) {\n" +
+    "    while (<$fh>) {\n" +
+    "      if (/VmHWM:\\s+(\\d+)/) { my $v = $1; $peak = $v if $v > $peak; }\n" +
+    "    }\n" +
+    "    close $fh;\n" +
+    "  }\n" +
+    "  my $w = waitpid($pid, 1);\n" +
+    "  last if $w == $pid;\n" +
+    "  select undef, undef, undef, 0.05;\n" +
+    "}\n" +
+    "my $st = $?;\n" +
+    "my $rc = ($st & 127) ? 128 + ($st & 127) : ($st >> 8);\n" +
+    "print \"$peak $rc\\n\";\n");
+
+  let out_file = G_TMP + "/o1";
+  let probe = G_ROOT + "/tests/bootstrap/mem/m_loop_heavy.sd";
+  let cmd = "perl " + q(sampler) + " " + q(seed0) + " " + q(probe) +
+            " -- " + q(out_file) + " 2>&1";
+  let out = trim(cap_sh(cmd));
+  let sp = index_of(out, " ", 0);
+  let peak = 0;
+  let rc = -1;
+  if sp > 0 {
+    peak = to_int(out[0 .. sp], 0);
+    rc = to_int(out[sp + 1 .. len(out)], 0 - 1);
+  }
+  if rc != 0 {
+    errln("FAIL: mem probe rc=" + str(rc));
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  if peak >= limit {
+    errln("FAIL: mem probe peak RSS " + str(peak) +
+          " KB >= limit " + str(limit) + " KB");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  let golden = G_ROOT + "/tests/bootstrap/goldens/m_loop_heavy.file";
+  if run_sh("cmp -s " + q(out_file) + " " + q(golden)) != 0 {
+    errln("FAIL: mem probe output differs from golden");
+    remove_tree(G_TMP);
+    exit(1);
+  }
+  print("seed0 mem probe: OK (peak " + str(peak) + " KB)");
+  remove_tree(G_TMP);
+}

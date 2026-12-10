@@ -1,0 +1,488 @@
+// seed_surface_exists.sd — surface honesty: every name in spec/surface.txt
+// and spec/target-abi.txt must be a builtin the compiler knows. A name exists
+// if either arity probe avoids "call to undefined function '<name>'" (a wrong
+// number of arguments proves the name exists). The reverse direction rejects
+// documented builtins (LANGUAGE.md section 7 table) that are declared in
+// neither file. A negative control reruns this tool over a mutant surface
+// with an invented name and requires refusal.
+//
+// Env: SEED_ROOT, SEEDC/SEEDC_BIN (prebuilt), SEED0, SEED_SURFACE_HOST=macos
+// (probe via seed0 interpreting seedc.sd), SEED_TARGET_ABI,
+// SEED_TEST_COMPILE_TIMEOUT (default 120).
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_TIMEOUT_BIN = "";
+let G_HOST = "";
+let G_SEED0 = "";
+let G_PASS = 0;
+let G_FAIL = 0;
+let G_COMPILE_TIMEOUT = 120;
+
+fn errln(msg: string) {
+  let a = List[string]();
+  push(ref a, "printf");
+  push(ref a, "%s\n");
+  push(ref a, msg);
+  proc_run_redirect(a, 2);
+}
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn starts(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn ends(s: string, p: string) -> bool {
+  if len(p) > len(s) { return false; }
+  let off = len(s) - len(p);
+  let i = 0;
+  while i < len(p) {
+    if byte_at(s, off + i) != byte_at(p, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn index_of(s: string, p: string, from: int) -> int {
+  if len(p) == 0 { return from; }
+  let i = from;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return i; }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn contains(s: string, p: string) -> bool {
+  return index_of(s, p, 0) >= 0;
+}
+
+fn lines(s: string) -> List[string] {
+  let out = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(s) {
+    if byte_at(s, i) == 10 {
+      push(ref out, s[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < len(s) { push(ref out, s[start .. len(s)]); }
+  return out;
+}
+
+fn q(s: string) -> string {
+  let out = Buf();
+  append_u8(ref out, 39);
+  let i = 0;
+  while i < len(s) {
+    let b = byte_at(s, i);
+    if b == 39 {
+      append_u8(ref out, 39);
+      append_u8(ref out, 92);
+      append_u8(ref out, 39);
+      append_u8(ref out, 39);
+    } else {
+      append_u8(ref out, b);
+    }
+    i = i + 1;
+  }
+  append_u8(ref out, 39);
+  return str(bytes(out));
+}
+
+fn which(name: string) -> string {
+  let a = List[string]();
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, "command -v " + q(name));
+  return trim(proc_capture(a));
+}
+
+fn find_timeout() {
+  let names = List[string]();
+  push(ref names, "timeout");
+  push(ref names, "gtimeout");
+  push(ref names, "/opt/homebrew/bin/gtimeout");
+  push(ref names, "/usr/local/bin/gtimeout");
+  let i = 0;
+  while i < len(names) {
+    let n = get(ref names, i);
+    if starts(n, "/") {
+      if file_exists(n) { G_TIMEOUT_BIN = n; return; }
+    } else {
+      let f = which(n);
+      if len(f) > 0 { G_TIMEOUT_BIN = f; return; }
+    }
+    i = i + 1;
+  }
+}
+
+fn run_secs(cmd: string, secs: int) -> int {
+  let a = List[string]();
+  if len(G_TIMEOUT_BIN) > 0 {
+    push(ref a, G_TIMEOUT_BIN);
+    push(ref a, str(secs));
+    push(ref a, "/bin/sh");
+    push(ref a, "-c");
+    push(ref a, cmd);
+    return proc_run(a);
+  }
+  push(ref a, "/bin/sh");
+  push(ref a, "-c");
+  push(ref a, cmd);
+  return proc_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn chmod_x(path: string) {
+  let a = List[string]();
+  push(ref a, "chmod");
+  push(ref a, "755");
+  push(ref a, path);
+  proc_run_shell(a);
+}
+
+fn remove_tree(path: string) {
+  if len(path) == 0 { return; }
+  let a = List[string]();
+  push(ref a, "rm");
+  push(ref a, "-rf");
+  push(ref a, path);
+  proc_capture_shell(a);
+}
+
+fn fatal(msg: string) {
+  errln(msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn sort_strings(ref xs: List[string]) {
+  let i = 0;
+  while i < len(xs) {
+    let j = i + 1;
+    while j < len(xs) {
+      if get(ref xs, j) < get(ref xs, i) {
+        let t = get(ref xs, i);
+        set(ref xs, i, get(ref xs, j));
+        set(ref xs, j, t);
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+}
+
+fn deduped(ref xs: List[string]) -> List[string] {
+  let out = List[string]();
+  let i = 0;
+  while i < len(xs) {
+    if i == 0 || get(ref xs, i) != get(ref xs, i - 1) {
+      push(ref out, get(ref xs, i));
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn to_int(s: string, dflt: int) -> int {
+  let t = trim(s);
+  if len(t) == 0 { return dflt; }
+  let i = 0;
+  while i < len(t) {
+    let b = byte_at(t, i);
+    if b < 48 || b > 57 { return dflt; }
+    i = i + 1;
+  }
+  return int(t);
+}
+
+fn ensure_seed0() {
+  G_SEED0 = env("SEED0");
+  if len(G_SEED0) == 0 { G_SEED0 = G_ROOT + "/bootstrap/seed0"; }
+  if file_exists(G_SEED0) { return; }
+  let mk = List[string]();
+  push(ref mk, "make");
+  push(ref mk, "-C");
+  push(ref mk, G_ROOT + "/bootstrap");
+  push(ref mk, "seed0");
+  proc_run_shell(mk);
+  if !file_exists(G_SEED0) {
+    fatal("surface-exists: FAIL — stage-0 build failed");
+  }
+}
+
+fn setup_compiler() {
+  ensure_seed0();
+  if env("SEED_SURFACE_HOST") == "macos" {
+    G_HOST = q(G_SEED0) + " " + q(G_ROOT + "/compiler/seedc.sd") + " --";
+    return;
+  }
+  let pre = env("SEEDC");
+  if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+  let cold = env("COLD_CHAIN_ONLY");
+  if cold != "1" && len(pre) > 0 && file_exists(pre) {
+    G_HOST = q(pre);
+    return;
+  }
+  let ccname = env("CC");
+  if len(ccname) == 0 { ccname = "cc"; }
+  let seed0 = G_TMP + "/seed0";
+  let err1 = G_TMP + "/stage0.err";
+  let cc_cmd = q(ccname) + " -std=c11 -O2 -I " + q(G_ROOT + "/bootstrap") +
+               " " + q(G_ROOT + "/bootstrap") + "/*.c -o " + q(seed0) +
+               " 2>" + q(err1);
+  if run_secs(cc_cmd, 600) != 0 {
+    errln("surface-exists: FAIL — stage-0 build failed");
+    fatal("  " + trim(read_or_empty(err1)));
+  }
+  G_SEED0 = seed0;
+  let seedc = G_TMP + "/seedc";
+  let err2 = G_TMP + "/self.err";
+  let self_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) +
+                 " compiler/seedc.sd -- compiler/seedc.sd " + q(seedc) +
+                 " 2>" + q(err2);
+  if run_secs(self_cmd, 600) != 0 {
+    errln("surface-exists: FAIL — seedc did not compile under seed0");
+    fatal("  " + trim(read_or_empty(err2)));
+  }
+  chmod_x(seedc);
+  G_HOST = q(seedc);
+}
+
+fn check_name(name: string, kind: string, source_label: string) {
+  let src = G_TMP + "/" + name + ".sd";
+  let known = 0;
+  let arities = List[string]();
+  push(ref arities, "");
+  push(ref arities, "1");
+  let ai = 0;
+  while ai < len(arities) && known == 0 {
+    let arg = get(ref arities, ai);
+    let text = "fn main() {\n";
+    if kind == "unsafe_builtins" { text = text + "  unsafe {\n"; }
+    text = text + "    let x = " + name + "(" + arg + ");\n";
+    text = text + "    print(1);\n";
+    if kind == "unsafe_builtins" { text = text + "  }\n"; }
+    text = text + "}\n";
+    write_file(src, text);
+    let outf = G_TMP + "/" + name + ".out";
+    let errf = G_TMP + "/" + name + ".err";
+    let cmd = G_HOST + " --check " + q(src) + " >" + q(outf) +
+              " 2>" + q(errf);
+    if run_secs(cmd, G_COMPILE_TIMEOUT) == 0 {
+      known = 1;
+    } else if !contains(read_or_empty(errf),
+                        "call to undefined function '" + name + "'") {
+      known = 1;
+    }
+    ai = ai + 1;
+  }
+  if known == 0 {
+    print("FAIL " + name + ": declared in " + source_label +
+          " but the compiler does not know it");
+    G_FAIL = G_FAIL + 1;
+  } else {
+    G_PASS = G_PASS + 1;
+  }
+}
+
+fn first_field(s: string) -> string {
+  let t = trim(s);
+  let i = 0;
+  while i < len(t) && byte_at(t, i) != 32 && byte_at(t, i) != 9 { i = i + 1; }
+  return t[0 .. i];
+}
+
+fn rest_field(s: string) -> string {
+  let t = trim(s);
+  let i = 0;
+  while i < len(t) && byte_at(t, i) != 32 && byte_at(t, i) != 9 { i = i + 1; }
+  while i < len(t) && (byte_at(t, i) == 32 || byte_at(t, i) == 9) { i = i + 1; }
+  return t[i .. len(t)];
+}
+
+fn is_declared(name: string, ref surface_lines: List[string],
+               ref target_lines: List[string]) -> bool {
+  let kinds = List[string]();
+  push(ref kinds, "safe_builtins");
+  push(ref kinds, "unsafe_builtins");
+  push(ref kinds, "diagnostic_builtins");
+  let ki = 0;
+  while ki < len(kinds) {
+    let want = get(ref kinds, ki) + " " + name;
+    let i = 0;
+    while i < len(surface_lines) {
+      if trim(get(ref surface_lines, i)) == want { return true; }
+      i = i + 1;
+    }
+    ki = ki + 1;
+  }
+  let i = 0;
+  while i < len(target_lines) {
+    let line = get(ref target_lines, i);
+    if starts(line, "std.") && rest_field(line) == name { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn main() {
+  let root = env("SEED_ROOT");
+  if len(root) == 0 { root = "."; }
+  G_ROOT = root;
+  G_COMPILE_TIMEOUT = to_int(env("SEED_TEST_COMPILE_TIMEOUT"), 120);
+  if G_COMPILE_TIMEOUT <= 0 { G_COMPILE_TIMEOUT = 120; }
+
+  let control = 0;
+  let surface_path = G_ROOT + "/spec/surface.txt";
+  let av = args();
+  if len(av) >= 2 && get(ref av, 0) == "--control" {
+    surface_path = get(ref av, 1);
+    control = 1;
+  }
+
+  let mt = List[string]();
+  push(ref mt, "mktemp");
+  push(ref mt, "-d");
+  G_TMP = trim(proc_capture_shell(mt));
+  if len(G_TMP) == 0 { fatal("surface-exists: cannot create a temporary directory"); }
+  find_timeout();
+  setup_compiler();
+
+  if !file_exists(surface_path) {
+    fatal("surface-exists: FAIL — surface file not found: " + surface_path);
+  }
+  let surface_lines = lines(read_file(surface_path));
+  let target_path = env("SEED_TARGET_ABI");
+  if len(target_path) == 0 { target_path = G_ROOT + "/spec/target-abi.txt"; }
+  let target_lines = List[string]();
+  if file_exists(target_path) {
+    target_lines = lines(read_file(target_path));
+  }
+
+  let i = 0;
+  while i < len(surface_lines) {
+    let line = get(ref surface_lines, i);
+    let kind = first_field(line);
+    if kind == "safe_builtins" || kind == "unsafe_builtins" ||
+       kind == "diagnostic_builtins" {
+      check_name(rest_field(line), kind, "spec/surface.txt");
+    }
+    i = i + 1;
+  }
+
+  let tnames = List[string]();
+  i = 0;
+  while i < len(target_lines) {
+    let line = get(ref target_lines, i);
+    if starts(line, "std.") { push(ref tnames, rest_field(line)); }
+    i = i + 1;
+  }
+  sort_strings(ref tnames);
+  tnames = deduped(ref tnames);
+  i = 0;
+  while i < len(tnames) {
+    check_name(get(ref tnames, i), "safe_builtins", "spec/target-abi.txt");
+    i = i + 1;
+  }
+
+  if control == 0 {
+    // Reverse direction: every documented builtin must be declared, unless
+    // it is named only to declare it out of the native subset.
+    let lang = lines(read_file(G_ROOT + "/docs/LANGUAGE.md"));
+    let documented = List[string]();
+    let in_sec = 0;
+    i = 0;
+    while i < len(lang) {
+      let line = get(ref lang, i);
+      if starts(line, "## 7. Core builtins") { in_sec = 1; }
+      if in_sec == 1 && starts(line, "### 7.4") { in_sec = 0; }
+      if in_sec == 1 && starts(line, "| `") {
+        let e = 3;
+        while e < len(line) {
+          let b = byte_at(line, e);
+          if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 {
+            e = e + 1;
+          } else {
+            break;
+          }
+        }
+        if e > 3 { push(ref documented, line[3 .. e]); }
+      }
+      i = i + 1;
+    }
+    sort_strings(ref documented);
+    documented = deduped(ref documented);
+    let missing = 0;
+    i = 0;
+    while i < len(documented) {
+      let lname = get(ref documented, i);
+      if lname != "assert" && lname != "read" && lname != "f32" &&
+         lname != "f64" && !is_declared(lname, ref surface_lines,
+                                        ref target_lines) {
+        print("FAIL " + lname +
+              ": in the documented builtin table but not declared in spec/surface.txt or spec/target-abi.txt");
+        missing = missing + 1;
+      }
+      i = i + 1;
+    }
+    if missing > 0 {
+      fatal("surface-exists: FAIL — " + str(missing) +
+            " documented builtin(s) undeclared");
+    }
+  }
+
+  print("surface-exists: pass=" + str(G_PASS) + " fail=" + str(G_FAIL));
+  if G_FAIL > 0 { fatal("surface-exists: FAIL"); }
+  print("surface-exists: ok (every declared name is a known builtin)");
+
+  if control == 0 {
+    let mutant = G_TMP + "/mutant.txt";
+    let text = read_file(surface_path);
+    if !ends(text, "\n") { text = text + "\n"; }
+    write_file(mutant, text + "safe_builtins no_such_builtin\n");
+    let outf = G_TMP + "/control.out";
+    let cmd = q(G_SEED0) + " " +
+              q(G_ROOT + "/tests/gates/seed_surface_exists.sd") +
+              " -- --control " + q(mutant) + " >" + q(outf) + " 2>&1";
+    let rc = run_secs(cmd, 900);
+    let out = read_or_empty(outf);
+    if rc == 0 {
+      fatal("surface-exists: FAIL — the control surface with an invented name passed");
+    }
+    if !contains(out, "no_such_builtin") {
+      fatal("surface-exists: FAIL — the control failed for the wrong reason");
+    }
+    print("surface-exists: ok (control: an invented name is refused)");
+  }
+  remove_tree(G_TMP);
+}

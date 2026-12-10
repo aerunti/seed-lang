@@ -73,7 +73,7 @@ Current validation (2026-11-29):
   PowerShell 7 only; it does not use Git Bash, MSYS2 or GNU make. Shared Seed
   libraries are available as PE DLLs: a no-`main` source with a `pub fn`
   builds an `IMAGE_FILE_DLL` with an export directory, and an executable
-  imports it by name (`tools/seed/seed_shared_lib.sd`, part of `seed_gates`). The
+  imports it by name (`tests/gates/seed_shared_lib.sd`, part of `seed_gates`). The
   content-addressed store and `kind = "lib"` project packaging remain
   Linux-only.
 - The `seed-libs` suite is validated on Linux x86-64. Windows has partial

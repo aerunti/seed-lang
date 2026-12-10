@@ -191,9 +191,9 @@ $(SEED_PROJECT_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/
 	chmod +x $(SEED_PROJECT_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_PROJECT_BIN))
 
-$(SEED_TASK_ALLOCATOR_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_task_allocator.sd tests/task_allocator/hook.txt
+$(SEED_TASK_ALLOCATOR_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tests/gates/seed_task_allocator.sd tests/task_allocator/hook.txt
 	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_task_allocator.sd $(SEED_TASK_ALLOCATOR_BIN) $(SEED_APP_TARGET)
+	$(SEEDC_BIN) tests/gates/seed_task_allocator.sd $(SEED_TASK_ALLOCATOR_BIN) $(SEED_APP_TARGET)
 	chmod +x $(SEED_TASK_ALLOCATOR_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_TASK_ALLOCATOR_BIN))
 
@@ -203,30 +203,30 @@ $(SEED_NET_TRY_BIN): $(SEEDC_BIN) tests/net_try_read_eagain.sd
 	chmod +x $(SEED_NET_TRY_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_NET_TRY_BIN))
 
-$(SEED_DOC_TOOL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_doc_tool.sd
+$(SEED_DOC_TOOL_BIN): $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd) tests/gates/seed_doc_tool.sd
 	@mkdir -p $(BUILD_DIR)
-	$(SEEDC_BIN) tools/seed/seed_doc_tool.sd $(SEED_DOC_TOOL_BIN) $(SEED_APP_TARGET)
+	$(SEEDC_BIN) tests/gates/seed_doc_tool.sd $(SEED_DOC_TOOL_BIN) $(SEED_APP_TARGET)
 	chmod +x $(SEED_DOC_TOOL_BIN)
 	@$(call SIGN_SEED_APP,$(SEED_DOC_TOOL_BIN))
 
-$(SEED_MACOS_X86_64_SMOKE_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_smoke.sd
+$(SEED_MACOS_X86_64_SMOKE_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tests/gates/seed_macos_x86_64_smoke.sd
 	@mkdir -p $(BUILD_DIR)
-	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_smoke.sd $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_SMOKE_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_smoke.sd $(SEED_MACOS_X86_64_SMOKE_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_SMOKE_BIN); fi
+	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tests/gates/seed_macos_x86_64_smoke.sd $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_SMOKE_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tests/gates/seed_macos_x86_64_smoke.sd $(SEED_MACOS_X86_64_SMOKE_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_SMOKE_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_SMOKE_BIN))
 
-$(SEED_MACOS_X86_64_CORPUS_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_corpus.sd
+$(SEED_MACOS_X86_64_CORPUS_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tests/gates/seed_macos_x86_64_corpus.sd
 	@mkdir -p $(BUILD_DIR)
-	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_corpus.sd $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_CORPUS_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_corpus.sd $(SEED_MACOS_X86_64_CORPUS_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_CORPUS_BIN); fi
+	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tests/gates/seed_macos_x86_64_corpus.sd $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_CORPUS_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tests/gates/seed_macos_x86_64_corpus.sd $(SEED_MACOS_X86_64_CORPUS_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_CORPUS_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_CORPUS_BIN))
 
-$(SEED_MACOS_X86_64_SELFHOST_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_selfhost.sd
+$(SEED_MACOS_X86_64_SELFHOST_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tests/gates/seed_macos_x86_64_selfhost.sd
 	@mkdir -p $(BUILD_DIR)
-	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_selfhost.sd $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_SELFHOST_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_selfhost.sd $(SEED_MACOS_X86_64_SELFHOST_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_SELFHOST_BIN); fi
+	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tests/gates/seed_macos_x86_64_selfhost.sd $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_SELFHOST_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tests/gates/seed_macos_x86_64_selfhost.sd $(SEED_MACOS_X86_64_SELFHOST_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_SELFHOST_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_SELFHOST_BIN))
 
-$(SEED_MACOS_X86_64_INTEL_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tools/seed/seed_macos_x86_64_intel_evidence.sd
+$(SEED_MACOS_X86_64_INTEL_BIN): $(SEED0_BIN) $(wildcard tools/seed/vendor/*.sd) tests/gates/seed_macos_x86_64_intel_evidence.sd
 	@mkdir -p $(BUILD_DIR)
-	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tools/seed/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tools/seed/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); fi
+	@if [ -x $(SEEDC_BIN) ]; then $(SEEDC_BIN) tests/gates/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_APP_TARGET); chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); else $(SEED0_BIN) compiler/seedc.sd -- tests/gates/seed_macos_x86_64_intel_evidence.sd $(SEED_MACOS_X86_64_INTEL_BIN) macos-x86-64; chmod +x $(SEED_MACOS_X86_64_INTEL_BIN); fi
 	@$(call SIGN_SEED_APP,$(SEED_MACOS_X86_64_INTEL_BIN))
 
 seed-tools: $(SEEDDEPS_BIN) $(SEED_PROJECT_BIN) $(SEED_RUN_BIN) $(SEED_TEST_BIN) $(SEED_CONTROL_BIN) $(SEED_NATIVE_BIN) $(SEED_MUTATION_BIN) $(SEED_FUZZ_BIN) $(SEED_LIMITS_BIN) $(SEED_INTERSECTIONS_BIN) $(SEED_TRUNCATION_BIN) $(SEED_PARKED_BIN) $(SEED_CODEGEN_BRANCH_BIN) $(SEED_FRAMELESS_BIN) $(SEED_CODEGEN_BCE_BIN) $(SEED_CODEGEN_DIVISION_BIN) $(SEED_CODEGEN_STORI_BIN) $(SEED_CODEGEN_SSE2_BIN) $(SEED_BOOT_BIN) $(SEED_SYMBOLS_BIN) $(SEED_SURFACE_EXISTS_BIN) $(SEED_DIAGNOSTICS_BIN) $(SEED_INSTALL_TEST_BIN) $(SEED_IO_BIN) $(SEED_ALLOC_BIN) $(SEED_TASKS_THREADS_BIN) $(SEED_ARENA_RECLAIM_BIN) $(SEED_RUNTIME_LIMITS_BIN) $(SEED_PARALLEL_FOR_BIN) $(SEED_TASK_ARENA_BIN) $(SEED_TASK_ALLOCATOR_BIN) $(SEED_LLM_REFS_BIN) $(SEED_FFI_BIN) $(SEED_HTTP_ADOPTION_BIN) $(SEED_NET_WAIT_BIN) $(SEED_SHARED_LIB_BIN) $(SEED_BEGINNER_KIT_BIN) $(SEED_TEST_RUNNER_BIN) $(SEED_NEW_PROJECT_BIN) $(SEED_DOC_TOOL_BIN) $(SEED_SEEDBUILD_TEST_BIN) $(SEED_NET_BIN) $(SEED_MACOS_ARM64_SMOKE_BIN) $(SEED_MACOS_X86_64_SMOKE_BIN) $(SEED_MACOS_ARM64_CORPUS_BIN) $(SEED_MACOS_X86_64_CORPUS_BIN) $(SEED_MACOS_ARM64_SELFHOST_BIN) $(SEED_MACOS_X86_64_SELFHOST_BIN) $(SEED_MACOS_ARM64_FS_BIN) $(SEED_MACOS_ARM64_NET_BIN) $(SEED_MACOS_ARM64_FFI_BIN) $(SEED_MACOS_ARM64_TLS_BIN) $(SEED_SHARED_LIB_MACOS_BIN) $(SEED_MACOS_LIBS_BIN) $(SEED_RUN_BROAD_MACOS_BIN) $(SEED_MACOS_X86_64_INTEL_BIN) $(SEED_SEEDDEPS_TEST_BIN) $(SEED_WIN64_DIS_BIN) $(SEED_MACOS_SEEDC_BIN) $(SEED_BOOTSTRAP_DIFF_BIN) $(SEED_BOOTSTRAP_RECORD_BIN) $(SEED_BOOTSTRAP_MEM_BIN) $(SEED_SCRIPTING_TEST_BIN) $(SEED_PILOTS_TEST_BIN) $(SEED_REAL_PILOTS_TEST_BIN) $(SEED_COMPILER_REPRO_BIN) $(SEED_COMPILER_NODEPS_BIN) $(SEED_COMPILER_CHECKGATE_BIN) $(SEED_COMPILER_COLDCHAIN_BIN) $(SEED_COMPILER_SELFHOST_BIN) $(SEED_COMPILER_RUN_BIN) $(SEED_WINDOWS_CORPUS_BIN) $(SEED_GATES_BIN) $(SEED_WINDOWS_IMPORT_PATH_BIN) $(SEED_SXS_MAJORS_BIN) $(SEED_WINDOWS_HTTP_SIGNAL_BIN) $(SEED_MACHINE_BIN) $(SEED_PACK_BIN) $(SEED_SCRIPTING_WIN_BIN) $(SEED_PACK_TEST_WIN_BIN) $(SEED_RELEASE_WINDOWS_BIN) $(SEED_RELEASE_TOOLCHAIN_WIN_BIN) $(SEED_RELEASE_MANIFEST_BIN) $(SEED_RELEASE_TEST_WIN_BIN) $(SEED_CHECK_LINKS_BIN) $(SEED_GENERATE_LLMS_BIN) $(SEED_GENERATE_LIBS_BIN) $(SEED_SYNC_DOCS_BIN) $(SEED_SCRIPT_GATE_BIN)
@@ -303,10 +303,10 @@ frameless: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_FRAMELESS_BIN)
 
 surface-coverage: toolchain seed-tools
-	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tools/seed/surface_coverage.sd
+	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tests/gates/surface_coverage.sd
 
 surface-audit: toolchain seed-tools
-	$(SEED_TOOL_ENV) SEED_LIBS="$(SEED_LIBS)" $(SEED_PROJECT_BIN) run tools/seed/surface_audit.sd -- --strict
+	$(SEED_TOOL_ENV) SEED_LIBS="$(SEED_LIBS)" $(SEED_PROJECT_BIN) run tests/gates/surface_audit.sd -- --strict
 
 diagnostics: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_TEST_TARGET=$(SEED_APP_TARGET) $(SEED_DIAGNOSTICS_BIN)
@@ -362,16 +362,16 @@ test-native-macos-x86-64: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_TEST_TARGET=macos-x86-64 $(SEED_NATIVE_BIN)
 
 macos-x86-64-smoke: toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_SMOKE_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_SMOKE_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_x86_64_smoke.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_SMOKE_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_SMOKE_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tests/gates/seed_macos_x86_64_smoke.sd --; fi
 
 macos-x86-64-corpus: toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_CORPUS_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_CORPUS_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_x86_64_corpus.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_CORPUS_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_CORPUS_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tests/gates/seed_macos_x86_64_corpus.sd --; fi
 
 macos-x86-64-selfhost: toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_SELFHOST_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_SELFHOST_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_x86_64_selfhost.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_SELFHOST_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_SELFHOST_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tests/gates/seed_macos_x86_64_selfhost.sd --; fi
 
 macos-x86-64-intel: toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_INTEL_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_INTEL_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_x86_64_intel_evidence.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_INTEL_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_INTEL_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tests/gates/seed_macos_x86_64_intel_evidence.sd --; fi
 
 macos-x86-64-gates: macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-libs macos-x86-64-shared
 	@echo "macos-x86-64-gates: ok"
@@ -440,13 +440,13 @@ gates-fast-macos-x86-64: gates-smoke test-native-macos-x86-64 toolchain seed-too
 # behavior half runs natively here through the arm64 Mach-O backend; the
 # ELF/x86-only targets are listed in docs/PLATFORMS.md.
 gates-broad-macos: gates-fast-macos toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_RUN_BROAD_MACOS_BIN) && $(SEED_TOOL_ENV) $(SEED_RUN_BROAD_MACOS_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_run_broad_macos.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_RUN_BROAD_MACOS_BIN) && $(SEED_TOOL_ENV) $(SEED_RUN_BROAD_MACOS_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tests/gates/seed_run_broad_macos.sd --; fi
 	@echo "gates-broad-macos: ok (native behavior gates)"
 
 # The same behavior runner parameterized for the Intel writer; on Apple
 # Silicon the x86-64 probes execute through Rosetta 2.
 gates-broad-macos-x86-64: gates-fast-macos-x86-64 toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_RUN_BROAD_MACOS_BIN) && $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED_RUN_BROAD_MACOS_BIN); else $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED0_BIN) tools/seed/seed_run_broad_macos.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_RUN_BROAD_MACOS_BIN) && $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED_RUN_BROAD_MACOS_BIN); else $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED0_BIN) tests/gates/seed_run_broad_macos.sd --; fi
 	@echo "gates-broad-macos-x86-64: ok (native behavior gates)"
 
 gates-fast: gates-smoke toolchain
@@ -480,10 +480,10 @@ control-native: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_CONTROL_BIN)
 
 budget: toolchain seed-tools
-	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tools/seed/concept_budget.sd
+	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tests/gates/concept_budget.sd
 
 docs: toolchain seed-tools
-	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tools/seed/doc_consistency.sd
+	$(SEED_TOOL_ENV) $(SEED_PROJECT_BIN) run tests/gates/doc_consistency.sd
 
 # Development-time bench (tests/devtime): builds the Seed entry and runs
 # the 22 acceptance cases plus the 100k-line check. Not a runtime benchmark.
@@ -549,13 +549,13 @@ macos-arm64-fs: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_MACOS_ARM64_FS_BIN)
 
 macos-arm64-libs: toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_LIBS_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_LIBS_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_libs.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_LIBS_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_LIBS_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tests/gates/seed_macos_libs.sd --; fi
 
 # The same runner with SEED_MACOS_TARGET=macos-x86-64: compiles the whole
 # seed-libs set for the Intel Mach-O writer (in-writer signature; the
 # runner's codesign step is a harmless re-sign).
 macos-x86-64-libs: toolchain
-	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_LIBS_BIN) && $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED_MACOS_LIBS_BIN); else $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED0_BIN) tools/seed/seed_macos_libs.sd --; fi
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_LIBS_BIN) && $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED_MACOS_LIBS_BIN); else $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED0_BIN) tests/gates/seed_macos_libs.sd --; fi
 
 macos-arm64-selfhost: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_MACOS_ARM64_SELFHOST_BIN)
