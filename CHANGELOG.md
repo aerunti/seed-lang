@@ -47,6 +47,14 @@ All notable changes to Seed are recorded here. The project is alpha; the
   Contained in seed-libs `web_auth_oidc` by using `json_object_get`
   presence checks everywhere; the failing shape is kept as the gate in
   `web_auth_oidc/tests/repro_verify_refusal.sd` for the compiler fix.
+  Re-anchored the same day: the original simplified repro shape (walk,
+  then read through `json_object_get`) passes on this build and does not
+  reproduce; the faithful shape (crit/b64 scan walk, then
+  required-string walks on the same header doc) fails with exit 1
+  (`alg` reads back empty) on the current compiler, direct and
+  self-hosted builds alike. The parked `web_auth_oidc_config` test
+  segfaults instead of misreading (pre-existing at seed-libs `a3dc2c9`;
+  possibly the same family) and stays out of `tests/units.txt`.
 - (resolved 2026-12-10) `seed0-diff` had 94 corpus ELF-sha divergences
   against the goldens recorded at `223e50d` (the 2026-12-09 compiler
   commits changed the emitted code; verified pre-existing at `8fe2d2c`).
