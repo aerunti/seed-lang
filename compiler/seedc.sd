@@ -401,6 +401,7 @@ let g_macos_syscall_off = 0; // Mach-O x86-64: bytes offset of the BSD syscall t
 let g_macos_entry_off = 0;   // Mach-O x86-64: entry point offset inside the code block
 let g_macos_desk_get_off = 0; // Mach-O x86-64: bytes offset of the per-thread desk helper
 let g_macos_key_off = 0;      // Mach-O x86-64: data offset of the pthread_key_t word
+let g_eventfd_off = 0;      // Mach-O x86-64: data offset of the eventfd pipe table (8 pairs + counter)
 let g_shared = 0;             // 1 = emit a shared object
 let g_shared_soname = "";     // DT_SONAME / LC_ID_DYLIB install name
 let g_shared_export_names = List[string](); // root-module pub fn names

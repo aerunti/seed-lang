@@ -378,6 +378,12 @@ pub fn compile(src: string, out_path: string) {
     g_macos_key_off = len(data);
     let kz = 0;
     while kz < 8 { append_u8(ref data, 0); kz = kz + 1; }
+    // eventfd2 emulation table: 8 {read_fd, write_fd} pairs plus a counter
+    // word the trampoline indexes modulo 8 (overwrites a dead pair only
+    // after eight live ones, which no consumer here approaches).
+    g_eventfd_off = len(data);
+    kz = 0;
+    while kz < 144 { append_u8(ref data, 0); kz = kz + 1; }
   }
   let ext_i = 0;
   if g_windows == 0 {
@@ -1653,6 +1659,12 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_gr_fail = nlabel(ref labels);
     let l_sigmask = nlabel(ref labels);
     let l_sm_fail = nlabel(ref labels);
+    let l_futex_wake = nlabel(ref labels);
+    let l_futex_sleep = nlabel(ref labels);
+    let l_futex_timed = nlabel(ref labels);
+    let l_futex_changed = nlabel(ref labels);
+    let l_eventfd2 = nlabel(ref labels);
+    let l_eventfd_fail = nlabel(ref labels);
     let l_clock_id = nlabel(ref labels);
     let l_sysdone = nlabel(ref labels);
     let l_fstatat = nlabel(ref labels);
@@ -1741,6 +1753,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_getrandom);
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x0e);
     pjcc(ref em, ref patches, 0x84, l_sigmask);    // cmp eax,14 (rt_sigprocmask)
+    eb(ref em, 0x3d); e32(ref em, 290);            // cmp eax,290 (eventfd2)
+    pjcc(ref em, ref patches, 0x84, l_eventfd2);
     eb(ref em, 0x3d); e32(ref em, 262);           // cmp eax,262 (newfstatat)
     pjcc(ref em, ref patches, 0x84, l_fstatat);
     eb(ref em, 0x3d); e32(ref em, 217);           // cmp eax,217 (getdents64)
@@ -2100,10 +2114,20 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_futex);
-    // Join sleeps on a finished-word: FUTEX_WAKE is a no-op, FUTEX_WAIT sleeps
-    // 1 ms through Darwin nanosleep so the caller re-checks instead of spinning.
+    // Darwin has no futex. WAKE answers 0 woken (sleepers poll, and every
+    // caller re-checks its word). WAIT first re-checks the word against
+    // the expected value, exactly like the kernel: a changed word answers
+    // -EAGAIN at once. With a timeout pointer it sleeps that long and
+    // answers -ETIMEDOUT, so sync_park's contract holds; without one it
+    // sleeps 1 ms and answers 0, so the park loops re-check instead of
+    // spinning (join sleeps this way on its finished word).
     eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 129);   // cmp esi,WAKE_PRIVATE
-    pjcc(ref em, ref patches, 0x84, l_restore);
+    pjcc(ref em, ref patches, 0x84, l_futex_wake);
+    eb(ref em, 0x39); eb(ref em, 0x17);                     // cmp [rdi],edx
+    pjcc(ref em, ref patches, 0x85, l_futex_changed);
+    eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);   // test r10,r10
+    pjcc(ref em, ref patches, 0x84, l_futex_timed);
+    bindl(ref em, ref labels, l_futex_sleep);
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24);
     e32(ref em, 0);                                         // tv_sec = 0
@@ -2116,6 +2140,69 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
     eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
     pjmp(ref em, ref patches, l_restore);
+    bindl(ref em, ref labels, l_futex_wake);
+    eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
+    pjmp(ref em, ref patches, l_restore);
+    bindl(ref em, ref labels, l_futex_changed);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0xfffffff5);                                // mov rax,-EAGAIN
+    pjmp(ref em, ref patches, l_restore);
+    bindl(ref em, ref labels, l_futex_timed);
+    // Sleep the caller's timespec (r10) in one nanosleep, then -ETIMEDOUT.
+    // A wake during the sleep cannot interrupt it (WAKE wakes nobody);
+    // the caller's loop re-checks its word when the timeout answers.
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
+    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x00);
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x04); eb(ref em, 0x24);
+    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x08);
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+    eb(ref em, 0x08);                                       // mov [rsp+8],r8
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,rsp (req)
+    eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (rem)
+    eb(ref em, 0xb8); e32(ref em, 0x020000f0);              // mov eax,nanosleep
+    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0xffffff92);                                // mov rax,-ETIMEDOUT
+    pjmp(ref em, ref patches, l_restore);
+
+    bindl(ref em, ref labels, l_eventfd2);
+    // eventfd2 -> a non-blocking pipe, as on the arm64 writer: Darwin pipe
+    // (42) hands back read fd in rax and write fd in rdx; the pair is kept
+    // in the static table and the read end is returned.
+    eb(ref em, 0x41); eb(ref em, 0x54);                     // push r12
+    eb(ref em, 0x41); eb(ref em, 0x55);                     // push r13
+    eb(ref em, 0xb8); e32(ref em, 0x0200002a);              // mov eax,pipe(42)
+    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
+    pjcc(ref em, ref patches, 0x72, l_eventfd_fail);        // jc failed
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);   // mov r12,rax
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd5);   // mov r13,rdx
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
+    let et = len(em); e32(ref em, 0);
+    add_patch(ref patches, et, 2, g_eventfd_off);
+    eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x81);
+    e32(ref em, 128);                                       // mov rax,[rcx+128]
+    eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc0);   // inc rax
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x81);
+    e32(ref em, 128);                                       // mov [rcx+128],rax
+    eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 0x07);
+    eb(ref em, 0x49); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 0x04);
+    eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc1);   // add rcx,r8
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x21);   // mov [rcx],r12
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x69); eb(ref em, 0x08);
+    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,r12
+    eb(ref em, 0xbe); e32(ref em, 4);                       // mov esi,F_SETFL
+    eb(ref em, 0xba); e32(ref em, 4);                       // mov edx,O_NONBLOCK
+    eb(ref em, 0xb8); e32(ref em, 0x0200005c);              // mov eax,fcntl(92)
+    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
+    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe0);   // mov rax,r12
+    eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
+    eb(ref em, 0x41); eb(ref em, 0x5c);                     // pop r12
+    pjmp(ref em, ref patches, l_restore);
+    bindl(ref em, ref labels, l_eventfd_fail);
+    eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
+    eb(ref em, 0x41); eb(ref em, 0x5c);                     // pop r12
+    pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_mmap);
     // The runtime reserves anonymous read/write regions to grow the arena.
