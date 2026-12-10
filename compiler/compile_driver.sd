@@ -353,7 +353,16 @@ pub fn compile(src: string, out_path: string) {
     // Darwin has no nanosleep syscall (240 is listxattr); the libSystem
     // function carries the sleep, __error reports its errno.
     ensure_ffi_import("nanosleep", "libc.so.6");
-    ensure_ffi_import("__error", "libc.so.6");
+    // __error may already be registered from libSystem.B.dylib by a
+    // library extern (io_macos); ensure_ffi_import would refuse the
+    // second spelling, and either slot binds ordinal 1.
+    let ehi = 0;
+    let ehv = 0;
+    while ehi < len(g_ext_names) {
+      if get(ref g_ext_names, ehi) == "__error" { ehv = 1; }
+      ehi = ehi + 1;
+    }
+    if ehv == 0 { ensure_ffi_import("__error", "libc.so.6"); }
     let pfi = 0;
     let pfound = 0;
     while pfi < len(nodes) {
@@ -1664,8 +1673,12 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_sigmask = nlabel(ref labels);
     let l_sm_fail = nlabel(ref labels);
     let l_futex_wake = nlabel(ref labels);
-    let l_futex_sleep = nlabel(ref labels);
-    let l_futex_timed = nlabel(ref labels);
+    let l_futex_loop = nlabel(ref labels);
+    let l_futex_slice = nlabel(ref labels);
+    let l_futex_store = nlabel(ref labels);
+    let l_futex_woken = nlabel(ref labels);
+    let l_futex_expired = nlabel(ref labels);
+    let l_futex_dec = nlabel(ref labels);
     let l_futex_changed = nlabel(ref labels);
     let l_eventfd2 = nlabel(ref labels);
     let l_eventfd_fail = nlabel(ref labels);
@@ -2121,32 +2134,96 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_futex);
-    // Darwin has no futex. WAKE answers 0 woken (sleepers poll, and every
-    // caller re-checks its word). WAIT first re-checks the word against
-    // the expected value, exactly like the kernel: a changed word answers
-    // -EAGAIN at once. With a timeout pointer it sleeps that long and
-    // answers -ETIMEDOUT, so sync_park's contract holds; without one it
-    // sleeps 1 ms and answers 0, so the park loops re-check instead of
-    // spinning (join sleeps this way on its finished word).
+    // Darwin has no futex. WAKE answers 0 woken (nobody is woken by the
+    // kernel; sleepers poll). WAIT first re-checks the word against the
+    // expected value, exactly like the kernel: a changed word answers
+    // -EAGAIN at once. Otherwise it sleeps in 1 ms slices, re-checking
+    // the word after each: a changed word answers 0 (woken), an expired
+    // timeout answers -ETIMEDOUT, and no timeout waits until the word
+    // changes. That keeps sync_park's and join's contracts (wake
+    // latency ~1 ms) without a kernel wait queue; __ulock_wake refused
+    // every op form in probes, so polling slices are the honest port.
+    // r12=word, r13d=expected, r14=remaining us, r15d=has timeout.
     eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 129);   // cmp esi,WAKE_PRIVATE
     pjcc(ref em, ref patches, 0x84, l_futex_wake);
     eb(ref em, 0x39); eb(ref em, 0x17);                     // cmp [rdi],edx
     pjcc(ref em, ref patches, 0x85, l_futex_changed);
+    eb(ref em, 0x41); eb(ref em, 0x54);                     // push r12
+    eb(ref em, 0x41); eb(ref em, 0x55);                     // push r13
+    eb(ref em, 0x41); eb(ref em, 0x56);                     // push r14
+    eb(ref em, 0x41); eb(ref em, 0x57);                     // push r15
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xfc);   // mov r12,rdi
+    eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xd3);   // mov r13d,edx
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xf6);   // xor r14d,r14d
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xff);   // xor r15d,r15d
     eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);   // test r10,r10
-    pjcc(ref em, ref patches, 0x85, l_futex_timed);
-    bindl(ref em, ref labels, l_futex_sleep);
+    pjcc(ref em, ref patches, 0x84, l_futex_loop);
+    eb(ref em, 0x41); eb(ref em, 0xbf); e32(ref em, 1);     // mov r15d,1
+    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x00);
+    eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);
+    e32(ref em, 1000000);                                   // imul r8,[r10].sec,1e6
+    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x4a); eb(ref em, 0x08);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xc1);
+    e32(ref em, 999);                                       // add r9,999
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc8);   // mov rax,r9
+    eb(ref em, 0x31); eb(ref em, 0xd2);                     // xor edx,edx
+    eb(ref em, 0xb9); e32(ref em, 1000);                    // mov ecx,1000
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);   // div rcx
+    eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0xc0);   // add r8,rax
+    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xf0);   // mov r14,r8
+    bindl(ref em, ref labels, l_futex_loop);
+    eb(ref em, 0x45); eb(ref em, 0x39); eb(ref em, 0x2c); eb(ref em, 0x24);
+    pjcc(ref em, ref patches, 0x85, l_futex_woken);         // cmp [r12],r13d
+    eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xff);   // test r15d,r15d
+    pjcc(ref em, ref patches, 0x84, l_futex_slice);
+    eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xf6);   // test r14,r14
+    pjcc(ref em, ref patches, 0x85, l_futex_slice);
+    pjmp(ref em, ref patches, l_futex_expired);
+    bindl(ref em, ref labels, l_futex_slice);
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24);
     e32(ref em, 0);                                         // tv_sec = 0
-    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-    eb(ref em, 0x08); e32(ref em, 1000000);                 // tv_nsec = 1 ms
+    eb(ref em, 0xb8); e32(ref em, 1000000);                 // mov eax,1 ms in ns
+    eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xff);   // test r15d,r15d
+    pjcc(ref em, ref patches, 0x84, l_futex_store);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfe);
+    e32(ref em, 1000);                                      // cmp r14,1000
+    pjcc(ref em, ref patches, 0x83, l_futex_store);         // jae full slice
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xf0);   // mov rax,r14
+    eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);
+    e32(ref em, 1000);                                      // imul rax,rax,1000
+    bindl(ref em, ref labels, l_futex_store);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+    eb(ref em, 0x08);                                       // mov [rsp+8],rax
     eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,rsp (req)
     eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (rem)
     eb(ref em, 0xff); eb(ref em, 0x15);                     // call [rip+nanosleep]
-    let ns1 = len(em); e32(ref em, 0);
-    add_patch(ref patches, ns1, 2, get(ref g_ext_got, "nanosleep"));
+    let ns4 = len(em); e32(ref em, 0);
+    add_patch(ref patches, ns4, 2, get(ref g_ext_got, "nanosleep"));
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfe);
+    e32(ref em, 1000);                                      // cmp r14,1000
+    pjcc(ref em, ref patches, 0x82, l_futex_dec);           // jb tail slice
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xee);
+    e32(ref em, 1000);                                      // sub r14,1000
+    pjmp(ref em, ref patches, l_futex_loop);
+    bindl(ref em, ref labels, l_futex_dec);
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xf6);   // xor r14d,r14d
+    pjmp(ref em, ref patches, l_futex_loop);
+    bindl(ref em, ref labels, l_futex_woken);
+    eb(ref em, 0x41); eb(ref em, 0x5f);                     // pop r15
+    eb(ref em, 0x41); eb(ref em, 0x5e);                     // pop r14
+    eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
+    eb(ref em, 0x41); eb(ref em, 0x5c);                     // pop r12
     eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
+    pjmp(ref em, ref patches, l_restore);
+    bindl(ref em, ref labels, l_futex_expired);
+    eb(ref em, 0x41); eb(ref em, 0x5f);
+    eb(ref em, 0x41); eb(ref em, 0x5e);
+    eb(ref em, 0x41); eb(ref em, 0x5d);
+    eb(ref em, 0x41); eb(ref em, 0x5c);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0xffffff92);                                // mov rax,-ETIMEDOUT
     pjmp(ref em, ref patches, l_restore);
     bindl(ref em, ref labels, l_futex_wake);
     eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
@@ -2154,25 +2231,6 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     bindl(ref em, ref labels, l_futex_changed);
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
     e32(ref em, 0xfffffff5);                                // mov rax,-EAGAIN
-    pjmp(ref em, ref patches, l_restore);
-    bindl(ref em, ref labels, l_futex_timed);
-    // Sleep the caller's timespec (r10) in one nanosleep, then -ETIMEDOUT.
-    // A wake during the sleep cannot interrupt it (WAKE wakes nobody);
-    // the caller's loop re-checks its word when the timeout answers.
-    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
-    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x00);
-    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x04); eb(ref em, 0x24);   // mov [rsp],r8
-    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x08);
-    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
-    eb(ref em, 0x08);                                       // mov [rsp+8],r8
-    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,rsp (req)
-    eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (rem)
-    eb(ref em, 0xff); eb(ref em, 0x15);                     // call [rip+nanosleep]
-    let ns2 = len(em); e32(ref em, 0);
-    add_patch(ref patches, ns2, 2, get(ref g_ext_got, "nanosleep"));
-    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
-    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
-    e32(ref em, 0xffffff92);                                // mov rax,-ETIMEDOUT
     pjmp(ref em, ref patches, l_restore);
 
     bindl(ref em, ref labels, l_nanosleep);
