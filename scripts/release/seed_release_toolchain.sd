@@ -1,13 +1,13 @@
 // seed_release_toolchain.sd — build a portable Seed toolchain artifact.
 //
-//   seed0 tools/seed/seed_release_toolchain.sd -- linux-x86_64 dist
-//   seed0 tools/seed/seed_release_toolchain.sd -- macos-arm64 dist
+//   seed0 scripts/release/seed_release_toolchain.sd -- linux-x86_64 dist
+//   seed0 scripts/release/seed_release_toolchain.sd -- macos-arm64 dist
 //
 // Mirrors tools/release_toolchain.ps1. The macOS artifact is produced on
 // the Mac mini with the target mode passed to seedc for the smoke test.
 // Run from the repository root. Env: SEED_ROOT, SKIP_SMOKE=1,
 // KEEP_STAGE=1.
-import "vendor/process.sd";
+import "../../tools/seed/vendor/process.sd";
 
 let G_ROOT = ".";
 

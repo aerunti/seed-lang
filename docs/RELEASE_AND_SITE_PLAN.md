@@ -44,8 +44,8 @@ not.
 - **Phase 0:** the old `seed-site` application is backed up at
   `/root/backups/seed-site-20261201T152035Z` (git bundle, source tar, sitemap,
   Caddy/systemd units).
-- **Phase 1:** `tools/seed/seed_release_toolchain.sd` builds the Linux and
-  Windows artifacts; `tools/seed/seed_release_manifest.sd` emits `release.json` and
+- **Phase 1:** `scripts/release/seed_release_toolchain.sd` builds the Linux and
+  Windows artifacts; `scripts/release/seed_release_manifest.sd` emits `release.json` and
   `SHA256SUMS`. The `v0.1.2-alpha` tag points at `420bc0b`; the release
   workflow built both artifacts and the manifest and created a **draft**
   GitHub Release. Linux and Windows artifacts report `seed 0.1.2-alpha` and

@@ -13,8 +13,8 @@ import "std.os";
 // verification result.
 //
 // Env: SEED_ROOT (default "."), TEMP/TMP.
-import "vendor/process.sd";
-import "vendor/sha256.sd";
+import "../../tools/seed/vendor/process.sd";
+import "../../tools/seed/vendor/sha256.sd";
 
 let G_ROOT = ".";
 let G_WORK = "";

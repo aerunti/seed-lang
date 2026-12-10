@@ -1,7 +1,7 @@
 # Windows code signing
 
 Status: the signing pipeline is implemented (`tools/seed/seed_pack.sd --sign`,
-`tools/seed/seed_release_windows.sd`, `tools/seed/seed_pack_test_win.sd`, `tools/seed/seed_release_test_win.sd`);
+`scripts/release/seed_release_windows.sd`, `tools/seed/seed_pack_test_win.sd`, `tools/seed/seed_release_test_win.sd`);
 the toolchain artifact signs with `SEED_SIGN_CERT` when it is set, and
 `tools/install.ps1` offers to trust the shipped certificate. The production
 credential is the remaining external dependency. This page records how to

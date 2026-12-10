@@ -9,9 +9,9 @@ import "std.os";
 // or mixed versions/commits.
 //
 // Env: SEED_ROOT (default ".").
-import "vendor/process.sd";
-import "vendor/json.sd";
-import "vendor/sha256.sd";
+import "../../tools/seed/vendor/process.sd";
+import "../../tools/seed/vendor/json.sd";
+import "../../tools/seed/vendor/sha256.sd";
 
 let G_ROOT = ".";
 

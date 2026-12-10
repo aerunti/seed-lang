@@ -247,6 +247,34 @@ $(abspath $(BUILD_DIR))/%: tools/seed/%.sd $(SEEDC_BIN) $(wildcard tools/seed/ve
 	chmod +x $@
 	@$(call SIGN_SEED_APP,$@)
 
+# Gate programs live in tests/gates/ (separated from shipped tools/seed/);
+# their vendor imports resolve relative to ../../tools/seed/vendor/.
+$(BUILD_DIR)/%: tests/gates/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) $< $@ $(SEED_APP_TARGET)
+	chmod +x $@
+	@$(call SIGN_SEED_APP,$@)
+
+$(abspath $(BUILD_DIR))/%: tests/gates/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) $< $@ $(SEED_APP_TARGET)
+	chmod +x $@
+	@$(call SIGN_SEED_APP,$@)
+
+# Maintainer release jobs live in scripts/release/ (not shipped product, not
+# tests); same vendor-relative imports as the gates.
+$(BUILD_DIR)/%: scripts/release/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) $< $@ $(SEED_APP_TARGET)
+	chmod +x $@
+	@$(call SIGN_SEED_APP,$@)
+
+$(abspath $(BUILD_DIR))/%: scripts/release/%.sd $(SEEDC_BIN) $(wildcard tools/seed/vendor/*.sd)
+	@mkdir -p $(BUILD_DIR)
+	$(SEEDC_BIN) $< $@ $(SEED_APP_TARGET)
+	chmod +x $@
+	@$(call SIGN_SEED_APP,$@)
+
 symbols: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_SYMBOLS_BIN)
 
