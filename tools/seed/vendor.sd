@@ -149,8 +149,10 @@ fn main() {
   let lock = "# Generated from seed-libs@" + commit + " by tools/seed/vendor.sd\n";
   lock = lock + "# Do not edit the vendor copies by hand.\n";
   if G_CHECK == 1 {
+    // Content, not revision: a libs commit that does not touch a vendored
+    // file must not break gates-smoke (the revision in the lock header is
+    // informational only).
     let old = read_file(G_VENDOR + "/vendor.lock");
-    let stale = index_of_sub(old, "@" + commit, 0) < 0;
     let bad = "";
     i = 0;
     while i < len(names) {
@@ -163,12 +165,8 @@ fn main() {
       i = i + 1;
     }
     let msg = "";
-    if stale {
-      msg = msg + "lock is from another seed-libs revision (want " + commit[0 .. 12] + ")";
-    }
     if len(bad) > 0 {
-      if len(msg) > 0 { msg = msg + "; "; }
-      msg = msg + bad + " differs from seed-libs or was edited by hand";
+      msg = bad + " differs from seed-libs or was edited by hand";
     }
     if len(msg) > 0 {
       die("vendor: check FAILED: " + msg + "; regenerate with vendor.sd");
