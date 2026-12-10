@@ -45,6 +45,8 @@ pub fn ffi_host_soname(declared: string) -> string {
       g_soname_found = "/opt/homebrew/lib/libsodium.dylib";
     } else if file_exists("/usr/local/lib/libsodium.dylib") {
       g_soname_found = "/usr/local/lib/libsodium.dylib";
+    } else if file_exists(env("HOME") + "/local/lib/libsodium.dylib") {
+      g_soname_found = env("HOME") + "/local/lib/libsodium.dylib";
     }
     if len(g_soname_found) > 0 {
       print("seedc: host provides " + g_soname_found + "; mapping " +
