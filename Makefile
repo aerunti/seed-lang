@@ -312,7 +312,7 @@ llm-refs: toolchain seed-tools
 llm-baseline: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_LLM_BASELINE_BIN)
 
-.PHONY: vendor-check macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-x86-64-libs macos-arm64-shared macos-arm64-gates test-native-macos gates-fast-macos gates-broad-macos symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
+.PHONY: vendor-check macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-x86-64-libs macos-arm64-shared macos-arm64-gates test-native-macos test-native-macos-x86-64 gates-fast-macos gates-fast-macos-x86-64 gates-broad-macos gates-broad-macos-x86-64 symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
 
 test-native: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_NATIVE_BIN)
@@ -328,6 +328,9 @@ test-doc: toolchain seed-tools
 
 test-native-macos: toolchain seed-tools
 	$(SEED_TOOL_ENV) SEED_TEST_TARGET=macos-arm64 $(SEED_NATIVE_BIN)
+
+test-native-macos-x86-64: toolchain seed-tools
+	$(SEED_TOOL_ENV) SEED_TEST_TARGET=macos-x86-64 $(SEED_NATIVE_BIN)
 
 macos-x86-64-smoke: toolchain
 	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_SMOKE_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_SMOKE_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_x86_64_smoke.sd --; fi
@@ -399,6 +402,10 @@ gates-fast-macos: gates-smoke test-native-macos toolchain seed-tools
 	SEED_SURFACE_HOST=macos $(SEED_TOOL_ENV) $(SEED_SURFACE_EXISTS_BIN)
 	@echo "gates-fast-macos: ok"
 
+gates-fast-macos-x86-64: gates-smoke test-native-macos-x86-64 toolchain seed-tools
+	SEED_SURFACE_HOST=macos $(SEED_TOOL_ENV) $(SEED_SURFACE_EXISTS_BIN)
+	@echo "gates-fast-macos-x86-64: ok"
+
 # The broad matrix is host-tooling heavy: the remaining targets inspect x86-64
 # ELF headers, readelf/objdump output or run the self-host compiler. The
 # behavior half runs natively here through the arm64 Mach-O backend; the
@@ -406,6 +413,12 @@ gates-fast-macos: gates-smoke test-native-macos toolchain seed-tools
 gates-broad-macos: gates-fast-macos toolchain
 	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_RUN_BROAD_MACOS_BIN) && $(SEED_TOOL_ENV) $(SEED_RUN_BROAD_MACOS_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_run_broad_macos.sd --; fi
 	@echo "gates-broad-macos: ok (native behavior gates)"
+
+# The same behavior runner parameterized for the Intel writer; on Apple
+# Silicon the x86-64 probes execute through Rosetta 2.
+gates-broad-macos-x86-64: gates-fast-macos-x86-64 toolchain
+	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_RUN_BROAD_MACOS_BIN) && $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED_RUN_BROAD_MACOS_BIN); else $(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED0_BIN) tools/seed/seed_run_broad_macos.sd --; fi
+	@echo "gates-broad-macos-x86-64: ok (native behavior gates)"
 
 gates-fast: gates-smoke toolchain
 	+@env $(GATE_ENV) $(MAKE) --no-print-directory -j$(JOBS) test-native surface-exists shared-lib script-gate

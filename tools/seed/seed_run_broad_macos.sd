@@ -1,18 +1,23 @@
 // seed_run_broad_macos.sd — the host-agnostic half of gates-broad,
-// natively on macOS arm64: the behavior gates (truncation, intersections,
-// http-adoption, diagnostics, parked, surface coverage) run through the
-// Seed tools with SEEDC pointed at the macos_seedc shim over seed0, so
-// every probe is compiled by the Seed compiler source for macos-arm64,
-// signed ad hoc and run natively. Host-tooling checks against the Linux
-// ELF have no macOS equivalent and stay with the Linux gate.
+// natively on macOS: the behavior gates (truncation, intersections,
+// http-adoption, diagnostics, parked, surface coverage, and the rest of
+// the portable Seed-tool set) run with SEEDC pointed at the macos_seedc
+// shim over seed0, so every probe is compiled by the Seed compiler
+// source for the selected target and run natively. SEED_MACOS_TARGET
+// picks macos-arm64 (default) or macos-x86-64; an x86-64 run on Apple
+// Silicon executes through Rosetta 2. Host-tooling checks against the
+// Linux ELF (symbols, install-check, codegen byte patterns) have no
+// macOS equivalent and stay with the Linux gate; docs/PLATFORMS.md
+// records which is which.
 //
-// Env: SEED_ROOT.
+// Env: SEED_ROOT, SEED_MACOS_TARGET.
 import "vendor/process.sd";
 
 let G_ROOT = ".";
 let G_TMP = "";
 let G_TIMEOUT_BIN = "";
 let G_ENV_PREFIX = "";
+let G_TARGET = "macos-arm64";
 let G_PASS = 0;
 let G_FAIL = 0;
 let G_FAILED = "";
@@ -191,7 +196,7 @@ fn ensure_tool(bin_name: string, src_rel: string, shim: string) {
   let bin = G_ROOT + "/.build/" + bin_name;
   if file_exists(bin) { return; }
   let cmd = "cd " + q(G_ROOT) + " && " + G_ENV_PREFIX + q(shim) + " " +
-            q(G_ROOT + "/" + src_rel) + " " + q(bin) + " macos-arm64";
+            q(G_ROOT + "/" + src_rel) + " " + q(bin) + " " + G_TARGET;
   if run_secs(cmd, 600) != 0 {
     errln("broad-macos: FAIL - could not build " + bin_name);
     exit(1);
@@ -228,12 +233,21 @@ fn main() {
   if len(root) == 0 { root = "."; }
   G_ROOT = root;
 
+  let want = env("SEED_MACOS_TARGET");
+  if want == "macos-x86-64" { G_TARGET = want; }
+  let host_arch = trim(cap_sh("uname -m"));
   if trim(cap_sh("uname -s")) != "Darwin" ||
-     trim(cap_sh("uname -m")) != "arm64" {
-    print("broad-macos: skipped (requires macOS arm64)");
+     (G_TARGET == "macos-arm64" && host_arch != "arm64") ||
+     (G_TARGET == "macos-x86-64" && host_arch != "x86_64" &&
+      host_arch != "arm64") {
+    print("broad-macos: skipped (requires macOS " +
+          G_TARGET[6 .. len(G_TARGET)] + ")");
     return;
   }
-  if len(which("codesign")) == 0 {
+  if G_TARGET == "macos-x86-64" && host_arch == "arm64" {
+    print("broad-macos: host arm64 (Rosetta 2)");
+  }
+  if G_TARGET == "macos-arm64" && len(which("codesign")) == 0 {
     errln("broad-macos: codesign required");
     exit(1);
   }
@@ -280,20 +294,24 @@ fn main() {
     "exit \"$rc\"\n");
   chmod_x(G_TMP + "/bin/timeout");
 
-  let shim = G_ROOT + "/.build/macos_seedc";
+  let shim_name = "macos_seedc";
+  if G_TARGET == "macos-x86-64" { shim_name = "macos_seedc_x86_64"; }
+  let shim = G_ROOT + "/.build/" + shim_name;
   if !file_exists(shim) {
     run_sh("mkdir -p " + q(G_ROOT + "/.build"));
     let shim_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
                    q(G_ROOT + "/compiler/seedc.sd") + " -- " +
                    q(G_ROOT + "/tools/seed/macos_seedc.sd") + " " +
-                   q(shim) + " macos-arm64";
+                   q(shim) + " " + G_TARGET;
     if run_secs(shim_cmd, 600) != 0 {
       errln("broad-macos: FAIL - could not build the macos_seedc shim");
       remove_tree(G_TMP);
       exit(1);
     }
     chmod_x(shim);
-    run_sh("codesign --force --sign - " + q(shim) + " >/dev/null 2>&1");
+    if G_TARGET == "macos-arm64" {
+      run_sh("codesign --force --sign - " + q(shim) + " >/dev/null 2>&1");
+    }
   }
   let old_path = env("PATH");
   G_ENV_PREFIX = "SEED_ROOT=" + q(G_ROOT) +
@@ -301,7 +319,8 @@ fn main() {
                  " SEED_MACOS_SEED0=" + q(seed0) +
                  " SEEDC=" + q(shim) +
                  " SEEDC_BIN=" + q(shim) +
-                 " SEED_TEST_TARGET=macos-arm64" +
+                 " SEED_MACOS_TARGET=" + q(G_TARGET) +
+                 " SEED_TEST_TARGET=" + q(G_TARGET) +
                  " SEED_SURFACE_HOST=macos" +
                  " SEED_RUNNER=" + q(G_ROOT + "/.build/seed_run") +
                  " SEED_TEST_RUNNER=" + q(G_ROOT + "/.build/seed_test") +
@@ -333,5 +352,5 @@ fn main() {
     errln("broad-macos: FAIL -" + G_FAILED);
     exit(1);
   }
-  print("broad-macos: ok (behavior gates run through the arm64 Mach-O backend)");
+  print("broad-macos: ok (behavior gates run through the " + G_TARGET + " Mach-O backend)");
 }

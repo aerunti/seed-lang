@@ -1,17 +1,19 @@
-// macos_seedc.sd — a seedc-compatible driver for the native macOS arm64
-// gate (compiled replacement for tests/lib/macos_seedc.sh).
+// macos_seedc.sd — a seedc-compatible driver for the native macOS gates
+// (compiled replacement for tests/lib/macos_seedc.sh).
 //
 // The behavior gates call a compiler as `seedc SOURCE OUTPUT [TARGET]`.
 // On macOS the only available compiler is the C stage-0 interpreter plus
 // the Seed compiler source, so this driver runs
 //
-//     seed0 compiler/seedc.sd -- SOURCE OUTPUT macos-arm64
+//     seed0 compiler/seedc.sd -- SOURCE OUTPUT <target>
 //
-// and ad-hoc signs the Mach-O it produced. SEED_LANG_ROOT (or SEED_ROOT)
-// names the checkout and SEED_MACOS_SEED0 the stage-0 binary; without
-// them it falls back to the current directory's checkout layout.
+// and ad-hoc signs an arm64 Mach-O (the x86-64 writer signs in-process).
+// The target comes from the caller's target word, else SEED_MACOS_TARGET,
+// else macos-arm64. SEED_LANG_ROOT (or SEED_ROOT) names the checkout and
+// SEED_MACOS_SEED0 the stage-0 binary; without them it falls back to the
+// current directory's checkout layout.
 //
-// Env: SEED_LANG_ROOT, SEED_ROOT, SEED_MACOS_SEED0.
+// Env: SEED_LANG_ROOT, SEED_ROOT, SEED_MACOS_SEED0, SEED_MACOS_TARGET.
 import "vendor/process.sd";
 
 fn errln(msg: string) {
@@ -84,7 +86,7 @@ fn is_mode_flag(arg: string) -> bool {
 
 fn is_target_word(arg: string) -> bool {
   return arg == "bare" || arg == "windows" || arg == "macos-arm64" ||
-         arg == "linux";
+         arg == "macos-x86-64" || arg == "linux";
 }
 
 fn main() {
@@ -133,10 +135,13 @@ fn main() {
     ai = ai + 1;
   }
   if len(src) == 0 || len(out) == 0 {
-    errln("usage: macos-seedc SOURCE OUTPUT [macos-arm64]");
+    errln("usage: macos-seedc SOURCE OUTPUT [macos-arm64|macos-x86-64]");
     exit(2);
   }
-  if len(target) == 0 { target = "macos-arm64"; }
+  if len(target) == 0 {
+    target = env("SEED_MACOS_TARGET");
+    if len(target) == 0 { target = "macos-arm64"; }
+  }
 
   let cmd = q(seed0) + " " + q(root + "/compiler/seedc.sd") + " -- " +
             q(src) + " " + q(out) + " " + q(target);
