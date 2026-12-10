@@ -145,12 +145,12 @@ fn ffi_align_data(ref data: Buf, alignment: int) {
 // Append the ELF dynamic tables for a shared object: exported `pub fn` symbols,
 // imported `extern fn` symbols, a SysV hash and GLOB_DAT relocations. The first
 // slice is intentionally narrow: x86-64, ET_DYN, no TLS, no PLT, no GNU hash.
-pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
-                              ref flabels: Map[string, int],
+// Record root-module pub fns in g_shared_export_names/_x86 (x86 addresses
+// before any arm64 translation). Shared by the ELF dynamic tables and the
+// macOS Mach-O dylib writers.
+pub fn shared_collect_exports(ref flabels: Map[string, int],
                               ref labels: List[int], ref fns: List[Fn],
-                              ref dynamic_off: int, ref dynamic_len: int) {
-  let export_names = List[string]();
-  let export_values = List[int]();
+                              code_rva: int) {
   while len(g_shared_export_names) > 0 { pop(ref g_shared_export_names); }
   while len(g_shared_export_x86) > 0 { pop(ref g_shared_export_x86); }
   let i = 0;
@@ -159,13 +159,26 @@ pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: 
     if !has(ref g_fextern, f.name) && has(ref g_fnpub, f.name) &&
        get(ref g_fnpub, f.name) == 1 && has(ref flabels, f.name) &&
        has(ref g_fnmod, f.name) && get(ref g_fnmod, f.name) == 0 {
-      push(ref export_names, f.name);
       let xaddr = g_vaddr + code_rva +
                   get(ref labels, get(ref flabels, f.name));
-      push(ref export_values, xaddr);
       push(ref g_shared_export_names, f.name);
       push(ref g_shared_export_x86, xaddr);
     }
+    i = i + 1;
+  }
+}
+
+pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
+                              ref flabels: Map[string, int],
+                              ref labels: List[int], ref fns: List[Fn],
+                              ref dynamic_off: int, ref dynamic_len: int) {
+  shared_collect_exports(ref flabels, ref labels, ref fns, code_rva);
+  let export_names = List[string]();
+  let export_values = List[int]();
+  let i = 0;
+  while i < len(g_shared_export_names) {
+    push(ref export_names, get(ref g_shared_export_names, i));
+    push(ref export_values, get(ref g_shared_export_x86, i));
     i = i + 1;
   }
 

@@ -312,7 +312,7 @@ llm-refs: toolchain seed-tools
 llm-baseline: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_LLM_BASELINE_BIN)
 
-.PHONY: vendor-check macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-x86-64-libs macos-arm64-shared macos-arm64-gates test-native-macos test-native-macos-x86-64 gates-fast-macos gates-fast-macos-x86-64 gates-broad-macos gates-broad-macos-x86-64 symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
+.PHONY: vendor-check macos-arm64-selfhost macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-intel macos-x86-64-gates macos-arm64-smoke macos-arm64-corpus macos-arm64-net macos-arm64-fs macos-arm64-ffi macos-arm64-tls macos-arm64-libs macos-x86-64-libs macos-arm64-shared macos-x86-64-shared macos-arm64-gates test-native-macos test-native-macos-x86-64 gates-fast-macos gates-fast-macos-x86-64 gates-broad-macos gates-broad-macos-x86-64 symbols arena-reclaim task-arena task-allocator tasks-threads parallel-for beginner-kit parked frameless surface-coverage surface-audit diagnostics codegen-branch codegen-bce codegen-division codegen-stori codegen-sse2 test-native test-runner test-new-project test-doc surface-exists shared-lib install install-check intersections runtime-limits truncation mutation limits boot control-native budget docs seedc-io seedc-net seedc-alloc http-adoption codegen-native toolchain seed-tools gates gates-smoke gates-fast gates-broad cold-chain gates-full compiler compiler-cold compiler-nodeps compiler-control compiler-selfhost fuzz-native seedbuild seed-deps libs bench-devtime bench-devtime-all bench-compare
 
 test-native: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_NATIVE_BIN)
@@ -344,7 +344,7 @@ macos-x86-64-selfhost: toolchain
 macos-x86-64-intel: toolchain
 	@if [ -x $(SEEDC_BIN) ]; then $(MAKE) --no-print-directory $(SEED_MACOS_X86_64_INTEL_BIN) && $(SEED_TOOL_ENV) $(SEED_MACOS_X86_64_INTEL_BIN); else $(SEED_TOOL_ENV) $(SEED0_BIN) tools/seed/seed_macos_x86_64_intel_evidence.sd --; fi
 
-macos-x86-64-gates: macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-libs
+macos-x86-64-gates: macos-x86-64-smoke macos-x86-64-corpus macos-x86-64-selfhost macos-x86-64-libs macos-x86-64-shared
 	@echo "macos-x86-64-gates: ok"
 
 surface-exists: toolchain seed-tools
@@ -530,6 +530,9 @@ macos-arm64-selfhost: toolchain seed-tools
 
 macos-arm64-shared: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_SHARED_LIB_MACOS_BIN)
+
+macos-x86-64-shared: toolchain seed-tools
+	$(SEED_TOOL_ENV) SEED_MACOS_TARGET=macos-x86-64 $(SEED_SHARED_LIB_MACOS_BIN)
 
 macos-arm64-ffi: toolchain seed-tools
 	$(SEED_TOOL_ENV) $(SEED_MACOS_ARM64_FFI_BIN)

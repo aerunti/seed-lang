@@ -1062,6 +1062,12 @@ pub fn compile(src: string, out_path: string) {
     code_foff = DYNAMIC_CODE_OFF;
     note_off = 0;
   }
+  if g_shared == 1 && g_macos_x64 == 1 {
+    // The Mach-O dylib container keeps the exec x86-64 layout (header room
+    // for load commands); only the image base and file type differ.
+    code_rva = MACOS_X64_CODE_OFF;
+    code_foff = MACOS_X64_CODE_OFF;
+  }
   if g_windows == 1 {
     code_rva = PE_CODE_RVA;
     code_foff = PE_SIZEOF_HEADERS;
@@ -1076,10 +1082,14 @@ pub fn compile(src: string, out_path: string) {
   let interp_len = 0;
   let dynamic_off = 0;
   let dynamic_len = 0;
-  if g_shared == 1 && g_windows == 0 {
+  if g_shared == 1 && g_windows == 0 && g_macos_x64 == 0 {
     shared_append_dynamic_data(ref data, data_rva, code_rva,
                                ref flabels, ref labels, ref fns,
                                ref dynamic_off, ref dynamic_len);
+  } else if g_shared == 1 && g_macos_x64 == 1 {
+    // Mach-O dylib: no ELF dynamic tables in __DATA; the writer builds the
+    // export trie from the collected exports instead.
+    shared_collect_exports(ref flabels, ref labels, ref fns, code_rva);
   } else if g_windows == 0 && len(g_ext_names) > 0 && g_macos_x64 == 0 {
     ffi_append_dynamic_data(ref data, data_rva, ref interp_off,
                             ref interp_len, ref dynamic_off, ref dynamic_len);

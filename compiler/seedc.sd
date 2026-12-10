@@ -904,7 +904,7 @@ fn lib_parse_version(v: string) {
 
 pub fn lib_compute_soname() {
   let base = lib_base_name();
-  if g_macos_arm64 == 1 {
+  if g_macos_arm64 == 1 || g_macos_x64 == 1 {
     if g_lib_versioned == 1 {
       g_shared_soname = "lib" + base + "." + str(g_lib_major) + ".dylib";
     } else if len(g_lib_name) > 0 {
@@ -1501,7 +1501,7 @@ fn main() {
     return;
   }
   if len(a) < 2 || len(a) > 8 {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-windows] [lib=NAME@X.Y.Z] [abi=TAG] [icon=FILE.ico] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-macos-x86-64] [shared-windows] [lib=NAME@X.Y.Z] [abi=TAG] [icon=FILE.ico] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
   }
   let wmode = 2;
   while wmode < len(a) {
@@ -1545,6 +1545,15 @@ fn main() {
       // symbols. The image is position-relative; the loader chooses the base.
       g_shared = 1;
       g_vaddr = 0;
+    } else if w == "shared-macos-x86-64" {
+      // The x86-64 walker with the Mach-O dylib container (MH_DYLIB,
+      // LC_ID_DYLIB, export trie). The walker is non-PIC (absolute 32-bit
+      // data moves), so the dylib links at its own fixed base, clear of
+      // the executable's 0x10000000 image; shortcut: raise to PIC/rebase
+      // if a consumer ever needs the dylib slid.
+      g_shared = 1;
+      g_macos_x64 = 1;
+      g_vaddr = 0x30000000;
     } else if w == "shared-macos-arm64" {
       // The x86-64 shared image is the input to the arm64 translator, which
       // then writes an MH_DYLIB with an export trie for the same pub symbols.
