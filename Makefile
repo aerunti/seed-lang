@@ -529,8 +529,8 @@ seed-deps: toolchain seed-tools
 SEED_LIBS_DIR ?= ../seed-libs
 libs: toolchain
 	@if [ -f "$(SEED_LIBS_DIR)/run-tests.sd" ]; then \
-	  cd "$(SEED_LIBS_DIR)" && "$(CURDIR)/.build/seedc" run-tests.sd run-tests && \
-	  chmod +x run-tests && ./run-tests; \
+	  cd "$(SEED_LIBS_DIR)" && "$(CURDIR)/.build/seedc" run-tests.sd run-tests $(SEED_APP_TARGET) && \
+	  chmod +x run-tests && $(call SIGN_SEED_APP,run-tests) && ./run-tests; \
 	else \
 	  echo "libs: $(SEED_LIBS_DIR) not present (skipped)"; \
 	fi
