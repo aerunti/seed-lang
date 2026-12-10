@@ -36,6 +36,23 @@ fn ffi_trim(s: string) -> string {
 
 pub fn ffi_host_soname(declared: string) -> string {
   if declared != "libsodium.so.23" { return declared; }
+  if (g_macos_arm64 == 1 || g_macos_x64 == 1) && g_soname_probed == 0 {
+    // Mach-O install names are literal: the declared Linux SONAME can
+    // never resolve under dyld. Name the Homebrew dylib by absolute
+    // path when one is installed (Apple Silicon / Intel prefixes).
+    g_soname_probed = 1;
+    if file_exists("/opt/homebrew/lib/libsodium.dylib") {
+      g_soname_found = "/opt/homebrew/lib/libsodium.dylib";
+    } else if file_exists("/usr/local/lib/libsodium.dylib") {
+      g_soname_found = "/usr/local/lib/libsodium.dylib";
+    }
+    if len(g_soname_found) > 0 {
+      print("seedc: host provides " + g_soname_found + "; mapping " +
+            declared + " -> " + g_soname_found);
+      return g_soname_found;
+    }
+    return declared;
+  }
   if g_soname_probed == 0 {
     g_soname_probed = 1;
     if g_windows == 0 && g_macos_arm64 == 0 && g_macos_x64 == 0 && g_bare == 0 {
