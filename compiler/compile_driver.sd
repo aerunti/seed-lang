@@ -2182,7 +2182,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x41); eb(ref em, 0x55);                     // push r13
     eb(ref em, 0xb8); e32(ref em, 0x0200002a);              // mov eax,pipe(42)
     eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
-    pjcc(ref em, ref patches, 0x72, l_eventfd_fail);        // jc failed
+    pjcc(ref em, ref patches, 0x82, l_eventfd_fail);        // jb failed (CF)
     eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);   // mov r12,rax
     eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd5);   // mov r13,rdx
     eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
