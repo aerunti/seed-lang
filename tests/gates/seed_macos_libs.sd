@@ -447,16 +447,6 @@ fn main() {
     let src = G_LIBS + "/" + pkg + "/tests/" + pkg + "_test.sd";
     let osrc = G_OVERLAY + "/" + pkg + "/tests/" + pkg + "_test.sd";
     if file_exists(osrc) { src = osrc; }
-    // macos-x86-64 has no futex scheduler or signalfd bridge yet: sync,
-    // channel and task die on the futex trap, io on EVFILT_SIGNAL.
-    // arm64 runs all four (cooperative scheduler, io_macos poll/kqueue).
-    if G_TARGET == "macos-x86-64" &&
-       (pkg == "sync" || pkg == "channel" || pkg == "task" || pkg == "io") {
-      print("skip " + pkg + " (macos-x86-64: no futex scheduler / signalfd yet)");
-      G_SKIP = G_SKIP + 1;
-      pi = pi + 1;
-      continue;
-    }
     let miss = sysreq_missing(pkg);
     if len(miss) > 0 {
       print("skip " + pkg + " (missing " + miss +
