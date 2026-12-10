@@ -330,6 +330,9 @@ fn w_windows_library(library: string) -> string {
   // PostgreSQL client tools and must be on PATH.
   if library == "libsqlite3.so.0" { return "winsqlite3.dll"; }
   if library == "libpq.so.5" { return "libpq.dll"; }
+  // libsodium ships as libsodium.dll (official MSVC build); the Linux SONAME
+  // would never resolve on Windows.
+  if library == "libsodium.so.23" { return "libsodium.dll"; }
   return library;
 }
 
