@@ -1144,6 +1144,14 @@ pub fn compile(src: string, out_path: string) {
       push(ref data_slots, get(ref g_gstr_slot, gi));
       gi = gi + 1;
     }
+    // Global buffer() pointer words too: without a DIR64 entry the loader
+    // never rebases them off the preferred image base and the first store
+    // through the descriptor faults (the macOS path already slides them).
+    let bi = 0;
+    while bi < len(g_gbuf_slot) {
+      push(ref data_slots, get(ref g_gbuf_slot, bi) - 8);
+      bi = bi + 1;
+    }
     let relocs = w_make_relocs(ref patches, code_rva, ref data_slots, data_rva);
     reloc_rva = data_rva + len(data_bytes);
     reloc_len = len(relocs);
