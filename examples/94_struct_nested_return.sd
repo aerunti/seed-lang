@@ -1,0 +1,42 @@
+// Regression: a struct literal materialized on the heap (the return path)
+// must copy a nested struct field's words inline. emit_struct_lit_heap
+// used to store only the nested temp's address word, leaving the rest of
+// the inner struct uninitialized and dangling into the callee frame.
+struct Inner {
+  a: string;
+  b: string;
+}
+
+struct Outer {
+  s1: string;
+  s2: string;
+  inner: Inner;
+}
+
+fn mk_inline() -> Outer {
+  return Outer { s1: "a1", s2: "a2", inner: Inner { a: "ia", b: "ib" } };
+}
+
+fn mk_from_call() -> Outer {
+  let i = mk_inner();
+  return Outer { s1: "a1", s2: "a2", inner: i };
+}
+
+fn mk_inner() -> Inner {
+  return Inner { a: "ia", b: "ib" };
+}
+
+fn main() {
+  let before = mem_live();
+  {
+    let v = mk_inline();
+    print(v.inner.a);
+    print(v.inner.b);
+    print(v.s1);
+    let w = mk_from_call();
+    print(w.inner.a);
+    print(w.inner.b);
+    print(w.s2);
+  }
+  print(mem_live() == before);
+}

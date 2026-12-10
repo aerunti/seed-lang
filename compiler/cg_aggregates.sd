@@ -62,6 +62,26 @@ pub fn emit_struct_lit_heap(ref em: Buf, id: int, ref nodes: List[Node],
       i = i + 1;
       continue;
     }
+    if has(ref g_sindex, t) {
+      // A struct-typed field is inline: materialize the value expression
+      // (literal temp, variable or call result), then copy its words into
+      // the heap block. The generic path below stores only the address
+      // word, leaving the remaining inner fields uninitialized and the
+      // pointer dangling into this frame after return.
+      let fsidx3 = struct_sidx(t);
+      if is_user_resource(t) && get(ref nodes, fid).kind != N_STRUCTLIT {
+        die("seedc: a nested resource field requires a literal");
+      }
+      lower_push(ref em, REG_TASK);  // push r15
+      emit_expr(ref em, fid, ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_mov(ref em, REG_POOL_B, REG_ACC);
+      lower_pop(ref em, REG_TASK);  // pop r15
+      emit_struct_copy(ref em, ref labels, ref patches, fsidx3,
+                       0 - 8 * off, true, 0, true);
+      i = i + 1;
+      continue;
+    }
     lower_push(ref em, REG_TASK);  // push r15
     if t == "f64" {
       emit_f64_value(ref em, fid, ref nodes, ref slots, ref labels,

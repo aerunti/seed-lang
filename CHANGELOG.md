@@ -56,8 +56,13 @@ All notable changes to Seed are recorded here. The project is alpha; the
   and macOS twins). Contained in seed-libs `web_auth_oidc` by using
   `json_object_get` presence checks everywhere; the faithful repro in
   `web_auth_oidc/tests/repro_verify_refusal.sd` now passes and can join
-  the suite. The parked `web_auth_oidc_config` test segfaulted on the
-  same string path; retest it under `tests/units.txt` admission.
+  the suite. The parked `web_auth_oidc_config` test segfaulted on a
+  second, distinct bug: `emit_struct_lit_heap` stored only the address
+  word of a nested struct field instead of copying its words inline, so
+  any by-value return of a struct with a nested struct field read
+  garbage (regression `94_struct_nested_return`); fixed with the same
+  `emit_struct_copy` recursion the frame path uses, and the package is
+  admitted to seed-libs `tests/units.txt`.
 - (resolved 2026-12-10) `seed0-diff` had 94 corpus ELF-sha divergences
   against the goldens recorded at `223e50d` (the 2026-12-09 compiler
   commits changed the emitted code; verified pre-existing at `8fe2d2c`).

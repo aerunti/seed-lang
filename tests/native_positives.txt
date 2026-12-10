@@ -84,5 +84,6 @@ rune_arith
 91_csv
 92_json
 93_string_from_bytes_slice
+94_struct_nested_return
 result_file_bind
 try_open_bind
