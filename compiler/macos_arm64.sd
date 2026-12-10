@@ -3488,6 +3488,26 @@ fn ma_emit_stub() {
   ma_adrp_add_abs(7, ma_ctx_base());
   ma_str(2, 7, 0 - 16, 8);
   ma_add_imm(21, 31, 0, 0);
+  // Count envp entries (including the NULL terminator) so the Linux block
+  // below can be sized and placed under the entry SP. dyld's own entry
+  // frame sits at [SP, SP+~0x140) (load bases, PAC material); building the
+  // block over it corrupts dyld state that lazy init reads later -- once
+  // argc+nenv reached 18 slots the block overwrote slots past SP+144 and
+  // the first FFI call died inside confstr. Below SP is free stack.
+  ma_adrp_add_abs(23, ma_ctx_base());
+  ma_ldr(23, 23, 0 - 16, 8);       // x23 = envp[0], saved from the entry x2
+  ma_mov_u64(28, 0, 8);            // x28 = envp slots including the NULL
+  let cloop = g_ma_em_len / 4;
+  ma_ldr(27, 23, 0, 8);
+  ma_add_imm(28, 28, 1, 0);
+  ma_add_imm(23, 23, 8, 0);
+  ma_cbnz(27, 0);
+  push(ref g_ma_patches, g_ma_em_len - 4); push(ref g_ma_patches, cloop); push(ref g_ma_patches, 11); push(ref g_ma_patches, 0);
+  ma_mov_u64(22, 3, 8);
+  ma_add_reg(26, 19, 28, 0, 0);    // argc + envp slots
+  ma_add_imm(26, 26, 2, 0);        // + argc word + argv NULL slot
+  ma_lsl_reg(26, 26, 22);          // block bytes
+  ma_sub_reg(24, 21, 26, 0, 0);    // block base just under the entry SP
   // slide = runtime_base - MA_TEX_BASE, from the PC of this ADR.
   let pc_off = g_ma_em_len;
   ma_adr(5, 0);
@@ -3523,8 +3543,7 @@ fn ma_emit_stub() {
   ma_adrp_add_abs(27, ma_ctx_base());
   ma_mov_u64(26, 0, 8);
   ma_str(26, 27, 0 - 8, 8);
-  // Build the Linux argc/argv block on the macOS stack.
-  ma_sub_imm(24, 21, 16, 0);
+  // Build the Linux argc/argv block under the entry SP (base in x24).
   ma_str(19, 24, 0, 8);
   ma_mov_u64(22, 0, 8);
   ma_mov_reg(27, 19);
