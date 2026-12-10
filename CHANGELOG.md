@@ -7,6 +7,46 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Added
 
+- 2026-12-10: `seed_project` enforces `seed.toml` `system_requires`
+  (project and direct dependencies) before `build`/`run`/`test`/`check` and
+  `pkg verify`/`install`, failing with the install hint for the managers we
+  know; `SEED_SYSREQ=warn|off` opts out. The probe mirrors the compiler's
+  libsodium SONAME map, so any `libsodium.so.N` satisfies the declared
+  `libsodium.so.23`.
+- 2026-12-10: vendor gate — `vendor.sd --check` (revisions and per-file
+  hashes against seed-libs) runs in `gates-smoke`; the vendored tool copies
+  are regenerated.
+- 2026-12-10: nightly CI job runs `gates-broad` (triage first); Windows
+  skips and the macOS gate split are documented in the workflow.
+- 2026-12-10: FFI SONAME map — a binary naming `libsodium.so.23` records
+  the major the build host provides (default Linux ELF on a Linux host
+  only; cross builds and other targets keep the declared name; the choice
+  is printed). Verified on a host shipping `libsodium.so.26`.
+
+### Changed
+
+- 2026-12-10: `seed_generate_libs` refuses a directory with sources and no
+  `seed.toml` (ed25519 had shipped invisible to the catalog).
+- 2026-12-10: seed-libs `json`: `json_parse_into` is the safe default
+  (validates, returns `Result`); the die contract moved to
+  `json_parse_into_fatal`; `i18n_message` degrades to the readable key on a
+  malformed catalog.
+- 2026-12-10: seed-libs `toml` accepts the `[package] system_requires`
+  list value again (the support lived only in a stale vendored copy, and
+  the installed `seed deps` refused every manifest that declared it).
+- 2026-12-10: `make -C seed-lang libs` runs the seed-libs suite again (it
+  looked for the removed `run-tests.sh` and silently skipped); the Makefile
+  replaced 83 copy-pasted tool rules with one pattern rule (1041 -> 558
+  lines).
+
+### Known defects
+
+- 2026-12-10: `web_auth_oidc_id_token_verify` refuses every valid RS256 ID
+  token on this build (fail-closed walk defect; repro and isolation notes
+  in seed-libs `web_auth_oidc/tests/repro_verify_refusal.sd`; the OIDC test
+  suite is written and parks until this is fixed).
+
+
 - Target-ABI modules as virtual imports: `import "std.os";` /
   `"std.isa"` / `"std.bare"` enable that module's names (44 in
   `spec/target-abi.txt`); calling one without the import is now a check

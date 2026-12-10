@@ -573,10 +573,19 @@ fn sysreq_first_missing(ref reqs: List[string]) -> string {
     let a = List[string]();
     push(ref a, "/bin/sh");
     push(ref a, "-c");
-    push(ref a, "ldconfig -p 2>/dev/null | grep -qF -- " + sysreq_shq(soname) +
-        " || test -e /lib/x86_64-linux-gnu/" + soname +
-        " || test -e /usr/lib/" + soname +
-        " || test -e /usr/local/lib/" + soname);
+    if soname == "libsodium.so.23" {
+      // The compiler maps this SONAME to the major the host provides
+      // (compiler/ffi_image.sd), so any libsodium.so.N satisfies it here too.
+      push(ref a, "ldconfig -p 2>/dev/null | grep -q 'libsodium\\.so\\.[0-9]*'" +
+          " || test -e /lib/x86_64-linux-gnu/" + soname +
+          " || test -e /usr/lib/" + soname +
+          " || test -e /usr/local/lib/" + soname);
+    } else {
+      push(ref a, "ldconfig -p 2>/dev/null | grep -qF -- " + sysreq_shq(soname) +
+          " || test -e /lib/x86_64-linux-gnu/" + soname +
+          " || test -e /usr/lib/" + soname +
+          " || test -e /usr/local/lib/" + soname);
+    }
     if proc_run_shell(a) != 0 { return soname; }
     i = i + 1;
   }
