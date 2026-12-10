@@ -395,7 +395,7 @@ fn main() {
   run_sh("ln -s " + q(G_TMP + "/boutside") + " " +
          q(G_TMP + "/broot/escdir"));
   let broot = G_TMP + "/broot";
-  let beneath_head = "fn main() {\n";
+  let beneath_head = "import \"std.os\";\nfn main() {\n";
   let beneath_mid =
     "  match try_read_file_beneath(\"" + broot + "\", \"ok.txt\") {\n" +
     "    Result.Ok(s) => { print(len(s)); print(s); }\n" +
