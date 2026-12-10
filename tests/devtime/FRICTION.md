@@ -90,3 +90,20 @@ cada linguagem, mas não é um defeito de linguagem — é uma lacuna de ferrame
 
 - CRLF: `text_lines` não remove `\r`, mas a spec exige a remoção; todas as
   linguagens tiveram de tratar isso. É uma decisão de biblioteca, não um bug.
+
+## Piloto do release 0.1.7 (2026-12-10)
+
+Walkthrough de máquina limpa: instalado via `make install` num prefixo
+temporário (1m07s), `seed new`, `seed check/build/run`, `password` + `http`
+vendorizados, hint de `system_requires` forçado de propósito, `seed test`.
+
+O que funcionou sem atrito: o toolchain instalado corre `new`, `check`,
+`build`, `run` e `test`; o hint do `system_requires` nomeia a dependência e
+o SONAME em falta e `SEED_SYSREQ=warn` continua; o remap do libsodium deixa
+o `password` correr neste host (`.26`).
+
+| # | Atrito | Observado | Proposta |
+|---|---|---|---|
+| P1 | `seed init .` não deriva o nome do pacote | `project directory must yield a package name [a-z][a-z0-9_]*` com o directório actual válido; `seed init initcheck` funciona | resolver `.` para o directório real antes de derivar o nome |
+| P2 | `seed new NAME .` recusa destino existente sem sugerir alternativa | `destination already exists: .` | sugerir `seed init` na mensagem |
+| P3 | `pkg resolve`/`install` recusam o vendor completo | `dependency with more than 262144 bytes` ao copiar `password`+`http` inteiros (com tests/docs); `check`/`build`/`run` continuam a funcionar | ou o cap conta só os ficheiros importados, ou os três comandos aplicam a mesma regra |
