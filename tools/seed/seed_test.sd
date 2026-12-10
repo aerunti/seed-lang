@@ -263,6 +263,7 @@ fn compile_test(src: string, bin: string, work: string) -> bool {
   if !file_exists(bin) { return false; }
   if file_size_of(bin) == 0 { return false; }
   chmod_path("755", bin);
+  sign_darwin(bin);
   return true;
 }
 
@@ -302,6 +303,23 @@ fn chmod_path(mode: string, path: string) {
   push(ref a, mode);
   push(ref a, path);
   proc_capture_shell(a);
+}
+
+// Apple Silicon kills unsigned Mach-O at exec (SIGKILL); ad-hoc sign
+// like seed_run/seed_compile do before running the fresh binary.
+fn sign_darwin(path: string) {
+  let u = List[string]();
+  push(ref u, "uname");
+  push(ref u, "-s");
+  if trim(proc_capture_shell(u)) == "Darwin" {
+    let a = List[string]();
+    push(ref a, "codesign");
+    push(ref a, "--force");
+    push(ref a, "--sign");
+    push(ref a, "-");
+    push(ref a, path);
+    proc_capture_shell(a);
+  }
 }
 
 fn run_bounded(cmd: string) -> int {
