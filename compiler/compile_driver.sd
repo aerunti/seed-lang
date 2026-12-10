@@ -1647,6 +1647,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_futex = nlabel(ref labels);
     let l_mmap = nlabel(ref labels);
     let l_mmap_flags = nlabel(ref labels);
+    let l_mmap_21 = nlabel(ref labels);
     let l_clock = nlabel(ref labels);
     let l_getrandom = nlabel(ref labels);
     let l_gr_fail = nlabel(ref labels);
@@ -2121,8 +2122,14 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     // Linux MAP_PRIVATE|MAP_ANONYMOUS is 34; Darwin spells MAP_ANON 0x1000,
     // so 34 becomes 0x1002. Darwin's mmap is syscall 197.
     eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x22);
-    pjcc(ref em, ref patches, 0x85, l_mmap_flags);          // jne keep
+    pjcc(ref em, ref patches, 0x85, l_mmap_21);             // jne shared-anon?
     eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 0x1002);
+    pjmp(ref em, ref patches, l_mmap_flags);
+    bindl(ref em, ref labels, l_mmap_21);
+    // MAP_SHARED|MAP_ANONYMOUS (33) likewise: Darwin MAP_ANON is 0x1000.
+    eb(ref em, 0x41); eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x21);
+    pjcc(ref em, ref patches, 0x85, l_mmap_flags);          // jne keep
+    eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 0x1001);
     bindl(ref em, ref labels, l_mmap_flags);
     eb(ref em, 0xb8); e32(ref em, 0x020000c5);              // mmap(2) -> 197
     eb(ref em, 0x0f); eb(ref em, 0x05);
@@ -2150,7 +2157,10 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
 
     bindl(ref em, ref labels, l_sigmask);
     // rt_sigprocmask(how, set, oset, size) -> sigprocmask(how, set, oset):
-    // the first three SysV argument registers already match.
+    // the first three SysV argument registers already match; only the
+    // how numbering differs (Linux 0/1/2 -> Darwin 1/2/3), as the arm64
+    // translator does for its sigprocmask svc.
+    eb(ref em, 0x83); eb(ref em, 0xc7); eb(ref em, 0x01);   // add edi,1
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
     eb(ref em, 0xff); eb(ref em, 0x15);             // call [rip+sigprocmask]
     let sm = len(em); e32(ref em, 0);
