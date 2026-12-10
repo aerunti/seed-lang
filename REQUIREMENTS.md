@@ -63,15 +63,10 @@ libraries. The following need the sibling `../seed-libs` checkout:
 - `surface_audit.sh --strict` when it checks library consumers;
 - the `sortfield` installed-project consumer.
 
-The repository expects `../seed-libs`, the name reserved for the library
-rewrite. During the rename the workspace still has a `../libs` checkout, so the
-shell helpers fall back to it and the environment variables `SEED_LIBS` and
-`SEED_LANG` override the sibling lookup. A temporary junction or symlink to an
-existing library tree is acceptable for local test runs; do not commit it.
-
-The Windows PowerShell runners look for `../seed-libs` first and then `../libs`;
-set `SEED_LIBS` (for seed-lang) or `SEED_LANG` (for seed-libs) to select an
-explicit checkout.
+The repository expects `../seed-libs`. The environment variables `SEED_LIBS`
+(for seed-lang) and `SEED_LANG` (for seed-libs) override the sibling lookup.
+A temporary junction or symlink to an existing library tree is acceptable for
+local test runs; do not commit it.
 
 `seed-libs` is also the portability layer for a new platform. The compiler owns
 the target ABI and runtime primitives; the libraries own the portable packages
@@ -86,8 +81,9 @@ records its current status in `../seed-libs/README.md`.
   x86-64 ELF programs. `make gates-fast` and `make gates-broad` pass; `make
   gates` is the full suite and was not rerun on the current main. OpenSSL 3 is
   required for the HTTPS/TLS integration gates. Linux ARM64 is not implemented.
-  `sync`/`channel`/`task` need a low `vm.mmap_min_addr`; HTTP static files need
-  Linux `openat2`.
+  `sync`/`channel`/`task` run on stock kernels: the boot-time MMIO window is
+  best-effort on hosted targets (2026-12-09), so `vm.mmap_min_addr` no longer
+  matters. HTTP static files need Linux `openat2` (kernel 5.6+).
 - **Windows:** supported subset (beta), not full parity; see
   [docs/WINDOWS_SUPPORT.md](docs/WINDOWS_SUPPORT.md). The Windows tooling is
   Seed: `tools/seed/seedbuild.sd`, `tools/seed/seed_windows_corpus.sd` and

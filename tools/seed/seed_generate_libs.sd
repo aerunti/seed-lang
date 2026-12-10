@@ -645,6 +645,12 @@ fn main() {
         push(ref p_deps, join_pipe(ref deps));
         push(ref p_tests, is_dir(seedlibs + "/" + dir + "/tests"));
       }
+    } else if file_exists(seedlibs + "/" + dir + "/src") {
+      // A directory with sources but no manifest would be silently dropped
+      // from the catalog; refuse instead.
+      errln("generate-libs: " + dir +
+            " has sources but no seed.toml (add a manifest or remove the directory)");
+      exit(1);
     }
     di = di + 1;
   }

@@ -354,8 +354,7 @@ fn resolve_target(target: string, source: string, repo_url: string,
   if len(trim(path)) == 0 { return target; }
 
   // Sibling repositories are not under the site.
-  if starts(path, "../seed-libs/") || starts(path, "../libs/") ||
-     path == "../seed-libs" || path == "../libs" {
+  if starts(path, "../seed-libs/") || path == "../seed-libs" {
     let rel = "";
     if starts(path, "../seed-libs") {
       rel = path[12 .. len(path)];

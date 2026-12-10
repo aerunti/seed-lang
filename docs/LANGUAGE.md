@@ -1239,7 +1239,7 @@ append_u8(ref b, 65);
 | Type | Operations | Rule |
 |---|---|---|
 | `List[T]` | `push(ref l, x)`, `pop(ref l)`, `remove_at(ref l, i)`, `get(ref l, i)`, `set(ref l, i, x)`, `l[i]`, `l[i] = x`, `len(l)` | value with copy when `T` is copyable; resource when `T` is a resource; optional `List[T](capacity)` reserves initial storage |
-| `Map[K,V]` | `get(ref m, k)`, `set(ref m, k, v)`, `m[k]`, `m[k] = v`, `has(ref m, k)`, `len(m)`, `key_at(ref m, i)`, `value_at(ref m, i)` | `K` scalar/`string`, `V` copyable; insertion order; **at most 2048 entries** - a `set` beyond that is a defined runtime error (`seedc: Map overflow`), not a silent collision |
+| `Map[K,V]` | `get(ref m, k)`, `set(ref m, k, v)`, `m[k]`, `m[k] = v`, `has(ref m, k)`, `len(m)`, `key_at(ref m, i)`, `value_at(ref m, i)` | `K` scalar/`string`, `V` copyable; insertion order; **at most 8192 entries** - a `set` beyond that is a defined runtime error (`seedc: Map overflow`), not a silent collision |
 | `Buf` | `append_u8(ref b, v)`, `append_bytes(ref b, data)`, `reserve(ref b, n)`, `len(b)`, `bytes(b)` | value with copy; `bytes(b)` returns `bytes` |
 
 - `get` of `List[T]` only exists for copyable `T`; for a resource, use `pop`.

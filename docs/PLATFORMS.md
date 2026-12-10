@@ -64,7 +64,8 @@ consumer pass. A compiler that emits an image is not enough.
 
 Current validation (2026-11-29):
 
-- Linux x86-64: `gates-fast` 293/293 and `gates-broad` pass. `gates-full`
+- Linux x86-64: `gates-fast` 368/368 (Void Linux, kernel `7.2.15_1`,
+  2026-12-10; the 2026-11-29 record was 293/293). `gates-full`
   (cold chain, R8, self-host, seedbuild) was not run on this main; do not treat
   it as validated here.
 - Windows x86-64: the PowerShell gate (`tests/gates.ps1`) reports 124 successful

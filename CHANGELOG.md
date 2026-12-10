@@ -8,7 +8,7 @@ All notable changes to Seed are recorded here. The project is alpha; the
 ### Added
 
 - Target-ABI modules as virtual imports: `import "std.os";` /
-  `"std.isa"` / `"std.bare"` enable that module's names (43 in
+  `"std.isa"` / `"std.bare"` enable that module's names (44 in
   `spec/target-abi.txt`); calling one without the import is now a check
   error naming the module to add. The stage-0 interpreter accepts the
   imports as no-ops. New negative case `target_name_no_import`.
