@@ -9,7 +9,85 @@ fn ffi_append_u32(ref b: Buf, value: int) {  append_u8(ref b, u8(value)); append
   append_u8(ref b, u8(value >> 16)); append_u8(ref b, u8(value >> 24));
 }
 
+// Distros ship different libsodium majors with the same ABI: Ubuntu keeps
+// libsodium.so.23, Void and newer Fedora ship .26. The loader needs one exact
+// SONAME (eager GLOB_DAT, no PLT), so a binary naming .23 dies on a .26 host
+// and vice versa. When emitting the default Linux ELF for a Linux host, map
+// the declared SONAME to the major this host actually provides; cross builds
+// and the windows/macos/bare targets keep the declared name. Only mapped
+// libraries remap, and the choice is printed, so a binary's build log says
+// which SONAME it recorded.
+let g_soname_probed = 0;
+let g_soname_found = "";
+
+fn ffi_trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+pub fn ffi_host_soname(declared: string) -> string {
+  if declared != "libsodium.so.23" { return declared; }
+  if g_soname_probed == 0 {
+    g_soname_probed = 1;
+    if g_windows == 0 && g_macos_arm64 == 0 && g_macos_x64 == 0 && g_bare == 0 {
+      let a = List[string]();
+      push(ref a, "/bin/sh");
+      push(ref a, "-c");
+      push(ref a, "ldconfig -p 2>/dev/null | grep -m1 -o 'libsodium\\.so\\.[0-9]*'");
+      let raw = process_capture(a);
+      // Keep the first line only: ldconfig lists one entry per ABI, and the
+      // SONAME written into the image must be one exact name.
+      let end = len(raw);
+      let i = 0;
+      while i < len(raw) {
+        if byte_at(raw, i) == 10 { end = i; i = len(raw); }
+        i = i + 1;
+      }
+      let found = ffi_trim(raw[0 .. end]);
+      // Accept only the exact shape before it reaches DT_NEEDED.
+      let ok = len(found) > len("libsodium.so.");
+      if ok {
+        if !ffi_starts(found, "libsodium.so.") { ok = false; }
+      }
+      if ok {
+        let j = len("libsodium.so.");
+        while j < len(found) {
+          if byte_at(found, j) < 48 || byte_at(found, j) > 57 { ok = false; j = len(found); }
+          j = j + 1;
+        }
+      }
+      if ok && found != declared {
+        g_soname_found = found;
+        print("seedc: host provides " + found + "; mapping " + declared +
+              " -> " + found);
+      }
+    }
+  }
+  if len(g_soname_found) > 0 { return g_soname_found; }
+  return declared;
+}
+
+fn ffi_starts(s: string, prefix: string) -> bool {
+  if len(prefix) > len(s) { return false; }
+  let i = 0;
+  while i < len(prefix) {
+    if byte_at(s, i) != byte_at(prefix, i) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
 pub fn ensure_ffi_import(name: string, library: string) {
+  library = ffi_host_soname(library);
   let i = 0;
   while i < len(g_ext_names) {
     if get(ref g_ext_names, i) == name {

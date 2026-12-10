@@ -1552,7 +1552,9 @@ fn parse_fn(src: string, ref tokens: List[Token], ref pos: int,
     }
     set(ref g_fextern, name, 1);
     push(ref g_ext_names, name);
-    push(ref g_ext_libs, library);
+    // The loader needs one exact SONAME; map the declared name to the major
+    // this host provides (default Linux ELF only; see ffi_image.sd).
+    push(ref g_ext_libs, ffi_host_soname(library));
     pos = pos + 1;
     expect_punct(ref tokens, ref pos, src, ";");
     g_parse_unsafe = 1;
