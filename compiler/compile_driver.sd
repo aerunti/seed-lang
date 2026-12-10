@@ -2129,7 +2129,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x39); eb(ref em, 0x17);                     // cmp [rdi],edx
     pjcc(ref em, ref patches, 0x85, l_futex_changed);
     eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);   // test r10,r10
-    pjcc(ref em, ref patches, 0x84, l_futex_timed);
+    pjcc(ref em, ref patches, 0x85, l_futex_timed);
     bindl(ref em, ref labels, l_futex_sleep);
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24);
