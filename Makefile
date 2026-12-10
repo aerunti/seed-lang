@@ -1010,11 +1010,12 @@ seed-deps: toolchain seed-tools
 # Consumer libraries (optional sibling). Their tests drive the resource and
 # error surfaces; skipped when the checkout has no ../seed-libs.
 SEED_LIBS_DIR ?= ../seed-libs
-libs:
-	@if [ -x "$(SEED_LIBS_DIR)/run-tests.sh" ]; then \
-	  bash "$(SEED_LIBS_DIR)/run-tests.sh"; \
+libs: toolchain
+	@if [ -f "$(SEED_LIBS_DIR)/run-tests.sd" ]; then \
+	  cd "$(SEED_LIBS_DIR)" && "$(CURDIR)/.build/seedc" run-tests.sd run-tests && \
+	  chmod +x run-tests && ./run-tests; \
 	else \
-	  echo "libs: ../seed-libs not present (skipped)"; \
+	  echo "libs: $(SEED_LIBS_DIR) not present (skipped)"; \
 	fi
 
 compiler: toolchain seed-tools

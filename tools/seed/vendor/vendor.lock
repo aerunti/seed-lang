@@ -1,4 +1,4 @@
-# Generated from seed-libs@f7aeb438392da593870d63a7dedfea41a388cdd1 by tools/seed/vendor.sd
+# Generated from seed-libs@df78de1c6ce4a7daf27206af2c64325344dc1377 by tools/seed/vendor.sd
 # Do not edit the vendor copies by hand.
 text.sd source=fba491ef1264c1a2b3071162cf6ea58bdba40947e83fd0e0a8542a361e6912de vendor=fba491ef1264c1a2b3071162cf6ea58bdba40947e83fd0e0a8542a361e6912de
 json.sd source=06f8798cd833b042fa853cdbd3abb0a2aa9db17236abe286984bfa2e5beceaad vendor=06f8798cd833b042fa853cdbd3abb0a2aa9db17236abe286984bfa2e5beceaad
