@@ -19,7 +19,13 @@ pub fn emit_rt_stat(ref em: Buf, ref labels: List[int],
     eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);  // mov rsi,rsp
     eb(ref em, 0xff); eb(ref em, 0x15);                    // call [rip+got]
     let cg = len(em); e32(ref em, 0);
-    add_patch(ref patches, cg, 2, get(ref g_ext_got, "stat"));
+    // x86-64 macOS: the plain "stat" symbol is the legacy INODE32 variant
+    // (mode at +8); stat$INODE64 matches the arm64 layout read below.
+    if g_macos_x64 == 1 {
+      add_patch(ref patches, cg, 2, get(ref g_ext_got, "stat$INODE64"));
+    } else {
+      add_patch(ref patches, cg, 2, get(ref g_ext_got, "stat"));
+    }
     eb(ref em, 0x85); eb(ref em, 0xc0);                    // test eax,eax
     pjcc(ref em, ref patches, 0x85, missing);              // jnz missing
     eb(ref em, 0x0f); eb(ref em, 0xb7); eb(ref em, 0x44);  // movzx eax,[rsp+4]
