@@ -1600,6 +1600,36 @@ fn main() {
     }
     wmode = wmode + 1;
   }
+  if g_windows == 0 && g_macos_arm64 == 0 && g_macos_x64 == 0 &&
+     g_shared == 0 && g_bare == 0 {
+    // No target word: build for this host. The default stays the Linux
+    // ELF on Linux; on macOS a bare invocation used to emit an ELF the
+    // host cannot exec (every tool that invokes seedc bare hit this),
+    // so default to the host Mach-O target there.
+    let ua = List[string]();
+    push(ref ua, "/bin/sh");
+    push(ref ua, "-c");
+    push(ref ua, "uname -s");
+    let host_os = process_capture(ua);
+    if len(host_os) >= 6 && byte_at(host_os, 0) == 68 &&
+       byte_at(host_os, 1) == 97 && byte_at(host_os, 2) == 114 &&
+       byte_at(host_os, 3) == 119 && byte_at(host_os, 4) == 105 &&
+       byte_at(host_os, 5) == 110 {
+      let um = List[string]();
+      push(ref um, "/bin/sh");
+      push(ref um, "-c");
+      push(ref um, "uname -m");
+      let host_arch = process_capture(um);
+      if len(host_arch) >= 3 && byte_at(host_arch, 0) == 97 &&
+         byte_at(host_arch, 1) == 114 && byte_at(host_arch, 2) == 109 {
+        g_macos_arm64 = 1;
+        g_vaddr = VADDR;
+      } else {
+        g_macos_x64 = 1;
+        g_vaddr = 0x10000000;
+      }
+    }
+  }
   if g_shared == 1 {
     g_lib_out = get(ref a, 1);
     lib_compute_soname();
