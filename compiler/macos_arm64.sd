@@ -1777,7 +1777,33 @@ fn ma_syscall_known(n: int) {
     ma_sub_reg(31, 3, 20, 1, 0);
     ma_mov_u64(20, 0x80000, 8);
     ma_csel(3, 3, 20, 1);
+    // The destination sockaddr arrives in Linux layout; build the
+    // Darwin sockaddr_in in the tmp buffer (ma_inet_prepare's shape),
+    // sourced from x8 this time. A NULL destination (connected
+    // send) keeps x4/x5 zeroed via the same cmp.
+    ma_adrp_add_abs(20, ma_sock_tmp());
+    ma_sub_reg(31, 8, 31, 1, 0);        // cmp x8,#0
+    ma_csel(22, 8, 20, 1);              // x22 = dest or tmp (safe to read)
+    ma_mov_u64(21, 16, 8); ma_strb(21, 20, 0);
+    ma_mov_u64(21, 2, 8); ma_strb(21, 20, 1);
+    ma_ldrh(21, 22, 2); ma_strh(21, 20, 2);
+    ma_ldr(21, 22, 4, 4); ma_str(21, 20, 4, 4);
+    ma_mov_u64(21, 0, 8); ma_str(21, 20, 8, 8);
+    ma_csel(4, 20, 31, 1);              // dest present ? tmp : NULL
+    ma_csel(5, 5, 31, 1);               // dest present ? len : 0
     ma_mov_u64(16, 133, 8);
+    ma_svc();
+  } else if n == 45 {   // recvfrom -> Darwin 29
+    // No sockaddr translation: the runtime reads port at +2 and the
+    // IPv4 address at +4 in both layouts, so the Darwin-written
+    // sockaddr_in lands where the Linux-shaped consumer expects.
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_reg(3, 10);
+    ma_mov_reg(4, 8);
+    ma_mov_reg(5, 9);
+    ma_mov_u64(16, 29, 8);
     ma_svc();
   } else if n == 1000 {  // __atomic_fetch_add_4
     ma_e(0xb8e00000 | (6 << 16) | (7 << 5) | 0);   // ldaddal w6,w0,[x7]
