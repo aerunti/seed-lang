@@ -34,6 +34,25 @@ fn ffi_trim(s: string) -> string {
   return s[a .. b];
 }
 
+// True when the Mach-O at path can load for the macOS target being
+// emitted: a fat binary (either slice) or a thin binary of the wanted
+// architecture. Cross builds otherwise happily name the host's own
+// arm64-only dylib for an x86-64 image dyld then refuses to load.
+pub fn ffi_dylib_arch_ok(path: string, want_x64: int) -> int {
+  if !file_exists(path) { return 0; }
+  let b = read_file(path);
+  if len(b) < 8 { return 0; }
+  let magic = (byte_at(b, 0) << 24) | (byte_at(b, 1) << 16) |
+              (byte_at(b, 2) << 8) | byte_at(b, 3);
+  if magic == 0xcafebabe { return 1; }
+  if magic != 0xcffaedfe { return 0; }
+  let cpu = byte_at(b, 4) | (byte_at(b, 5) << 8) |
+            (byte_at(b, 6) << 16) | (byte_at(b, 7) << 24);
+  if want_x64 == 1 && cpu == 0x01000007 { return 1; }
+  if want_x64 == 0 && cpu == 0x0100000c { return 1; }
+  return 0;
+}
+
 pub fn ffi_host_soname(declared: string) -> string {
   if declared != "libsodium.so.23" { return declared; }
   if (g_macos_arm64 == 1 || g_macos_x64 == 1) && g_soname_probed == 0 {
@@ -41,12 +60,18 @@ pub fn ffi_host_soname(declared: string) -> string {
     // never resolve under dyld. Name the Homebrew dylib by absolute
     // path when one is installed (Apple Silicon / Intel prefixes).
     g_soname_probed = 1;
-    if file_exists("/opt/homebrew/lib/libsodium.dylib") {
-      g_soname_found = "/opt/homebrew/lib/libsodium.dylib";
-    } else if file_exists("/usr/local/lib/libsodium.dylib") {
-      g_soname_found = "/usr/local/lib/libsodium.dylib";
-    } else if file_exists(env("HOME") + "/local/lib/libsodium.dylib") {
-      g_soname_found = env("HOME") + "/local/lib/libsodium.dylib";
+    let want_x64 = g_macos_x64;
+    let cands = List[string]();
+    push(ref cands, "/opt/homebrew/lib/libsodium.dylib");
+    push(ref cands, "/usr/local/lib/libsodium.dylib");
+    push(ref cands, env("HOME") + "/local/lib/libsodium.dylib");
+    let ci = 0;
+    while ci < len(cands) {
+      let cand = get(ref cands, ci);
+      if ffi_dylib_arch_ok(cand, want_x64) == 1 && len(g_soname_found) == 0 {
+        g_soname_found = cand;
+      }
+      ci = ci + 1;
     }
     if len(g_soname_found) > 0 {
       print("seedc: host provides " + g_soname_found + "; mapping " +

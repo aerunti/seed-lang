@@ -350,6 +350,23 @@ pub fn compile(src: string, out_path: string) {
     // rt_sigprocmask (14) likewise: io_macos blocks signals through the
     // Linux service number; Darwin answers through sigprocmask.
     ensure_ffi_import("sigprocmask", "libc.so.6");
+    // Darwin has no nanosleep syscall (240 is listxattr); the libSystem
+    // function carries the sleep, __error reports its errno.
+    ensure_ffi_import("nanosleep", "libc.so.6");
+    // __error may already be registered from libSystem.B.dylib by a
+    // library extern (io_macos); ensure_ffi_import would refuse the
+    // second spelling, and either slot binds ordinal 1.
+    let ehi = 0;
+    let ehv = 0;
+    while ehi < len(g_ext_names) {
+      if get(ref g_ext_names, ehi) == "__error" { ehv = 1; }
+      ehi = ehi + 1;
+    }
+    if ehv == 0 { ensure_ffi_import("__error", "libc.so.6"); }
+    // eventfd2's pipe: the raw syscall answers 0 in rax (success), not
+    // the descriptors, so the trampoline calls the libSystem function,
+    // which writes both fds through a pointer.
+    ensure_ffi_import("pipe", "libc.so.6");
     let pfi = 0;
     let pfound = 0;
     while pfi < len(nodes) {
@@ -383,7 +400,8 @@ pub fn compile(src: string, out_path: string) {
     // after eight live ones, which no consumer here approaches).
     g_eventfd_off = len(data);
     kz = 0;
-    while kz < 144 { append_u8(ref data, 0); kz = kz + 1; }
+    while kz < 128 { append_u8(ref data, 255); kz = kz + 1; }
+    while kz < 152 { append_u8(ref data, 0); kz = kz + 1; }
   }
   let ext_i = 0;
   if g_windows == 0 {
@@ -1636,6 +1654,9 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_restore = nlabel(ref labels);
     let l_read = nlabel(ref labels);
     let l_write = nlabel(ref labels);
+    let l_write_scan = nlabel(ref labels);
+    let l_write_found = nlabel(ref labels);
+    let l_write_norm = nlabel(ref labels);
     let l_open = nlabel(ref labels);
     let l_close = nlabel(ref labels);
     let l_fstat = nlabel(ref labels);
@@ -1660,12 +1681,22 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_sigmask = nlabel(ref labels);
     let l_sm_fail = nlabel(ref labels);
     let l_futex_wake = nlabel(ref labels);
-    let l_futex_sleep = nlabel(ref labels);
-    let l_futex_timed = nlabel(ref labels);
+    let l_futex_loop = nlabel(ref labels);
+    let l_futex_slice = nlabel(ref labels);
+    let l_futex_store = nlabel(ref labels);
+    let l_futex_woken = nlabel(ref labels);
+    let l_futex_expired = nlabel(ref labels);
+    let l_futex_dec = nlabel(ref labels);
     let l_futex_changed = nlabel(ref labels);
     let l_eventfd2 = nlabel(ref labels);
     let l_eventfd_fail = nlabel(ref labels);
     let l_nanosleep = nlabel(ref labels);
+    let l_munmap = nlabel(ref labels);
+    let l_kill = nlabel(ref labels);
+    let l_getpid = nlabel(ref labels);
+    let l_sockname = nlabel(ref labels);
+    let l_peername = nlabel(ref labels);
+    let l_shutdown = nlabel(ref labels);
     let l_clock_id = nlabel(ref labels);
     let l_sysdone = nlabel(ref labels);
     let l_fstatat = nlabel(ref labels);
@@ -1758,6 +1789,18 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_eventfd2);
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x23);
     pjcc(ref em, ref patches, 0x84, l_nanosleep);  // cmp eax,35 (nanosleep)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x0b);
+    pjcc(ref em, ref patches, 0x84, l_munmap);     // cmp eax,11 (munmap)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x3e);
+    pjcc(ref em, ref patches, 0x84, l_kill);       // cmp eax,62 (kill)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x27);
+    pjcc(ref em, ref patches, 0x84, l_getpid);     // cmp eax,39 (getpid)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x33);
+    pjcc(ref em, ref patches, 0x84, l_sockname);   // cmp eax,51 (getsockname)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x34);
+    pjcc(ref em, ref patches, 0x84, l_peername);   // cmp eax,52 (getpeername)
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x30);
+    pjcc(ref em, ref patches, 0x84, l_shutdown);   // cmp eax,48 (shutdown)
     eb(ref em, 0x3d); e32(ref em, 262);           // cmp eax,262 (newfstatat)
     pjcc(ref em, ref patches, 0x84, l_fstatat);
     eb(ref em, 0x3d); e32(ref em, 217);           // cmp eax,217 (getdents64)
@@ -1776,6 +1819,25 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_write);
+    // eventfd2 writes go to the pipe read end the caller holds; redirect
+    // to the paired write end from the table, as the arm64 write trap
+    // does. Any other fd falls through unchanged.
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
+    let wt = len(em); e32(ref em, 0);
+    add_patch(ref patches, wt, 2, g_eventfd_off);
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc0);   // xor r8d,r8d
+    bindl(ref em, ref labels, l_write_scan);
+    eb(ref em, 0x42); eb(ref em, 0x39); eb(ref em, 0x3c); eb(ref em, 0x01);
+    pjcc(ref em, ref patches, 0x84, l_write_found);         // cmp [rcx+r8],edi
+    eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x10);
+    eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xf8);
+    e32(ref em, 128);                                       // cmp r8d,128
+    pjcc(ref em, ref patches, 0x82, l_write_scan);          // jb scan
+    pjmp(ref em, ref patches, l_write_norm);
+    bindl(ref em, ref labels, l_write_found);
+    eb(ref em, 0x42); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x01);
+    eb(ref em, 0x08);                                       // mov edi,[rcx+r8+8]
+    bindl(ref em, ref labels, l_write_norm);
     eb(ref em, 0xb8); e32(ref em, 0x02000004);              // write(2) -> 4
     eb(ref em, 0x0f); eb(ref em, 0x05);
     pjmp(ref em, ref patches, l_sysdone);
@@ -2117,31 +2179,96 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_futex);
-    // Darwin has no futex. WAKE answers 0 woken (sleepers poll, and every
-    // caller re-checks its word). WAIT first re-checks the word against
-    // the expected value, exactly like the kernel: a changed word answers
-    // -EAGAIN at once. With a timeout pointer it sleeps that long and
-    // answers -ETIMEDOUT, so sync_park's contract holds; without one it
-    // sleeps 1 ms and answers 0, so the park loops re-check instead of
-    // spinning (join sleeps this way on its finished word).
+    // Darwin has no futex. WAKE answers 0 woken (nobody is woken by the
+    // kernel; sleepers poll). WAIT first re-checks the word against the
+    // expected value, exactly like the kernel: a changed word answers
+    // -EAGAIN at once. Otherwise it sleeps in 1 ms slices, re-checking
+    // the word after each: a changed word answers 0 (woken), an expired
+    // timeout answers -ETIMEDOUT, and no timeout waits until the word
+    // changes. That keeps sync_park's and join's contracts (wake
+    // latency ~1 ms) without a kernel wait queue; __ulock_wake refused
+    // every op form in probes, so polling slices are the honest port.
+    // r12=word, r13d=expected, r14=remaining us, r15d=has timeout.
     eb(ref em, 0x81); eb(ref em, 0xfe); e32(ref em, 129);   // cmp esi,WAKE_PRIVATE
     pjcc(ref em, ref patches, 0x84, l_futex_wake);
     eb(ref em, 0x39); eb(ref em, 0x17);                     // cmp [rdi],edx
     pjcc(ref em, ref patches, 0x85, l_futex_changed);
+    eb(ref em, 0x41); eb(ref em, 0x54);                     // push r12
+    eb(ref em, 0x41); eb(ref em, 0x55);                     // push r13
+    eb(ref em, 0x41); eb(ref em, 0x56);                     // push r14
+    eb(ref em, 0x41); eb(ref em, 0x57);                     // push r15
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xfc);   // mov r12,rdi
+    eb(ref em, 0x41); eb(ref em, 0x89); eb(ref em, 0xd5);   // mov r13d,edx
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xf6);   // xor r14d,r14d
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xff);   // xor r15d,r15d
     eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xd2);   // test r10,r10
-    pjcc(ref em, ref patches, 0x85, l_futex_timed);
-    bindl(ref em, ref labels, l_futex_sleep);
+    pjcc(ref em, ref patches, 0x84, l_futex_loop);
+    eb(ref em, 0x41); eb(ref em, 0xbf); e32(ref em, 1);     // mov r15d,1
+    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x00);
+    eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);
+    e32(ref em, 1000000);                                   // imul r8,[r10].sec,1e6
+    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x4a); eb(ref em, 0x08);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xc1);
+    e32(ref em, 999);                                       // add r9,999
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc8);   // mov rax,r9
+    eb(ref em, 0x31); eb(ref em, 0xd2);                     // xor edx,edx
+    eb(ref em, 0xb9); e32(ref em, 1000);                    // mov ecx,1000
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);   // div rcx
+    eb(ref em, 0x49); eb(ref em, 0x01); eb(ref em, 0xc0);   // add r8,rax
+    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xc6);   // mov r14,r8
+    bindl(ref em, ref labels, l_futex_loop);
+    eb(ref em, 0x45); eb(ref em, 0x39); eb(ref em, 0x2c); eb(ref em, 0x24);
+    pjcc(ref em, ref patches, 0x85, l_futex_woken);         // cmp [r12],r13d
+    eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xff);   // test r15d,r15d
+    pjcc(ref em, ref patches, 0x84, l_futex_slice);
+    eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xf6);   // test r14,r14
+    pjcc(ref em, ref patches, 0x85, l_futex_slice);
+    pjmp(ref em, ref patches, l_futex_expired);
+    bindl(ref em, ref labels, l_futex_slice);
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x04); eb(ref em, 0x24);
     e32(ref em, 0);                                         // tv_sec = 0
-    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-    eb(ref em, 0x08); e32(ref em, 1000000);                 // tv_nsec = 1 ms
+    eb(ref em, 0xb8); e32(ref em, 1000000);                 // mov eax,1 ms in ns
+    eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xff);   // test r15d,r15d
+    pjcc(ref em, ref patches, 0x84, l_futex_store);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfe);
+    e32(ref em, 1000);                                      // cmp r14,1000
+    pjcc(ref em, ref patches, 0x83, l_futex_store);         // jae full slice
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xf0);   // mov rax,r14
+    eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);
+    e32(ref em, 1000);                                      // imul rax,rax,1000
+    bindl(ref em, ref labels, l_futex_store);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+    eb(ref em, 0x08);                                       // mov [rsp+8],rax
     eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,rsp (req)
     eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (rem)
-    eb(ref em, 0xb8); e32(ref em, 0x020000f0);              // mov eax,nanosleep
-    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
+    eb(ref em, 0xff); eb(ref em, 0x15);                     // call [rip+nanosleep]
+    let ns4 = len(em); e32(ref em, 0);
+    add_patch(ref patches, ns4, 2, get(ref g_ext_got, "nanosleep"));
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfe);
+    e32(ref em, 1000);                                      // cmp r14,1000
+    pjcc(ref em, ref patches, 0x82, l_futex_dec);           // jb tail slice
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xee);
+    e32(ref em, 1000);                                      // sub r14,1000
+    pjmp(ref em, ref patches, l_futex_loop);
+    bindl(ref em, ref labels, l_futex_dec);
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xf6);   // xor r14d,r14d
+    pjmp(ref em, ref patches, l_futex_loop);
+    bindl(ref em, ref labels, l_futex_woken);
+    eb(ref em, 0x41); eb(ref em, 0x5f);                     // pop r15
+    eb(ref em, 0x41); eb(ref em, 0x5e);                     // pop r14
+    eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
+    eb(ref em, 0x41); eb(ref em, 0x5c);                     // pop r12
     eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
+    pjmp(ref em, ref patches, l_restore);
+    bindl(ref em, ref labels, l_futex_expired);
+    eb(ref em, 0x41); eb(ref em, 0x5f);
+    eb(ref em, 0x41); eb(ref em, 0x5e);
+    eb(ref em, 0x41); eb(ref em, 0x5d);
+    eb(ref em, 0x41); eb(ref em, 0x5c);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0xffffff92);                                // mov rax,-ETIMEDOUT
     pjmp(ref em, ref patches, l_restore);
     bindl(ref em, ref labels, l_futex_wake);
     eb(ref em, 0x31); eb(ref em, 0xc0);                     // xor eax,eax
@@ -2150,41 +2277,80 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
     e32(ref em, 0xfffffff5);                                // mov rax,-EAGAIN
     pjmp(ref em, ref patches, l_restore);
-    bindl(ref em, ref labels, l_futex_timed);
-    // Sleep the caller's timespec (r10) in one nanosleep, then -ETIMEDOUT.
-    // A wake during the sleep cannot interrupt it (WAKE wakes nobody);
-    // the caller's loop re-checks its word when the timeout answers.
-    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x10);
-    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x00);
-    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x04); eb(ref em, 0x24);
-    eb(ref em, 0x4d); eb(ref em, 0x8b); eb(ref em, 0x42); eb(ref em, 0x08);
-    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
-    eb(ref em, 0x08);                                       // mov [rsp+8],r8
-    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,rsp (req)
-    eb(ref em, 0x31); eb(ref em, 0xf6);                     // xor esi,esi (rem)
-    eb(ref em, 0xb8); e32(ref em, 0x020000f0);              // mov eax,nanosleep
-    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
-    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x10);
-    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0);
-    e32(ref em, 0xffffff92);                                // mov rax,-ETIMEDOUT
-    pjmp(ref em, ref patches, l_restore);
 
-    bindl(ref em, ref labels, l_nanosleep);
-    eb(ref em, 0xb8); e32(ref em, 0x020000f0);              // nanosleep(2) -> 240
+    bindl(ref em, ref labels, l_getpid);
+    eb(ref em, 0xb8); e32(ref em, 0x02000014);              // getpid(2) -> 20
     eb(ref em, 0x0f); eb(ref em, 0x05);
     pjmp(ref em, ref patches, l_sysdone);
 
+    bindl(ref em, ref labels, l_sockname);
+    eb(ref em, 0xb8); e32(ref em, 0x02000020);              // getsockname -> 32
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_peername);
+    eb(ref em, 0xb8); e32(ref em, 0x0200001f);              // getpeername -> 31
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_shutdown);
+    eb(ref em, 0xb8); e32(ref em, 0x02000086);              // shutdown -> 134
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_munmap);
+    eb(ref em, 0xb8); e32(ref em, 0x02000049);              // munmap(2) -> 73
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_kill);
+    eb(ref em, 0xb8); e32(ref em, 0x02000025);              // kill(2) -> 37
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_nanosleep);
+    // Linux nanosleep(req, rem) -> 0 / -errno (rem filled on EINTR).
+    // Darwin answers through the libSystem function: 0 / -1 with the
+    // errno in __error(). rdi/rsi already hold req/rem.
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
+    eb(ref em, 0xff); eb(ref em, 0x15);                     // call [rip+nanosleep]
+    let ns3 = len(em); e32(ref em, 0);
+    add_patch(ref patches, ns3, 2, get(ref g_ext_got, "nanosleep"));
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);   // test rax,rax
+    pjcc(ref em, ref patches, 0x84, l_restore);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
+    eb(ref em, 0xff); eb(ref em, 0x15);                     // call [rip+__error]
+    let er3 = len(em); e32(ref em, 0);
+    add_patch(ref patches, er3, 2, get(ref g_ext_got, "__error"));
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
+    eb(ref em, 0x8b); eb(ref em, 0x00);                     // mov eax,[rax]
+    eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xd8);   // neg rax
+    pjmp(ref em, ref patches, l_restore);
+
     bindl(ref em, ref labels, l_eventfd2);
-    // eventfd2 -> a non-blocking pipe, as on the arm64 writer: Darwin pipe
-    // (42) hands back read fd in rax and write fd in rdx; the pair is kept
-    // in the static table and the read end is returned.
+    // eventfd2 -> a non-blocking pipe, as on the arm64 writer: the
+    // libSystem pipe() fills two descriptors on the stack (the raw
+    // syscall answers 0 in rax, descriptors nowhere useful); the pair
+    // is kept in the static table and the read end is returned.
     eb(ref em, 0x41); eb(ref em, 0x54);                     // push r12
     eb(ref em, 0x41); eb(ref em, 0x55);                     // push r13
-    eb(ref em, 0xb8); e32(ref em, 0x0200002a);              // mov eax,pipe(42)
-    eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
-    pjcc(ref em, ref patches, 0x72, l_eventfd_fail);        // jc failed
-    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc4);   // mov r12,rax
-    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd5);   // mov r13,rdx
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
+    let et = len(em); e32(ref em, 0);
+    add_patch(ref patches, et, 2, g_eventfd_off);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb9);
+    e32(ref em, 144);                                       // lea rdi,[rcx+144]
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 0x08);
+    eb(ref em, 0xff); eb(ref em, 0x15);                     // call [rip+pipe]
+    let pp = len(em); e32(ref em, 0);
+    add_patch(ref patches, pp, 2, get(ref g_ext_got, "pipe"));
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);   // test rax,rax
+    pjcc(ref em, ref patches, 0x85, l_eventfd_fail);
+    eb(ref em, 0x44); eb(ref em, 0x8b); eb(ref em, 0xa1);
+    e32(ref em, 144);                                       // mov r12d,[rcx+144]
+    eb(ref em, 0x44); eb(ref em, 0x8b); eb(ref em, 0xa9);
+    e32(ref em, 148);                                       // mov r13d,[rcx+148]
     eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
     let et = len(em); e32(ref em, 0);
     add_patch(ref patches, et, 2, g_eventfd_off);
@@ -2193,21 +2359,28 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc0);   // inc rax
     eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x81);
     e32(ref em, 128);                                       // mov [rcx+128],rax
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0);   // mov r8,rax
     eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 0x07);
     eb(ref em, 0x49); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 0x04);
     eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc1);   // add rcx,r8
     eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x21);   // mov [rcx],r12
     eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x69); eb(ref em, 0x08);
-    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,r12
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe7);   // mov rdi,r12
     eb(ref em, 0xbe); e32(ref em, 4);                       // mov esi,F_SETFL
     eb(ref em, 0xba); e32(ref em, 4);                       // mov edx,O_NONBLOCK
     eb(ref em, 0xb8); e32(ref em, 0x0200005c);              // mov eax,fcntl(92)
     eb(ref em, 0x0f); eb(ref em, 0x05);                     // syscall
-    eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xe0);   // mov rax,r12
+    // A raw syscall must not be trusted to preserve r12 (Rosetta does
+    // not); reload the read descriptor from the table buffer.
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
+    let et2 = len(em); e32(ref em, 0);
+    add_patch(ref patches, et2, 2, g_eventfd_off);
+    eb(ref em, 0x8b); eb(ref em, 0x81); e32(ref em, 144);   // mov eax,[rcx+144]
     eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
     eb(ref em, 0x41); eb(ref em, 0x5c);                     // pop r12
     pjmp(ref em, ref patches, l_restore);
     bindl(ref em, ref labels, l_eventfd_fail);
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
     eb(ref em, 0x41); eb(ref em, 0x5d);                     // pop r13
     eb(ref em, 0x41); eb(ref em, 0x5c);                     // pop r12
     pjmp(ref em, ref patches, l_sysdone);
