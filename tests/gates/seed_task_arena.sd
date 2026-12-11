@@ -252,6 +252,7 @@ fn compile_probe(srcname: string, elf: string, errf: string) -> bool {
             " 2>" + q(errf);
   if run_secs(cmd, 120) != 0 { return false; }
   chmod_x(elf);
+  run_sh("codesign --force --sign - " + q(elf) + " >/dev/null 2>&1");
   return true;
 }
 

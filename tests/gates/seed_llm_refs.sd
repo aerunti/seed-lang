@@ -251,6 +251,7 @@ fn main() {
         G_FAIL = 1;
       } else {
         chmod_x(bin);
+        run_secs("codesign --force --sign - " + q(bin) + " >/dev/null 2>&1", 60);
         let run_dir = G_TMP + "/" + task + ".run";
         let files = dir_entries(tdir);
         let fi = 0;

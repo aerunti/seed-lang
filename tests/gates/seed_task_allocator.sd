@@ -340,6 +340,7 @@ fn build_variant(variant: string) {
     fatal(variant + " compiler BUILD emitted stderr");
   }
   chmod_x(G_TMP + "/" + variant + "/compiler");
+  run_sh("codesign --force --sign - " + q(G_TMP + "/" + variant + "/compiler") + " >/dev/null 2>&1");
 }
 
 fn compile_variant(variant: string, fixture: string) {
@@ -357,6 +358,7 @@ fn compile_variant(variant: string, fixture: string) {
     fatal(variant + " " + fixture + " COMPILE emitted stderr");
   }
   chmod_x(G_TMP + "/" + variant + "/" + fixture + ".elf");
+  run_sh("codesign --force --sign - " + q(G_TMP + "/" + variant + "/" + fixture + ".elf") + " >/dev/null 2>&1");
 }
 
 fn run_case(variant: string, fixture: string, expected: string) {
