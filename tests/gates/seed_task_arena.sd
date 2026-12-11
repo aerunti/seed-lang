@@ -243,6 +243,7 @@ fn build_compiler(src: string, out: string) -> bool {
     return false;
   }
   chmod_x(out);
+  run_sh("codesign --force --sign - " + q(out) + " >/dev/null 2>&1");
   return true;
 }
 

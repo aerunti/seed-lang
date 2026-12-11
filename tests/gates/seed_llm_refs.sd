@@ -230,6 +230,7 @@ fn main() {
     exit(1);
   }
   chmod_x(seedc);
+  run_secs("codesign --force --sign - " + q(seedc) + " >/dev/null 2>&1", 60);
 
   let tasks_root = G_ROOT + "/tests/llm/tasks";
   let entries = dir_entries(tasks_root);

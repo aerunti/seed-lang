@@ -10,10 +10,13 @@
 // needlessly slow and shallow-stacked for gates that compile the
 // compiler itself or thousands of probes. Linux-only gates stay
 // off this runner with reasons: runtime-limits (ptrace tracer),
-// mutation and seed0-diff (ELF byte comparison), seedc-io (seccomp
-// fault wrapper), ffi (ELF shared-object build; macos-*-ffi is the
-// Mach-O equivalent), symbols/install-check/codegen-* (ELF header
-// and byte-pattern checks). docs/PLATFORMS.md records the matrix.
+// arena-reclaim (ELF write tracer), mutation and seed0-diff (ELF
+// byte comparison), seedc-io (seccomp fault wrapper), ffi (ELF
+// shared-object build; macos-*-ffi is the Mach-O equivalent),
+// symbols/install-check/codegen-* (ELF header and byte-pattern
+// checks). tasks-threads and parallel-for assert parallel speedup,
+// so they run only on macos-x86-64 (arm64 tasks are cooperative).
+// docs/PLATFORMS.md records the matrix.
 //
 // Env: SEED_ROOT, SEED_MACOS_TARGET.
 import "../../tools/seed/vendor/process.sd";
@@ -355,8 +358,6 @@ fn main() {
   ensure_tool("seed_surface_coverage", "tests/gates/surface_coverage.sd",
               shim);
   ensure_tool("seed_limits", "tests/gates/seed_limits.sd", shim);
-  ensure_tool("seed_arena_reclaim", "tests/gates/seed_arena_reclaim.sd",
-              shim);
   ensure_tool("seed_task_arena", "tests/gates/seed_task_arena.sd", shim);
   ensure_tool("seed_task_allocator", "tests/gates/seed_task_allocator.sd",
               shim);
@@ -364,8 +365,10 @@ fn main() {
     ensure_tool("seed_tasks_threads", "tests/gates/seed_tasks_threads.sd",
                 shim);
   }
-  ensure_tool("seed_parallel_for", "tests/gates/seed_parallel_for.sd",
-              shim);
+  if G_TARGET == "macos-x86-64" {
+    ensure_tool("seed_parallel_for", "tests/gates/seed_parallel_for.sd",
+                shim);
+  }
   ensure_tool("seed_beginner_kit", "tests/gates/seed_beginner_kit.sd",
               shim);
   ensure_tool("seed_frameless", "tests/gates/seed_frameless.sd", shim);
@@ -383,7 +386,6 @@ fn main() {
   run_gate("diagnostics", q(G_ROOT + "/.build/seed_diagnostics"));
   run_gate("parked", q(G_ROOT + "/.build/seed_parked"));
   run_gate("limits", q(G_ROOT + "/.build/seed_limits"));
-  run_gate("arena-reclaim", q(G_ROOT + "/.build/seed_arena_reclaim"));
   run_gate("task-arena", q(G_ROOT + "/.build/seed_task_arena"));
   run_gate("task-allocator", q(G_ROOT + "/.build/seed_task_allocator"));
   if G_TARGET == "macos-x86-64" {
@@ -391,7 +393,11 @@ fn main() {
   } else {
     print("broad-macos: skip - tasks-threads (arm64 runs tasks cooperatively; no parallel speedup to measure)");
   }
-  run_gate("parallel-for", q(G_ROOT + "/.build/seed_parallel_for"));
+  if G_TARGET == "macos-x86-64" {
+    run_gate("parallel-for", q(G_ROOT + "/.build/seed_parallel_for"));
+  } else {
+    print("broad-macos: skip - parallel-for (arm64 runs blocks cooperatively; no parallel speedup to measure)");
+  }
   run_gate("beginner-kit", q(G_ROOT + "/.build/seed_beginner_kit"));
   run_gate("frameless", q(G_ROOT + "/.build/seed_frameless"));
   run_gate("llm-refs", q(G_ROOT + "/.build/seed_llm_refs"));

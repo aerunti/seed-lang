@@ -222,6 +222,7 @@ fn main() {
     remove_tree(G_TMP);
     exit(1);
   }
+  run_sh("codesign --force --sign - " + q(s1 + "/first") + " >/dev/null 2>&1");
   chmod_x(s1 + "/first");
   let got = trim(cap_sh(q(s1 + "/first") + " 2>&1"));
   if got != "hello world" {

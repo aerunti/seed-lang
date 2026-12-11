@@ -100,6 +100,10 @@ fn main() {
   if sh_run("test -x " + q(G_ART)) != 0 {
     die("native-compiler: the build produced no executable");
   }
+  if os == "Darwin" && arch == "arm64" {
+    // seedbuild does not sign; unsigned arm64 Mach-O is killed at exec.
+    sh_run("codesign --force --sign - " + q(G_ART) + " >/dev/null 2>&1");
+  }
   note("native-compiler: built from compiler/seedc.sd");
   print(G_ART);
 }
