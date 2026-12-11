@@ -2035,6 +2035,11 @@ fn ma_syscall_known(n: int) {
     ma_e(0xf100001f);           // cmp x0,#0
     ma_mov_u64(MA_T1, 0 - 5, 8);
     ma_csel(0, MA_T0, MA_T1, 0); // x0 = x0==0 ? len : -EIO
+    // The translate epilogue negates x0 unless carry is clear (the
+    // svc convention); the cmp above set it, so restore the svc's
+    // success carry: subs xzr,xzr,#1 borrows, clearing C, and the
+    // already-signed -EIO then passes through unnegated.
+    ma_e(0xf10003ff);           // subs xzr,xzr,#1 (C=0)
   } else if n == 57 {  // fork
     ma_mov_u64(16, 2, 8);
     ma_svc();
