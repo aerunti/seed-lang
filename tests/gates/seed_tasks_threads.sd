@@ -323,7 +323,7 @@ fn main() {
   if len(G_TMP) == 0 { fatal("tasks-threads: FAIL — cannot create a temporary directory"); }
   find_timeout();
 
-  let ncpu = to_int(trim(cap_sh("nproc 2>/dev/null || echo 1")), 1);
+  let ncpu = to_int(trim(cap_sh("nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1")), 1);
   if ncpu < 2 {
     fatal("tasks-threads: FAIL — needs at least 2 CPUs to observe a speedup (have " +
           str(ncpu) + ")");
