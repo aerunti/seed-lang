@@ -572,6 +572,14 @@ fn win_main() {
     w_errln("shared-lib: seedc not found: " + seedc_given);
     exit(1);
   }
+  // w_run_seedc chdirs into the work dir, so a relative seedc path (the
+  // documented plain seed_gates invocation passes ./.build/seedc.exe via
+  // G_ROOT=".") would stop resolving there; absolutize against cwd first.
+  if !starts(G_WSEEDC, "/") && !contains(G_WSEEDC, ":/") {
+    let rel = G_WSEEDC;
+    if starts(rel, "./") { rel = rel[2 .. len(rel)]; }
+    G_WSEEDC = w_slash(cwd()) + "/" + rel;
+  }
 
   if len(work_arg) > 0 {
     G_WWORK = w_slash(work_arg);
