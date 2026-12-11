@@ -1692,6 +1692,25 @@ fn ma_syscall_known(n: int) {
     ma_mov_u64(MA_T1, 0x100000, 8);
     ma_csel(MA_T0, MA_T1, 31, 1);
     ma_orr_reg(1, 1, MA_T0, 0);
+    // EXCL/NOFOLLOW/CLOEXEC were missing: the beneath root open passes
+    // O_CLOEXEC|O_DIRECTORY, and the raw Linux CLOEXEC bit landed as
+    // Darwin O_DIRECTORY while the translated DIRECTORY bit landed
+    // as O_SYMLINK, so the root open failed io error on arm64.
+    ma_mov_u64(MA_T0, 128, 8);
+    ma_ands_reg(MA_T0, 6, MA_T0);
+    ma_mov_u64(MA_T1, 0x800, 8);
+    ma_csel(MA_T0, MA_T1, 31, 1);
+    ma_orr_reg(1, 1, MA_T0, 0);
+    ma_mov_u64(MA_T0, 131072, 8);
+    ma_ands_reg(MA_T0, 6, MA_T0);
+    ma_mov_u64(MA_T1, 0x100, 8);
+    ma_csel(MA_T0, MA_T1, 31, 1);
+    ma_orr_reg(1, 1, MA_T0, 0);
+    ma_mov_u64(MA_T0, 524288, 8);
+    ma_ands_reg(MA_T0, 6, MA_T0);
+    ma_mov_u64(MA_T1, 0x1000000, 8);
+    ma_csel(MA_T0, MA_T1, 31, 1);
+    ma_orr_reg(1, 1, MA_T0, 0);
     ma_mov_reg(2, 2);
     ma_mov_u64(16, 5, 8);
     ma_svc();
