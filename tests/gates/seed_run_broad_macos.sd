@@ -352,7 +352,8 @@ fn main() {
                  " SEED_RUNNER=" + q(G_ROOT + "/.build/seed_run") +
                  " SEED_TEST_RUNNER=" + q(G_ROOT + "/.build/seed_test") +
                  " SEED_DOC_TOOL=" + q(G_ROOT + "/tools/seed_doc.sd") +
-                 " PATH=" + q(G_TMP + "/bin:" + old_path) + " ";
+                 " PATH=" + q(G_TMP + "/bin:" + old_path + ":" +
+                             env("HOME") + "/local/bin") + " ";
 
   ensure_tool("seed_truncation", "tests/gates/seed_truncation.sd", shim);
   ensure_tool("seed_intersections", "tests/gates/seed_intersections.sd",
