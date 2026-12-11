@@ -1649,6 +1649,9 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_restore = nlabel(ref labels);
     let l_read = nlabel(ref labels);
     let l_write = nlabel(ref labels);
+    let l_write_scan = nlabel(ref labels);
+    let l_write_found = nlabel(ref labels);
+    let l_write_norm = nlabel(ref labels);
     let l_open = nlabel(ref labels);
     let l_close = nlabel(ref labels);
     let l_fstat = nlabel(ref labels);
@@ -1811,6 +1814,25 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_sysdone);
 
     bindl(ref em, ref labels, l_write);
+    // eventfd2 writes go to the pipe read end the caller holds; redirect
+    // to the paired write end from the table, as the arm64 write trap
+    // does. Any other fd falls through unchanged.
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
+    let wt = len(em); e32(ref em, 0);
+    add_patch(ref patches, wt, 2, g_eventfd_off);
+    eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xc0);   // xor r8d,r8d
+    bindl(ref em, ref labels, l_write_scan);
+    eb(ref em, 0x42); eb(ref em, 0x39); eb(ref em, 0x3c); eb(ref em, 0x01);
+    pjcc(ref em, ref patches, 0x84, l_write_found);         // cmp [rcx+r8],edi
+    eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x10);
+    eb(ref em, 0x41); eb(ref em, 0x81); eb(ref em, 0xf8);
+    e32(ref em, 128);                                       // cmp r8d,128
+    pjcc(ref em, ref patches, 0x82, l_write_scan);          // jb scan
+    pjmp(ref em, ref patches, l_write_norm);
+    bindl(ref em, ref labels, l_write_found);
+    eb(ref em, 0x42); eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x01);
+    eb(ref em, 0x08);                                       // mov edi,[rcx+r8+8]
+    bindl(ref em, ref labels, l_write_norm);
     eb(ref em, 0xb8); e32(ref em, 0x02000004);              // write(2) -> 4
     eb(ref em, 0x0f); eb(ref em, 0x05);
     pjmp(ref em, ref patches, l_sysdone);
