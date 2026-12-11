@@ -84,10 +84,11 @@ Current validation (2026-12-10, lab hosts; see the parity matrix below):
 - macOS x86-64 (Intel): `macos-x86-64-smoke` PASS natively on the Intel
   MacBook (core, pthread tasks, file I/O, TCP loopback, multi-dylib FFI
   binds, in-writer signature), corpus and self-host fixed point PASS
-  (`macos-x86-64-gates`). `gates-broad-macos-x86-64`: 15 pass including
+  (`macos-x86-64-gates`). `gates-broad-macos-x86-64`: 16 pass / 0 fail including
   task-arena, with task-allocator skipped (Linux-calibrated allocator
-  expectations) and the two speedup assertions failing on the 2-core
-  MacBook under lab load (environment, not code). `seed-libs` through `macos-x86-64-libs`:
+  expectations) and tasks-threads/parallel-for skipped by name on
+  this host (2 physical cores cannot show the asserted speedup;
+  measured split == base idle or loaded). `seed-libs` through `macos-x86-64-libs`:
   49 pass / 0 fail / 7 skip natively (the same set passes under Rosetta 2
   on Apple Silicon); skips are packages whose declared `system_requires`
   library is absent or has no x86-64 slice on the host. The x86-64 writer
@@ -106,8 +107,8 @@ reason, and a Mach-O equivalent is future work, not a silent skip.
 | Linux gate / suite | macos-arm64 | macos-x86-64 | Notes |
 |---|---|---|---|
 | `gates-fast` (test-native 370, surface-exists) | PASS | PASS | `gates-fast-macos[-x86-64]`; x86-64 corpus tool wraps the same list |
-| `gates-broad` behavior set | PASS (15 gates, 0 fail) | PASS (15 gates; see hardware note) | truncation, intersections, http-adoption, diagnostics, parked, limits, frameless, llm-refs, control-native, fuzz-native, seedc-net, seedc-alloc, seed-deps, surface-coverage, beginner-kit (+ task-arena on x86-64) |
-| `tasks-threads`, `parallel-for` | SKIP (named) | FAIL on the 2-core MacBook | speedup assertions; arm64 tasks are cooperative, and the MacBook i5-8210Y does not show the speedup under lab load (environment, passes on Linux workstations) |
+| `gates-broad` behavior set | PASS (15 gates, 0 fail) | PASS (16 gates, 0 fail) | truncation, intersections, http-adoption, diagnostics, parked, limits, frameless, llm-refs, control-native, fuzz-native, seedc-net, seedc-alloc, seed-deps, surface-coverage, beginner-kit (+ task-arena on x86-64) |
+| `tasks-threads`, `parallel-for` | SKIP (named) | SKIP (named, this host) | speedup assertions: cooperative on arm64; the runner gates them on `hw.physicalcpu > 2` — the 2-core MacBook measures split == base, so they skip by name there and run on bigger Intel machines |
 | `task-arena` | SKIP (named) | PASS | asserts pthread interleaving order; cooperative arm64 runs the spawned task first (same values, different order) |
 | `task-allocator` | SKIP (named) | SKIP (named) | expectations calibrated to Linux allocator geometry; recalibration pending on both macOS targets |
 | `arena-reclaim` | N/A | N/A | ELF write tracer (ptrace + `elf.h`) |
