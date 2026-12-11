@@ -93,7 +93,8 @@ fn main() {
   let root = env("SEED_LANG_ROOT");
   if len(root) == 0 { root = env("SEED_ROOT"); }
   if len(root) == 0 { root = "."; }
-  if !file_exists(root + "/compiler/seedc.sd") {
+  if !file_exists(root + "/compiler/seedc.sd") &&
+     len(env("SEED_NATIVE_SEEDC")) == 0 {
     errln("macos-seedc: cannot find the seed-lang checkout (set SEED_LANG_ROOT)");
     exit(1);
   }
@@ -108,7 +109,8 @@ fn main() {
       seed0 = cand2;
     }
   }
-  if len(seed0) == 0 || !file_exists(seed0) {
+  let native0 = env("SEED_NATIVE_SEEDC");
+  if len(native0) == 0 && (len(seed0) == 0 || !file_exists(seed0)) {
     errln("macos-seedc: cannot find seed0 (set SEED_MACOS_SEED0)");
     exit(1);
   }
@@ -143,8 +145,18 @@ fn main() {
     if len(target) == 0 { target = "macos-arm64"; }
   }
 
-  let cmd = q(seed0) + " " + q(root + "/compiler/seedc.sd") + " -- " +
-            q(src) + " " + q(out) + " " + q(target);
+  // SEED_NATIVE_SEEDC: delegate compilation to a host seedc binary
+  // (built from this same source) instead of interpreting seedc.sd
+  // under seed0 per probe; the ad-hoc signing below still happens
+  // here, which is the shim's whole remaining job on arm64.
+  let native = env("SEED_NATIVE_SEEDC");
+  let cmd = "";
+  if len(native) > 0 && file_exists(native) {
+    cmd = q(native) + " " + q(src) + " " + q(out) + " " + q(target);
+  } else {
+    cmd = q(seed0) + " " + q(root + "/compiler/seedc.sd") + " -- " +
+          q(src) + " " + q(out) + " " + q(target);
+  }
   let rc = run_sh(cmd);
   if rc != 0 { exit(rc); }
   if target == "macos-arm64" && run_sh("test -s " + q(out)) == 0 {

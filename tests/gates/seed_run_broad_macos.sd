@@ -303,14 +303,18 @@ fn main() {
   if G_TARGET == "macos-x86-64" { shim_name = "macos_seedc_x86_64"; }
   let shim = G_ROOT + "/.build/" + shim_name;
   let native_seedc = G_ROOT + "/.build/seedc";
+  let native_env = "";
   if file_exists(native_seedc) {
     // The host seedc is built from this same source and accepts the
     // gate target word; it is orders of magnitude faster than seed0
     // interpreting seedc.sd per probe, and its stack depth matches
-    // the compiler the limits gate measures.
-    shim = native_seedc;
-    print("broad-macos: using native seedc " + shim);
-  } else if !file_exists(shim) {
+    // the compiler the limits gate measures. The shim stays in
+    // front to ad-hoc sign arm64 output (unsigned Mach-O is killed
+    // at exec), delegating the actual compile via SEED_NATIVE_SEEDC.
+    native_env = " SEED_NATIVE_SEEDC=" + q(native_seedc);
+    print("broad-macos: using native seedc " + native_seedc);
+  }
+  if !file_exists(shim) {
     run_sh("mkdir -p " + q(G_ROOT + "/.build"));
     let shim_cmd = "cd " + q(G_ROOT) + " && " + q(seed0) + " " +
                    q(G_ROOT + "/compiler/seedc.sd") + " -- " +
@@ -330,6 +334,7 @@ fn main() {
   G_ENV_PREFIX = "SEED_ROOT=" + q(G_ROOT) +
                  " SEED_LANG_ROOT=" + q(G_ROOT) +
                  " SEED_MACOS_SEED0=" + q(seed0) +
+                 native_env +
                  " SEEDC=" + q(shim) +
                  " SEEDC_BIN=" + q(shim) +
                  " SEED_MACOS_TARGET=" + q(G_TARGET) +
