@@ -2039,7 +2039,7 @@ fn ma_syscall_known(n: int) {
     // svc convention); the cmp above set it, so restore the svc's
     // success carry: subs xzr,xzr,#1 borrows, clearing C, and the
     // already-signed -EIO then passes through unnegated.
-    ma_e(0xf10003ff);           // subs xzr,xzr,#1 (C=0)
+    ma_e(0xf10007ff);           // subs xzr,xzr,#1 (C=0)
   } else if n == 57 {  // fork
     ma_mov_u64(16, 2, 8);
     ma_svc();
