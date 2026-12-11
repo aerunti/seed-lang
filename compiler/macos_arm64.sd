@@ -1714,12 +1714,13 @@ fn ma_syscall_known(n: int) {
     ma_mov_reg(2, 2);
     ma_mov_u64(16, 5, 8);
     ma_svc();
-  } else if n == 5 {    // fstat: copy st_size to the Linux offset
+  } else if n == 5 {    // fstat: copy st_mode/st_size to the Linux offsets
     ma_mov_reg(0, 7);
     ma_mov_reg(1, 6);
     ma_mov_u64(16, 339, 8);
     ma_svc();
     ma_ldr(6, 31, 32, 8);
+    ma_ldrh(21, 6, 4); ma_strh(21, 6, 24);   // Darwin st_mode +4 -> Linux +24
     ma_ldr(9, 6, 0x60, 8);
     ma_str(9, 6, 0x30, 8);
   } else if n == 7 {    // poll
