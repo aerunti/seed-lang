@@ -416,7 +416,7 @@ fn main() {
   if !mutate_desk(G_ROOT + "/compiler/cg_io_tasks.sd",
                   G_TMP + "/mut/compiler/cg_io_tasks.sd",
                   "desk_st_zero(ref em, 16)",
-                  "if g_macos_x64 == 1 { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x85); e32(ref em, 16); e32(ref em, 1); } else { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 16); e32(ref em, 1); }",
+                  "if g_macos_x64 == 1 { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x85); e32(ref em, 16); e32(ref em, 1); } else { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 16); e32(ref em, 1); } eb(ref em, 0x90)",
                   "// growable (no mmap growth)") {
     errln("task-arena: FAIL — could not write the mutant");
     remove_tree(G_TMP);
@@ -445,7 +445,7 @@ fn main() {
   if !mutate_desk(G_ROOT + "/compiler/cg_io_tasks.sd",
                   G_TMP + "/mut2/compiler/cg_io_tasks.sd",
                   "desk_st_zero(ref em, 24)",
-                  "if g_macos_x64 == 1 { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x85); e32(ref em, 24); e32(ref em, 1); } else { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); e32(ref em, 1); }",
+                  "if g_macos_x64 == 1 { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x85); e32(ref em, 24); e32(ref em, 1); } else { eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); e32(ref em, 1); } eb(ref em, 0x90)",
                   "// live") {
     errln("task-arena: FAIL — could not write the second mutant");
     remove_tree(G_TMP);
