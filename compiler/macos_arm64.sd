@@ -3666,14 +3666,34 @@ fn ma_sock_tmp() -> int {
 }
 
 fn ma_inet_prepare() {
+  // Build the Darwin sockaddr in the tmp buffer from the Linux-layout
+  // one in x6. The layouts agree from the port on (offset 2) through
+  // the address and scope id, so copy all 28 bytes verbatim (the
+  // caller buffer is a full stack frame; bytes past a 16-byte v4
+  // sockaddr are ignored under a 16-byte sa_len), then patch the
+  // length/family bytes and the length argument by family: v4 gets
+  // (16, AF_INET=2, len 16), v6 gets (28, AF_INET6=30, len 28).
+  // Previously only the v4 shape was built, so every v6 connect/bind
+  // went out as a mangled v4 address.
   ma_adrp_add_abs(20, ma_sock_tmp());
-  ma_mov_u64(21, 16, 8); ma_strb(21, 20, 0);
-  ma_mov_u64(21, 2, 8); ma_strb(21, 20, 1);
-  ma_ldrh(21, 6, 2); ma_strh(21, 20, 2);
-  ma_ldr(21, 6, 4, 4); ma_str(21, 20, 4, 4);
-  ma_mov_u64(21, 0, 8); ma_str(21, 20, 8, 8);
+  ma_ldr(21, 6, 0, 8); ma_str(21, 20, 0, 8);
+  ma_ldr(21, 6, 8, 8); ma_str(21, 20, 8, 8);
+  ma_ldr(21, 6, 16, 8); ma_str(21, 20, 16, 8);
+  ma_ldr(21, 6, 24, 4); ma_str(21, 20, 24, 4);
+  ma_ldrh(21, 6, 0);
+  ma_mov_u64(22, 10, 8);
+  ma_sub_reg(31, 21, 22, 1, 0);       // cmp family, AF_INET6 (flags survive the movs below)
+  ma_mov_u64(21, 16, 8);
+  ma_mov_u64(22, 28, 8);
+  ma_csel(21, 22, 21, 0);             // len byte: 28 or 16
+  ma_strb(21, 20, 0);
+  ma_mov_u64(21, 16, 8);
+  ma_csel(2, 22, 21, 0);              // x2 = sa_len
+  ma_mov_u64(21, 2, 8);
+  ma_mov_u64(22, 30, 8);
+  ma_csel(21, 22, 21, 0);             // family byte: 30 or 2
+  ma_strb(21, 20, 1);
   ma_mov_reg(1, 20);
-  ma_mov_u64(2, 16, 8);
 }
 
 fn ma_eventfd_base() -> int {
