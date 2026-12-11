@@ -3,7 +3,7 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
-## Unreleased
+## [0.1.7-alpha] - 2026-12-11
 
 ### Added
 
@@ -25,6 +25,10 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Changed
 
+- 2026-12-11: repository layout: gate programs moved from `tools/seed/` to
+  `tests/gates/`, maintainer release jobs to `scripts/release/`, and the
+  comparative/LLM/devtime harnesses to the sibling `seed-bench` tree;
+  `tools/seed/` keeps only the shipped product and the vendored libraries.
 - 2026-12-10: `seed_generate_libs` refuses a directory with sources and no
   `seed.toml` (ed25519 had shipped invisible to the catalog).
 - 2026-12-10: seed-libs `json`: `json_parse_into` is the safe default
