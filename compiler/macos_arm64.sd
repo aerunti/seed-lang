@@ -2023,10 +2023,17 @@ fn ma_syscall_known(n: int) {
     ma_mov_u64(16, 48, 8);
     ma_svc();
   } else if n == 318 {  // getrandom -> getentropy (one record per call)
+    // The walker expects a byte count (or -errno); getentropy answers
+    // 0/-1, so convert: success -> len, failure -> -EIO. Without this,
+    // net_random_u16 (and every other exact-length consumer) always
+    // saw a short read on arm64.
     ma_mov_reg(0, 7);
     ma_mov_reg(1, 6);
     ma_mov_u64(16, 500, 8);
     ma_svc();
+    ma_e(0xf100001f);           // cmp x0,#0
+    ma_mov_u64(MA_T1, 0 - 5, 8);
+    ma_csel(0, 1, MA_T1, 0);    // x0 = x0==0 ? len : -EIO
   } else if n == 57 {  // fork
     ma_mov_u64(16, 2, 8);
     ma_svc();
