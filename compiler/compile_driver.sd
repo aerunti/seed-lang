@@ -396,6 +396,7 @@ pub fn compile(src: string, out_path: string) {
     // after eight live ones, which no consumer here approaches).
     g_eventfd_off = len(data);
     kz = 0;
+    while kz < 128 { append_u8(ref data, 255); kz = kz + 1; }
     while kz < 144 { append_u8(ref data, 0); kz = kz + 1; }
   }
   let ext_i = 0;
@@ -2342,6 +2343,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc0);   // inc rax
     eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x81);
     e32(ref em, 128);                                       // mov [rcx+128],rax
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0);   // mov r8,rax
     eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xe0); eb(ref em, 0x07);
     eb(ref em, 0x49); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 0x04);
     eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc1);   // add rcx,r8
