@@ -2347,6 +2347,12 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 0x08);
     eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);   // test rax,rax
     pjcc(ref em, ref patches, 0x85, l_eventfd_fail);
+    // rcx is caller-saved: pipe() clobbered it, so re-leased the table
+    // before loading the pair (under Rosetta it happened to survive,
+    // on native Intel it did not, and fcntl then ran on garbage).
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x0d);   // lea rcx,[rip+tbl]
+    let et3 = len(em); e32(ref em, 0);
+    add_patch(ref patches, et3, 2, g_eventfd_off);
     eb(ref em, 0x44); eb(ref em, 0x8b); eb(ref em, 0xa1);
     e32(ref em, 144);                                       // mov r12d,[rcx+144]
     eb(ref em, 0x44); eb(ref em, 0x8b); eb(ref em, 0xa9);
