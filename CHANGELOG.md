@@ -42,6 +42,23 @@ All notable changes to Seed are recorded here. The project is alpha; the
   looked for the removed `run-tests.sh` and silently skipped); the Makefile
   replaced 83 copy-pasted tool rules with one pattern rule (1041 -> 558
   lines).
+- `compiler/checker.sd` and `compiler/runtime.sd` split by job into
+  `ck_*.sd`, `rt_*.sd`, `emit_boot_image.sd`, `ffi_image.sd` and
+  `compile_driver.sd` (82 helpers became `pub` across the new module
+  boundary). Corpus goldens unchanged; self-host fixed point holds.
+- Boot MMIO window is best-effort on hosted targets (bare metal keeps the
+  hard failure): programs using `peek`/`poke` no longer abort on kernels
+  with `mmap_min_addr` above 0x1000. One bootstrap corpus golden
+  re-recorded (`06_unsafe_mmio`).
+- Project build publish is temp-file + rename, so rebuilding over a
+  running binary no longer fails with ETXTBSY.
+- Removed the Hugo site tree (`site/`) and its workflow by maintainer
+  decision; the canonical site is the workspace Seed server. Site
+  generator tools remain for that server.
+- `seed-libs`: the nine Postgres variant packages merged into `postgres`
+  (`postgres_ffi`, `pg_migrations`, `pg_migrations_libpq` modules),
+  `web_auth` (Postgres adapters) and `web_framework` (module migrations);
+  catalog completed to 58 packages.
 
 ### Known defects
 
@@ -88,26 +105,6 @@ All notable changes to Seed are recorded here. The project is alpha; the
   with all negative controls; the 2026-12-01 record stays current until a
   clean-worktree `--write-doc` run replaces it.
 - `seed-libs` gained its own CI workflow (tests + catalog completeness).
-
-### Changed
-
-- `compiler/checker.sd` and `compiler/runtime.sd` split by job into
-  `ck_*.sd`, `rt_*.sd`, `emit_boot_image.sd`, `ffi_image.sd` and
-  `compile_driver.sd` (82 helpers became `pub` across the new module
-  boundary). Corpus goldens unchanged; self-host fixed point holds.
-- Boot MMIO window is best-effort on hosted targets (bare metal keeps the
-  hard failure): programs using `peek`/`poke` no longer abort on kernels
-  with `mmap_min_addr` above 0x1000. One bootstrap corpus golden
-  re-recorded (`06_unsafe_mmio`).
-- Project build publish is temp-file + rename, so rebuilding over a
-  running binary no longer fails with ETXTBSY.
-- Removed the Hugo site tree (`site/`) and its workflow by maintainer
-  decision; the canonical site is the workspace Seed server. Site
-  generator tools remain for that server.
-- `seed-libs`: the nine Postgres variant packages merged into `postgres`
-  (`postgres_ffi`, `pg_migrations`, `pg_migrations_libpq` modules),
-  `web_auth` (Postgres adapters) and `web_framework` (module migrations);
-  catalog completed to 58 packages.
 
 ### Fixed
 
