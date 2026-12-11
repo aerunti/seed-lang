@@ -20,8 +20,9 @@
 // the Linux allocator geometry (free-list counts and the ceiling
 // diagnostic), so it is skipped on both macOS targets until
 // recalibrated; tasks-threads/parallel-for assert parallel
-// speedup and run only on macos-x86-64 (arm64 tasks are
-// cooperative).
+// speedup and run only on macos-x86-64 with more than 2 physical
+// cores (arm64 tasks are cooperative; on a 2-core Intel Mac the
+// speedup assertion does not hold and the gates skip by name).
 // docs/PLATFORMS.md records the matrix.
 //
 // Env: SEED_ROOT, SEED_MACOS_TARGET.
@@ -42,6 +43,21 @@ fn errln(msg: string) {
   push(ref a, "%s\n");
   push(ref a, msg);
   proc_run_redirect(a, 2);
+}
+
+fn to_int_or(s: string, dflt: int) -> int {
+  let v = 0;
+  let seen = 0;
+  let i = 0;
+  while i < len(s) {
+    let c = byte_at(s, i);
+    if c < 48 || c > 57 { return dflt; }
+    v = v * 10 + (c - 48);
+    seen = 1;
+    i = i + 1;
+  }
+  if seen == 0 { return dflt; }
+  return v;
 }
 
 fn trim(s: string) -> string {
@@ -355,6 +371,12 @@ fn main() {
                  " PATH=" + q(G_TMP + "/bin:" + old_path + ":" +
                              env("HOME") + "/local/bin") + " ";
 
+  // Speedup assertions need real parallelism to observe: arm64 is
+  // cooperative, and a 2-physical-core Intel Mac does not show the
+  // split (measured split == base there, busy or idle).
+  let physcpu = to_int_or(trim(cap_sh("sysctl -n hw.physicalcpu 2>/dev/null")), 0);
+  let run_speed = G_TARGET == "macos-x86-64" && physcpu > 2;
+
   ensure_tool("seed_truncation", "tests/gates/seed_truncation.sd", shim);
   ensure_tool("seed_intersections", "tests/gates/seed_intersections.sd",
               shim);
@@ -369,11 +391,9 @@ fn main() {
     ensure_tool("seed_task_arena", "tests/gates/seed_task_arena.sd", shim);
   }
   // task-allocator: skipped on macOS (see header).
-  if G_TARGET == "macos-x86-64" {
+  if run_speed {
     ensure_tool("seed_tasks_threads", "tests/gates/seed_tasks_threads.sd",
                 shim);
-  }
-  if G_TARGET == "macos-x86-64" {
     ensure_tool("seed_parallel_for", "tests/gates/seed_parallel_for.sd",
                 shim);
   }
@@ -400,14 +420,16 @@ fn main() {
     print("broad-macos: skip - task-arena (cooperative scheduler interleaves counters in a different order)");
   }
   print("broad-macos: skip - task-allocator (expectations calibrated to Linux allocator geometry; recalibration pending)");
-  if G_TARGET == "macos-x86-64" {
+  if run_speed {
     run_gate("tasks-threads", q(G_ROOT + "/.build/seed_tasks_threads"));
+    run_gate("parallel-for", q(G_ROOT + "/.build/seed_parallel_for"));
+  } else if G_TARGET == "macos-x86-64" {
+    print("broad-macos: skip - tasks-threads (needs >2 physical cores to observe speedup; have " +
+          str(physcpu) + " on this host)");
+    print("broad-macos: skip - parallel-for (needs >2 physical cores to observe speedup; have " +
+          str(physcpu) + " on this host)");
   } else {
     print("broad-macos: skip - tasks-threads (arm64 runs tasks cooperatively; no parallel speedup to measure)");
-  }
-  if G_TARGET == "macos-x86-64" {
-    run_gate("parallel-for", q(G_ROOT + "/.build/seed_parallel_for"));
-  } else {
     print("broad-macos: skip - parallel-for (arm64 runs blocks cooperatively; no parallel speedup to measure)");
   }
   run_gate("beginner-kit", q(G_ROOT + "/.build/seed_beginner_kit"));
