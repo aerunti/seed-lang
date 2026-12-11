@@ -2029,11 +2029,12 @@ fn ma_syscall_known(n: int) {
     // saw a short read on arm64.
     ma_mov_reg(0, 7);
     ma_mov_reg(1, 6);
+    ma_mov_reg(MA_T0, 6);       // the svc clobbers x1; keep len in x20
     ma_mov_u64(16, 500, 8);
     ma_svc();
     ma_e(0xf100001f);           // cmp x0,#0
     ma_mov_u64(MA_T1, 0 - 5, 8);
-    ma_csel(0, 1, MA_T1, 0);    // x0 = x0==0 ? len : -EIO
+    ma_csel(0, MA_T0, MA_T1, 0); // x0 = x0==0 ? len : -EIO
   } else if n == 57 {  // fork
     ma_mov_u64(16, 2, 8);
     ma_svc();
