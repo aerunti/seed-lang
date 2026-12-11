@@ -161,7 +161,9 @@ pub fn emit_rt_read_file_beneath(ref em: Buf, ref labels: List[int],
     emit_rt_read_file_beneath_windows(ref em, ref labels, ref patches);
     return;
   }
-  if g_macos_x64 == 1 {
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    // Per-component openat(O_NOFOLLOW); the arm64 translator now
+    // carries openat (257) and the fstat mode copy this emitter needs.
     emit_rt_read_file_beneath_macos(ref em, ref labels, ref patches);
     return;
   }
