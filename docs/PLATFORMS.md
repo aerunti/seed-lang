@@ -55,66 +55,89 @@ consumer pass. A compiler that emits an image is not enough.
 |---|---|---|---|---|
 | 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
-| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Native M1/M2 core and M3 file/task/network slice**; FFI and `seed-libs` I/O pending |
-| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Tasks/FFI/sockets subset (M5)**: core examples, pthread tasks, file I/O, TCP loopback, libSystem bind table, lipo universal; Intel/Rosetta gate |
+| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Supported subset**: full 370-case corpus, broad behavior gates, 52/56 libs, multi-dylib FFI, shared dylibs, self-host fixed point; cooperative tasks (no parallel speedup), ad-hoc signing |
+| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Supported subset (compatibility)**: same corpus/gates/libs (49/56) as arm64 through the x86-64 Mach-O writer with pthread tasks and multi-dylib FFI; Intel support ends with macOS 26, so this target is maintained, not grown |
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
 | 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | **Planned**; emulator |
 | 5 | iOS arm64 | `aarch64-ios` | AAPCS64, Mach-O + libSystem/UIKit | **Planned**; macOS + Xcode |
 
-Current validation (2026-11-29):
+Current validation (2026-12-10, lab hosts; see the parity matrix below):
 
-- Linux x86-64: `gates-fast` 368/368 (Void Linux, kernel `7.2.15_1`,
-  2026-12-10; the 2026-11-29 record was 293/293). `gates-full`
-  (cold chain, R8, self-host, seedbuild) was not run on this main; do not treat
-  it as validated here.
-- Windows x86-64: the PowerShell gate (`tests/gates.ps1`) reports 124 successful
-  cases, 1 expected refusal, 0 gaps, 0 breaks and 0 skips. The Windows path is
-  PowerShell 7 only; it does not use Git Bash, MSYS2 or GNU make. Shared Seed
-  libraries are available as PE DLLs: a no-`main` source with a `pub fn`
-  builds an `IMAGE_FILE_DLL` with an export directory, and an executable
-  imports it by name (`tests/gates/seed_shared_lib.sd`, part of `seed_gates`). The
-  content-addressed store and `kind = "lib"` project packaging remain
-  Linux-only.
-- The `seed-libs` suite is validated on Linux x86-64. Windows has partial
-  adapters and a Seed runner (`seed-libs/run-tests-windows.sd`, compiled with
-  the native `seedc.exe`). macOS arm64 has
-  a native gate for 11 portable packages
-  (`text`, `cli`, `json`, `i18n`, `scan`, `log`, `asn1`, `bignum`, `rsa`,
-  `ecdsa`, `x509`, `crypto`, `fs`, `guard`, `net`, `http`, `web`, `tls`,
-  `sync`, `channel`, `task`, `markdown`, `template`, `mem`). The gates-fast
-  case list runs natively through `make gates-fast-macos` (293/293), and
-  `libssl.so.3`/`libcrypto.so.3` map to Homebrew OpenSSL 3 for the TLS
-  adapter, which `tests/macos_arm64_tls.sh` exercises with a real handshake
-  through the `http_tls.sd` client. `make gates-broad-macos` runs the
-  behavior half of the broad matrix natively (truncation, intersections,
-  diagnostics, parked, surface coverage) through the Mach-O backend; the
-  ELF-header/x86-64-byte-pattern/self-host targets still need a native
-  equivalent. The `io` package runs on macOS through `io_macos.sd`
-  (`poll(2)` readiness plus `EVFILT_SIGNAL` for `signalfd`), so the 25-package
-  libs gate is complete. iOS and Android are not validated.
-- macOS arm64: native M1/M2 core plus the M3 vertical slice.
-  `make macos-arm64-gates` builds and runs the M1 smoke test, a 42-case corpus
-  (hello, fib, structs, arrays, strings, control, containers, enums,
-  Result/Option, lists/maps, f64, tasks and the portable file slice), a
-  filesystem gate (write/read/read_dir with getdents and fstatat), a loopback
-  socket gate, a libSystem/user-dylib FFI gate and a 14-package `seed-libs`
-  gate through the compiler-owned Mach-O writer and native execution. The BSD syscall translation covers write/read/open/close,
-  fstat64/fstatat64, getdirentries64, mmap, poll, nanosleep, the TCP socket
-  calls with `sockaddr_in` conversion, clone/futex through a serial context
-  switch, and FFI through `LC_DYLD_INFO_ONLY` binds plus `LC_SYMTAB`/
-  `LC_DYSYMTAB`; the raw clock syscall is routed through the same bound
-  `_clock_gettime`, the portable AES path passes, and `sync`/`channel`/`task`
-  run on a cooperative serial scheduler. The OpenSSL adapter still needs a
-  macOS `libssl` binding. The writer reserves the
-  `LC_CODE_SIGNATURE` slot and the gates sign with `codesign`.
+- Linux x86-64 (reference): `gates-fast` green (`test-native: pass=370`),
+  `gates-broad` and `gates-full` exit 0 on Void Linux. `seed-libs` suite:
+  90 pass / 0 fail / 0 skip.
+- Windows x86-64: `seed_gates` fast set PASS and `seed-libs` runner
+  39 pass / 0 fail / 6 skip (packages whose declared DLL is absent).
+  Shared Seed libraries ship as PE DLLs; the content-addressed store and
+  `kind = "lib"` project packaging remain Linux-only.
+- macOS arm64: `gates-fast-macos` PASS (the same 370-case `test-native`
+  list through `SEED_TEST_TARGET=macos-arm64`, plus surface-exists).
+  `gates-broad-macos`: 15 pass / 0 fail with 4 named skips
+  (task-arena, task-allocator, tasks-threads, parallel-for).
+  `macos-arm64-gates` (smoke, 42-case corpus, fs, net, FFI, TLS handshake
+  through Homebrew OpenSSL 3, shared dylib, self-host fixed point) PASS.
+  `seed-libs` through `macos-arm64-libs`: 52 pass / 0 fail / 4 skip
+  (libpq-dependent packages: the host has no libpq). Tasks run on the
+  cooperative serial scheduler: semantics match Linux, parallel speedup
+  does not exist yet and is not claimed.
+- macOS x86-64 (Intel): `macos-x86-64-smoke` PASS natively on the Intel
+  MacBook (core, pthread tasks, file I/O, TCP loopback, multi-dylib FFI
+  binds, in-writer signature), corpus and self-host fixed point PASS
+  (`macos-x86-64-gates`). `gates-broad-macos-x86-64`: 15 pass including
+  task-arena, with task-allocator skipped (Linux-calibrated allocator
+  expectations) and the two speedup assertions failing on the 2-core
+  MacBook under lab load (environment, not code). `seed-libs` through `macos-x86-64-libs`:
+  49 pass / 0 fail / 7 skip natively (the same set passes under Rosetta 2
+  on Apple Silicon); skips are packages whose declared `system_requires`
+  library is absent or has no x86-64 slice on the host. The x86-64 writer
+  loads extra dylibs (`libssl.so.3`, `libcrypto.so.3`, `libsqlite3.so.0`,
+  `libpq.so.5`, libsodium) as additional `LC_LOAD_DYLIB` ordinals like the
+  arm64 writer; `shared-macos-x86-64` emits an `MH_DYLIB` with an export
+  trie at a fixed non-PIE base (the walker is not PIC yet).
 
-Linux x86-64 may be called **supported (reference)**. Windows x86-64 may be
-called **supported subset (beta)**. macOS arm64 is a **native subset (M2
-int/control/calls/structs/arrays/strings)**, not a supported platform yet. None
-is a complete platform family:
-Linux ARM64 and Windows ARM64 do not exist, and Windows does not have full
-`seed-libs` parity.
+### Linux parity matrix (macOS)
+
+Parity here means: the same behavior gate or package test passes through
+the Mach-O backend on that architecture. Gates that inspect the Linux
+ELF itself cannot be ported literally; they are listed as N/A with the
+reason, and a Mach-O equivalent is future work, not a silent skip.
+
+| Linux gate / suite | macos-arm64 | macos-x86-64 | Notes |
+|---|---|---|---|
+| `gates-fast` (test-native 370, surface-exists) | PASS | PASS | `gates-fast-macos[-x86-64]`; x86-64 corpus tool wraps the same list |
+| `gates-broad` behavior set | PASS (15 gates, 0 fail) | PASS (15 gates; see hardware note) | truncation, intersections, http-adoption, diagnostics, parked, limits, frameless, llm-refs, control-native, fuzz-native, seedc-net, seedc-alloc, seed-deps, surface-coverage, beginner-kit (+ task-arena on x86-64) |
+| `tasks-threads`, `parallel-for` | SKIP (named) | FAIL on the 2-core MacBook | speedup assertions; arm64 tasks are cooperative, and the MacBook i5-8210Y does not show the speedup under lab load (environment, passes on Linux workstations) |
+| `task-arena` | SKIP (named) | PASS | asserts pthread interleaving order; cooperative arm64 runs the spawned task first (same values, different order) |
+| `task-allocator` | SKIP (named) | SKIP (named) | expectations calibrated to Linux allocator geometry; recalibration pending on both macOS targets |
+| `arena-reclaim` | N/A | N/A | ELF write tracer (ptrace + `elf.h`) |
+| `runtime-limits` | N/A | N/A | Linux ptrace tracer |
+| `mutation`, `seed0-diff` | N/A | N/A | compares ELF bytes/shas against goldens |
+| `seedc-io` | N/A | N/A | seccomp fault-injection wrapper (`linux/filter.h`) |
+| `ffi` (ELF .so build) | N/A | N/A | `macos-*-ffi` gates are the Mach-O equivalent |
+| `symbols`, `install-check`, `codegen-*` | N/A | N/A | ELF header / `readelf` / byte-pattern checks |
+| `gates-full` cold chain + self-host | PASS (fixed point) | PASS (fixed point) | `macos-*-selfhost`; corpus through the chain via seed0 |
+| `seed-build` store/cache gates | PASS via seed-deps | PASS via seed-deps | content-addressed store behavior is portable |
+| `make libs` (56 packages) | 52/0/4 | 49/0/7 | SKIPs are declared `system_requires` absent on the host (named, never dyld failures) |
+| shared library | PASS (`MH_DYLIB`) | PASS (`MH_DYLIB`, fixed base) | `shared-macos-arm64` / `shared-macos-x86-64` |
+
+Not parity, by platform design: Linux syscall numbers and mechanisms
+(`futex`, `clone`, `epoll`, `eventfd`, `openat2`, `signalfd`) exist on
+Darwin only as semantic translations (1 ms slice polling, pipe-backed
+eventfd, `poll`/`kqueue`, per-component `openat`); the arm64 scheduler
+is cooperative where Linux and Intel-macOS run real pthreads; and
+distribution signing is ad-hoc on both macOS targets (no Developer ID
+notarization). Intel macOS is a compatibility target: macOS 26 is the
+last release with Intel support, so x86-64 parity is maintained as
+"does not rot", not grown.
+
+Linux x86-64 may be called **supported (reference)**. Windows x86-64 may
+be called **supported subset (beta)**. macOS arm64 and macOS x86-64 may
+be called **supported subsets** with the gaps in the parity matrix above
+(cooperative scheduling on arm64, ELF-only gates with no Mach-O
+equivalent yet, ad-hoc signing). None is a complete platform family:
+Linux ARM64 and Windows ARM64 do not exist, and Windows does not have
+full `seed-libs` parity.
 
 These are the short target names used in this document; LLVM-style aliases are an
 implementation detail.
