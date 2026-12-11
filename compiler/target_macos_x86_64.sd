@@ -434,10 +434,10 @@ fn x_macos_lib(lib: string) -> string {
   if lib == "libssl.so.3" || lib == "libssl.so" {
     let leaf = "libssl.3.dylib";
     if lib == "libssl.so" { leaf = "libssl.dylib"; }
-    if file_exists("/usr/local/opt/openssl@3/lib/" + leaf) {
+    if ffi_dylib_arch_ok("/usr/local/opt/openssl@3/lib/" + leaf, 1) == 1 {
       return "/usr/local/opt/openssl@3/lib/" + leaf;
     }
-    if file_exists("/opt/homebrew/opt/openssl@3/lib/" + leaf) {
+    if ffi_dylib_arch_ok("/opt/homebrew/opt/openssl@3/lib/" + leaf, 1) == 1 {
       return "/opt/homebrew/opt/openssl@3/lib/" + leaf;
     }
     return "/usr/local/opt/openssl@3/lib/" + leaf;
@@ -445,10 +445,10 @@ fn x_macos_lib(lib: string) -> string {
   if lib == "libcrypto.so.3" || lib == "libcrypto.so" {
     let leaf = "libcrypto.3.dylib";
     if lib == "libcrypto.so" { leaf = "libcrypto.dylib"; }
-    if file_exists("/usr/local/opt/openssl@3/lib/" + leaf) {
+    if ffi_dylib_arch_ok("/usr/local/opt/openssl@3/lib/" + leaf, 1) == 1 {
       return "/usr/local/opt/openssl@3/lib/" + leaf;
     }
-    if file_exists("/opt/homebrew/opt/openssl@3/lib/" + leaf) {
+    if ffi_dylib_arch_ok("/opt/homebrew/opt/openssl@3/lib/" + leaf, 1) == 1 {
       return "/opt/homebrew/opt/openssl@3/lib/" + leaf;
     }
     return "/usr/local/opt/openssl@3/lib/" + leaf;
@@ -457,22 +457,22 @@ fn x_macos_lib(lib: string) -> string {
   // path keeps a normal install usable without DYLD_LIBRARY_PATH.
   if lib == "libsqlite3.so.0" { return "/usr/lib/libsqlite3.dylib"; }
   if lib == "libpq.so.5" {
-    if file_exists("/usr/local/opt/libpq/lib/libpq.5.dylib") {
+    if ffi_dylib_arch_ok("/usr/local/opt/libpq/lib/libpq.5.dylib", 1) == 1 {
       return "/usr/local/opt/libpq/lib/libpq.5.dylib";
     }
-    if file_exists("/opt/homebrew/opt/libpq/lib/libpq.5.dylib") {
+    if ffi_dylib_arch_ok("/opt/homebrew/opt/libpq/lib/libpq.5.dylib", 1) == 1 {
       return "/opt/homebrew/opt/libpq/lib/libpq.5.dylib";
     }
     return "/usr/local/opt/libpq/lib/libpq.5.dylib";
   }
   if lib == "libsodium.so.23" {
-    if file_exists("/usr/local/lib/libsodium.dylib") {
+    if ffi_dylib_arch_ok("/usr/local/lib/libsodium.dylib", 1) == 1 {
       return "/usr/local/lib/libsodium.dylib";
     }
-    if file_exists("/opt/homebrew/lib/libsodium.dylib") {
+    if ffi_dylib_arch_ok("/opt/homebrew/lib/libsodium.dylib", 1) == 1 {
       return "/opt/homebrew/lib/libsodium.dylib";
     }
-    if file_exists(env("HOME") + "/local/lib/libsodium.dylib") {
+    if ffi_dylib_arch_ok(env("HOME") + "/local/lib/libsodium.dylib", 1) == 1 {
       return env("HOME") + "/local/lib/libsodium.dylib";
     }
     return "/usr/local/lib/libsodium.dylib";

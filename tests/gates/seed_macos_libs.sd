@@ -262,6 +262,24 @@ fn dir_names(path: string) -> List[string] {
 }
 
 
+// True when the Mach-O at path loads for this runner's target: fat, or
+// thin of the wanted architecture. Cross runs (x86-64 target on an
+// arm64 host) must not accept the host's arm64-only dylibs.
+fn macho_arch_ok(path: string) -> int {
+  if !file_exists(path) { return 0; }
+  let b = read_file(path);
+  if len(b) < 8 { return 0; }
+  let magic = (byte_at(b, 0) << 24) | (byte_at(b, 1) << 16) |
+              (byte_at(b, 2) << 8) | byte_at(b, 3);
+  if magic == 0xcafebabe { return 1; }
+  if magic != 0xcffaedfe { return 0; }
+  let cpu = byte_at(b, 4) | (byte_at(b, 5) << 8) |
+            (byte_at(b, 6) << 16) | (byte_at(b, 7) << 24);
+  if G_TARGET == "macos-x86-64" && cpu == 0x01000007 { return 1; }
+  if G_TARGET != "macos-x86-64" && cpu == 0x0100000c { return 1; }
+  return 0;
+}
+
 // macOS dylib that satisfies a seed.toml system_requires SONAME, or "" when
 // the entry has no macOS provider (libSystem names and the system sqlite
 // always resolve). Probes both Homebrew prefixes and ~/local, mirroring
@@ -296,7 +314,7 @@ fn macos_dylib_for(soname: string) -> string {
   }
   let i = 0;
   while i < len(cands) {
-    if file_exists(get(ref cands, i)) { return get(ref cands, i); }
+    if macho_arch_ok(get(ref cands, i)) == 1 { return get(ref cands, i); }
     i = i + 1;
   }
   return "";
