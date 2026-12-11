@@ -336,12 +336,58 @@ fn main() {
   ensure_tool("seed_parked", "tests/gates/seed_parked.sd", shim);
   ensure_tool("seed_surface_coverage", "tests/gates/surface_coverage.sd",
               shim);
+  ensure_tool("seed_runtime_limits", "tests/gates/seed_runtime_limits.sd",
+              shim);
+  ensure_tool("seed_mutation", "tests/gates/seed_mutation.sd", shim);
+  ensure_tool("seed_limits", "tests/gates/seed_limits.sd", shim);
+  ensure_tool("seed_arena_reclaim", "tests/gates/seed_arena_reclaim.sd",
+              shim);
+  ensure_tool("seed_task_arena", "tests/gates/seed_task_arena.sd", shim);
+  ensure_tool("seed_task_allocator", "tests/gates/seed_task_allocator.sd",
+              shim);
+  ensure_tool("seed_tasks_threads", "tests/gates/seed_tasks_threads.sd",
+              shim);
+  ensure_tool("seed_parallel_for", "tests/gates/seed_parallel_for.sd",
+              shim);
+  ensure_tool("seed_beginner_kit", "tests/gates/seed_beginner_kit.sd",
+              shim);
+  ensure_tool("seed_frameless", "tests/gates/seed_frameless.sd", shim);
+  ensure_tool("seed_llm_refs", "tests/gates/seed_llm_refs.sd", shim);
+  ensure_tool("seed_control", "tests/gates/seed_control.sd", shim);
+  ensure_tool("seed_bootstrap_diff", "tests/gates/seed_bootstrap_diff.sd",
+              shim);
+  ensure_tool("seed_fuzz", "tests/gates/seed_fuzz.sd", shim);
+  ensure_tool("seed_seedc_io", "tests/gates/seed_seedc_io.sd", shim);
+  ensure_tool("seed_seedc_net", "tests/gates/seed_seedc_net.sd", shim);
+  ensure_tool("seed_seedc_alloc", "tests/gates/seed_seedc_alloc.sd", shim);
+  ensure_tool("seed_ffi", "tests/gates/seed_ffi.sd", shim);
+  ensure_tool("seed_seeddeps_test", "tests/gates/seed_seeddeps_test.sd",
+              shim);
 
   run_gate("truncation", q(G_ROOT + "/.build/seed_truncation"));
   run_gate("intersections", q(G_ROOT + "/.build/seed_intersections"));
   run_gate("http-adoption", q(G_ROOT + "/.build/seed_http_adoption"));
   run_gate("diagnostics", q(G_ROOT + "/.build/seed_diagnostics"));
   run_gate("parked", q(G_ROOT + "/.build/seed_parked"));
+  run_gate("runtime-limits", q(G_ROOT + "/.build/seed_runtime_limits"));
+  run_gate("mutation", q(G_ROOT + "/.build/seed_mutation"));
+  run_gate("limits", q(G_ROOT + "/.build/seed_limits"));
+  run_gate("arena-reclaim", q(G_ROOT + "/.build/seed_arena_reclaim"));
+  run_gate("task-arena", q(G_ROOT + "/.build/seed_task_arena"));
+  run_gate("task-allocator", q(G_ROOT + "/.build/seed_task_allocator"));
+  run_gate("tasks-threads", q(G_ROOT + "/.build/seed_tasks_threads"));
+  run_gate("parallel-for", q(G_ROOT + "/.build/seed_parallel_for"));
+  run_gate("beginner-kit", q(G_ROOT + "/.build/seed_beginner_kit"));
+  run_gate("frameless", q(G_ROOT + "/.build/seed_frameless"));
+  run_gate("llm-refs", q(G_ROOT + "/.build/seed_llm_refs"));
+  run_gate("control-native", q(G_ROOT + "/.build/seed_control"));
+  run_gate("seed0-diff", q(G_ROOT + "/.build/seed_bootstrap_diff"));
+  run_gate("fuzz-native", q(G_ROOT + "/.build/seed_fuzz"));
+  run_gate("seedc-io", q(G_ROOT + "/.build/seed_seedc_io"));
+  run_gate("seedc-net", q(G_ROOT + "/.build/seed_seedc_net"));
+  run_gate("seedc-alloc", q(G_ROOT + "/.build/seed_seedc_alloc"));
+  run_gate("ffi", q(G_ROOT + "/.build/seed_ffi"));
+  run_gate("seed-deps", q(G_ROOT + "/.build/seed_seeddeps_test"));
   run_gate("surface-coverage",
            "cd " + q(G_ROOT) + " && " +
            q(G_ROOT + "/.build/seed_surface_coverage"));
