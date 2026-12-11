@@ -25,7 +25,7 @@ You need a C compiler, bash 5+, awk, jq and coreutils. No Python, no network.
 cc -std=c11 -O2 -o /tmp/seed0 bootstrap/*.c    # the stage-0 interpreter
 make install PREFIX=/tmp/seed-prefix    # builds seedc, then installs it
 export PATH=/tmp/seed-prefix/bin:$PATH
-seed --version                                 # seed 0.1.4-alpha
+seed --version                                 # seed 0.1.7-alpha
 ```
 
 `tools/seed/seed_install.sd` puts the compiler at `PREFIX/lib/seed/seedc` and a
@@ -421,7 +421,7 @@ make http-adoption      # 200, {"sum":13}
 ```
 
 The server is [`tests/http_adoption/server.sd`](../tests/http_adoption/server.sd);
-`tests/http_adoption.sh` (Linux/macOS) and `tests/gates/seed_http_adoption.sd` (Windows)
+`tests/gates/seed_http_adoption.sd` on Linux, macOS and Windows
 start it, send one request and check the status and body. It runs inside
 `gates-broad` (Linux), `gates-broad-macos` and the Windows gates.
 

@@ -316,8 +316,8 @@ Fatos que decidem a etapa 0:
 - Mas o **conteúdo difere**: 92 dos 131 têm blob sha diferente entre o working
   tree do host e o HEAD do Windows. Não é "o mesmo trabalho commitado"; é uma
   segunda versão do mesmo trabalho.
-- Dois arquivos que o Windows **aposentou de propósito** continuam sujos no host:
-  `../seed-bench/comparative/twins.sh` e `tests/ab.sh`.
+- Dois arquivos que o Windows **aposentou de propósito** (`comparative/twins.sh`
+  e `tests/ab.sh`) já não existem em nenhum worktree.
 - O remote do Windows é o bare do host (`evolua ssh://evolua/opt/sandbox/seed.git`),
   e o alias `evolua` **existe** no `~/.ssh/config` do Windows — ou seja, o push é
   tecnicamente possível a partir daqui, e é por branch que se reconcilia sem

@@ -137,10 +137,10 @@ grupo/terminal; não há handler para `kill <pid-do-pai>` encaminhar ao filho.
 
 - `lexer` (self-hosted): pular a linha 1 se começar com `#!`.
   Adicionar teste positivo e um negativo de diagnóstico com linha correta.
-- Runtime/argv: substituir o layout fixo de 4 ponteiros
-  (`compiler/checker.sd`, comentário “4 argv element pointers”) por um limite
-  documentado (proposta: 64) e copiar todo o `argv`. Teste com 0, 1, 8 e 64
-  argumentos.
+- Runtime/argv: o layout fixo de 4 ponteiros foi substituído por um limite
+  documentado de 64 ponteiros (`compiler/compile_driver.sd`, comentário
+  "64 argv element pointers (512 B)") com todo o `argv` copiado. Teste com
+  0, 1, 8 e 64 argumentos.
 - `main -> int`: já funciona; manter como exit code do script.
 - `seedc --check`/diagnósticos: linha do shebang não desloca as linhas.
 

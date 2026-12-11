@@ -6,6 +6,11 @@
 (Apple clang 21.0.0).  
 **Source:** `seed-lang` 0.1.5-alpha, sibling `seed-libs`.
 
+> **Status (2026-12-11): historical port log.** The current support matrix is
+> `docs/PLATFORMS.md`. Gate scripts named below with `.sh` have been replaced by
+> Seed gates under `tests/gates/`, and corpus counts here predate the current
+> 370-case shared list.
+
 ## Reproducible native self-host (2026-12-03)
 
 The compiler now bootstraps itself on macOS arm64 to a byte-identical fixed
@@ -94,7 +99,7 @@ The raw clock syscall is routed through the bound `_clock_gettime`, and
 containers, crypto's portable AES/GCM path, `json`, `i18n`, `log`, `sync`, `channel`, `task` and the
 25-package seed-libs set run natively. `libssl.so.3`/`libcrypto.so.3` map to
 Homebrew OpenSSL 3, so the TLS adapter has a macOS binding, and the whole
-`gates-fast` case list is evidenced natively (293/293).
+`gates-fast` case list is evidenced natively (370/370).
 
 M4 is the native gates above plus `tests/macos_arm64_smoke.sh`,
 `tests/macos_arm64_corpus.sh`, `tests/macos_arm64_fs.sh`,
@@ -108,7 +113,7 @@ The gates-fast corpus also runs natively: `make gates-fast-macos` drives the
 same `tests/gates/seed_native.sd` case list and goldens through
 `SEED_TEST_TARGET=macos-arm64` (each case is an arm64 Mach-O, signed ad hoc and
 run, not an ELF), and `surface-exists` checks the declared builtins through
-seed0. Result: 293 cases pass, 0 fail, 0 skips, including the defined
+seed0. Result: 370 cases pass, 0 fail, 0 skips, including the defined
 stack-overflow error (`seedc: stack overflow` on stderr, exit 1) for unbounded
 recursion. `make gates-broad-macos` adds the behavior half of the broad
 matrix natively (`tests/run_broad_macos.sh`): truncation (720 cut sources),
@@ -222,8 +227,8 @@ kept as the negative result; the dynamic probe is the layout reference.
 | M1 hello | `target_macos_arm64` descriptor, Mach-O writer, arm64 encoder for `main`/`print`/`exit` | **done**: a signed ad-hoc Mach-O arm64 binary prints `hello, world`; `make macos-arm64-smoke` is the gate |
 | M2 core | arithmetic, control flow, functions, structs, arrays, strings, ownership | **done**: `tests/macos_arm64_corpus.sh` runs a 42-case native corpus (int/control/calls/recursion, structs, fixed arrays + bounds panic, string locals/`bytes`/`str`, containers, enums, Result/Option, f64) |
 | M3 runtime | files, arena growth, tasks/pthreads, FFI, network subset | **done**: `make macos-arm64-gates` covers files (`getdirentries64`/`fstatat64`), loopback sockets, FFI (libSystem + user dylib + OpenSSL 3, including a real `http_tls.sd` handshake) and a 25-package `seed-libs` gate including the poll/kqueue `io` backend; tasks use the cooperative futex scheduler |
-| M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (293/293) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
-| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), runs the shared 293-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 293 cases, no skips), grows the arena past 64 MiB through Darwin `mmap`, and self-hosts to a byte-identical fixed point (`make macos-x86-64-selfhost`); raw `syscall()` routes through the same BSD trampoline (unknown services return `-ENOSYS`), and `net_accept_wait_signal` polls a listener, a control fd and any readable signal handle |
+| M4 gates | arm64 goldens, Mach-O header/instruction checks, portable gate scripts | **done**: `make gates-fast-macos` runs the shared case list natively (370/370) and `make macos-arm64-gates` runs smoke, corpus, fs, net, FFI, TLS and the 25-package libs gate; `make gates-broad-macos` covers the host-agnostic broad subset |
+| M5 x86-64 | x86-64 Mach-O slice, `lipo` universal binary, Intel MacBook validation | **tasks/FFI/universal done**: `make macos-x86-64-smoke` runs hello, ints/control/calls, structs, arrays, buffers, strings, `write_file`/`read_file`, a TCP loopback pair, a libSystem `abs` extern and pthread-backed `spawn`/`join` (including FFI inside a task) from a non-PIE x86-64 Mach-O (native on Intel, Rosetta 2 on Apple Silicon); it signs in-writer, builds arm64+x86-64 universal hello/task/file/socket binaries (int and bytes tasks), runs the shared 370-case corpus plus args(), read_dir(), UDP and accept4 cases (`make macos-x86-64-corpus`: 370 cases, no skips), grows the arena past 64 MiB through Darwin `mmap`, and self-hosts to a byte-identical fixed point (`make macos-x86-64-selfhost`); raw `syscall()` routes through the same BSD trampoline (unknown services return `-ENOSYS`), and `net_accept_wait_signal` polls a listener, a control fd and any readable signal handle |
 
 ## Commands on the Mac mini
 
@@ -247,7 +252,7 @@ codesign --force --sign - /tmp/arrays
 /tmp/arrays
 make macos-arm64-smoke  # hello, structs, arrays, 02_fib, arithmetic, checker
 make macos-x86-64-smoke # M5: core, file I/O, TCP, FFI, tasks (int/bytes), universal
-make macos-x86-64-corpus # shared 293-case corpus through the x86-64 Mach-O
+make macos-x86-64-corpus # shared 370-case corpus through the x86-64 Mach-O
 make macos-x86-64-selfhost # seed0 -> gen1 -> gen2 -> gen3 fixed point
 make macos-x86-64-gates  # smoke + corpus + self-host
 make macos-x86-64-intel  # same gate plus host arch/CPU/commit (run on Intel)

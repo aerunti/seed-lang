@@ -83,8 +83,8 @@ documented in [docs/TOOLS.md](docs/TOOLS.md).
 - [Decisions](docs/DECISIONS.md): current design constraints and rationale.
 - [Platform and release strategy](docs/PLATFORMS.md): target matrix, CI roles,
   signing, games/apps stack and the `seed-libs` boundary.
-- [macOS arm64 port](PORT_MACOS_ARM64.md): current host-port status and
-  milestones.
+- [macOS arm64 port](PORT_MACOS_ARM64.md): historical port log and
+  milestones (current matrix in [PLATFORMS.md](docs/PLATFORMS.md)).
 - [Benchmarks](docs/BENCHMARKS.md): methods and latest accepted records.
 - [Contributing](CONTRIBUTING.md): scope, design rules, gates and pull requests.
 - [Code of conduct](CODE_OF_CONDUCT.md) and [security policy](SECURITY.md).

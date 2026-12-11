@@ -4,9 +4,10 @@ Project documentation has two sources:
 
 - **`///` and `//!` comments** in Seed source: the API contract (arguments,
   returns, errors, ownership, examples).
-- **Markdown guides** (`README.md`, `docs/PRD.md`, `docs/SPECS.md`,
-  `docs/ROADMAP.md`, `docs/CHANGELOG.md`, `docs/DECISIONS.md`,
-  `docs/RELEASE.md`): product, architecture, history and process.
+- **Markdown guides**: in this repository `README.md`, `ROADMAP.md`,
+  `CHANGELOG.md` and `docs/DECISIONS.md`; a project created by `seed new`
+  also gets `docs/{PRD,SPECS,ROADMAP,CHANGELOG,DECISIONS,RELEASE}.md`.
+  They carry product, architecture, history and process.
 
 `seed doc` combines both into a static HTML site and validates the contract.
 The generator is `tools/seed_doc.sd`, compiled on demand by `seed doc`; the

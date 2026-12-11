@@ -136,8 +136,8 @@ records its current status in `../seed-libs/README.md`.
   spawn+FFI task; on Apple Silicon it also builds and runs arm64+x86-64
   `lipo` universal hello, spawn, file and socket programs. It checks the load
   commands and signature and asserts the out-of-scope refusals.
-  `make macos-x86-64-corpus` runs the same 293-case shared corpus through the
-  x86-64 Mach-O (293 pass, no skips) and adds args(), read_dir(), UDP and
+  `make macos-x86-64-corpus` runs the same 370-case shared corpus through the
+  x86-64 Mach-O (370 pass, no skips) and adds args(), read_dir(), UDP and
   net_accept_wait cases. A request past the 64 MiB static heap grows through
   Darwin `mmap` (service 9 -> 197, `MAP_ANON` 0x1002); `fstat64` (339) supplies
   the size so ordinary files no longer take the grow-to-EOF path. `make

@@ -30,13 +30,13 @@ To install by hand instead:
 2. Check the archive against `SHA256SUMS`:
 
    ```powershell
-   Get-FileHash .\seed-0.1.2-alpha-windows-x86_64.zip -Algorithm SHA256
+   Get-FileHash .\seed-<version>-windows-x86_64.zip -Algorithm SHA256
    ```
 
 3. Expand it under your user profile, for example:
 
    ```powershell
-   Expand-Archive .\seed-0.1.2-alpha-windows-x86_64.zip `
+   Expand-Archive .\seed-<version>-windows-x86_64.zip `
      -DestinationPath "$env:LOCALAPPDATA\Programs\Seed"
    ```
 

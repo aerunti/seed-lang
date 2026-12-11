@@ -336,7 +336,7 @@ slice with their tests, not stubbed to make the target look green.
    (libSystem, user dylibs, OpenSSL 3) and the network subset, exercised by
    `make macos-arm64-gates`.
 3. **macOS gates and x86-64 (M4/M5).** M4 is done for the arm64 target:
-   `gates-fast-macos` (293/293), the native smoke/corpus/fs/net/ffi/tls gates
+   `gates-fast-macos` (370/370), the native smoke/corpus/fs/net/ffi/tls gates
    and the 25-package seed-libs gate, plus the behavior half of
    `gates-broad-macos`. M5 now emits its own x86-64 Mach-O for the core
    subset plus pthread tasks, files, TCP sockets and libSystem FFI: `make
@@ -346,8 +346,8 @@ slice with their tests, not stubbed to make the target look green.
    spawn+FFI task filled by the in-writer `LC_DYLD_INFO_ONLY` bind table,
    natively on Intel or through Rosetta 2, with an in-writer signature; on
    Apple Silicon it also combines both slices into signed `lipo` universal
-   hello, spawn, file and socket programs. The shared 293-case corpus runs
-   through `make macos-x86-64-corpus` (293 pass, no skips), plus args(),
+   hello, spawn, file and socket programs. The shared 370-case corpus runs
+   through `make macos-x86-64-corpus` (370 pass, no skips), plus args(),
    read_dir(), UDP and accept4 cases; the arena grows past 64 MiB through
    Darwin `mmap`, and `make macos-x86-64-selfhost` proves a byte-identical
    gen2/gen3 fixed point. `try_read_file_beneath` is contained with

@@ -126,13 +126,13 @@ Restrições do compilador atual, que não devem ser confundidas com a filosofia
 |---|---|---|
 | Indexação de `List` não oferece `ref` de elemento, escrita direta em campo nem acesso a elementos que contêm recursos | [docs/LANGUAGE.md](docs/LANGUAGE.md) | Para alterar um campo copiável, ler a cópia, alterá-la e repô-la; recursos exigem outra representação |
 | Literais de struct como argumentos estão limitados a valores copiáveis e passagem por valor | [docs/LANGUAGE.md](docs/LANGUAGE.md) | Recursos e empréstimos continuam sujeitos às regras de ownership e `ref` |
-| `for-in` sobre `List` de elementos multi-palavra recusado | [checker.sd:2978](compiler/checker.sd#L2978) | Laço por índice |
-| Empréstimo de campo só vale para operações `List` | [checker.sd:1373](compiler/checker.sd#L1373) | Helpers específicos ou passagem do objeto inteiro |
+| `for-in` sobre `List` de elementos multi-palavra recusado | checker.sd:2978 (pré-split) | Laço por índice |
+| Empréstimo de campo só vale para operações `List` | checker.sd:1373 (pré-split) | Helpers específicos ou passagem do objeto inteiro |
 | `Map` de parâmetro limitado a `Map[string,int]` | [parser.sd:1042](compiler/parser.sd#L1042) | Estruturas especializadas |
 | Campo `Buf`/`Map` em struct fora do subset | [parser.sd:1108](compiler/parser.sd#L1108) | Estado separado ou representação alternativa |
 | Campo `f64` em struct é fail-closed | [parser.sd:1130](compiler/parser.sd#L1130) | Float guardado como texto (motiva o `db`) |
 | Payload `void` em enum fora do subset | [types.sd:45](compiler/types.sd#L45) | `Result[void, E]` indisponível |
-| Atribuição de campo de tipo struct/enum recusada | [checker.sd:2547](compiler/checker.sd#L2547) | Reconstrução do agregado |
+| Atribuição de campo de tipo struct/enum recusada | checker.sd:2547 (pré-split) | Reconstrução do agregado |
 
 Há uma exceção documentada: operações intrínsecas de `List` aceitam empréstimo de campo, como mostra [examples/67_ref_field_borrow.sd:6](examples/67_ref_field_borrow.sd#L6). Não seria correto afirmar que "Seed não aceita empréstimo de campo".
 
@@ -142,7 +142,7 @@ Leitura e substituição de elementos copiáveis de `List` e literais de struct 
 
 O empréstimo limitado à chamada simplifica o modelo mental, mas impede representar livremente estruturas com referências emprestadas armazenadas. Bibliotecas podem substituir referências por índices, identificadores ou cópias, mas isso muda a representação e pode acrescentar código ou custo.
 
-O handle de tarefa **não é nomeável** ([docs/LANGUAGE.md:479](docs/LANGUAGE.md#L479), [checker.sd:1116](compiler/checker.sd#L1116), [checker.sd:2417](compiler/checker.sd#L2417)): não pode ser armazenado, retornado, reatribuído nem anotado. Isso limita abstrações de concorrência escritas pelo usuário — o pool de `task` continua sendo trabalho do consumidor.
+O handle de tarefa **não é nomeável** ([docs/LANGUAGE.md:479](docs/LANGUAGE.md#L479), checker.sd:1116 (pré-split), checker.sd:2417 (pré-split)): não pode ser armazenado, retornado, reatribuído nem anotado. Isso limita abstrações de concorrência escritas pelo usuário — o pool de `task` continua sendo trabalho do consumidor.
 
 ## 4. Comparação por tarefa
 
@@ -213,10 +213,10 @@ Se uma proposta não couber nessas regras, está fora de escopo mesmo que encurt
 |---|---|---|---|
 | C1 | `bytes` em campos de struct/resource | 0 nomes | **Recusado**: `seedc: unknown struct 'bytes'` |
 | C2 | Contêineres aninhados `List[List[T]]`, `Map[K,List[T]]` | 0 nomes | **Recusado**: parser `expected ']'` |
-| C3 | Indexação e lvalues `l[i]`, `l[i]=x`, `f(ref l[i])`, `m[k]` | 0 nomes | **Recusado**: [checker.sd:1092](compiler/checker.sd#L1092) |
-| C4 | `for x in List[struct]` e `for k, v in map` | 0 nomes | **Recusado**: [checker.sd:2978](compiler/checker.sd#L2978) |
+| C3 | Indexação e lvalues `l[i]`, `l[i]=x`, `f(ref l[i])`, `m[k]` | 0 nomes | **Recusado**: checker.sd:1092 (pré-split) |
+| C4 | `for x in List[struct]` e `for k, v in map` | 0 nomes | **Recusado**: checker.sd:2978 (pré-split) |
 | C5 | `main` com `int`/`Result` | 0 nomes | **Parcialmente implementado**: `fn main() -> int` é aceito e o valor devolvido chega ao processo (`return 7` → saída 7); `Result[void, string]` recusado por [types.sd:45](compiler/types.sd#L45). [docs/LANGUAGE.md:196](docs/LANGUAGE.md#L196) ainda documenta `main` como `void` — **doc desatualizada** |
-| C6 | `str(f64)`, `read`/`try_read`, `assert`, `const` strings/tamanhos | 0 ou +1 builtin | **Recusado**: `str(f64)` em [checker.sd:1611](compiler/checker.sd#L1611); `read` inexistente; `assert` só via lib |
+| C6 | `str(f64)`, `read`/`try_read`, `assert`, `const` strings/tamanhos | 0 ou +1 builtin | **Recusado**: `str(f64)` em checker.sd:1611 (pré-split); `read` inexistente; `assert` só via lib |
 | C7 | Imports por alvo + namespaces qualificados + `pub` aplicado | `as` contextual | **Recusado**: parser `expected ';'` em `import "…" as x;` |
 | C8 | Referências de função sem captura `fn(T)->R` | +1 type form | **Recusado**: nome de função como valor não resolve (`undefined variable 'less' in 'main'`) |
 | C9 | `sort_by` como intrinsic de std | 0 nomes | **Bloqueado** por C8 + C3 |
@@ -346,14 +346,14 @@ pub fn fs_try_read_lines(path: string) -> Result[List[string], string] {
 }
 ```
 
-O [checker](compiler/checker.sd#L1903) e o [emissor](compiler/cg_expr.sd#L517) hoje exigem a mesma instanciação. No retorno antecipado, o emissor precisa materializar o resultado de destino, preservar o payload do erro e executar a limpeza dos escopos uma única vez.
+O checker (pré-split: checker.sd:1903) e o [emissor](compiler/cg_expr.sd#L517) hoje exigem a mesma instanciação. No retorno antecipado, o emissor precisa materializar o resultado de destino, preservar o payload do erro e executar a limpeza dos escopos uma única vez.
 
 ## 10. Adiado e rejeitado (C11)
 
 **Adiado até um consumidor provar a necessidade:**
 
 - **generics do usuário** (`fn f[T]`, `struct S[T]`, `enum E[T]`): só depois de C1–C9 e da migração mostrarem que `sort_by` + contêineres aninhados + lvalues são insuficientes. Monomorfização apenas; sem bounds nem traits.
-- **métodos** (`l.push(x)`): açúcar puro, sem redução de linhas; reabrir só se uma medição de corpus atingir o limiar de 30 % de `docs/ERGONOMICS.md`.
+- **métodos** (`l.push(x)`): açúcar puro, sem redução de linhas; reabrir só se uma medição de corpus mostrar 30 % de redução de linhas.
 - **`if`/`match` como expressão, tuplas, múltiplos retornos**: úteis, mas ampliam superfície de expressão e de sistema de tipos e não são necessários para as lacunas de composição acima.
 - **closures com captura**: só com ABI de ambiente e design de ownership.
 - **`for ref`**: estende `ref` além da chamada; decisão separada.
@@ -598,7 +598,7 @@ Esta trilha não tenta: transformar Seed em linguagem de aplicação de propósi
 
 - **Fonte recuperada:** `concis-o-e-expressividade-de-seed.json` (1.353.329 B), export da sessão de 2026-12-03 (`02:44Z → 12:58Z`), `outcome: succeeded`, 603.514 tokens de entrada / 53.659 de saída / 81.673 de raciocínio. **O export foi removido da raiz do projeto em 2026-12-03**, depois de os quatro documentos serem verificados byte a byte (SHA-256) contra as strings embutidas nele; restam apenas as dimensões e os ids de mensagem citados aqui.
 - **O que aquela sessão entregou:** apenas arquivos de documentação. Não há no export execução de `make`, build, `--check` ou testes — logo `outcome: succeeded` **não** significa que qualquer recurso foi implementado.
-- **Verificação feita agora:** cada proposta foi sondada com `build/seedc.exe --check` contra um programa mínimo nesta árvore (resultados no §8); C5 foi além e foi executado — `fn main() -> int { return 7; }`, emitido em modo `windows`, terminou com código 7. As linhas citadas de `checker.sd`, `parser.sd`, `types.sd` e `LANGUAGE.md` foram relidas hoje. Os contadores de §14 foram refeitos com `grep`/`wc` na árvore atual.
+- **Verificação feita agora:** cada proposta foi sondada com `build/seedc.exe --check` contra um programa mínimo nesta árvore (resultados no §8); C5 foi além e foi executado — `fn main() -> int { return 7; }`, emitido em modo `windows`, terminou com código 7. As linhas citadas de `checker.sd` (hoje dividido em `compiler/ck_*.sd`; os números são da árvore pré-split), `parser.sd`, `types.sd` e `LANGUAGE.md` foram relidas hoje. Os contadores de §14 foram refeitos com `grep`/`wc` na árvore atual.
 - **Política de branch do rascunho:** `feat/composition-foundations` em `seed-lang` e `seed-libs`, baseada em `github/main`, com worktrees `C:\dev\seed-composition\lang` e `C:\dev\seed-composition\libs`, e os checkouts de `C:\dev\seed\lang` / `C:\dev\seed\libs` intocados. Um recurso por commit, sem "refactor + feature" juntos, sem artefatos de build no índice, merge só após o gate do marco, tag opcional por milestone (`composition-m1`, `composition-m2`, …). Esta trilha **não** faz parte do contrato de release até cada gate passar; o checkout atual é a referência enquanto isso.
 
 # Parte IV — Contrato de implementação na worktree de composição

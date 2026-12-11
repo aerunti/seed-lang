@@ -24,7 +24,7 @@ reference later declarations.
 | `compiler/cg_control.sd` | Branches, loops and statements |
 | `compiler/cg_function.sd` | Function setup and emission |
 | `compiler/target_macos_arm64.sd` | M1/M2 dynamic Mach-O arm64 writer (ints, control, calls, recursion, structs, arrays, string locals, print) |
-| `compiler/target_macos_x86_64.sd` | M5 dynamic Mach-O x86-64 container/writer (core subset + pthread tasks, files/directories/sockets, args(), libSystem FFI bind table, non-PIE low image, self-contained 4 KiB ad-hoc signature); `make macos-x86-64-gates` runs the smoke, the 293-case corpus and the self-host fixed point |
+| `compiler/target_macos_x86_64.sd` | M5 dynamic Mach-O x86-64 container/writer (core subset + pthread tasks, files/directories/sockets, args(), libSystem FFI bind table, non-PIE low image, self-contained 4 KiB ad-hoc signature); `make macos-x86-64-gates` runs the smoke, the 370-case corpus and the self-host fixed point |
 | `bootstrap/` | C stage-0 compiler and its fixtures |
 | `tests/` | Native, safety, bootstrap and optimization gates |
 
@@ -87,8 +87,8 @@ The primary gate groups are:
   package tests and validates the `text`/`cli`/`fs` starter set through an
   installed `sortfield` project. The sibling library README lists package APIs
   and their current support limits. `seed-libs/crypto` has two gates of its own:
-  `tests/differential.sh` pins output bytes against OpenSSL and
-  `tests/gcm_bench.sh` pins cost in ns per block against the same host, because
+  `crypto/tests/differential.sd` pins output bytes against OpenSSL and
+  `crypto/tests/run_gcm_bench.sd` pins cost in ns per block against the same host, because
   a fold that is correct and several times too slow still breaks the TLS path.
 
 Use the narrowest gate while iterating, then `make gates` before treating a
