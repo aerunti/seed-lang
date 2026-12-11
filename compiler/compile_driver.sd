@@ -474,11 +474,13 @@ pub fn compile(src: string, out_path: string) {
       }
       pi = pi + 1;
     }
-    if has_pub == 1 && g_macos_x64 == 0 {
+    if has_pub == 1 {
       g_shared = 1;
       // Linux ET_DYN links at 0; the macOS arm64 target keeps VADDR, which is
-      // also what the explicit shared-macos-arm64 mode uses.
-      if g_macos_arm64 == 0 && g_windows == 0 { g_vaddr = 0; }
+      // also what the explicit shared-macos-arm64 mode uses. The x86-64
+      // Mach-O dylib links at its own fixed base for the same reason.
+      if g_macos_x64 == 1 { g_vaddr = 0x30000000; }
+      else if g_macos_arm64 == 0 && g_windows == 0 { g_vaddr = 0; }
       g_lib_out = out_path;
       lib_compute_soname();
     }
