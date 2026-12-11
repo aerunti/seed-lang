@@ -1783,13 +1783,15 @@ fn ma_syscall_known(n: int) {
     // send) keeps x4/x5 zeroed via the same cmp.
     ma_adrp_add_abs(20, ma_sock_tmp());
     ma_sub_reg(31, 8, 31, 1, 0);        // cmp x8,#0
-    ma_csel(22, 8, 20, 1);              // x22 = dest or tmp (safe to read)
+    // 64-bit csel (ma_csel is the 32-bit form and would truncate
+    // the pointer): x22 = dest present ? dest : tmp (safe to read).
+    ma_e(0x9a800000 | (20 << 16) | (1 << 12) | (8 << 5) | 22);
     ma_mov_u64(21, 16, 8); ma_strb(21, 20, 0);
     ma_mov_u64(21, 2, 8); ma_strb(21, 20, 1);
     ma_ldrh(21, 22, 2); ma_strh(21, 20, 2);
     ma_ldr(21, 22, 4, 4); ma_str(21, 20, 4, 4);
     ma_mov_u64(21, 0, 8); ma_str(21, 20, 8, 8);
-    ma_csel(4, 20, 31, 1);              // dest present ? tmp : NULL
+    ma_e(0x9a800000 | (31 << 16) | (1 << 12) | (20 << 5) | 4);
     ma_csel(5, 5, 31, 1);               // dest present ? len : 0
     ma_mov_u64(16, 133, 8);
     ma_svc();
