@@ -94,7 +94,7 @@ To build the compiler without installing it:
 .\.build\seed_gates.exe --check-instructions
 ```
 
-`.build\seed_gates.exe` (built from `tools\seed\seed_gates.sd`) runs the
+`.build\seed_gates.exe` (built from `tests\gates\seed_gates.sd`) runs the
 stage-0 differential, the Windows PE corpus and the HTTP signal integration;
 `docs\WINDOWS.md` has the quick set with the skip flags. The corpus uses `subst`
 for Unix-style absolute paths and needs `gcc` for three C fixtures
