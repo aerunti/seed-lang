@@ -1729,6 +1729,12 @@ fn ma_syscall_known(n: int) {
     ma_mov_reg(0, 7);
     ma_mov_reg(1, 6);
     ma_mov_reg(2, 2);
+    // AF_INET6 is 10 on Linux, 30 on Darwin; without the translation
+    // every v6 socket failed EAFNOSUPPORT at creation.
+    ma_mov_u64(20, 10, 8);
+    ma_sub_reg(31, 0, 20, 1, 0);
+    ma_mov_u64(20, 30, 8);
+    ma_csel(0, 20, 0, 0);
     ma_mov_u64(16, 97, 8);
     ma_svc();
   } else if n == 42 {   // connect
