@@ -14,11 +14,7 @@ let G_SEED0 = "";
 let G_TIMEOUT_BIN = "";
 
 fn errln(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn trim(s: string) -> string {
@@ -113,7 +109,7 @@ fn which(name: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, "command -v " + q(name));
-  return trim(proc_capture(a));
+  return trim(proc_capture_stdout(a));
 }
 
 fn find_timeout() {
@@ -164,7 +160,7 @@ fn cap_sh(cmd: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, cmd);
-  return proc_capture(a);
+  return proc_capture_stdout(a);
 }
 
 fn read_or_empty(path: string) -> string {
@@ -178,7 +174,7 @@ fn remove_tree(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }
 
 fn rm_file(path: string) {
@@ -297,7 +293,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 {
     errln("record-goldens: cannot create a temporary directory");
     exit(1);

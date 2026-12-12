@@ -1,5 +1,5 @@
 import "std.os";
-import "web/src/web.sd";
+import "crawler/src/crawler.sd";
 
 fn contains(t: string, w: string) -> bool {
   if len(w) > len(t) {
@@ -164,7 +164,7 @@ fn main() {
      cross_origin.error == "cross-origin redirects are disabled" {
     print("http cross-origin blocked");
   } else { print("http cross-origin allowed"); }
-  let crawled = web_crawl_ipv4(loopback, HTTP_CLIENT_PORT, "localhost", "/start", 8);
+  let crawled = crawler_crawl_ipv4(loopback, HTTP_CLIENT_PORT, "localhost", "/start", 8);
   if len(crawled) == 2 {
     let first_page = get(ref crawled, 0);
     let second_page = get(ref crawled, 1);
@@ -309,7 +309,7 @@ fn main() {
   if http_response_ok(host_response) && host_response.body == "remote-ok" {
     print("HTTP hostname request ok");
   } else { print("HTTP hostname request failed"); print(host_response.error); }
-  match web_crawl_host("localhost", HTTP_CLIENT_PORT, "/start", 8,
+  match crawler_crawl_host("localhost", HTTP_CLIENT_PORT, "/start", 8,
                        resolver, DNS_PORT) {
     Result.Ok(host_pages) => {
       if len(host_pages) == 2 {

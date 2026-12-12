@@ -87,3 +87,4 @@ rune_arith
 94_struct_nested_return
 result_file_bind
 try_open_bind
+shadow_let

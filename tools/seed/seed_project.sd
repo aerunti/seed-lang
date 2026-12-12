@@ -19,11 +19,7 @@ fn out(msg: string) {
 }
 
 fn err(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn trim(s: string) -> string {
@@ -67,7 +63,7 @@ fn build_name() -> string {
 }
 
 fn cap_shell(args: List[string]) -> string {
-  return proc_capture_shell(args);
+  return proc_capture_stdout(args);
 }
 
 fn sha_file(path: string) -> string {
@@ -123,12 +119,12 @@ fn maybe_sign(path: string) {
     push(ref a, "--sign");
     push(ref a, "-");
     push(ref a, path);
-    proc_run_shell(a);
+    proc_run(a);
   }
 }
 
 fn quiet_status(args: List[string]) -> int {
-  let ignored = proc_capture_shell(args);
+  let ignored = proc_capture_stdout(args);
   if len(ignored) >= 0 { return proc_status(); }
   return proc_status();
 }
@@ -243,7 +239,7 @@ fn publish_cp(src: string, target: string) -> bool {
   push(ref a, "cp");
   push(ref a, src);
   push(ref a, tmp);
-  if proc_run_shell(a) != 0 { remove(tmp); return false; }
+  if proc_run(a) != 0 { remove(tmp); return false; }
   rename(tmp, target);
   if file_exists(tmp) { remove(tmp); return false; }
   return file_exists(target);
@@ -262,7 +258,7 @@ fn store_cached(key: string, target: string) {
   push(ref b, "mkdir");
   push(ref b, "-p");
   push(ref b, cache);
-  proc_run_shell(b);
+  proc_run(b);
   publish_cp(target, cache + "/" + key);
 }
 
@@ -312,20 +308,20 @@ fn build_bin() {
     push(ref a, "-sfn");
     push(ref a, "lib" + name + ".so." + version);
     push(ref a, link1);
-    proc_run_shell(a);
+    proc_run(a);
     let b = List[string]();
     push(ref b, "ln");
     push(ref b, "-sfn");
     push(ref b, "lib" + name + ".so." + major);
     push(ref b, link);
-    proc_run_shell(b);
+    proc_run(b);
     err("seed: built " + target + " (soname lib" + name + ".so." + major + ")");
   } else {
     let c = List[string]();
     push(ref c, "chmod");
     push(ref c, "755");
     push(ref c, target);
-    proc_run_shell(c);
+    proc_run(c);
     err("seed: built " + target);
   }
 }
@@ -464,7 +460,7 @@ fn cmd_doc(project: string, ref rest: List[string]) -> int {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  let tmp = trim(proc_capture_shell(mt));
+  let tmp = trim(proc_capture_stdout(mt));
   let seedc = seedc_bin();
   let a = List[string]();
   push(ref a, seedc);
@@ -477,12 +473,12 @@ fn cmd_doc(project: string, ref rest: List[string]) -> int {
   push(ref a, tmp + "/seed_doc");
   let dt = host_target();
   if len(dt) > 0 { push(ref a, dt); }
-  if proc_run_shell(a) != 0 { die("doc tool compile failed"); }
+  if proc_run(a) != 0 { die("doc tool compile failed"); }
   let ch = List[string]();
   push(ref ch, "chmod");
   push(ref ch, "755");
   push(ref ch, tmp + "/seed_doc");
-  proc_run_shell(ch);
+  proc_run(ch);
   maybe_sign(tmp + "/seed_doc");
   let conf = "project=.\nout=" + out_rel + "\ncheck=" + str(check) +
              "\nstrict=" + str(strict) + "\nprivate=" + str(private) + "\n";
@@ -492,7 +488,7 @@ fn cmd_doc(project: string, ref rest: List[string]) -> int {
   let d = List[string]();
   push(ref d, tmp + "/seed_doc");
   push(ref d, tmp + "/doc.conf");
-  let rc = proc_run_shell(d);
+  let rc = proc_run(d);
   chdir(old);
   return rc;
 }
@@ -518,7 +514,7 @@ fn cmd_test(project: string, ref rest: List[string]) -> int {
     push(ref a, rest[i]);
     i = i + 1;
   }
-  return proc_run_shell(a);
+  return proc_run(a);
 }
 
 fn cmd_pkg(project: string, sub: string, ref rest: List[string]) -> int {
@@ -538,7 +534,7 @@ fn cmd_pkg(project: string, sub: string, ref rest: List[string]) -> int {
     push(ref a, rest[i]);
     i = i + 1;
   }
-  return proc_run_shell(a);
+  return proc_run(a);
 }
 
 // ------------------------------------------------------------- system_requires
@@ -567,7 +563,7 @@ fn sysreq_host_checked() -> bool {
     let a = List[string]();
     push(ref a, "uname");
     push(ref a, "-s");
-    if trim(proc_capture_shell(a)) == "Linux" { G_SYSREQ_HOST = 1; }
+    if trim(proc_capture_stdout(a)) == "Linux" { G_SYSREQ_HOST = 1; }
     else { G_SYSREQ_HOST = 2; }
   }
   return G_SYSREQ_HOST == 1;
@@ -595,7 +591,7 @@ fn sysreq_first_missing(ref reqs: List[string]) -> string {
           " || test -e /usr/lib/" + soname +
           " || test -e /usr/local/lib/" + soname);
     }
-    if proc_run_shell(a) != 0 { return soname; }
+    if proc_run(a) != 0 { return soname; }
     i = i + 1;
   }
   return "";
@@ -2434,7 +2430,7 @@ fn main() {
     push(ref s, cmd);
     let k = 1;
     while k < len(a) { push(ref s, a[k]); k = k + 1; }
-    exit(proc_run_shell(s));
+    exit(proc_run(s));
   }
   if cmd == "new" {
     if len(a) < 2 || len(a) > 3 { usage(); }
@@ -2467,7 +2463,7 @@ fn main() {
     push(ref s, runner);
     push(ref s, script);
     while i < len(a) { push(ref s, a[i]); i = i + 1; }
-    exit(proc_run_shell(s));
+    exit(proc_run(s));
   }
   if cmd == "test" || cmd == "doc" {
     if i < len(a) && a[i] != "--" && a[i] != "-" {
@@ -2498,7 +2494,7 @@ fn main() {
     push(ref c, runner);
     push(ref c, "cache");
     while i < len(a) { push(ref c, a[i]); i = i + 1; }
-    exit(proc_run_shell(c));
+    exit(proc_run(c));
   }
   if len(project_arg) == 0 { project_arg = "."; }
   find_project(project_arg);

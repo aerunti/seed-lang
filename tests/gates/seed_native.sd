@@ -193,7 +193,7 @@ fn which(name: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, "command -v " + q(name));
-  return trim(proc_capture(a));
+  return trim(proc_capture_stdout(a));
 }
 
 fn find_timeout() {
@@ -257,7 +257,7 @@ fn sign_mac(path: string) {
   push(ref a, "--sign");
   push(ref a, "-");
   push(ref a, path);
-  proc_run_shell(a);
+  proc_run(a);
 }
 
 fn chmod_x(path: string) {
@@ -265,7 +265,7 @@ fn chmod_x(path: string) {
   push(ref a, "chmod");
   push(ref a, "755");
   push(ref a, path);
-  proc_run_shell(a);
+  proc_run(a);
 }
 
 fn compile_case(src: string, out: string, errfile: string) -> int {
@@ -634,7 +634,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { print("test-native: failed to create temporary directory"); exit(1); }
 
   find_timeout();

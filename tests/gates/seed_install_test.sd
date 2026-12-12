@@ -12,11 +12,7 @@ let G_TMP = "";
 let G_FAIL = 0;
 
 fn errln(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn trim(s: string) -> string {
@@ -97,7 +93,7 @@ fn cap_sh(cmd: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, cmd);
-  return proc_capture(a);
+  return proc_capture_stdout(a);
 }
 
 fn read_or_empty(path: string) -> string {
@@ -119,7 +115,7 @@ fn cleanup_tmp() {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, G_TMP);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }
 
 fn fatal(msg: string) {
@@ -143,7 +139,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { fatal("install: cannot create a temporary directory"); }
 
   let seed0 = env("SEED0");
@@ -154,7 +150,7 @@ fn main() {
     push(ref mk, "-C");
     push(ref mk, G_ROOT + "/bootstrap");
     push(ref mk, "seed0");
-    proc_run_shell(mk);
+    proc_run(mk);
     if !file_exists(seed0) {
       fatal("install: FAIL — the stage-0 (seed0) build failed");
     }

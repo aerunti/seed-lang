@@ -18,11 +18,7 @@ let G_STAGE0 = "";
 let G_STATUS = 0;
 
 fn die(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, "control-native: FAIL -- " + msg);
-  proc_run_redirect(a, 2);
+  eprintln("control-native: FAIL -- " + msg);
   exit(1);
 }
 
@@ -404,7 +400,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { die("cannot create a temporary directory"); }
 
   G_STAGE0 = env("SEED0");
@@ -415,7 +411,7 @@ fn main() {
     push(ref mk, "-C");
     push(ref mk, G_ROOT + "/bootstrap");
     push(ref mk, "seed0");
-    if proc_run_shell(mk) != 0 { die("the stage-0 (seed0) build failed"); }
+    if proc_run(mk) != 0 { die("the stage-0 (seed0) build failed"); }
   }
   if !file_exists(G_STAGE0) { die("the stage-0 (seed0) interpreter is missing"); }
 
@@ -445,5 +441,5 @@ fn remove_tree(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }

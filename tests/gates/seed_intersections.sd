@@ -68,7 +68,7 @@ fn which(name: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, "command -v " + q(name));
-  return trim(proc_capture(a));
+  return trim(proc_capture_stdout(a));
 }
 
 fn find_timeout() {
@@ -131,7 +131,7 @@ fn chmod_x(path: string) {
   push(ref a, "chmod");
   push(ref a, "755");
   push(ref a, path);
-  proc_run_shell(a);
+  proc_run(a);
 }
 
 fn sign(path: string) {
@@ -142,7 +142,7 @@ fn sign(path: string) {
   push(ref a, "--sign");
   push(ref a, "-");
   push(ref a, path);
-  proc_run_shell(a);
+  proc_run(a);
 }
 
 fn setup_compiler() -> bool {
@@ -154,7 +154,7 @@ fn setup_compiler() -> bool {
     push(ref cp, "cp");
     push(ref cp, pre);
     push(ref cp, seedc);
-    proc_run_shell(cp);
+    proc_run(cp);
     chmod_x(seedc);
     print("intersections: using prebuilt compiler");
     return true;
@@ -226,7 +226,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { print("intersections: cannot create a temporary directory"); exit(1); }
   find_timeout();
   if !setup_compiler() { remove_tree(G_TMP); exit(1); }
@@ -311,5 +311,5 @@ fn remove_tree(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }

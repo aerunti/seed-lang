@@ -11,11 +11,7 @@ let G_ROOT = ".";
 let G_SANDBOX = "";
 
 fn errln(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn trim(s: string) -> string {
@@ -76,7 +72,7 @@ fn remove_tree(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }
 
 fn main() {
@@ -87,7 +83,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_SANDBOX = trim(proc_capture_shell(mt));
+  G_SANDBOX = trim(proc_capture_stdout(mt));
   if len(G_SANDBOX) == 0 {
     errln("nodeps: FAIL — cannot create the sandbox directory");
     exit(1);

@@ -64,11 +64,7 @@ fn errln_any(msg: string) {
     errln_win(msg);
     return;
   }
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn die(msg: string) {
@@ -96,11 +92,7 @@ fn usage(status: int) {
     }
     exit(status);
   }
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s");
-  push(ref a, text);
-  proc_run_redirect(a, 2);
+  eprint(text);
   exit(status);
 }
 
@@ -269,11 +261,11 @@ fn meta_set(path: string, key: string, value: string) {
 }
 
 fn run_argv(args: List[string]) -> int {
-  return proc_run_shell(args);
+  return proc_run(args);
 }
 
 fn cap_argv(args: List[string]) -> string {
-  return proc_capture_shell(args);
+  return proc_capture_stdout(args);
 }
 
 fn status_argv(args: List[string]) -> int {
@@ -283,7 +275,7 @@ fn status_argv(args: List[string]) -> int {
     push(ref a, args[i]);
     i = i + 1;
   }
-  let out = proc_capture_shell(a);
+  let out = proc_capture_stdout(a);
   if len(out) >= 0 { return proc_status(); }
   return proc_status();
 }
@@ -799,11 +791,7 @@ fn cache_clean(all: int) {
     errln_win(cleaned);
     return;
   }
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, cleaned);
-  proc_run_redirect(a, 2);
+  eprintln(cleaned);
 }
 
 fn install_meta(meta: string, src: string, size: int, mtime: int, hash: string,
@@ -1002,8 +990,10 @@ fn main() {
   while locked == 0 {
     if G_WIN == 1 {
       if mkdir(lock) == 0 { locked = 1; }
-    } else if proc_run_quiet(mkdir_one_args(lock)) == 0 {
-      locked = 1;
+    } else {
+      let qopts = proc_options_new();
+      let qres = proc_capture(mkdir_one_args(lock), ref qopts);
+      if qres.status == 0 { locked = 1; }
     }
     if locked == 0 {
       tries = tries + 1;

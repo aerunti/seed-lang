@@ -8,11 +8,7 @@ let G_ROOT = ".";
 let G_TMP = "";
 
 fn errln(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn trim(s: string) -> string {
@@ -124,7 +120,7 @@ fn chmod_x(path: string) {
   push(ref a, "chmod");
   push(ref a, "755");
   push(ref a, path);
-  proc_run_shell(a);
+  proc_run(a);
 }
 
 fn remove_tree(path: string) {
@@ -133,7 +129,7 @@ fn remove_tree(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }
 
 fn fatal(msg: string) {
@@ -177,7 +173,7 @@ fn main() {
   push(ref mt, "mktemp");
   push(ref mt, "-d");
   push(ref mt, template);
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { fatal("cannot create a temporary directory"); }
 
   let proj = G_TMP + "/docproj";

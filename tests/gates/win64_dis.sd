@@ -20,11 +20,7 @@ struct Modrm {
 }
 
 fn errln(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn r64(i: int) -> string {

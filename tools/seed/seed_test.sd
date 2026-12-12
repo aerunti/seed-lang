@@ -21,11 +21,7 @@ let G_KEEP = 0;
 let G_TMP = "";
 
 fn die(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, "seed_test: " + msg);
-  proc_run_redirect(a, 2);
+  eprintln("seed_test: " + msg);
   exit(2);
 }
 
@@ -38,11 +34,7 @@ fn usage(status: int) {
     "  --timeout SECONDS   per-test timeout (default: 120)\n" +
     "  --keep              keep the temporary directory\n" +
     "  -h, --help          this help\n";
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s");
-  push(ref a, text);
-  proc_run_redirect(a, 2);
+  eprint(text);
   exit(status);
 }
 
@@ -126,11 +118,7 @@ fn out(msg: string) {
 }
 
 fn err(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn is_symlink(path: string) -> bool {
@@ -138,7 +126,7 @@ fn is_symlink(path: string) -> bool {
   push(ref a, "test");
   push(ref a, "-L");
   push(ref a, path);
-  let ignored = proc_capture_shell(a);
+  let ignored = proc_capture_stdout(a);
   if len(ignored) >= 0 { return proc_status() == 0; }
   return proc_status() == 0;
 }
@@ -187,7 +175,7 @@ fn filter_match(name: string) -> bool {
   push(ref a, "-Eq");
   push(ref a, G_FILTER);
   push(ref a, f);
-  let ignored = proc_capture_shell(a);
+  let ignored = proc_capture_stdout(a);
   if len(ignored) >= 0 { return proc_status() == 0; }
   return proc_status() == 0;
 }
@@ -198,7 +186,7 @@ fn filter_valid() -> bool {
   push(ref a, "-Eq");
   push(ref a, G_FILTER);
   push(ref a, "/dev/null");
-  let ignored = proc_capture_shell(a);
+  let ignored = proc_capture_stdout(a);
   let rc = proc_status();
   return rc == 0 || rc == 1;
 }
@@ -273,14 +261,14 @@ fn file_size_of(path: string) -> int {
   push(ref a, "-c");
   push(ref a, "%s");
   push(ref a, path);
-  let v = trim(proc_capture_shell(a));
+  let v = trim(proc_capture_stdout(a));
   if len(v) == 0 {
     let b = List[string]();
     push(ref b, "stat");
     push(ref b, "-f");
     push(ref b, "%z");
     push(ref b, path);
-    v = trim(proc_capture_shell(b));
+    v = trim(proc_capture_stdout(b));
   }
   return int(v);
 }
@@ -302,7 +290,7 @@ fn chmod_path(mode: string, path: string) {
   push(ref a, "chmod");
   push(ref a, mode);
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }
 
 // Apple Silicon kills unsigned Mach-O at exec (SIGKILL); ad-hoc sign
@@ -311,14 +299,14 @@ fn sign_darwin(path: string) {
   let u = List[string]();
   push(ref u, "uname");
   push(ref u, "-s");
-  if trim(proc_capture_shell(u)) == "Darwin" {
+  if trim(proc_capture_stdout(u)) == "Darwin" {
     let a = List[string]();
     push(ref a, "codesign");
     push(ref a, "--force");
     push(ref a, "--sign");
     push(ref a, "-");
     push(ref a, path);
-    proc_capture_shell(a);
+    proc_capture_stdout(a);
   }
 }
 
@@ -385,7 +373,7 @@ fn copy_case(src: string, dst: string) -> bool {
   push(ref a, "mkdir");
   push(ref a, "-p");
   push(ref a, dst);
-  let ignored = proc_capture_shell(a);
+  let ignored = proc_capture_stdout(a);
   if len(ignored) >= 0 { }
   let cmd = "cp -a " + q(src) + "/. " + q(dst) + "/";
   let b = List[string]();
@@ -469,7 +457,7 @@ fn main() {
   let pr = List[string]();
   push(ref pr, "realpath");
   push(ref pr, G_PROJECT);
-  let p = trim(proc_capture_shell(pr));
+  let p = trim(proc_capture_stdout(pr));
   if len(p) == 0 { die("project not found: " + G_PROJECT); }
   G_PROJECT = p;
   if stat(G_PROJECT) != 1 { die("project not found: " + G_PROJECT); }
@@ -485,7 +473,7 @@ fn main() {
   let abs = List[string]();
   push(ref abs, "realpath");
   push(ref abs, G_SEEDC);
-  let sa = trim(proc_capture_shell(abs));
+  let sa = trim(proc_capture_stdout(abs));
   if len(sa) > 0 { G_SEEDC = sa; }
 
   let mt = List[string]();
@@ -494,7 +482,7 @@ fn main() {
   let shadow = env("TMPDIR");
   if len(shadow) == 0 { shadow = "/tmp"; }
   push(ref mt, shadow + "/seed-test.XXXXXXXX");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { die("cannot create temporary directory"); }
 
   if len(G_FILTER) > 0 && !filter_valid() {
@@ -570,7 +558,7 @@ fn main() {
     push(ref mk, "mkdir");
     push(ref mk, "-p");
     push(ref mk, work);
-    let ignored = proc_capture_shell(mk);
+    let ignored = proc_capture_stdout(mk);
 
     if kind == "simple" {
       let display = "tests/" + name + ".sd";
@@ -584,7 +572,7 @@ fn main() {
         push(ref mk2, "mkdir");
         push(ref mk2, "-p");
         push(ref mk2, rdir);
-        let ig = proc_capture_shell(mk2);
+        let ig = proc_capture_stdout(mk2);
         let extra = List[string]();
         let rc = run_capture(rdir, bin, ref extra, work + "/out", work + "/err");
         if rc == 124 {
@@ -653,5 +641,5 @@ fn remove_dir(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }

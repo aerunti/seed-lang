@@ -77,7 +77,7 @@ fn which(name: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, "command -v " + q(name));
-  return trim(proc_capture(a));
+  return trim(proc_capture_stdout(a));
 }
 
 fn find_timeout() {
@@ -120,7 +120,7 @@ fn cap_shell(cmd: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, cmd);
-  return proc_capture(a);
+  return proc_capture_stdout(a);
 }
 
 fn read_or_empty(path: string) -> string {
@@ -133,11 +133,7 @@ fn ok(msg: string) {
 }
 
 fn fail(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, "codegen_bce FAIL: " + msg);
-  proc_run_redirect(a, 2);
+  eprintln("codegen_bce FAIL: " + msg);
   G_STATUS = 1;
 }
 
@@ -164,7 +160,7 @@ fn chmod_x(path: string) {
   push(ref a, "chmod");
   push(ref a, "755");
   push(ref a, path);
-  proc_run_shell(a);
+  proc_run(a);
 }
 
 fn join_tokens(ref toks: List[string], from: int) -> string {
@@ -338,7 +334,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { print("codegen_bce FAIL: cannot create a temporary directory"); exit(1); }
   find_timeout();
 
@@ -505,5 +501,5 @@ fn remove_tree(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_shell(a);
+  proc_capture_stdout(a);
 }

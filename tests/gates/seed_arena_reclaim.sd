@@ -16,11 +16,7 @@ let G_NC = "";
 let G_TIMEOUT_BIN = "";
 
 fn errln(msg: string) {
-  let a = List[string]();
-  push(ref a, "printf");
-  push(ref a, "%s\n");
-  push(ref a, msg);
-  proc_run_redirect(a, 2);
+  eprintln(msg);
 }
 
 fn trim(s: string) -> string {
@@ -114,7 +110,7 @@ fn which(name: string) -> string {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, "command -v " + q(name));
-  return trim(proc_capture(a));
+  return trim(proc_capture_stdout(a));
 }
 
 fn find_timeout() {
@@ -171,7 +167,7 @@ fn cleanup(ok: int) {
     push(ref a, "rm");
     push(ref a, "-rf");
     push(ref a, G_TMP);
-    proc_capture_shell(a);
+    proc_capture_stdout(a);
     return;
   }
   errln("arena-reclaim: failure artifacts: " + G_TMP);
@@ -332,7 +328,7 @@ fn build_probe(mutant: string, mode: string) -> bool {
   push(ref a, "chmod");
   push(ref a, "755");
   push(ref a, G_TMP + "/probe");
-  proc_run_shell(a);
+  proc_run(a);
   return true;
 }
 
@@ -345,7 +341,7 @@ fn compile_case(compiler: string, name: string, output: string) -> bool {
   push(ref a, "chmod");
   push(ref a, "755");
   push(ref a, output);
-  proc_run_shell(a);
+  proc_run(a);
   return true;
 }
 
@@ -520,7 +516,7 @@ fn main() {
   let mt = List[string]();
   push(ref mt, "mktemp");
   push(ref mt, "-d");
-  G_TMP = trim(proc_capture_shell(mt));
+  G_TMP = trim(proc_capture_stdout(mt));
   if len(G_TMP) == 0 { fatal("arena-reclaim: cannot create a temporary directory"); }
   find_timeout();
 
@@ -532,7 +528,7 @@ fn main() {
     push(ref mk, "-C");
     push(ref mk, G_ROOT + "/bootstrap");
     push(ref mk, "seed0");
-    proc_run_shell(mk);
+    proc_run(mk);
   }
   let nc_cmd = "SEED_ROOT=" + q(G_ROOT) + " " + q(seed0) + " " +
                q(G_ROOT + "/tests/gates/native_compiler.sd") +

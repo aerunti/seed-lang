@@ -119,11 +119,7 @@ fn errln(msg: string) {
     proc_run(a);
     return;
   }
-  let a2 = List[string]();
-  push(ref a2, "printf");
-  push(ref a2, "%s\n");
-  push(ref a2, msg);
-  proc_run_redirect(a2, 2);
+  eprintln(msg);
 }
 
 fn read_or_empty(path: string) -> string {
