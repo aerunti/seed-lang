@@ -642,6 +642,14 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "process_capture" {
     return TAG_STR;
   }
+  if node.kind == N_CALL && (node.name == "process_capture2" ||
+      node.name == "process_truncated") {
+    return 0;
+  }
+  if node.kind == N_CALL && (node.name == "process_stdout" ||
+      node.name == "process_stderr") {
+    return TAG_STR;
+  }
   if node.kind == N_CALL && node.name == "process_status" {
     return 0;
   }
@@ -902,6 +910,12 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
       return 0;
     }
     if node.name == "process_capture" {
+      return TAG_STR;
+    }
+    if node.name == "process_capture2" || node.name == "process_truncated" {
+      return 0;
+    }
+    if node.name == "process_stdout" || node.name == "process_stderr" {
       return TAG_STR;
     }
     if node.name == "process_status" {

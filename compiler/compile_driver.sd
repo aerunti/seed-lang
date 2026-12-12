@@ -133,6 +133,36 @@ pub fn compile(src: string, out_path: string) {
     append_u8(ref data, 0);
     z = z + 1;
   }
+  g_proc_out_ptr_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  g_proc_out_len_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  g_proc_err_ptr_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  g_proc_err_len_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  g_proc_trunc_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
   g_true_off = len(data);
   append_bytes(ref data, "true\n");
   g_false_off = len(data);
@@ -329,10 +359,18 @@ pub fn compile(src: string, out_path: string) {
       ensure_ffi_import("usleep", "libc.so.6");
       ensure_ffi_import("kill", "libc.so.6");
     }
-    if program_calls("process_capture", ref nodes) == 1 {
+    if program_calls("process_capture", ref nodes) == 1 ||
+       program_calls("process_capture2", ref nodes) == 1 {
       ensure_ffi_import("pipe", "libc.so.6");
       ensure_ffi_import("dup", "libc.so.6");
       ensure_ffi_import("dup2", "libc.so.6");
+    }
+    if program_calls("process_capture2", ref nodes) == 1 {
+      ensure_ffi_import("posix_spawn", "libc.so.6");
+      ensure_ffi_import("waitpid", "libc.so.6");
+      ensure_ffi_import("poll", "libc.so.6");
+      ensure_ffi_import("getcwd", "libc.so.6");
+      ensure_ffi_import("chdir", "libc.so.6");
     }
     if program_calls("isatty", ref nodes) == 1 ||
        program_calls("term_width", ref nodes) == 1 {
@@ -726,6 +764,18 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("process_status", ref nodes) == 1 {
     g_rt_process_status = nlabel(ref labels);
   }
+  if program_calls("process_capture2", ref nodes) == 1 {
+    g_rt_process_capture2 = nlabel(ref labels);
+  }
+  if program_calls("process_stdout", ref nodes) == 1 {
+    g_rt_process_stdout = nlabel(ref labels);
+  }
+  if program_calls("process_stderr", ref nodes) == 1 {
+    g_rt_process_stderr = nlabel(ref labels);
+  }
+  if program_calls("process_truncated", ref nodes) == 1 {
+    g_rt_process_truncated = nlabel(ref labels);
+  }
   if program_calls("isatty", ref nodes) == 1 {
     g_rt_isatty = nlabel(ref labels);
   }
@@ -893,6 +943,22 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("process_status", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_process_status);
     emit_rt_process_status(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_capture2", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_capture2);
+    emit_rt_process_capture2(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_stdout", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_stdout);
+    emit_rt_process_stdout(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_stderr", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_stderr);
+    emit_rt_process_stderr(ref em, ref labels, ref patches);
+  }
+  if program_calls("process_truncated", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_process_truncated);
+    emit_rt_process_truncated(ref em, ref labels, ref patches);
   }
   if program_calls("isatty", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_isatty);

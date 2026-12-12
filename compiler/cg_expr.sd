@@ -3298,6 +3298,48 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     lower_call(ref em, ref patches, g_rt_process_status);
     return;
   }
+  if node.name == "process_capture2" && n == 3 {
+    if g_bare == 1 {
+      die("seedc: check: process_capture2 is not available on this target yet in '" +
+          g_ck_fn + "' (Linux, macOS and Windows only)");
+    }
+    // args: cap and cwd are evaluated first and kept across argv setup.
+    emit_expr(ref em, get(ref kids, 2), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);
+    emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_push(ref em, REG_ACC);
+    let parg2 = get(ref kids, 0);
+    let pan2 = get(ref nodes, parg2);
+    if pan2.kind == N_VAR && enc_tag(slot_of(ref slots, pan2.name)) == TAG_LIST {
+      lea_var_rcx(ref em, ref patches, slot_of(ref slots, pan2.name));
+      lower_mov(ref em, REG_ARG0, REG_IDX);
+    } else {
+      emit_expr(ref em, parg2, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      lower_mov(ref em, REG_ARG0, REG_ACC);
+    }
+    lower_pop(ref em, REG_ARG1);              // mov rsi,cwd
+    lower_pop(ref em, REG_RDX);              // mov rdx,cap
+    lower_call(ref em, ref patches, g_rt_process_capture2);
+    return;
+  }
+  if (node.name == "process_stdout" || node.name == "process_stderr" ||
+      node.name == "process_truncated") && n == 0 && node.ival == 0 {
+    if g_bare == 1 {
+      die("seedc: check: " + node.name + " is not available on this target yet in '" +
+          g_ck_fn + "' (Linux, macOS and Windows only)");
+    }
+    if node.name == "process_stdout" {
+      lower_call(ref em, ref patches, g_rt_process_stdout);
+    } else if node.name == "process_stderr" {
+      lower_call(ref em, ref patches, g_rt_process_stderr);
+    } else {
+      lower_call(ref em, ref patches, g_rt_process_truncated);
+    }
+    return;
+  }
   if (node.name == "isatty" || node.name == "term_width") && n == 1 {
     if g_bare == 1 {
       die("seedc: check: " + node.name + " is not available on this target yet in '" +

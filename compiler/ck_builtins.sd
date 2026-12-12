@@ -48,6 +48,8 @@ pub fn is_ck_builtin(n: string) -> bool {
     n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
     n == "process_run" || n == "process_capture" ||
     n == "process_run_timeout" || n == "process_status" ||
+    n == "process_capture2" || n == "process_stdout" ||
+    n == "process_stderr" || n == "process_truncated" ||
     n == "isatty" || n == "term_width" || n == "read_password" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
@@ -294,6 +296,8 @@ pub fn ck_builtin_arity(name: string, k: int) {
     want = 4;
   } else if name == "process_run_timeout" {
     want = 2;
+  } else if name == "process_capture2" {
+    want = 3;
   } else if name == "net_accept_wait" {
     want = 2;
   } else if name == "net_accept_wait_signal" {
@@ -310,7 +314,8 @@ pub fn ck_builtin_arity(name: string, k: int) {
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
             name == "read_line" || name == "cwd" || name == "process_status" ||
-    name == "read_password" ||
+    name == "read_password" || name == "process_stdout" ||
+    name == "process_stderr" || name == "process_truncated" ||
      name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
      name == "task_mark" {
     want = 0;
