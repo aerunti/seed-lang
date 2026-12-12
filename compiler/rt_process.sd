@@ -490,21 +490,17 @@ fn emit_cap2_chunk(ref em: Buf, ref labels: List[int],
   let store_path = nlabel(ref labels);
   let do_read = nlabel(ref labels);
   let eof = nlabel(ref labels);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 72);
-  eb(ref em, 0x48); eb(ref em, 0x2b); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, len_disp);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 72);
+  eb(ref em, 0x48); eb(ref em, 0x2b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, len_disp);
   eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 65536);
   pjcc(ref em, ref patches, 0x86, have_size);
   eb(ref em, 0xb8); e32(ref em, 65536);
   bindl(ref em, ref labels, have_size);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x85, store_path);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb4); eb(ref em, 0x24);
-  e32(ref em, 96);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x74); eb(ref em, 0x24); eb(ref em, 96);
   eb(ref em, 0xba); e32(ref em, 4096);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 48); e32(ref em, 1);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 48); e32(ref em, 1);
   eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xe4);
   pjmp(ref em, ref patches, do_read);
   bindl(ref em, ref labels, store_path);
@@ -515,29 +511,24 @@ fn emit_cap2_chunk(ref em: Buf, ref labels: List[int],
     eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0xb4); eb(ref em, 0x24);
     e32(ref em, 80);
   }
-  eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0xb4); eb(ref em, 0x24);
-  e32(ref em, len_disp);
+  eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0x74); eb(ref em, 0x24); eb(ref em, len_disp);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc2);
   eb(ref em, 0x41); eb(ref em, 0xbc); e32(ref em, 1);
   bindl(ref em, ref labels, do_read);
-  eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
-  e32(ref em, pfd_disp);
+  eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, pfd_disp);
   os_num(ref em, 0);
   os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x8e, eof);
   eb(ref em, 0x45); eb(ref em, 0x85); eb(ref em, 0xe4);
   pjcc(ref em, ref patches, 0x84, next_iter);
-  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, len_disp);
+  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, len_disp);
   pjmp(ref em, ref patches, next_iter);
   bindl(ref em, ref labels, eof);
-  eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
-  e32(ref em, pfd_disp);
+  eb(ref em, 0x8b); eb(ref em, 0x7c); eb(ref em, 0x24); eb(ref em, pfd_disp);
   os_num(ref em, SYS_CLOSE);
   os_enter(ref em);
-  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, pfd_disp); e32(ref em, 0 - 1);
+  eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, pfd_disp); e32(ref em, 0 - 1);
   pjmp(ref em, ref patches, next_iter);
 }
 
@@ -818,7 +809,7 @@ fn emit_rt_process_capture2_macos(ref em: Buf, ref labels: List[int],
   bindl(ref em, ref labels, cap_default);
   eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc5); e32(ref em, 262144);
   bindl(ref em, ref labels, cap_ok);
-  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0xac); eb(ref em, 0x24);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xac); eb(ref em, 0x24);  // mov [rsp+72],r13
   e32(ref em, 72);
   // pipe(out), pipe(err)
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc); eb(ref em, 0x24);
@@ -1058,7 +1049,7 @@ fn emit_win_create_process_a_cwd(ref em: Buf, ref patches: List[int]) {
   eb(ref em, 0x28); e32(ref em, 0);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
   eb(ref em, 0x30); e32(ref em, 0);
-  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
   eb(ref em, 0x38);
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
   e32(ref em, 0x80);
@@ -1091,9 +1082,9 @@ fn emit_win_cap2_stream(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
   e32(ref em, 0x144);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x14);
+  eb(ref em, 0x20);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x1c); e32(ref em, 0);
+  eb(ref em, 0x28); e32(ref em, 0);
   w_call(ref em, SVC_PEEK_PIPE);
   eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x84, eof);
@@ -1111,6 +1102,7 @@ fn emit_win_cap2_stream(ref em: Buf, ref labels: List[int],
   pjcc(ref em, ref patches, 0x86, have_want);
   eb(ref em, 0xb8); e32(ref em, 65536);
   bindl(ref em, ref labels, have_want);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);  // mov rcx,rax (chunk)
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
   e32(ref em, 0x144);
   eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc8);
@@ -1123,13 +1115,12 @@ fn emit_win_cap2_stream(ref em: Buf, ref labels: List[int],
   e32(ref em, ptr_disp);
   eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0x94); eb(ref em, 0x24);
   e32(ref em, len_disp);
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xc0);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0);  // mov r8,rax (want)
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
   e32(ref em, 0x130);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x1c);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xc8);  // mov r9,rax (&nread)
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x14); e32(ref em, 0);
+  eb(ref em, 0x20); e32(ref em, 0);
   w_call(ref em, SYS_READ);
   eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x84, eof);
@@ -1147,13 +1138,12 @@ fn emit_win_cap2_stream(ref em: Buf, ref labels: List[int],
   e32(ref em, handle_disp);
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
   e32(ref em, 0x180);
-  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 4096);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x8c); eb(ref em, 0x24);
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, 256);  // discard chunk fits the 1 KiB frame
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x84); eb(ref em, 0x24);
   e32(ref em, 0x130);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x1c);
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xc8);  // mov r9,rax (&nread)
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
-  eb(ref em, 0x14); e32(ref em, 0);
+  eb(ref em, 0x20); e32(ref em, 0);
   w_call(ref em, SYS_READ);
   eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x84, eof);
@@ -1268,6 +1258,7 @@ fn emit_win_process_capture2(ref em: Buf, ref labels: List[int],
   emit_win_create_process_a_cwd(ref em, ref patches);
   eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x84, fail);
+
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x8c); eb(ref em, 0x24);
   e32(ref em, 0x120);
   w_call(ref em, SYS_CLOSE);
