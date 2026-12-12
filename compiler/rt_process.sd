@@ -682,13 +682,13 @@ pub fn emit_rt_process_capture2(ref em: Buf, ref labels: List[int],
   os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x8e, poll_loop);
-  eb(ref em, 0xf7); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 62); e32(ref em, 29);
+  eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 62); eb(ref em, 29);
   pjcc(ref em, ref patches, 0x84, err_ready);
   emit_cap2_chunk(ref em, ref labels, ref patches, 56, 32, 0, next_iter);
   bindl(ref em, ref labels, err_ready);
-  eb(ref em, 0xf7); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 70); e32(ref em, 29);
+  eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 70); eb(ref em, 29);
   pjcc(ref em, ref patches, 0x84, next_iter);
   emit_cap2_chunk(ref em, ref labels, ref patches, 64, 40, 1, next_iter);
   bindl(ref em, ref labels, next_iter);
@@ -873,8 +873,8 @@ fn emit_rt_process_capture2_macos(ref em: Buf, ref labels: List[int],
   os_enter(ref em);
   // cwd: when set, save cwd into scratch and chdir before spawn (parent
   // process-wide for the spawn instant; restored right after).
-  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x3c);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4f); eb(ref em, 0x08);
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x08);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
   pjcc(ref em, ref patches, 0x84, skip_cwd);
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc); eb(ref em, 0x24);
@@ -979,13 +979,13 @@ fn emit_rt_process_capture2_macos(ref em: Buf, ref labels: List[int],
   os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x8e, poll_loop);
-  eb(ref em, 0xf7); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 62); e32(ref em, 29);
+  eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 62); eb(ref em, 29);
   pjcc(ref em, ref patches, 0x84, err_ready);
   emit_cap2_chunk(ref em, ref labels, ref patches, 56, 32, 0, next_iter);
   bindl(ref em, ref labels, err_ready);
-  eb(ref em, 0xf7); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 70); e32(ref em, 29);
+  eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 70); eb(ref em, 29);
   pjcc(ref em, ref patches, 0x84, next_iter);
   emit_cap2_chunk(ref em, ref labels, ref patches, 64, 40, 1, next_iter);
   bindl(ref em, ref labels, next_iter);

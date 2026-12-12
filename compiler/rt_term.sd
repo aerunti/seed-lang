@@ -230,9 +230,15 @@ pub fn emit_rt_read_password(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);
   e32(ref em, 64);
   eb(ref em, 0xf3); eb(ref em, 0xa4);
-  // work.c_lflag (offset 12 in both ABIs) &= ~ECHO (8)
+  // work.c_lflag &= ~ECHO (8). c_lflag offset: Linux 12 (4-byte tcflag_t),
+  // Darwin 24 (tcflag_t is unsigned long there, four 8-byte fields).
   eb(ref em, 0x81); eb(ref em, 0xa4); eb(ref em, 0x24);
-  e32(ref em, 4172); e32(ref em, 0 - 9);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    e32(ref em, 4184);
+  } else {
+    e32(ref em, 4172);
+  }
+  e32(ref em, 0 - 9);
   // tcsetattr(0, TCSANOW, work)
   eb(ref em, 0x31); eb(ref em, 0xff);
   if g_macos_x64 == 1 || g_macos_arm64 == 1 {
