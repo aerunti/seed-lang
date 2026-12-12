@@ -24,7 +24,7 @@ pub fn emit_rt_isatty(ref em: Buf, ref labels: List[int],
     return;
   }
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);
-  e32(ref em, 64);
+  e32(ref em, 72);
   if g_macos_x64 == 1 || g_macos_arm64 == 1 {
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
     e32(ref em, TERM_IOCTL_TIOCGWINSZ_MAC);
@@ -47,7 +47,7 @@ pub fn emit_rt_isatty(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xb8); e32(ref em, 1);
   bindl(ref em, ref labels, done);
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
-  e32(ref em, 64);
+  e32(ref em, 72);
   eb(ref em, 0xc3);
 }
 
@@ -62,7 +62,7 @@ pub fn emit_rt_term_width(ref em: Buf, ref labels: List[int],
     return;
   }
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);
-  e32(ref em, 16);
+  e32(ref em, 24);
   if g_macos_x64 == 1 || g_macos_arm64 == 1 {
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
     e32(ref em, TERM_IOCTL_TIOCGWINSZ_MAC);
@@ -87,7 +87,7 @@ pub fn emit_rt_term_width(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x31); eb(ref em, 0xc0);
   bindl(ref em, ref labels, done);
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
-  e32(ref em, 16);
+  e32(ref em, 24);
   eb(ref em, 0xc3);
 }
 
