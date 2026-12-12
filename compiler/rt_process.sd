@@ -499,7 +499,9 @@ fn emit_cap2_chunk(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x85, store_path);
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x74); eb(ref em, 0x24); eb(ref em, 96);
-  eb(ref em, 0xba); e32(ref em, 4096);
+  // Discard chunk fits the smallest frame (macOS: scratch at +96 in a
+  // 4160-byte frame); the size does not affect truncation detection.
+  eb(ref em, 0xba); e32(ref em, 256);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 48); e32(ref em, 1);
   eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xe4);
   pjmp(ref em, ref patches, do_read);
@@ -529,11 +531,19 @@ fn emit_cap2_chunk(ref em: Buf, ref labels: List[int],
   os_num(ref em, SYS_CLOSE);
   os_enter(ref em);
   eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, pfd_disp); e32(ref em, 0 - 1);
+  // A retired entry must not keep a stale revents: the kernel ignores fd<0 and
+  // leaves the bytes alone, which would re-trigger this chunk forever.
+  // Two byte stores, not a 16-bit immediate: the ARM64 decoder reads c7 as
+  // imm32 and a 66-prefixed c7 desyncs the whole translation.
+  eb(ref em, 0xc6); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, pfd_disp + 6); eb(ref em, 0x00);
+  eb(ref em, 0xc6); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, pfd_disp + 7); eb(ref em, 0x00);
   pjmp(ref em, ref patches, next_iter);
 }
 
 fn emit_proc2_finish_linux(ref em: Buf, ref labels: List[int],
-                           ref patches: List[int]) {
+                           ref patches: List[int], after_wait: int) {
   // wait4(pid, &status@+24, 0, 0); fold via the shared helper ([rsp] mirror)
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
   e32(ref em, 16);
@@ -543,6 +553,7 @@ fn emit_proc2_finish_linux(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);
   os_num(ref em, SYS_WAIT4);
   os_enter(ref em);
+  bindl(ref em, ref labels, after_wait);
   eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 24);
   eb(ref em, 0x89); eb(ref em, 0x04); eb(ref em, 0x24);
   emit_proc_status_from_wait(ref em, ref labels, ref patches);
@@ -577,6 +588,8 @@ pub fn emit_rt_process_capture2(ref em: Buf, ref labels: List[int],
   }
   let child = nlabel(ref labels);
   let fail = nlabel(ref labels);
+  let empty_wake = nlabel(ref labels);
+  let after_wait = nlabel(ref labels);
   let poll_loop = nlabel(ref labels);
   let err_ready = nlabel(ref labels);
   let next_iter = nlabel(ref labels);
@@ -668,18 +681,22 @@ pub fn emit_rt_process_capture2(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc); eb(ref em, 0x24);
   e32(ref em, 56);
   eb(ref em, 0xbe); e32(ref em, 2);
-  eb(ref em, 0xba); e32(ref em, 0 - 1);
+  // Bounded wake: an entry set with fd<0 is ignored by poll, and Darwin then
+  // sleeps for the whole timeout. 100 ms turns any such state into a retry
+  // instead of a multi-day hang.
+  eb(ref em, 0xba); e32(ref em, 100);
   os_num(ref em, SYS_POLL);
   os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
-  pjcc(ref em, ref patches, 0x8e, poll_loop);
+  pjcc(ref em, ref patches, 0x8c, poll_loop);
+  pjcc(ref em, ref patches, 0x84, empty_wake);
   eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 62); eb(ref em, 29);
+  e32(ref em, 62); eb(ref em, 61);
   pjcc(ref em, ref patches, 0x84, err_ready);
-  emit_cap2_chunk(ref em, ref labels, ref patches, 56, 32, 0, next_iter);
+  emit_cap2_chunk(ref em, ref labels, ref patches, 56, 32, 0, err_ready);
   bindl(ref em, ref labels, err_ready);
   eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 70); eb(ref em, 29);
+  e32(ref em, 70); eb(ref em, 61);
   pjcc(ref em, ref patches, 0x84, next_iter);
   emit_cap2_chunk(ref em, ref labels, ref patches, 64, 40, 1, next_iter);
   bindl(ref em, ref labels, next_iter);
@@ -690,7 +707,7 @@ pub fn emit_rt_process_capture2(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x8d, poll_loop);
   bindl(ref em, ref labels, done_read);
-  emit_proc2_finish_linux(ref em, ref labels, ref patches);
+  emit_proc2_finish_linux(ref em, ref labels, ref patches, after_wait);
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
   e32(ref em, 8296);
   eb(ref em, 0x5d);
@@ -705,6 +722,26 @@ pub fn emit_rt_process_capture2(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x5d);
   eb(ref em, 0x5b);
   eb(ref em, 0xc3);
+  bindl(ref em, ref labels, empty_wake);
+  // Nothing was ready within the bounded timeout: if the child is gone there
+  // is nothing left to drain, so finish with what we have.
+  eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 16);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 24);
+  eb(ref em, 0xba); e32(ref em, 1);
+  eb(ref em, 0x45); eb(ref em, 0x31); eb(ref em, 0xd2);
+  os_num(ref em, SYS_WAIT4);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, poll_loop);
+  let reap_ok = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x89, reap_ok);
+  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 24); e32(ref em, 0);
+  bindl(ref em, ref labels, reap_ok);
+  pjmp(ref em, ref patches, after_wait);
   bindl(ref em, ref labels, child);
   // chdir(cwd) when cwd desc is non-empty ([rsp+8288])
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
@@ -785,6 +822,8 @@ fn emit_rt_process_capture2_macos(ref em: Buf, ref labels: List[int],
   let err_ready = nlabel(ref labels);
   let next_iter = nlabel(ref labels);
   let skip_cwd = nlabel(ref labels);
+  let empty_wake = nlabel(ref labels);
+  let after_wait = nlabel(ref labels);
   let cap_ok = nlabel(ref labels);
   let cap_default = nlabel(ref labels);
   eb(ref em, 0x53);
@@ -963,18 +1002,22 @@ fn emit_rt_process_capture2_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc); eb(ref em, 0x24);
   e32(ref em, 56);
   eb(ref em, 0xbe); e32(ref em, 2);
-  eb(ref em, 0xba); e32(ref em, 0 - 1);
+  // Bounded wake: an entry set with fd<0 is ignored by poll, and Darwin then
+  // sleeps for the whole timeout. 100 ms turns any such state into a retry
+  // instead of a multi-day hang.
+  eb(ref em, 0xba); e32(ref em, 100);
   os_num(ref em, SYS_POLL);
   os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
-  pjcc(ref em, ref patches, 0x8e, poll_loop);
+  pjcc(ref em, ref patches, 0x8c, poll_loop);
+  pjcc(ref em, ref patches, 0x84, empty_wake);
   eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 62); eb(ref em, 29);
+  e32(ref em, 62); eb(ref em, 61);
   pjcc(ref em, ref patches, 0x84, err_ready);
-  emit_cap2_chunk(ref em, ref labels, ref patches, 56, 32, 0, next_iter);
+  emit_cap2_chunk(ref em, ref labels, ref patches, 56, 32, 0, err_ready);
   bindl(ref em, ref labels, err_ready);
   eb(ref em, 0xf6); eb(ref em, 0x84); eb(ref em, 0x24);
-  e32(ref em, 70); eb(ref em, 29);
+  e32(ref em, 70); eb(ref em, 61);
   pjcc(ref em, ref patches, 0x84, next_iter);
   emit_cap2_chunk(ref em, ref labels, ref patches, 64, 40, 1, next_iter);
   bindl(ref em, ref labels, next_iter);
@@ -993,6 +1036,7 @@ fn emit_rt_process_capture2_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xff); eb(ref em, 0x15);
   let wp0 = len(em); e32(ref em, 0);
   add_patch(ref patches, wp0, 2, get(ref g_ext_got, "waitpid"));
+  bindl(ref em, ref labels, after_wait);
   eb(ref em, 0x8b); eb(ref em, 0x84); eb(ref em, 0x24); e32(ref em, 24);
   eb(ref em, 0x89); eb(ref em, 0x04); eb(ref em, 0x24);
   emit_proc_status_from_wait(ref em, ref labels, ref patches);
@@ -1021,6 +1065,26 @@ fn emit_rt_process_capture2_macos(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x41); eb(ref em, 0x5c);
   eb(ref em, 0x5b);
   eb(ref em, 0xc3);
+  bindl(ref em, ref labels, empty_wake);
+  // Nothing was ready within the bounded timeout: if the child is gone there
+  // is nothing left to drain, so finish with what we have.
+  eb(ref em, 0x8b); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 16);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 24);
+  eb(ref em, 0xba); e32(ref em, 1);
+  eb(ref em, 0xff); eb(ref em, 0x15);
+  let ew0 = len(em); e32(ref em, 0);
+  add_patch(ref patches, ew0, 2, get(ref g_ext_got, "waitpid"));
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, poll_loop);
+  let reap_ok = nlabel(ref labels);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x89, reap_ok);
+  eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 24); e32(ref em, 0);
+  bindl(ref em, ref labels, reap_ok);
+  pjmp(ref em, ref patches, after_wait);
   bindl(ref em, ref labels, fail);
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
   e32(ref em, 4160);
