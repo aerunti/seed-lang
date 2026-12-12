@@ -1264,6 +1264,16 @@ fn parse_stmt_inner(src: string, ref tokens: List[Token], ref pos: int,
     expect_punct(ref tokens, ref pos, src, ";");
     return add_node(ref nodes, n1(N_PRINT, expr));
   }
+  if name == "eprint" {
+    pos = pos + 1;
+    expect_punct(ref tokens, ref pos, src, "(");
+    let expr = parse_expr(src, ref tokens, ref pos, ref data, ref nodes);
+    expect_punct(ref tokens, ref pos, src, ")");
+    expect_punct(ref tokens, ref pos, src, ";");
+    let out = n1(N_PRINT, expr);
+    out.ival = 2;                       // stderr, no newline
+    return add_node(ref nodes, out);
+  }
   if name == "eprintln" {
     pos = pos + 1;
     expect_punct(ref tokens, ref pos, src, "(");
