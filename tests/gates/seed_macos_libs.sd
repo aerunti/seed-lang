@@ -118,11 +118,7 @@ fn q(s: string) -> string {
 }
 
 fn which(name: string) -> string {
-  let a = List[string]();
-  push(ref a, "/bin/sh");
-  push(ref a, "-c");
-  push(ref a, "command -v " + q(name));
-  return trim(proc_capture_stdout(a));
+  return trim(cap_sh("command -v " + q(name)));
 }
 
 fn find_timeout() {
@@ -168,12 +164,19 @@ fn run_sh(cmd: string) -> int {
   return proc_run(a);
 }
 
+// Captures a shell command's stdout without proc_capture_stdout:
+// the macOS capture2 emitter is broken at HEAD (probe hangs in the
+// poll loop; the runner segfaulted at its first capture), while
+// plain spawn+wait works. Shell redirect to a scratch file is
+// enough here — delete this workaround when capture2-macOS lands.
 fn cap_sh(cmd: string) -> string {
   let a = List[string]();
   push(ref a, "/bin/sh");
   push(ref a, "-c");
-  push(ref a, cmd);
-  return proc_capture_stdout(a);
+  push(ref a, cmd + " > /tmp/seed-macos-libs-cap.txt");
+  proc_run(a);
+  if !file_exists("/tmp/seed-macos-libs-cap.txt") { return ""; }
+  return read_file("/tmp/seed-macos-libs-cap.txt");
 }
 
 fn read_or_empty(path: string) -> string {
@@ -195,7 +198,7 @@ fn remove_tree(path: string) {
   push(ref a, "rm");
   push(ref a, "-rf");
   push(ref a, path);
-  proc_capture_stdout(a);
+  proc_run(a);
 }
 
 fn print_prefixed(path: string) {
@@ -415,11 +418,7 @@ fn main() {
   let template = "/tmp/seed-macos-libs.XXXXXX";
   let tmpdir = env("TMPDIR");
   if len(tmpdir) > 0 { template = tmpdir + "/seed-macos-libs.XXXXXX"; }
-  let mt = List[string]();
-  push(ref mt, "mktemp");
-  push(ref mt, "-d");
-  push(ref mt, template);
-  G_TMP = trim(proc_capture_stdout(mt));
+  G_TMP = trim(cap_sh("mktemp -d " + q(template)));
   if len(G_TMP) == 0 {
     errln(G_TARGET + "-libs: cannot create a temporary directory");
     exit(1);
