@@ -2626,6 +2626,15 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     eb(ref em, 0x18);
     return;
   }
+  if node.name == "arena_used" && n == 0 && node.ival == 0 {
+    // Diagnostic: bytes the current desk's arena has carved in
+    // total (the cap-checked counter). mem_live/mem_peak are the
+    // live/high-water pair; this one shows compaction pressure.
+    emit_desk_load(ref em, ref patches, 0x4c, 0x1d);          // mov r11,[desk]
+    eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x43);    // mov rax,[r11+64]
+    eb(ref em, 0x40);
+    return;
+  }
   if node.name == "mem_peak" && n == 0 && node.ival == 0 {
     emit_desk_load(ref em, ref patches, 0x4c, 0x1d);              // mov r11,[desk]
     eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x43);   // mov rax,[r11+32]

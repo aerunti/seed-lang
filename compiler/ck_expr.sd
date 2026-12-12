@@ -437,7 +437,8 @@ pub fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
         die("seedc: check: '" + node.name +
             "' does not accept 'ref' arguments");
       }
-      if (node.name == "mem_live" || node.name == "mem_peak") && k != 0 {
+      if (node.name == "mem_live" || node.name == "mem_peak" ||
+          node.name == "arena_used") && k != 0 {
         die("seedc: check: '" + node.name + "' takes no arguments");
       }
       if node.name == "task_pending" || node.name == "task_join_last" ||

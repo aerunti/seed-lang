@@ -56,6 +56,7 @@ pub fn is_ck_builtin(n: string) -> bool {
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
     n == "value_at" || n == "append_u8" || n == "append_bytes" ||
     n == "args" || n == "print" || n == "mem_live" || n == "mem_peak" ||
+    n == "arena_used" ||
     n == "disk_byte" || n == "disk_set_byte" ||
     n == "read_dir" || n == "net_listen" || n == "net_listen6" ||
     n == "net_udp_bind" ||
@@ -313,6 +314,7 @@ pub fn ck_builtin_arity(name: string, k: int) {
     want = 5;
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
+            name == "arena_used" ||
             name == "read_line" || name == "cwd" || name == "process_status" ||
     name == "read_password" || name == "process_stdout" ||
     name == "process_stderr" || name == "process_truncated" ||

@@ -396,10 +396,16 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
 
 // P4 S2: the scope scan. rdi = mark cursor, rsi = mark region. Under the desk
 // lock (so the walk sees one consistent region/cursor pair: grow publishes
-// cursor+region together, and a task carve holds the same lock) verify that
-// every allocation between the mark and the cursor is dead, then rewind the
-// cursor to the mark. Any malformed or alive header aborts the attempt without
-// touching anything, and the walk is capped at 8192 headers (abort = no reset).
+// cursor+region together, and a task carve holds the same lock) walk the
+// headers from the mark to the cursor and rewind the cursor to the end of the
+// highest LIVE block seen (r9), which is the mark when nothing survived.
+// A single live allocation used to abort the whole scan, pinning every dead
+// byte of the scope for the life of a spawned task (measured: a long-lived
+// connection loop carved a fresh 64 KiB segment per iteration until the task
+// arena cap killed the process). Rewinding to the topmost live block frees
+// everything above it and never frees a live block. Malformed headers and
+// cross-segment links still abort (no reset), and the walk is capped at 8192
+// headers.
 // rax and r10 are clobbered; every other register is preserved.
 pub fn emit_rt_scope_scan(ref em: Buf, ref labels: List[int],
                           ref patches: List[int], unlocked: int) {
@@ -420,6 +426,7 @@ pub fn emit_rt_scope_scan(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x49); eb(ref em, 0x39); eb(ref em, 0x38);     // cmp [r8],rdi
   pjcc(ref em, ref patches, 0x82, done);                    // jb done (cur < mark)
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf9);     // mov rcx,rdi (p = mark)
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xf9);     // mov r9,rdi (live_end = mark)
   // Bound the walk: a long dead-only prefix below the first survivor would
   // otherwise be re-walked on every armed exit (O(n^2) in the compiler's own
   // build). Aborting at the cap keeps the scan conservative (no reset).
@@ -444,11 +451,14 @@ pub fn emit_rt_scope_scan(ref em: Buf, ref labels: List[int],
   pjcc(ref em, ref patches, 0x82, done);                    // jb done (next > cur)
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x79);     // cmp qword
   eb(ref em, 0x08); eb(ref em, 0xff);                       //   [rcx+8],-1 (state)
-  pjcc(ref em, ref patches, 0x85, done);                    // jne done (alive)
+  let dead_ok = nlabel(ref labels);
+  pjcc(ref em, ref patches, 0x84, dead_ok);                 // je dead_ok (dead)
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov r9,rax (live_end)
+  bindl(ref em, ref labels, dead_ok);
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);     // mov rcx,rax
   pjmp(ref em, ref patches, walk_loop);
   bindl(ref em, ref labels, reset);
-  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x38);     // mov [r8],rdi (cursor=mark)
+  eb(ref em, 0x4d); eb(ref em, 0x89); eb(ref em, 0x08);     // mov [r8],r9 (cursor=live_end)
   bindl(ref em, ref labels, done);
   if unlocked == 0 {
     emit_arena_unlock(ref em, REG_R8);

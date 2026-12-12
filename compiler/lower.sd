@@ -244,7 +244,8 @@ pub fn alloc_walk(id: int, ref nodes: List[Node]) -> int {
         // is_open/mem_live/mem_peak/pop/set/utf8_at.
         if n.name != "len" && n.name != "get" && n.name != "has" &&
            n.name != "key_at" && n.name != "value_at" && n.name != "is_open" &&
-           n.name != "mem_live" && n.name != "mem_peak" && n.name != "pop" &&
+           n.name != "mem_live" && n.name != "mem_peak" &&
+           n.name != "arena_used" && n.name != "pop" &&
            n.name != "set" && n.name != "utf8_at" && n.name != "abs" &&
            n.name != "min" && n.name != "max" && n.name != "sqrt" &&
            n.name != "floor" {
@@ -307,6 +308,7 @@ pub fn alloc_local_walk(id: int, ref nodes: List[Node]) -> int {
                 n.name == "has" || n.name == "key_at" ||
                 n.name == "value_at" || n.name == "is_open" ||
                 n.name == "mem_live" || n.name == "mem_peak" ||
+                n.name == "arena_used" ||
                 n.name == "pop" || n.name == "set" ||
                 n.name == "utf8_at" || n.name == "abs" ||
                 n.name == "min" || n.name == "max" ||
