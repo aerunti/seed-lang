@@ -517,7 +517,7 @@ per package, every function prefixed:
 | Package | What it gives you |
 |---|---|
 | `text` | `text_lines`, `text_split_once`, `text_split_all`, `text_join`, `text_trim`, `text_to_int` (`-> Option[int]`), `text_starts_with`, `text_ends_with`, `text_contains`, `text_find`, `text_cmp` |
-| `cli` | `cli_has`, `cli_value`, `cli_int_value`, `cli_positionals`, `cli_require`, `cli_usage` over `args()` |
+| `cli` | declarative schema: `cli_app_new`, `cli_add_bool/text/int`, `cli_add_command`, `cli_parse` (pure, errors in `CliParsed.error`), `cli_help_text`/`cli_version_text`, `cli_completion_bash/zsh/fish` |
 | `fs` | `fs_read_text`, `fs_try_read_text`, `fs_read_lines`, `fs_try_read_lines`, `fs_write_text`, `fs_append_text`, `fs_write_lines`, `fs_copy_text`, and `FsOut`, a `resource` whose drop closes the file |
 | `scan` | `scan_count_lines`, `scan_column_sum` over a borrowed `bytes`, and `scan_column_sum_copying` as the copying twin to compare against |
 

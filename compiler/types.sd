@@ -645,6 +645,12 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "process_status" {
     return 0;
   }
+  if node.kind == N_CALL && (node.name == "isatty" || node.name == "term_width") {
+    return 0;
+  }
+  if node.kind == N_CALL && node.name == "read_password" {
+    return TAG_STR;
+  }
   if node.kind == N_CALL && node.name == "aesni_encrypt_blocks" {
     return 1;
   }
@@ -900,6 +906,12 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
     }
     if node.name == "process_status" {
       return 0;
+    }
+    if node.name == "isatty" || node.name == "term_width" {
+      return 0;
+    }
+    if node.name == "read_password" {
+      return TAG_STR;
     }
     if node.name == "open" && len(kids) == 2 {
       return TAG_FILE;

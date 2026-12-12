@@ -334,6 +334,14 @@ pub fn compile(src: string, out_path: string) {
       ensure_ffi_import("dup", "libc.so.6");
       ensure_ffi_import("dup2", "libc.so.6");
     }
+    if program_calls("isatty", ref nodes) == 1 ||
+       program_calls("term_width", ref nodes) == 1 {
+      ensure_ffi_import("ioctl", "libc.so.6");
+    }
+    if program_calls("read_password", ref nodes) == 1 {
+      ensure_ffi_import("tcgetattr", "libc.so.6");
+      ensure_ffi_import("tcsetattr", "libc.so.6");
+    }
   }
   if g_macos_x64 == 1 {
     // The Darwin target has no user gs base, so the desk is per-thread through
@@ -718,6 +726,15 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("process_status", ref nodes) == 1 {
     g_rt_process_status = nlabel(ref labels);
   }
+  if program_calls("isatty", ref nodes) == 1 {
+    g_rt_isatty = nlabel(ref labels);
+  }
+  if program_calls("term_width", ref nodes) == 1 {
+    g_rt_term_width = nlabel(ref labels);
+  }
+  if program_calls("read_password", ref nodes) == 1 {
+    g_rt_read_password = nlabel(ref labels);
+  }
   if g_use_read_file_beneath == 1 {
     g_rt_read_file_beneath = nlabel(ref labels);
   }
@@ -876,6 +893,18 @@ pub fn compile(src: string, out_path: string) {
   if program_calls("process_status", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_process_status);
     emit_rt_process_status(ref em, ref labels, ref patches);
+  }
+  if program_calls("isatty", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_isatty);
+    emit_rt_isatty(ref em, ref labels, ref patches);
+  }
+  if program_calls("term_width", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_term_width);
+    emit_rt_term_width(ref em, ref labels, ref patches);
+  }
+  if program_calls("read_password", ref nodes) == 1 {
+    bindl(ref em, ref labels, g_rt_read_password);
+    emit_rt_read_password(ref em, ref labels, ref patches);
   }
   if g_use_read_file_beneath == 1 {
     bindl(ref em, ref labels, g_rt_read_file_beneath);

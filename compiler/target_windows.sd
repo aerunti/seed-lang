@@ -131,6 +131,9 @@ const SVC_CREATE_PIPE = 1052;        // CreatePipe
 const SVC_SET_HANDLE_INFO = 1053;    // SetHandleInformation
 const SVC_GET_EXIT_CODE = 1054;      // GetExitCodeProcess
 const SVC_TERMINATE_PROCESS = 1055;  // TerminateProcess
+const SVC_CONSOLE_MODE = 1056;       // GetConsoleMode
+const SVC_SET_CONSOLE_MODE = 1057;   // SetConsoleMode
+const SVC_CONSOLE_INFO = 1058;       // GetConsoleScreenBufferInfo
 const SVC_FFI_BASE = 2000;
 const SYS_CLOCK_GETTIME = 228;       // Linux service number routed to GetTickCount64
 const SVC_TIME_EPOCH = 229;          // portable wall clock: epoch milliseconds
@@ -186,6 +189,7 @@ let w_dns_host_off = 0;
 let w_wsa_data_off = 0;
 let w_floor_off = 0;      // the stack floor the guards read (gs:[8] on Linux)
 let w_written_off = 0;    // the DWORD out-parameter ReadFile/WriteFile needs
+let w_term_mode_off = 0;  // saved console mode while echo is off (read_password)
 let w_reserved_end_off = 0; // end of the active VirtualAlloc reservation
 let w_argc_off = 0;
 let w_wargv_off = 0;
@@ -407,6 +411,9 @@ fn w_register() {
   w_register_api("SetHandleInformation", SVC_SET_HANDLE_INFO, "kernel32.dll");
   w_register_api("GetExitCodeProcess", SVC_GET_EXIT_CODE, "kernel32.dll");
   w_register_api("TerminateProcess", SVC_TERMINATE_PROCESS, "kernel32.dll");
+  w_register_api("GetConsoleMode", SVC_CONSOLE_MODE, "kernel32.dll");
+  w_register_api("SetConsoleMode", SVC_SET_CONSOLE_MODE, "kernel32.dll");
+  w_register_api("GetConsoleScreenBufferInfo", SVC_CONSOLE_INFO, "kernel32.dll");
   w_register_api("DeleteFileW", SVC_DELETE_FILE, "kernel32.dll");
   w_register_api("LocalFree", 1006, "kernel32.dll");
   w_register_api("FindFirstFileW", SVC_FIND_FIRST, "kernel32.dll");
@@ -589,6 +596,12 @@ pub fn w_alloc_data(ref data: Buf) {
     z = z + 1;
   }
   w_written_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  w_term_mode_off = len(data);
   z = 0;
   while z < 8 {
     append_u8(ref data, 0);
@@ -3573,6 +3586,143 @@ fn w_rename(ref em: Buf) {
   w_epi(ref em);
 }
 
+
+// Console handle for a Seed fd, in ecx: 0 -> STD_INPUT (-10), 1 -> STD_OUTPUT
+// (-11), anything else -> STD_ERROR (-12). The fd itself sits at [rsp+96]
+// (saved by w_pro callers below before their sub rsp,64).
+fn w_term_handle(ref em: Buf, arg_slot: int) {
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, arg_slot);                             // mov rax,[rsp+arg]
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x00);
+  let is_out = w_nlabel();
+  let have = w_nlabel();
+  w_jcc(ref em, 0x85, is_out);
+  eb(ref em, 0xb9); e32(ref em, 0 - 10);
+  w_jmp(ref em, have);
+  w_bind(ref em, is_out);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x01);
+  let is_err = w_nlabel();
+  w_jcc(ref em, 0x85, is_err);
+  eb(ref em, 0xb9); e32(ref em, 0 - 11);
+  w_jmp(ref em, have);
+  w_bind(ref em, is_err);
+  eb(ref em, 0xb9); e32(ref em, 0 - 12);
+  w_bind(ref em, have);
+}
+
+// isatty(fd): 1 when the fd is a console, else 0. fd arrives in rdi.
+fn w_isatty(ref em: Buf) {
+  let fail = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 64);
+  w_term_handle(ref em, 96);
+  w_call(ref em, SVC_STDHANDLES);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x54); eb(ref em, 0x24);
+  eb(ref em, 0x28);
+  w_call(ref em, SVC_CONSOLE_MODE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0xb8); e32(ref em, 1);
+  w_jmp(ref em, done);
+  w_bind(ref em, fail);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_bind(ref em, done);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 64);
+  w_epi(ref em);
+}
+
+// term_width(fd): console window columns (Right-Left+1), 0 when unavailable.
+fn w_term_width(ref em: Buf) {
+  let fail = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 64);
+  w_term_handle(ref em, 96);
+  w_call(ref em, SVC_STDHANDLES);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x54); eb(ref em, 0x24);
+  eb(ref em, 0x30);
+  w_call(ref em, SVC_CONSOLE_INFO);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  // CONSOLE_SCREEN_BUFFER_INFO.srWindow: Left at +6, Right at +10 (csbi at rsp+48)
+  eb(ref em, 0x0f); eb(ref em, 0xbf); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x3a);
+  eb(ref em, 0x0f); eb(ref em, 0xbf); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x36);
+  eb(ref em, 0x2b); eb(ref em, 0xc1);
+  eb(ref em, 0x83); eb(ref em, 0xc0); eb(ref em, 0x01);
+  eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x00);
+  w_jcc(ref em, 0x8f, done);
+  w_bind(ref em, fail);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_bind(ref em, done);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 64);
+  w_epi(ref em);
+}
+
+// term_noecho(on): on!=0 clears ENABLE_ECHO_INPUT on stdin after saving the
+// mode; on==0 restores it. Returns 1 on success, 0 otherwise. on arrives in rdi.
+fn w_term_noecho(ref em: Buf) {
+  let fail = w_nlabel();
+  let restore = w_nlabel();
+  let applied = w_nlabel();
+  let done = w_nlabel();
+  w_pro(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x20);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec); e32(ref em, 64);
+  eb(ref em, 0xb9); e32(ref em, 0 - 10);
+  w_call(ref em, SVC_STDHANDLES);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0xff);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x28);                                   // handle at [rsp+40]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc1);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x54); eb(ref em, 0x24);
+  eb(ref em, 0x30);                                   // mode at [rsp+48]
+  w_call(ref em, SVC_CONSOLE_MODE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0x7c); eb(ref em, 0x24);
+  eb(ref em, 0x60); eb(ref em, 0x00);                 // cmp qword [rsp+96],0
+  w_jcc(ref em, 0x84, restore);
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x30);                                   // eax = mode
+  w_lea(ref em, 0x48, 0x05, w_term_mode_off);         // rax = &saved mode
+  eb(ref em, 0x89); eb(ref em, 0x00);                 // mov [rax],eax
+  eb(ref em, 0x8b); eb(ref em, 0x54); eb(ref em, 0x24);
+  eb(ref em, 0x30);                                   // edx = mode
+  eb(ref em, 0x81); eb(ref em, 0xe2); e32(ref em, 0 - 5);  // edx &= ~ECHO_INPUT(4)
+  w_jmp(ref em, applied);
+  w_bind(ref em, restore);
+  w_lea(ref em, 0x48, 0x05, w_term_mode_off);
+  eb(ref em, 0x8b); eb(ref em, 0x10);                 // edx = saved mode
+  w_bind(ref em, applied);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c); eb(ref em, 0x24);
+  eb(ref em, 0x28);                                   // rcx = handle
+  w_call(ref em, SVC_SET_CONSOLE_MODE);
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  w_jcc(ref em, 0x84, fail);
+  eb(ref em, 0xb8); e32(ref em, 1);
+  w_jmp(ref em, done);
+  w_bind(ref em, fail);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  w_bind(ref em, done);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4); e32(ref em, 64);
+  w_epi(ref em);
+}
+
 // GetFileAttributesW: -1 missing, 0 file, 1 directory.
 fn w_stat_kind(ref em: Buf) {
   let fail = w_nlabel();
@@ -3685,6 +3835,18 @@ pub fn win_call(ref em: Buf, svc: int) {
   }
   if svc == SYS_STAT_KIND {
     w_stat_kind(ref em);
+    return;
+  }
+  if svc == SYS_ISATTY {
+    w_isatty(ref em);
+    return;
+  }
+  if svc == SYS_TERM_WIDTH {
+    w_term_width(ref em);
+    return;
+  }
+  if svc == SYS_TERM_NOECHO {
+    w_term_noecho(ref em);
     return;
   }
   if svc == SYS_READ {

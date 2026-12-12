@@ -48,6 +48,7 @@ pub fn is_ck_builtin(n: string) -> bool {
     n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
     n == "process_run" || n == "process_capture" ||
     n == "process_run_timeout" || n == "process_status" ||
+    n == "isatty" || n == "term_width" || n == "read_password" ||
     n == "try_read_file_beneath" ||
     n == "poke" || n == "outb" || n == "push" || n == "pop" || n == "remove_at" ||
     n == "get" || n == "set" || n == "has" || n == "key_at" ||
@@ -259,6 +260,7 @@ pub fn ck_builtin_arity(name: string, k: int) {
      name == "file_exists" ||
      name == "env" || name == "chdir" ||
      name == "mkdir" || name == "remove" || name == "stat" ||
+    name == "isatty" || name == "term_width" ||
      name == "process_run" || name == "process_capture" ||
      name == "read_dir" || name == "net_listen" || name == "net_listen6" ||
      name == "net_accept" || name == "net_connect" || name == "net_connect6" ||
@@ -308,6 +310,7 @@ pub fn ck_builtin_arity(name: string, k: int) {
   } else if name == "net_random_u16" || name == "args" ||
             name == "mem_live" || name == "mem_peak" ||
             name == "read_line" || name == "cwd" || name == "process_status" ||
+    name == "read_password" ||
      name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
      name == "task_mark" {
     want = 0;

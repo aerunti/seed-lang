@@ -1,0 +1,304 @@
+// rt_term.sd — terminal builtins: isatty(fd), term_width(fd), read_password().
+// Split from runtime by job (2026-12-12); import order in seedc.sd.
+//
+// isatty/term_width take fd in rdi and return int in rax (term_width 0 =
+// unknown or not a terminal). read_password disables echo on fd 0 while
+// reading one line (canonical mode kept, so backspace still edits), then
+// restores the previous termios/console mode and writes "\n" to fd 2 —
+// the entered newline is not echoed, so following output would otherwise
+// start mid-line. When fd 0 is not a terminal it degrades to read_line.
+
+const TERM_IOCTL_TCGETS = 21505;    // 0x5401 Linux
+const TERM_IOCTL_TCSETS = 21506;    // 0x5402 Linux
+const TERM_IOCTL_TIOCGWINSZ_LINUX = 21523;  // 0x5413
+const TERM_IOCTL_TIOCGWINSZ_MAC = 1074295912;  // 0x40087468
+
+pub fn emit_rt_isatty(ref em: Buf, ref labels: List[int],
+                      ref patches: List[int]) {
+  let yes = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  if g_windows == 1 {
+    os_service(SYS_ISATTY);
+    os_enter(ref em);
+    eb(ref em, 0xc3);
+    return;
+  }
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);
+  e32(ref em, 64);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, TERM_IOCTL_TIOCGWINSZ_MAC);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe2);
+    eb(ref em, 0xff); eb(ref em, 0x15);
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "ioctl"));
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, TERM_IOCTL_TCGETS);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x14); eb(ref em, 0x24);
+    os_num(ref em, SYS_IOCTL);
+    os_enter(ref em);
+  }
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, yes);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, yes);
+  eb(ref em, 0xb8); e32(ref em, 1);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
+  e32(ref em, 64);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_term_width(ref em: Buf, ref labels: List[int],
+                          ref patches: List[int]) {
+  let fail = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  if g_windows == 1 {
+    os_service(SYS_TERM_WIDTH);
+    os_enter(ref em);
+    eb(ref em, 0xc3);
+    return;
+  }
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);
+  e32(ref em, 16);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, TERM_IOCTL_TIOCGWINSZ_MAC);
+    eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe2);
+    eb(ref em, 0xff); eb(ref em, 0x15);
+    let cg = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg, 2, get(ref g_ext_got, "ioctl"));
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, TERM_IOCTL_TIOCGWINSZ_LINUX);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x14); eb(ref em, 0x24);
+    os_num(ref em, SYS_IOCTL);
+    os_enter(ref em);
+  }
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x85, fail);
+  // winsize {u16 row, u16 col, ...}: columns at +2
+  eb(ref em, 0x0f); eb(ref em, 0xb7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, 0x02);
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, fail);
+  eb(ref em, 0x31); eb(ref em, 0xc0);
+  bindl(ref em, ref labels, done);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
+  e32(ref em, 16);
+  eb(ref em, 0xc3);
+}
+
+// Read-loop tail / string build, byte-identical to emit_rt_read_line
+// except the frame size, which the caller has already allocated.
+// On entry: r12 = buffer (rsp), r13 = length.
+fn rt_term_password_tail(ref em: Buf, ref labels: List[int],
+                         ref patches: List[int], frame: int) {
+  let no_cr = nlabel(ref labels);
+  let have = nlabel(ref labels);
+  // restore echo first (caller's flag slot is frame-relative, set by caller
+  // through the restore block emitted before this tail)
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe8);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x84, no_cr);
+  eb(ref em, 0x41); eb(ref em, 0x80); eb(ref em, 0x7c);
+  eb(ref em, 0x04); eb(ref em, 0xff); eb(ref em, 0x0d);
+  pjcc(ref em, ref patches, 0x85, no_cr);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xcd);
+  bindl(ref em, ref labels, no_cr);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xef);
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xff);
+  eb(ref em, 0x01);
+  pjcc(ref em, ref patches, 0x83, have);
+  eb(ref em, 0xbf); e32(ref em, 1);
+  bindl(ref em, ref labels, have);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);
+  eb(ref em, 0xf8); e32(ref em, 1);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe4);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xe6);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe9);
+  eb(ref em, 0xfc);
+  eb(ref em, 0xf3); eb(ref em, 0xa4);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
+  e32(ref em, STR_DESC_BYTES);
+  pcall(ref em, ref patches, g_rt_alloc);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x20);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);
+  eb(ref em, 0x08);
+  emit_str_owner(ref em, REG_POOL_A);
+  emit_str_rc_init(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);
+  e32(ref em, frame);
+  eb(ref em, 0xc3);
+}
+
+pub fn emit_rt_read_password(ref em: Buf, ref labels: List[int],
+                             ref patches: List[int]) {
+  let loop = nlabel(ref labels);
+  let strip = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  let skip_echo = nlabel(ref labels);
+  let skip_nl = nlabel(ref labels);
+  let line_cap = 4095;
+  if g_windows == 1 {
+    // frame: 4096 line buffer + 8 flag at +4096
+    eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);
+    e32(ref em, 4104);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+    e32(ref em, 4096); e32(ref em, 0);
+    eb(ref em, 0xbf); e32(ref em, 0);
+    os_service(SYS_ISATTY);
+    os_enter(ref em);
+    eb(ref em, 0x85); eb(ref em, 0xc0);
+    pjcc(ref em, ref patches, 0x84, skip_echo);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+    e32(ref em, 4096); e32(ref em, 1);
+    eb(ref em, 0xbf); e32(ref em, 1);
+    os_service(SYS_TERM_NOECHO);
+    os_enter(ref em);
+    bindl(ref em, ref labels, skip_echo);
+    eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe4);
+    eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);
+    bindl(ref em, ref labels, loop);
+    eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfd);
+    e32(ref em, line_cap);
+    pjcc(ref em, ref patches, 0x83, done);
+    eb(ref em, 0x31); eb(ref em, 0xff);
+    eb(ref em, 0x4b); eb(ref em, 0x8d); eb(ref em, 0x34);
+    eb(ref em, 0x2c);
+    eb(ref em, 0xba); e32(ref em, 1);
+    os_service(SYS_READ);
+    os_enter(ref em);
+    eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+    pjcc(ref em, ref patches, 0x8e, done);
+    eb(ref em, 0x43); eb(ref em, 0x80); eb(ref em, 0x3c);
+    eb(ref em, 0x2c); eb(ref em, 0x0a);
+    pjcc(ref em, ref patches, 0x84, strip);
+    eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc5);
+    pjmp(ref em, ref patches, loop);
+    bindl(ref em, ref labels, strip);
+    bindl(ref em, ref labels, done);
+    // restore echo + newline if it was disabled
+    eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xbc); eb(ref em, 0x24);
+    e32(ref em, 4096); eb(ref em, 0x00);
+    pjcc(ref em, ref patches, 0x84, skip_nl);
+    eb(ref em, 0xbf); e32(ref em, 0);
+    os_service(SYS_TERM_NOECHO);
+    os_enter(ref em);
+    eb(ref em, 0xbf); e32(ref em, 2);
+    plea_data(ref em, ref patches, g_nl_off);
+    eb(ref em, 0xba); e32(ref em, 1);
+    os_service(SYS_WRITE);
+    os_enter(ref em);
+    bindl(ref em, ref labels, skip_nl);
+    rt_term_password_tail(ref em, ref labels, ref patches, 4104);
+    return;
+  }
+  // POSIX frame: line 0..4095, saved termios 4096, work termios 4160, flag 4224
+  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xec);
+  e32(ref em, 4232);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 4224); e32(ref em, 0);
+  // tcgetattr(0, saved): Linux ioctl TCGETS, macOS libSystem call
+  eb(ref em, 0x31); eb(ref em, 0xff);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb4); eb(ref em, 0x24);
+    e32(ref em, 4096);
+    eb(ref em, 0xff); eb(ref em, 0x15);
+    let cg0 = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg0, 2, get(ref g_ext_got, "tcgetattr"));
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, TERM_IOCTL_TCGETS);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+    e32(ref em, 4096);
+    os_num(ref em, SYS_IOCTL);
+    os_enter(ref em);
+  }
+  eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x85, skip_echo);
+  // work = saved (64 bytes, covers both ABIs' termios prefix)
+  eb(ref em, 0xfc);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xb4); eb(ref em, 0x24);
+  e32(ref em, 4096);
+  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 4160);
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);
+  e32(ref em, 64);
+  eb(ref em, 0xf3); eb(ref em, 0xa4);
+  // work.c_lflag (offset 12 in both ABIs) &= ~ECHO (8)
+  eb(ref em, 0x81); eb(ref em, 0xa4); eb(ref em, 0x24);
+  e32(ref em, 4172); e32(ref em, 0 - 9);
+  // tcsetattr(0, TCSANOW, work)
+  eb(ref em, 0x31); eb(ref em, 0xff);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0x31); eb(ref em, 0xf6);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+    e32(ref em, 4160);
+    eb(ref em, 0xff); eb(ref em, 0x15);
+    let cg1 = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg1, 2, get(ref g_ext_got, "tcsetattr"));
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, TERM_IOCTL_TCSETS);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+    e32(ref em, 4160);
+    os_num(ref em, SYS_IOCTL);
+    os_enter(ref em);
+  }
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x84); eb(ref em, 0x24);
+  e32(ref em, 4224); e32(ref em, 1);
+  bindl(ref em, ref labels, skip_echo);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xe4);
+  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xed);
+  bindl(ref em, ref labels, loop);
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfd);
+  e32(ref em, line_cap);
+  pjcc(ref em, ref patches, 0x83, done);
+  eb(ref em, 0x31); eb(ref em, 0xff);
+  eb(ref em, 0x4b); eb(ref em, 0x8d); eb(ref em, 0x34);
+  eb(ref em, 0x2c);
+  eb(ref em, 0xba); e32(ref em, 1);
+  os_num(ref em, SYS_READ);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
+  pjcc(ref em, ref patches, 0x8e, done);
+  eb(ref em, 0x43); eb(ref em, 0x80); eb(ref em, 0x3c);
+  eb(ref em, 0x2c); eb(ref em, 0x0a);
+  pjcc(ref em, ref patches, 0x84, strip);
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc5);
+  pjmp(ref em, ref patches, loop);
+  bindl(ref em, ref labels, strip);
+  bindl(ref em, ref labels, done);
+  // restore termios + newline when echo was disabled
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xbc); eb(ref em, 0x24);
+  e32(ref em, 4224); eb(ref em, 0x00);
+  pjcc(ref em, ref patches, 0x84, skip_nl);
+  eb(ref em, 0x31); eb(ref em, 0xff);
+  if g_macos_x64 == 1 || g_macos_arm64 == 1 {
+    eb(ref em, 0x31); eb(ref em, 0xf6);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+    e32(ref em, 4096);
+    eb(ref em, 0xff); eb(ref em, 0x15);
+    let cg2 = len(em); e32(ref em, 0);
+    add_patch(ref patches, cg2, 2, get(ref g_ext_got, "tcsetattr"));
+  } else {
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc6);
+    e32(ref em, TERM_IOCTL_TCSETS);
+    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x94); eb(ref em, 0x24);
+    e32(ref em, 4096);
+    os_num(ref em, SYS_IOCTL);
+    os_enter(ref em);
+  }
+  eb(ref em, 0xbf); e32(ref em, 2);
+  plea_data(ref em, ref patches, g_nl_off);
+  eb(ref em, 0xba); e32(ref em, 1);
+  os_num(ref em, SYS_WRITE);
+  os_enter(ref em);
+  bindl(ref em, ref labels, skip_nl);
+  rt_term_password_tail(ref em, ref labels, ref patches, 4232);
+}
