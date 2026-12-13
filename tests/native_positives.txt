@@ -88,3 +88,4 @@ rune_arith
 result_file_bind
 try_open_bind
 shadow_let
+arena_aggret_loop

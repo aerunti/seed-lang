@@ -558,6 +558,7 @@ let g_fn_allocs = Map[string, int](); // 1 = the function's subtree may
 let g_fn_localallocs = Map[string, int](); // direct allocation requiring a
                                             // function-local scope scan
 let g_fn_icallocs = Map[string, int](); // 1 = a call into the function allocates
+let g_fn_aggret = Map[string, int]();   // 1 = the callee allocates its aggregate return block
                                         // implicitly (by-value bytes parameters
                                         // deep-copy their payload). Feeds only
                                         // alloc_walk so callers arm; the callee

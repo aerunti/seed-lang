@@ -1498,10 +1498,38 @@ pub fn emit_block(ref em: Buf, id: int, ref nodes: List[Node],
     }
   }
   let i = 0;
+  // A `let` in this block shadows an outer name, and the shadow ends with the
+  // block: save the outer slot of every name declared here and put it back
+  // after the body. The checker does the same for the type map.
+  let saved_names = List[string]();
+  let saved_had = List[int]();
+  let saved_vals = List[int]();
+  while i < len(kids) {
+    let kn = get(ref nodes, get(ref kids, i));
+    if kn.kind == N_LET {
+      push(ref saved_names, kn.name);
+      if has(ref slots, kn.name) {
+        push(ref saved_had, 1);
+        push(ref saved_vals, get(ref slots, kn.name));
+      } else {
+        push(ref saved_had, 0);
+        push(ref saved_vals, 0);
+      }
+    }
+    i = i + 1;
+  }
+  i = 0;
   while i < len(kids) {
     emit_stmt(ref em, get(ref kids, i), ref nodes, ref slots, ref next_slot,
               epi, ref labels, ref patches, ref flabels, rt);
     i = i + 1;
+  }
+  i = len(saved_names) - 1;
+  while i >= 0 {
+    if get(ref saved_had, i) == 1 {
+      set(ref slots, get(ref saved_names, i), get(ref saved_vals, i));
+    }
+    i = i - 1;
   }
   mem_release_scope(ref em, ref labels, ref patches, memmark);
   if arm == 1 {

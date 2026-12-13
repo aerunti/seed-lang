@@ -30,6 +30,25 @@ pub fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
   // bound mirrors the effect walk: any change re-arms the pass, and len(fns)+1
   // rounds suffice because one round propagates at least one link of the
   // caller chain.
+  // Aggregate-return ownership: does the callee hand the caller a freshly
+  // allocated block (return P{...} / return M.X(...)) or a pointer into its
+  // own frame (return p)? Runs before the allocation walk, which asks this map
+  // whether a call is an allocation site.
+  let fa = 0;
+  while fa < len(fns) {
+    let fna = get(ref fns, fa);
+    let aret_seen = 0;
+    let aret_ok = 1;
+    if !has(ref g_fextern, fna.name) {
+      aggret_walk(fna.body, ref nodes, ref aret_seen, ref aret_ok);
+    }
+    if aret_seen == 1 && aret_ok == 1 {
+      set(ref g_fn_aggret, fna.name, 1);
+    } else {
+      set(ref g_fn_aggret, fna.name, 0);
+    }
+    fa = fa + 1;
+  }
   let fi1 = 0;
   while fi1 < len(fns) {
     let f1 = get(ref fns, fi1);

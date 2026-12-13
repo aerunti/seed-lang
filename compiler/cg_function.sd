@@ -226,15 +226,11 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
   g_cur_armed = 0;
   if has(ref g_fn_allocs, func.name) &&
      get(ref g_fn_allocs, func.name) == 1 {
-    let scope_unsafe = 0;
-    if has(ref g_fn_effect, func.name) {
-      scope_unsafe = (get(ref g_fn_effect, func.name) / 4) % 2;
-    }
-    if has(ref g_funsafe, func.name) &&
-       get(ref g_funsafe, func.name) == 1 {
-      scope_unsafe = 1;
-    }
-    if scope_unsafe == 0 {
+    // Arm on the function's OWN unsafe machinery only. The scan never frees
+    // a block whose header is still live, so a callee having touched a
+    // syscall says nothing about this scope's safety; keying the arm on the
+    // transitive effect bit left every I/O-facing function unarmed.
+    if body_unsafe_local(func.body, ref nodes) == 0 {
       g_cur_armed = 1;
     }
   }
