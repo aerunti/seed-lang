@@ -37,17 +37,33 @@ pub fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
   let fa = 0;
   while fa < len(fns) {
     let fna = get(ref fns, fa);
-    let aret_seen = 0;
-    let aret_ok = 1;
-    if !has(ref g_fextern, fna.name) {
-      aggret_walk(fna.body, ref nodes, ref aret_seen, ref aret_ok);
-    }
-    if aret_seen == 1 && aret_ok == 1 {
-      set(ref g_fn_aggret, fna.name, 1);
-    } else {
-      set(ref g_fn_aggret, fna.name, 0);
-    }
+    set(ref g_fn_aggret, fna.name, 0);
     fa = fa + 1;
+  }
+  // Fixpoint: `return f()` passes f's block through, so a callee that only
+  // forwards another allocating call is an allocating callee too. One round
+  // propagates at least one link, so len(fns)+1 rounds suffice.
+  let ach2 = 1;
+  let ag2 = 0;
+  while ach2 == 1 && ag2 <= len(fns) {
+    ach2 = 0;
+    let fa = 0;
+    while fa < len(fns) {
+      let fna = get(ref fns, fa);
+      let aret_seen = 0;
+      let aret_ok = 1;
+      if !has(ref g_fextern, fna.name) {
+        aggret_walk(fna.body, ref nodes, ref aret_seen, ref aret_ok);
+      }
+      let want = 0;
+      if aret_seen == 1 && aret_ok == 1 { want = 1; }
+      if want != get(ref g_fn_aggret, fna.name) {
+        set(ref g_fn_aggret, fna.name, want);
+        ach2 = 1;
+      }
+      fa = fa + 1;
+    }
+    ag2 = ag2 + 1;
   }
   let fi1 = 0;
   while fi1 < len(fns) {

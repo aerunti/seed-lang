@@ -346,7 +346,13 @@ pub fn aggret_walk(id: int, ref nodes: List[Node], ref seen: int,
         ok = 0;
       } else {
         let rv = get(ref nodes, get(ref rks, 0));
-        if rv.kind != N_STRUCTLIT && rv.kind != N_VARIANT { ok = 0; }
+        let passes = rv.kind == N_STRUCTLIT || rv.kind == N_VARIANT;
+        if rv.kind == N_CALL && has(ref g_fn_aggret, rv.name) &&
+           get(ref g_fn_aggret, rv.name) == 1 {
+          // `return f()` hands the callee's fresh block straight through.
+          passes = true;
+        }
+        if !passes { ok = 0; }
       }
     }
     let ks = n.kids;

@@ -1,0 +1,24 @@
+// A function that returns a struct allocates the block in the caller's arena;
+// the caller marks it dead after copying, so a loop that keeps calling it does
+// not grow. Before the fix this grew about 32 bytes per iteration.
+struct P {
+  x: int;
+  y: int;
+}
+
+fn mk(i: int) -> P {
+  return P { x: i, y: i };
+}
+
+fn main() {
+  let before = mem_live();
+  let i = 0;
+  let total = 0;
+  while i < 200000 {
+    let p = mk(i);
+    total = total + p.x;
+    i = i + 1;
+  }
+  print(total);
+  print(mem_live() - before);
+}
