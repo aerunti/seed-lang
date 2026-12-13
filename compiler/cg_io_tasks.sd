@@ -720,6 +720,15 @@ pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
     let hd = 8;
     if node.kind == N_VAR || node.kind == N_FIELD { hd = 0 - 8; }
     lower_ld8(ref em, REG_ARG1, REG_ACC, hd);  // mov rsi,[rax+disp8]
+    if hd == 8 {
+      // A slice over a local buffer is materialised as a fresh 16-byte heap
+      // descriptor ({len@0, ptr@8}). The bytes are copied out of it below,
+      // so the descriptor is dead here; left live it sits at the top of the
+      // iteration range and blocks the scope scan's rewind (same defect the
+      // returned-descriptor adopt path had).
+      eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);   // mov qword
+      eb(ref em, 0xf8); e32(ref em, 0 - 1);                   //   [rax-8],-1
+    }
   }
   lower_mov(ref em, REG_ACC, REG_RDX);     // mov rax,rdx
   store_disp(ref em, slot_addr(dest));
