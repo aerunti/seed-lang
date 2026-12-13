@@ -687,6 +687,10 @@ pub fn compile(src: string, out_path: string) {
     g_use_clock_monotonic_ms = 1;
     g_rt_clock_monotonic_ms = nlabel(ref labels);
   }
+  if (ub & 64) != 0 {
+    g_use_clock_monotonic_us = 1;
+    g_rt_clock_monotonic_us = nlabel(ref labels);
+  }
   if (ub & 16) != 0 {
     g_use_clock_epoch_ms = 1;
     g_rt_clock_epoch_ms = nlabel(ref labels);
@@ -1140,6 +1144,10 @@ pub fn compile(src: string, out_path: string) {
   if g_use_clock_monotonic_ms == 1 {
     bindl(ref em, ref labels, g_rt_clock_monotonic_ms);
     emit_rt_clock_monotonic_ms(ref em, ref labels, ref patches);
+  }
+  if g_use_clock_monotonic_us == 1 {
+    bindl(ref em, ref labels, g_rt_clock_monotonic_us);
+    emit_rt_clock_monotonic_us(ref em, ref labels, ref patches);
   }
   if g_use_clock_epoch_ms == 1 {
     bindl(ref em, ref labels, g_rt_clock_epoch_ms);

@@ -763,6 +763,7 @@ pub fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
             "on '" + g_ck_fn + "'");
       }
       if g_bare == 1 && (node.name == "clock_monotonic_ms" ||
+                         node.name == "clock_monotonic_us" ||
                          node.name == "clock_epoch_ms" ||
                          node.name == "sleep_ms") {
         die("seedc: check: " + node.name + " requires a host target");

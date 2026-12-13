@@ -1,0 +1,28 @@
+name: gates
+
+# Minimal CI: build the compiler from the C bootstrap, then run the fast
+# gates. The bench gate is deliberately not here: the crypto ratio is an
+# open decision (G1), not a pass/fail merge gate yet.
+on:
+  push:
+  pull_request:
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: seed-lang
+      # The language tests consume the sibling libraries checkout.
+      - uses: actions/checkout@v4
+        with:
+          repository: aerunti/seed-libs
+          ref: main
+          path: seed-libs
+      - name: toolchain and fast gates
+        working-directory: seed-lang
+        run: |
+          make toolchain
+          make budget docs surface-exists
+          make gates-fast

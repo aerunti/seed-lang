@@ -19,7 +19,8 @@ pub fn ck_target_module(n: string) -> string {
      n == "net_set_timeout" || n == "net_udp_exchange" ||
      n == "net_udp_exchange6" || n == "net_udp_exchange_timeout" ||
      n == "net_udp_exchange6_timeout" || n == "net_random_u16" ||
-     n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
+     n == "clock_monotonic_ms" || n == "clock_monotonic_us" ||
+     n == "clock_epoch_ms" ||
      n == "sleep_ms" || n == "read_dir" || n == "try_read_file_beneath" {
     return "std.os";
   }
@@ -74,6 +75,7 @@ pub fn is_ck_builtin(n: string) -> bool {
     n == "net_udp_exchange" || n == "net_udp_exchange6" ||
     n == "net_udp_exchange_timeout" || n == "net_udp_exchange6_timeout" ||
     n == "net_random_u16" || n == "clock_monotonic_ms" ||
+    n == "clock_monotonic_us" ||
     n == "clock_epoch_ms" || n == "sleep_ms" ||
     n == "task_mark" || n == "task_pending" || n == "task_join_last" ||
     n == "task_join_any" || n == "task_any_ready" ||
@@ -318,7 +320,8 @@ pub fn ck_builtin_arity(name: string, k: int) {
             name == "read_line" || name == "cwd" || name == "process_status" ||
     name == "read_password" || name == "process_stdout" ||
     name == "process_stderr" || name == "process_truncated" ||
-     name == "clock_monotonic_ms" || name == "clock_epoch_ms" ||
+     name == "clock_monotonic_ms" || name == "clock_monotonic_us" ||
+     name == "clock_epoch_ms" ||
      name == "task_mark" {
     want = 0;
   } else if name == "task_pending" || name == "task_join_last" ||

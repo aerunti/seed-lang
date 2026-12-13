@@ -6,7 +6,8 @@ fn par_file_builtin(n: string) -> bool {
     n == "net_try_write" || n == "net_set_timeout" ||
     n == "net_wait_readable" || n == "net_dup" || n == "net_accept_wait" ||
     n == "net_accept_wait_signal" ||
-    n == "clock_monotonic_ms" || n == "clock_epoch_ms" ||
+    n == "clock_monotonic_ms" || n == "clock_monotonic_us" ||
+    n == "clock_epoch_ms" ||
     n == "read_line" || n == "env" ||
     n == "cwd" || n == "chdir" ||
     n == "mkdir" || n == "remove" || n == "rename" || n == "stat" ||
@@ -98,6 +99,7 @@ pub fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
        n.name == "net_udp_exchange6_timeout" ||
        n.name == "net_random_u16" { acc = acc | 2; }
     if n.name == "clock_monotonic_ms" { acc = acc | 8; }
+    if n.name == "clock_monotonic_us" { acc = acc | 64; }
     if n.name == "clock_epoch_ms" { acc = acc | 16; }
     if n.name == "sleep_ms" { acc = acc | 32; }
     if n.name == "try_read_file_beneath" { acc = acc | 4; }

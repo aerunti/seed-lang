@@ -1,0 +1,14 @@
+// A `let` in a block shadows an outer name, and the shadow ends with the block:
+// the outer value keeps its type and its slot.
+fn main() {
+  let n = 42;
+  {
+    let n = "abc";
+    print(n);
+  }
+  print("outer=" + str(n));
+  {
+    let n = 7;
+  }
+  print("again=" + str(n));
+}

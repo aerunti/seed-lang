@@ -2589,6 +2589,9 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
   if node.name == "clock_monotonic_ms" && node.ival != 0 {
     die("seedc: operation does not accept ref arguments");
   }
+  if node.name == "clock_monotonic_us" && node.ival != 0 {
+    die("seedc: operation does not accept ref arguments");
+  }
   if node.name == "clock_epoch_ms" && node.ival != 0 {
     die("seedc: operation does not accept ref arguments");
   }
@@ -2977,6 +2980,13 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       die("seedc: internal: monotonic clock label was not reserved");
     }
     lower_call(ref em, ref patches, g_rt_clock_monotonic_ms);
+    return;
+  }
+  if node.name == "clock_monotonic_us" && n == 0 && node.ival == 0 {
+    if g_use_clock_monotonic_us == 0 {
+      die("seedc: internal: microsecond clock label was not reserved");
+    }
+    lower_call(ref em, ref patches, g_rt_clock_monotonic_us);
     return;
   }
   if node.name == "clock_epoch_ms" && n == 0 && node.ival == 0 {

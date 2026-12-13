@@ -1156,6 +1156,7 @@ this table is the reviewed list that keeps the language budget honest.
 | `net_udp_exchange6_timeout(address, port, payload, max, timeout_ms)` | `(bytes, int, bytes, int, int) -> Result[string, string]` | IPv6 variant with receive timeout from 1 to 600000 ms |
 | `net_random_u16()` | `() -> Result[int, string]` | two bytes from Linux `getrandom(2)`; used for unpredictable DNS transaction IDs |
 | `clock_monotonic_ms()` | `() -> int` | Linux `CLOCK_MONOTONIC` in milliseconds from an unspecified origin; `-1` if the syscall fails; safe in tasks |
+| `clock_monotonic_us()` | `() -> int` | Linux `CLOCK_MONOTONIC` in microseconds from an unspecified origin; `-1` if the syscall fails; safe in tasks (Windows: millisecond granularity) |
 | `clock_epoch_ms()` | `() -> int` | Unix epoch milliseconds from the host wall clock; `CLOCK_REALTIME` on Linux/macOS and `GetSystemTimeAsFileTime` on Windows; safe in tasks |
 | `sleep_ms(ms)` | `(int) -> int` | sleeps for `ms` milliseconds through `nanosleep` on Linux/macOS and `Sleep` on Windows; returns 0; safe in tasks |
 

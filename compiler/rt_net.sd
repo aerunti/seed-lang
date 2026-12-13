@@ -1797,6 +1797,48 @@ pub fn emit_rt_clock_monotonic_ms(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xc3);
 }
 
+pub fn emit_rt_clock_monotonic_us(ref em: Buf, ref labels: List[int],
+                                  ref patches: List[int]) {
+  if g_windows == 1 {
+    // The Windows clock_gettime service yields milliseconds
+    // (GetTickCount64); scaling keeps the monotonic-microsecond
+    // contract at millisecond granularity on that target.
+    os_service(SYS_CLOCK_GETTIME);
+    os_enter(ref em);
+    eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul r8,r8,1000
+    e32(ref em, 1000);
+    rx_movr(ref em, 0, 8);
+    eb(ref em, 0xc3);
+    return;
+  }
+  // CLOCK_MONOTONIC through Linux clock_gettime(2), returning
+  // microseconds since an unspecified origin. Syscall-only like the
+  // millisecond variant; a failed syscall returns -1.
+  let failed = nlabel(ref labels);
+  let done = nlabel(ref labels);
+  rx_subi(ref em, 4, 16);                                     // timespec
+  rx_movi(ref em, 7, 1);                                      // CLOCK_MONOTONIC
+  rx_leai(ref em, 6, 4, 0);                                   // rsi = rsp
+  rx_movi(ref em, 0, 228);                                    // clock_gettime
+  os_enter(ref em);
+  rx_testr(ref em, 0, 0);
+  pjcc(ref em, ref patches, 0x88, failed);                    // js
+  rx_ld(ref em, 8, 4, 0);                                     // seconds
+  eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul r8,r8,1000000
+  e32(ref em, 1000000);
+  rx_ld(ref em, 0, 4, 8);                                     // nanoseconds
+  rx_xorrr(ref em, 2, 2);
+  rx_movi(ref em, 1, 1000);
+  eb(ref em, 0x48); eb(ref em, 0xf7); eb(ref em, 0xf1);      // div rcx
+  eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xc0);      // add rax,r8
+  pjmp(ref em, ref patches, done);
+  bindl(ref em, ref labels, failed);
+  rx_movi64(ref em, 0, 0 - 1);
+  bindl(ref em, ref labels, done);
+  rx_addi(ref em, 4, 16);
+  eb(ref em, 0xc3);
+}
+
 pub fn emit_rt_clock_epoch_ms(ref em: Buf, ref labels: List[int],
                               ref patches: List[int]) {
   if g_windows == 1 {
