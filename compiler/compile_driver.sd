@@ -1843,6 +1843,9 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_opt1 = nlabel(ref labels);
     let l_opt2 = nlabel(ref labels);
     let l_opt_done = nlabel(ref labels);
+    let l_opt3 = nlabel(ref labels);
+    let l_opt4 = nlabel(ref labels);
+    let l_opt5 = nlabel(ref labels);
     let l_fc_ok = nlabel(ref labels);
     let l_fc_cmd = nlabel(ref labels);
 
@@ -2151,8 +2154,23 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjmp(ref em, ref patches, l_opt_done);
     bindl(ref em, ref labels, l_opt2);
     eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x14);   // SO_RCVTIMEO
-    pjcc(ref em, ref patches, 0x85, l_opt_done);
+    pjcc(ref em, ref patches, 0x85, l_opt3);
     eb(ref em, 0xba); e32(ref em, 0x1006);
+    pjmp(ref em, ref patches, l_opt_done);
+    bindl(ref em, ref labels, l_opt3);
+    eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x0f);   // SO_REUSEPORT
+    pjcc(ref em, ref patches, 0x85, l_opt4);
+    eb(ref em, 0xba); e32(ref em, 0x200);
+    pjmp(ref em, ref patches, l_opt_done);
+    bindl(ref em, ref labels, l_opt4);
+    eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x07);   // SO_SNDBUF
+    pjcc(ref em, ref patches, 0x85, l_opt5);
+    eb(ref em, 0xba); e32(ref em, 0x1001);
+    pjmp(ref em, ref patches, l_opt_done);
+    bindl(ref em, ref labels, l_opt5);
+    eb(ref em, 0x83); eb(ref em, 0xfa); eb(ref em, 0x08);   // SO_RCVBUF
+    pjcc(ref em, ref patches, 0x85, l_opt_done);
+    eb(ref em, 0xba); e32(ref em, 0x1002);
     bindl(ref em, ref labels, l_opt_done);
     eb(ref em, 0xb8); e32(ref em, 0x02000069);              // setsockopt -> 105
     eb(ref em, 0x0f); eb(ref em, 0x05);
