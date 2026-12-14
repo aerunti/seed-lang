@@ -1955,14 +1955,14 @@ fn ma_syscall_known(n: int) {
     ma_sub_reg(31, 1, 20, 1, 0);
     ma_bcond(1, 2);
     ma_mov_u64(1, 0xffff, 8);
-    ma_mov_u64(20, 2, 8);
-    ma_sub_reg(31, 2, 20, 1, 0);
-    ma_bcond(1, 2);
-    ma_mov_u64(2, 4, 8);
     ma_mov_u64(20, 4, 8);
     ma_sub_reg(31, 2, 20, 1, 0);
     ma_bcond(1, 2);
     ma_mov_u64(2, 0x1007, 8);
+    ma_mov_u64(20, 2, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 2);
+    ma_mov_u64(2, 4, 8);
     ma_mov_u64(20, 20, 8);
     ma_sub_reg(31, 2, 20, 1, 0);
     ma_bcond(1, 2);
@@ -1975,6 +1975,10 @@ fn ma_syscall_known(n: int) {
     ma_sub_reg(31, 2, 20, 1, 0);
     ma_bcond(1, 2);
     ma_mov_u64(2, 0x200, 8);
+    ma_mov_u64(20, 8, 8);
+    ma_sub_reg(31, 2, 20, 1, 0);
+    ma_bcond(1, 2);
+    ma_mov_u64(2, 0x1002, 8);
     ma_mov_u64(20, 9, 8);
     ma_sub_reg(31, 2, 20, 1, 0);
     ma_bcond(1, 2);
@@ -1983,10 +1987,6 @@ fn ma_syscall_known(n: int) {
     ma_sub_reg(31, 2, 20, 1, 0);
     ma_bcond(1, 2);
     ma_mov_u64(2, 0x1001, 8);
-    ma_mov_u64(20, 8, 8);
-    ma_sub_reg(31, 2, 20, 1, 0);
-    ma_bcond(1, 2);
-    ma_mov_u64(2, 0x1002, 8);
     ma_mov_reg(3, 10);
     ma_mov_reg(4, 8);
     if n == 54 {
@@ -2151,6 +2151,10 @@ fn ma_syscall_known(n: int) {
   } else if n == 202 {  // futex: cooperative scheduler
     ma_futex();
   } else {
+    // Known gap: epoll_create1/epoll_ctl/epoll_wait (291/233/232) and
+    // signalfd4 (289) have no kqueue emulation here, so Linux-substrate
+    // callers (seed-libs io) get ENOSYS on macOS. The io suite is
+    // skipped on Darwin in seed-libs' runner until this is built.
     ma_mov_u64(0, 0 - 38, 8);
   }
   // Return Linux's negative-errno convention.
