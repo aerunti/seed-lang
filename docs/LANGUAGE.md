@@ -772,6 +772,39 @@ match exactly. `Option` propagation requires the same complete type.
 Using `Result`/`Option` as a loose statement is an error; use `match`,
 `?`, `return` or assign.
 
+### 5.5.2 Runtime allocation and reclamation
+
+The runtime has no user-visible `free`; cleanup follows the copy/move and
+scope rules above. Internally it is dual-path:
+
+- **Bump arena** for temporaries and for blocks larger than 4 KiB. Every
+  allocation has a 16-byte `{size_total, state}` header; leaving a scope runs
+  the scope scan, which walks headers from the mark to the cursor and rewinds
+  the cursor to the end of the topmost live block (the mark when none
+  survived). Dead blocks above a live survivor are reclaimed; live blocks are
+  never moved. Hosted tasks reuse a fully dead current segment before carving
+  another, and carve a dedicated `mmap` segment when the parent arena is full
+  (task segments are returned to the parent at task exit).
+- **Size-class heap** for explicitly released blocks up to 4 KiB: string
+  descriptors and characters, list/Buf/Map backings and small temporary
+  buffers. Sixteen classes (16..4096 bytes) are served from per-desk
+  lock-free free lists; an empty local list takes one block from the global
+  class list under the heap lock (allocating a 64 KiB slab when empty), and a
+  task exit splices its local chains back to the global lists. The block's
+  class tag sits in the high byte of its header; class 0 is the arena path.
+- **Static literals**: a string literal evaluates to a read-only descriptor
+  in the data image (category 1, owner 0), not a heap allocation; retain and
+  release are no-ops for it. Constructed strings (concat, slices of owned
+  strings, conversions) use the heap path with reference counts.
+
+Limitations accepted in this version: blocks larger than 4 KiB still use
+the arena, so a loop that ping-pongs two large (>4 KiB) buffers can grow the
+segment until the scope scan rewinds; `mem_live()` is a diagnostic of live
+charged bytes + open files, not an object count, and explicit heap blocks are
+recycled rather than returned to the OS. The `arena-reclaim` gate exercises
+both paths (allocation headers, ownership holds/releases, scope scans, and
+seventeen deterministic mutants).
+
 ## 6. Expressions
 
 ### 6.1 Operators
@@ -1344,7 +1377,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
 | Safe builtins | = 27 | 27 |
-| Target ABI names | ≤ 44 | 44 (`spec/target-abi.txt`) |
+| Target ABI names | ≤ 45 | 45 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |
 | Type forms | ≤ 8 | array, struct, enum, `ref`, `void`, `task` (not nameable), type with parameters (std), `fn(T,...) -> R` (E4) |

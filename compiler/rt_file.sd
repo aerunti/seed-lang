@@ -1,6 +1,6 @@
 // rt_file.sd — file read/write-foundations, env, mkdir/remove runtime stubs
 // Split from runtime.sd by job (2026-12-09); import order in seedc.sd.
-// runtime.sd ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â runtime service stubs, relocation patching and the ELF64
+// runtime.sd -- runtime service stubs, relocation patching and the ELF64
 // header writer for seedc (module split M2e). Flattened via import at the
 // tail of the emitter; the byte encoder primitives (eb/e32/pcall/...) live
 // in seedc.sd next to the code generator.
@@ -120,7 +120,7 @@ pub fn emit_rt_read_file_body(ref em: Buf, ref labels: List[int],
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc4);     // add rsp,144
   e32(ref em, STAT_BYTES);
   // st_size == 0 means the fd has no recorded size (pipe, FIFO, /proc):
-  // switch to grow-to-EOF mode ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â capacity PAGE, doubled when full, r10=1.
+  // switch to grow-to-EOF mode -- capacity PAGE, doubled when full, r10=1.
   // For sized files r10 stays 0 and the loop ends at total == size.
   let lzero = nlabel(ref labels);
   let lsz = nlabel(ref labels);
@@ -187,7 +187,7 @@ pub fn emit_rt_read_file_body(ref em: Buf, ref labels: List[int],
   os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
   e32(ref em, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x20);     // mov [rax],r12 (ptr)
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);     // mov [rax+8],r13 (len)
   eb(ref em, 0x08);
@@ -285,7 +285,7 @@ pub fn emit_rt_read_line(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xf3); eb(ref em, 0xa4);                      // rep movsb
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,STR_DESC_BYTES
   e32(ref em, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x20);    // mov [rax],r12
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);    // mov [rax+8],r13
   eb(ref em, 0x08);
@@ -399,7 +399,7 @@ pub fn emit_env_result(ref em: Buf, ref labels: List[int],
   bindl(ref em, ref labels, nounull);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);    // mov rdi,STR_DESC_BYTES
   e32(ref em, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30);    // mov [rax],r14
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);    // mov [rax+8],r13
   eb(ref em, 0x08);

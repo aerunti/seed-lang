@@ -304,7 +304,8 @@ fn transform_r9(src: string, dst: string) -> bool {
     }
     let outline = line;
     if active == 1 && growth == 1 &&
-       contains(line, "eb(ref em, 0x41); eb(ref em, 0x59);") {
+       contains(line, "eb(ref em, 0x41); eb(ref em, 0x59);") &&
+       contains(line, "// pop r9 (task segment)") {
       outline = replace_all(line, "eb(ref em, 0x41); eb(ref em, 0x59);",
                             "eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 8);");
       hits = hits + G_REPL_COUNT;

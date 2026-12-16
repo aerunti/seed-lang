@@ -163,7 +163,7 @@ fn rt_term_password_tail(ref em: Buf, ref labels: List[int],
   eb(ref em, 0xf3); eb(ref em, 0xa4);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7);
   e32(ref em, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x20);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x68);
   eb(ref em, 0x08);

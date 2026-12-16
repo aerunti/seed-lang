@@ -523,6 +523,23 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
     push(ref g_res_kinds, ckind);
     cpi = cpi + 1;
   }
+  // By-value string parameters: the caller retained the descriptor for the
+  // call's duration (P3 string RC), so the parameter is the callee's own hold.
+  // Releasing it here balances every call; a return that moves the parameter
+  // out zeroes the slot first, so the epilogue release finds nothing.
+  let stri = 0;
+  while stri < func.nparams {
+    if get(ref ptypes, stri) == "string" &&
+       (refmask / (1 << stri)) % 2 == 0 {
+      let strenc = get(ref slots, get(ref params, stri));
+      if !is_refslot(strenc) && !is_gslot(strenc) &&
+         enc_tag(strenc) == TAG_STR {
+        push(ref g_res_slots, strenc);
+        push(ref g_res_kinds, RK_STR);
+      }
+    }
+    stri = stri + 1;
+  }
   let bpi = 0;
   while bpi < len(sp_dst) {
     if get(ref ptypes, get(ref sp_src, bpi)) == "bytes" &&
@@ -539,7 +556,9 @@ pub fn emit_fn(ref em: Buf, func: Fn, flabel: int,
     let pt = get(ref ptypes, get(ref sp_src, spi));
     if pt != "bytes" && !ck_linear_struct(pt) {
       let sidx = struct_sidx(pt);
-      if struct_has_list(sidx) {
+      if struct_has_drop(sidx) {
+        // emit_struct_copy above retained string fields for this parameter;
+        // List/bytes fields are held here. The epilogue releases both.
         let enc = get(ref sp_dst, spi) * TAG_SCALE + sidx + 1;
         mem_hold_list_fields(ref em, ref labels, ref patches, enc, sidx);
         push(ref g_res_slots, enc);

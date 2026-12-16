@@ -1,1 +1,0 @@
-seedc: check: assignment mutates 'xs' inside its own for loop in 'main'

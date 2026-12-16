@@ -197,7 +197,7 @@ pub fn ck_expr(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
           // lives: a variable (local, global or ref parameter) or a view of
           // one. Any other slice is a temporary whose descriptor is released
           // when the statement ends, so a pointer taken from it would dangle
-          // by construction â€” the syscall would read freed frame slots.
+          // by construction - the syscall would read freed frame slots.
           let bp_arg = get(ref kids, 0);
           let bp_node = get(ref nodes, bp_arg);
           if bp_node.kind != N_VAR &&

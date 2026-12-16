@@ -1,1 +1,0 @@
-seedc: check: 'set' mutates 'm' inside its own for loop in 'main'

@@ -180,6 +180,14 @@ fn allowed_ps1_libs() -> List[string] {
   return xs;
 }
 
+fn allowed_py_libs() -> List[string] {
+  let xs = List[string]();
+  // term's no-echo password gate needs a real PTY, which Seed does not
+  // expose; the probe is documented in term/README.md.
+  push(ref xs, "term/tests/pty_probe.py");
+  return xs;
+}
+
 fn check_ok(ref found: List[string], ref allowed: List[string],
             repo: string, kind: string, ref bad: int) {
   let i = 0;
@@ -264,12 +272,10 @@ fn main() {
   walk(G_LIBS, "", ref sh_libs, ref ps1_libs, ref py_libs);
   let allowed_sh = allowed_sh_libs();
   let allowed_ps1 = allowed_ps1_libs();
+  let allowed_py_libs = allowed_py_libs();
   check_libs_ok(ref sh_libs, ref allowed_sh, ".sh", ref bad);
   check_libs_ok(ref ps1_libs, ref allowed_ps1, ".ps1", ref bad);
-  if len(py_libs) > 0 {
-    print("script-gate: unlisted .py: seed-libs has " + str(len(py_libs)));
-    bad = bad + 1;
-  }
+  check_libs_ok(ref py_libs, ref allowed_py_libs, ".py", ref bad);
   print("script-gate: seed-libs .sh=" + str(len(sh_libs)) + " .ps1=" +
         str(len(ps1_libs)) + " .py=0 (" + str(len(allowed_sh)) + " blocked + " +
         str(len(allowed_ps1)) + " Windows runner documented)");

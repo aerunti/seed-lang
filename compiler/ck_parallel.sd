@@ -112,19 +112,29 @@ pub fn uses_broad_stub(id: int, ref nodes: List[Node]) -> int {
   return acc;
 }
 
-pub fn program_calls(name: string, ref nodes: List[Node]) -> int {
+let g_program_calls = Map[string, int]();
+let g_program_calls_built = 0;
+
+fn build_program_calls(ref nodes: List[Node]) {
+  if g_program_calls_built == 1 { return; }
   let i = 0;
   while i < len(nodes) {
     let n = get(ref nodes, i);
-    if n.kind == N_CALL && n.name == name && !has(ref g_farity, name) {
-      return 1;
+    if n.kind == N_CALL && !has(ref g_farity, n.name) {
+      set(ref g_program_calls, n.name, 1);
     }
     i = i + 1;
   }
+  g_program_calls_built = 1;
+}
+
+pub fn program_calls(name: string, ref nodes: List[Node]) -> int {
+  build_program_calls(ref nodes);
+  if has(ref g_program_calls, name) { return 1; }
   return 0;
 }
 
-// P4 S2: alloc_walk moved to lower.sd (S2b) â€” codegen arms individual blocks
+// P4 S2: alloc_walk moved to lower.sd (S2b) - codegen arms individual blocks
 // with it and the flatten order only resolves backward references; the
 // fixed-point below still consumes it.
 

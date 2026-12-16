@@ -1,1 +1,0 @@
-seedc: check: assignment to a bytes field is not supported; rebuild the struct in 'main'

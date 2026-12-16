@@ -793,8 +793,24 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
       mem_list_type(enc, list_owned_sidx(lt));
       emit_list_store(ref em, value, ref nodes, ref slots, ref patches,
                       ref labels, ref flabels, rt, ref next_slot, enc);
-      if vn0.kind != N_TRY && vn0.kind != N_CALL &&
-         !(vn0.kind == N_VAR && ck_linear_list_type(lt)) {
+      let need_hold = 1;
+      if vn0.kind == N_TRY || vn0.kind == N_CALL { need_hold = 0; }
+      if vn0.kind == N_VAR && ck_linear_list_type(lt) { need_hold = 0; }
+      if vn0.kind == N_CALL &&
+         (vn0.name == "get" || vn0.name == "value_at") {
+        // Map value reads copy a List into the new local (emit_list_store's
+        // Map-get branch), so unlike a call return they do not transfer a
+        // hold and need the ordinary ownership hold here.
+        let gk = vn0.kids;
+        if len(gk) > 0 {
+          let gb = get(ref nodes, get(ref gk, 0));
+          if gb.kind == N_VAR &&
+             is_list_type(map_value_type(g_current_fn, gb.name)) {
+            need_hold = 1;
+          }
+        }
+      }
+      if need_hold == 1 {
         mem_hold_site(ref em, ref labels, ref patches, enc, RK_LIST);
       }
       push(ref g_res_slots, enc);
@@ -903,8 +919,10 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           }
           if ck_owned_list_take(vn) { mem_temp_forget(value); }
         } else {
+          if ret_save == 1 { g_struct_move_strings = 1; }
           emit_struct_copy(ref em, ref labels, ref patches, sidx, slot_addr(enc), false,
                            0, true);
+          g_struct_move_strings = 0;
         }
         if enum_variants(sidx) > 0 && enum_holds_resource(sidx) &&
            enum_drop_files_only(sidx) {
@@ -1331,7 +1349,8 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
        len(get(ref nodes, value).kids) == 0 {
       emit_list_replace(ref em, value, ref nodes, ref slots, ref labels,
                         ref patches, ref flabels, rt, ref next_slot,
-                        get(ref slots, target.name), 0);
+                        get(ref slots, target.name), 0,
+                        mem_list_sidx(get(ref slots, target.name)));
       return;
     }
     if target.kind == N_VAR && is_gref(target.name, ref slots) &&
@@ -1467,7 +1486,8 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           set(ref g_ltag, target.name, get(ref g_ltag, vnode.name));
         }
         emit_list_replace(ref em, value, ref nodes, ref slots, ref labels,
-                          ref patches, ref flabels, rt, ref next_slot, enc, 0);
+                          ref patches, ref flabels, rt, ref next_slot, enc, 0,
+                          list_owned_sidx(list_type));
         return;
       }
       if is_map_expr(value, ref nodes, ref slots) {
@@ -1510,8 +1530,29 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
            avn.kind == N_FIELD {
           emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
                     ref flabels, rt, ref next_slot);
+          let fresh_agg = 0;
+          if avn.kind == N_VARIANT || avn.kind == N_TRY || avn.kind == N_CALL {
+            fresh_agg = 1;
+          }
+          let agg_src = 0;
+          if fresh_agg == 1 {
+            // A call/variant returns a fresh heap block: move its string holds
+            // into the temporary and mark the block dead after the copy.
+            agg_src = next_slot;
+            slot_bump(ref next_slot, 1);
+            if next_slot > MAX_SLOTS { die("seedc: assignment aggregate does not fit in the frame"); }
+            store_disp(ref em, slot_addr(agg_src * TAG_SCALE));
+            g_struct_move_strings = 1;
+          }
           lower_mov(ref em, REG_TASK, REG_ACC);
           emit_struct_copy(ref em, ref labels, ref patches, sidx, slot_addr(temp), false, 0, true);
+          g_struct_move_strings = 0;
+          if fresh_agg == 1 {
+            load_disp(ref em, slot_addr(agg_src * TAG_SCALE));
+            let kagg = struct_size(sidx);
+            if kagg > 0 { eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, 8 * kagg); }
+            eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x00); e32(ref em, 0 - 1);
+          }
         } else {
           emit_struct_store(ref em, value, ref nodes, ref slots, ref labels,
                             ref patches, ref flabels, rt, temp, sidx, ref next_slot, false);
@@ -1519,6 +1560,9 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         if struct_has_list(sidx) {
           mem_struct_lists_at(ref em, ref labels, ref patches, enc, sidx, 0, false);
         }
+        // Release the displaced struct's string fields before the commit; the
+        // temporary already owns the incoming string holds.
+        mem_release_struct_strings(ref em, ref labels, ref patches, enc, sidx);
         emit_commit_words(ref em, ref patches, enc, 0, temp, struct_size(sidx));
         if struct_has_list(sidx) {
           mem_struct_lists_at(ref em, ref labels, ref patches, enc, sidx, 0, true);
@@ -1616,7 +1660,7 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
         }
         emit_list_replace(ref em, value, ref nodes, ref slots, ref labels,
                           ref patches, ref flabels, rt, ref next_slot,
-                          enc, 0 - 8 * foff);
+                          enc, 0 - 8 * foff, list_owned_sidx(ft));
         return;
       }
       if has(ref g_sindex, ft) && width_of(ft) == 0 {
@@ -2001,15 +2045,26 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           lower_pop(ref em, REG_ACC);
         }
       }
-      if g_current_ret_tag == TAG_STR && is_list_index_expr(rv, ref nodes, ref slots) {
+      if g_current_ret_tag == TAG_STR &&
+         (is_list_index_expr(rv, ref nodes, ref slots) ||
+          rvn.kind == N_FIELD) {
+        // Borrowed string sources (a List element or a struct field) get their
+        // own hold for the caller; the source slot survives the callee's scope
+        // release and will drop its own hold independently.
         lower_mov(ref em, REG_ARG0, REG_ACC);
         lower_call(ref em, ref patches, g_rt_str_retain);
       }
       if g_current_ret_tag == TAG_STR && rvn.kind == N_VAR {
-        // A returned string moves out of its slot: zero it so the epilogue's
-        // scope release finds nothing (a NULL descriptor is inert).
+        // A returned local string moves out of its slot: zero it so the
+        // epilogue's scope release finds nothing (a NULL descriptor is inert).
+        // A global/ref alias stays owned by its source, so the caller gets its
+        // own hold (otherwise the caller's scope release frees the global's
+        // descriptor and later reads see a reused heap block).
         let ssrc = slot_of(ref slots, rvn.name);
-        if !is_refslot(ssrc) && !is_gslot(ssrc) && enc_tag(ssrc) == TAG_STR {
+        if is_refslot(ssrc) || is_gslot(ssrc) {
+          lower_mov(ref em, REG_ARG0, REG_ACC);
+          lower_call(ref em, ref patches, g_rt_str_retain);
+        } else if enc_tag(ssrc) == TAG_STR {
           lea_rcx_disp(ref em, slot_addr(ssrc));
           eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x01);
           e32(ref em, 0);                                 // mov qword [rcx],0
@@ -2071,6 +2126,8 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
                 ref patches, ref flabels, rt, ref next_slot);
     }
     lower_mov(ref em, REG_TASK, REG_ACC);   // mov r15,rax
+    let scrut_tmp = 0;
+    if sn.kind != N_VAR { scrut_tmp = 1; }
     let sb = get(ref g_epbase_s, esidx - 1);
     let tb = get(ref g_epbase_t, esidx - 1);
     let arms = node.fields;
@@ -2187,11 +2244,26 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
             // The arm owns the moved handle; release it when the arm ends.
             push(ref g_res_slots, benc);
             push(ref g_res_kinds, RK_FILE);
+          } else if t == "string" {
+            // The enum payload transferred its string hold to the binding.
+            push(ref g_res_slots, benc);
+            push(ref g_res_kinds, RK_STR);
           }
           woff = woff + 1;
         }
         bi = bi + 1;
         posb = k + 1;
+      }
+      if scrut_tmp == 1 {
+        // The payload bindings hold what the arm consumes; the temporary
+        // enum record is dead now. Mark it before the body so a return or
+        // break inside the arm cannot skip the mark and pin the segment.
+        lower_mov(ref em, REG_ACC, REG_TASK);
+        let ewords = struct_size(esidx);
+        if ewords > 0 {
+          eb(ref em, 0x48); eb(ref em, 0x2d); e32(ref em, 8 * ewords);
+        }
+        eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x00); e32(ref em, 0 - 1);
       }
       emit_block(ref em, body, ref nodes, ref slots, ref next_slot, epi,
                  ref labels, ref patches, ref flabels, rt);

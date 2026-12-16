@@ -2585,12 +2585,18 @@ fn w_result(ref em: Buf) {
 // this row commits at that frontier and returns the new frontier.
 fn w_mmap(ref em: Buf) {
   let reserve = w_nlabel();
+  let standalone = w_nlabel();
   let keep_amount = w_nlabel();
   let reserve_amount_done = w_nlabel();
   let commit_fail = w_nlabel();
   let fail = w_nlabel();
   let out = w_nlabel();
   w_pro(ref em);
+  // r9 = 1 marks a standalone mmap (the size-class heap's 64 KiB slabs): it
+  // must not replace the single main-arena reservation tracked in
+  // w_reserved_end_off, or a later arena grow commits against the slab range.
+  eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc9); // test r9,r9
+  w_jcc(ref em, 0x85, standalone);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xff); // test rdi,rdi
   w_jcc(ref em, 0x84, reserve);
 
@@ -2654,6 +2660,17 @@ fn w_mmap(ref em: Buf) {
   eb(ref em, 0x31); eb(ref em, 0xd2);                    // rdx=0
   eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, VA_MEM_RELEASE);
   w_call(ref em, SVC_MMAP_RELEASE);
+  w_jmp(ref em, fail);
+
+  // Standalone mapping: reserve and commit the whole request in one call.
+  w_bind(ref em, standalone);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc9); // xor ecx,ecx (lpAddress)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf2); // rdx=rsi (size)
+  eb(ref em, 0x41); eb(ref em, 0xb8); e32(ref em, VA_MEM_RESERVE | VA_MEM_COMMIT);
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, VA_PAGE_READWRITE);
+  w_call(ref em, SYS_MMAP);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0); // test rax,rax
+  w_jcc(ref em, 0x85, out);                             // nonzero base
   w_bind(ref em, fail);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - ERR_NOMEM);
   w_bind(ref em, out);

@@ -19,6 +19,7 @@ typedef struct {
     uint64_t size_total;
     int poisoned;
     int dead;
+    int heap;
 } Allocation;
 
 static Allocation allocations[262144];
@@ -50,7 +51,7 @@ static struct user_regs_struct map_entry;
 static size_t map_target_id, map_source_id, map_owner, map_words, map_heap, map_static;
 static struct user_regs_struct scan_entry;
 static int scan_active, scan_reset_seen, scan_only;
-static uint64_t scan_mark, scan_region;
+static uint64_t scan_mark, scan_region, scan_expected_cursor;
 static size_t scan_resets, scan_declines_walk, scan_declines_region, scan_reused;
 
 static void fail(const char *format, ...) {
@@ -77,11 +78,13 @@ static uint64_t word(uint64_t address) {
 
 static void poison_allocation(size_t id) {
     Allocation *a = &allocations[id];
+    uint64_t start = a->base;
+    if (a->heap) start += a->size > 8 ? 8 : a->size;
     uint64_t end = a->base + a->size;
-    for (uint64_t address = a->base & ~UINT64_C(7); address < end; address += 8) {
+    for (uint64_t address = start & ~UINT64_C(7); address < end; address += 8) {
         uint64_t value = word(address);
         for (unsigned byte = 0; byte < 8; ++byte) {
-            if (address + byte < a->base || address + byte >= end) continue;
+            if (address + byte < start || address + byte >= end) continue;
             uint64_t mask = UINT64_C(255) << (byte * 8);
             value = (value & ~mask) | (UINT64_C(165) << (byte * 8));
         }
@@ -225,6 +228,7 @@ static uint64_t string_snapshot(size_t id) {
     for (size_t i = begin; i <= end; ++i) {
         if (i == id) continue;
         Allocation *neighbor = &allocations[i];
+        if (neighbor->dead) continue;
         if (neighbor->size <= 65536) hash = hash_bytes(neighbor->base, neighbor->size, hash);
         else {
             hash = hash_bytes(neighbor->base, 64, hash);
@@ -242,6 +246,7 @@ static uint64_t map_snapshot(void) {
             (i == map_target_id || i + 1 == map_target_id || i == map_target_id + 1);
         if (!near_source && !near_target) continue;
         Allocation *a = &allocations[i];
+        if (a->dead) continue;
         if (i == map_target_id) {
             hash = hash_bytes(a->base, map_start - a->base, hash);
             hash = hash_bytes(map_target + 16, a->base + a->size - map_target - 16, hash);
@@ -300,8 +305,51 @@ static void event(unsigned kind, const struct user_regs_struct *r) {
         fprintf(report, "alloc id=%zu base=0x%llx size=%llu desk=0x%llx region=0x%llx reused=%zu\n",
                 count, r->rax, r->rdi, r->rdx, (unsigned long long)end, reused);
         scan_reused += reused;
-        allocations[count++] = (Allocation){r->rax, r->rdi, r->rdx, end, size_total, 0, 0};
+        allocations[count++] = (Allocation){r->rax, r->rdi, r->rdx, end, size_total, 0, 0, 0};
         allocating = 0;
+    } else if (kind == 21) {
+        if (!r->rax) fail("heap allocation returned null");
+        uint64_t header = r->rax - 16;
+        uint64_t raw = word(header);
+        uint64_t tag = raw >> 56;
+        if (tag) {
+            if (allocating || resolving || building_string || moving || replacing_map)
+                fail("nested heap allocation event");
+            if (count == sizeof allocations / sizeof allocations[0]) fail("allocation ledger full");
+            uint64_t stride = raw & UINT64_C(0x00ffffffffffffff);
+            uint64_t request = r->rdi;
+            if (stride < 32 || stride > 4112 || (stride & 15))
+                fail("heap block header stride invalid tag=%llu stride=%llu",
+                     (unsigned long long)tag, (unsigned long long)stride);
+            if (request > stride - 16)
+                fail("heap allocation request exceeds class payload");
+            size_t reused = 0;
+            for (size_t i = 0; i < count; ++i) {
+                Allocation *a = &allocations[i];
+                int overlap = header < a->base - 16 + a->size_total &&
+                              a->base - 16 < header + stride;
+                if (!overlap) continue;
+                if (!a->dead) fail("heap allocation overlaps a live allocation id=%zu", i);
+                reused++;
+            }
+            allocations[count++] = (Allocation){r->rax, request, 0, tag, stride, 0, 0, 1};
+            (void)reused;
+        }
+    } else if (kind == 22) {
+        uint64_t payload = r->rdi;
+        if (payload) {
+            uint64_t raw = word(payload - 16);
+            if (raw >> 56) {
+                size_t found = SIZE_MAX;
+                for (size_t i = count; i > 0; --i) {
+                    Allocation *a = &allocations[i - 1];
+                    if (a->base == payload && !a->dead) { found = i - 1; break; }
+                }
+                if (found == SIZE_MAX)
+                    fail("heap free of unrecorded block 0x%" PRIx64, payload);
+                allocations[found].dead = 1;
+            }
+        }
     } else if (kind == 3) {
         if (allocating || resolving || release_pending || r->rsi < 1 || r->rsi > 5) fail("invalid release probe");
         resolving = 1;
@@ -537,11 +585,36 @@ static void event(unsigned kind, const struct user_regs_struct *r) {
         if (!scan_active) fail("scan reset without entry");
         if (scan_reset_seen) fail("scan reset twice in one walk");
         if (r->rdi != scan_mark) fail("scan reset cursor differs from the mark");
-        if (word(r->r8) != r->rdi) fail("scan reset did not publish the mark cursor");
+        if (word(r->r8) != r->r9) fail("scan reset did not publish the live-end cursor");
+        uint64_t desk_end = word(r->r8 + 8);
+        int same_region = word(r->r8 + 88) == scan_region;
+        // The scan rewinds to the end of the topmost live block in the walked
+        // segment (the mark itself when nothing survived), not necessarily to
+        // the original mark.
+        uint64_t segment_start = UINT64_MAX;
+        uint64_t expected_cursor = same_region ? scan_mark : UINT64_MAX;
+        for (size_t i = 0; i < count; ++i) {
+            Allocation *a = &allocations[i];
+            if (a->desk != r->r8 || a->region != desk_end) continue;
+            uint64_t header = a->base - 16;
+            if (header < segment_start) segment_start = header;
+            if (a->dead || word(a->base - 8) == UINT64_MAX) continue;
+            if (same_region && header < scan_mark) continue;
+            uint64_t end = header + a->size_total;
+            if (end > expected_cursor) expected_cursor = end;
+        }
+        if (!same_region && segment_start == UINT64_MAX)
+            fail("scan reset in a region with no recorded allocations");
+        if (r->r9 != expected_cursor)
+            fail("scan reset cursor differs from the topmost live end (got=0x%llx want=0x%llx)",
+                 r->r9, expected_cursor);
         size_t reclaimed = 0;
         for (size_t i = 0; i < count; ++i) {
             Allocation *a = &allocations[i];
-            if (a->dead || a->desk != r->r8 || a->base - 16 < r->rdi) continue;
+            if (a->dead || a->desk != r->r8 || a->region != desk_end) continue;
+            uint64_t header = a->base - 16;
+            if (same_region && header < scan_mark) continue;
+            if (header < r->r9) continue;
             if (word(a->base - 8) != UINT64_MAX)
                 fail("scan reset reclaimed a live allocation id=%zu", i);
             a->dead = 1;
@@ -549,13 +622,16 @@ static void event(unsigned kind, const struct user_regs_struct *r) {
         }
         for (size_t i = 0; i < count; ++i) {
             Allocation *a = &allocations[i];
-            if (!a->dead && a->desk == r->r8 && a->base - 16 >= r->rdi)
+            if (!a->dead && a->desk == r->r8 && a->region == desk_end &&
+                (!same_region || a->base - 16 >= scan_mark) &&
+                a->base - 16 >= r->r9)
                 fail("scan reset left a live allocation above the mark id=%zu", i);
         }
         scan_reset_seen = 1;
+        scan_expected_cursor = r->r9;
         scan_resets++;
         fprintf(report, "reset desk=0x%llx cursor=%llu reclaimed=%zu\n",
-                r->r8, r->rdi, reclaimed);
+                r->r8, (unsigned long long)r->r9, reclaimed);
     } else if (kind == 19) {
         if (!scan_active) fail("scan completion without entry");
         if (r->rdi != scan_entry.rdi || r->rsi != scan_entry.rsi ||
@@ -567,14 +643,14 @@ static void event(unsigned kind, const struct user_regs_struct *r) {
         int known = 0;
         for (size_t i = 0; i < count; ++i)
             if (allocations[i].desk == r->r8) { known = 1; break; }
-        if (!known && !scan_only)
+        if (!known && !scan_only &&
+            !(scan_reset_seen && scan_expected_cursor == scan_mark))
             fail("scope scan ran on an unrecorded desk 0x%llx", r->r8);
         uint64_t cursor = word(r->r8);
         const char *result;
         if (scan_reset_seen) {
-            if (cursor != scan_mark) fail("scan reset left the cursor off the mark");
-            if (word(r->r8 + 88) != scan_region)
-                fail("scan reset region changed under the walk");
+            if (cursor != scan_expected_cursor)
+                fail("scan reset left the cursor off the live end");
             result = "reset";
         } else if (word(r->r8 + 88) != scan_region) {
             result = "decline_region";

@@ -1,1 +1,0 @@
-seedc: check: a value binding needs a Map: use 'for k, v in map'

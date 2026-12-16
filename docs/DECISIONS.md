@@ -229,6 +229,33 @@ of superseded proposals and dated experiments live in Git history.
   have disjoint writes; task failure ends the process rather than isolating a
   failed task.
 
+- 2026-12-14 dual-path runtime allocator and reclaim fixes. Strings, list/Buf
+  backings and other explicitly released blocks up to 4 KiB move off the bump
+  arena onto a 16-class recyclable heap (per-desk lock-free free lists, global
+  class lists under a heap lock, 64 KiB mmap slabs, task-exit splice), while
+  the bump arena and scope scan stay for temporaries and larger blocks. The
+  scope scan rewinds to the topmost live block rather than declining on any
+  survivor, and hosted task arenas best-fit reused segments and `mmap` a
+  segment instead of failing when the parent is exhausted. String/list
+  ownership was made exact for the new path: `List[string]` copies retain each
+  element once (`g_rt_list_copy_str`), list hold only charges backing memory
+  while release drops the element holds, nested-list reads and Map/List
+  `get`/`value_at` keep their materialized temp alive for the consumer, and
+  `emit_adopt_return` marks the actual header state word (at `-8` for bytes,
+  `-16` for list descriptors). String literals are emitted as static
+  descriptors in the data image (category 1, owner 0) instead of allocating a
+  40-byte heap descriptor on each evaluation; retain/release are no-ops for
+  them and no temporary frame slot is needed for literal arguments, which also
+  keeps the parser's deep-recursion frame size below the 7 MiB stack floor
+  (`limits`: 1000 nested parentheses pass, 1200 overflow). Returning a global
+  or `ref` string alias now retains its descriptor for the caller (local
+  returns still move by zeroing the source slot), fixing caller release of a
+  global string's descriptor. Accepted limits:
+  allocations >4 KiB still use
+  the arena (ping-pong of two large buffers can grow a segment until the scan
+  rewinds), explicit heap blocks are recycled rather than returned to the OS,
+  and `mem_live` remains charged bytes/open files rather than an object count.
+
 ## Platforms and release
 
 These are accepted directions, not support claims. The target matrix and
@@ -338,3 +365,5 @@ only after the change is implemented and its relevant gates pass.
 - 2026-12-12 M1 measured end to end: 10,000 keep-alive requests over 8 TLS 1.3 handshakes between the pure-Seed client and the pure-Seed server in 729 ms on `evolua` (13,717 req/s, above the 10k gate) and 566 ms on host `x` (17,667 req/s). The server is one connection at a time, so this is a per-core number, not the capacity ceiling; the N-process model is the scaling answer and is not wired to TLS yet. Record: `seed-bench/tls/m1.json`, gate `make m1-tls-load`.
 
 - 2026-12-13 aggregate return blocks are reclaimed. The allocator puts a 16-byte `{size, state}` header before every payload and the compiler's struct address points at the last field, so a k-word aggregate returned by a call has its state word at `q - 8*k`. The `N_LET` struct path copied the fields and never wrote that word, and `alloc_walk` did not count `N_STRUCTLIT`/`N_VARIANT` as allocating, so the scope scan (which rewinds only over a fully dead range) never reclaimed anything: 32 bytes leaked per iteration (`tests/known_gaps/loop_aggregate_return_arena.sd` showed ~600 MB over 20M turns and an OOM in a task). Fix: (1) `aggret_walk` computes, to a fixpoint, which functions hand the caller a fresh block (`return P{...}`, `return M.X(...)`, or `return f()` where f is one of them); a `return p` hands back a frame address and stays out. (2) the caller saves that address, copies, then marks the state word dead at `q - 8*k`; (3) both allocation walkers treat such a call and a struct/variant literal as allocating, so the enclosing block is armed. Regression: `examples/arena_aggret_loop.sd` (200k turns, `mem_live` delta 0). Measured: the reproducer drops from 624 MB to 448 KB, the buffer+struct loop from 312 MB to 436 KB, corpus 372/372.
+
+- 2026-12-14 clock_monotonic_us: the target-ABI list gains `std.os clock_monotonic_us` (44 -> 45) so QUIC loss-recovery, PTO and pacing timers use a monotonic microsecond clock instead of mixing wall time (`clock_epoch_ms`) with monotonic milliseconds. Consumer: `seed-libs/quic` (`conn.sd`, `quic.sd`) and the HTTP/3 edge; the language budget and safe-builtin count did not move. `spec/target-abi.txt`, `spec/budget.json` and the §10 table in `docs/LANGUAGE.md` move together, with the doc-consistency and concept-budget gates as evidence.

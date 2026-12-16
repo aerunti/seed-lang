@@ -1,6 +1,6 @@
 // ck_moves.sd — move/scope tracking state and rules
 // Split from checker.sd by job (2026-12-09); import order in seedc.sd.
-// checker.sd â€” semantic checker (N9 P5) for seedc (module split M2d).
+// checker.sd - semantic checker (N9 P5) for seedc (module split M2d).
 // Flattened via import. Exposes `compile`, which runs this pass before every
 // emission (`--check` runs it alone and stops); every other rule is private
 // to this module.

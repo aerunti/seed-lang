@@ -51,7 +51,7 @@ run: hello, world
 exit: 0
 ```
 
-The compiler port uses this layout in `compiler/target_macos_arm64.sd`; the
+The compiler port uses the Mach-O layout in `compiler/macos_arm64.sd`; the
 probe is the standalone reference. The same writer now covers the M2
 integer/control/calls/struct/array slice: `02_fib`, `03_structs` and
 `08_arrays` run natively, and string locals support `print`/`len`/`byte_at`

@@ -388,7 +388,7 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     let vn = get(ref nodes, value);
     // A `ref` parameter is a borrow valid only during the call: copying it into
     // a local would outlive the borrow and release memory the caller still
-    // owns (DECISIONS Â§4). Containers and buffers are the case the earlier rules
+    // owns (DECISIONS §4). Containers and buffers are the case the earlier rules
     // missed.
     if vn.kind == N_VAR && ck_is_refparam(vn.name) &&
        (vt == TAG_BUF || vt == TAG_MAP || vt == TAG_BYTES || vt == TAG_FILE ||
@@ -496,7 +496,7 @@ pub fn ck_stmt(id: int, ref nodes: List[Node], ref slots: Map[string, int]) {
     if target.kind == N_VAR && ck_var_moved(target.name) {
       ck_clear_move(target.name);
     }
-    // Storing a borrow outlives the call (DECISIONS Â§4): the destination would
+    // Storing a borrow outlives the call (DECISIONS §4): the destination would
     // release memory the caller still owns.
     let aval = get(ref nodes, value);
     if aval.kind == N_VAR && ck_is_refparam(aval.name) {
@@ -1578,7 +1578,7 @@ fn ck_loop_once(id: int, ref nodes: List[Node]) -> bool {
   return ck_flow_ends(id, ref nodes, true, false);
 }
 
-// A by-value result that holds a handle has no drop (DEVELOPMENT Â§3), so the
+// A by-value result that holds a handle has no drop (DEVELOPMENT §3), so the
 // callee that receives one must consume it in a top-level `match`; otherwise
 // the payload leaks. Conservative on purpose: a match nested in a branch does
 // not prove every path consumes it. Fail closed.

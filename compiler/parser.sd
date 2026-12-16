@@ -340,7 +340,19 @@ fn parse_primary_inner(src: string, ref tokens: List[Token], ref pos: int,
     pos = pos + 1;
     let off = len(data);
     let dl = append_uesc(ref data, text);
-    let sn = n_str(text, off);
+    while len(data) % 8 != 0 { append_u8(ref data, 0); }
+    let doff = len(data);
+    let di = 0;
+    while di < STR_DESC_BYTES {
+      // Static literal descriptor: category 1 (immortal), owner 0.
+      if di == 32 { append_u8(ref data, u8(1)); }
+      else { append_u8(ref data, 0); }
+      di = di + 1;
+    }
+    push(ref g_lstr_desc, doff);
+    push(ref g_lstr_text, off);
+    push(ref g_lstr_len, dl);
+    let sn = n_str(text, doff);
     sn.op = dl;
     return add_node(ref nodes, sn);
   }
@@ -2764,7 +2776,7 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         pos = pos + 1;
       }
       if gkind == TK_INT {
-        let v = int(gtext);
+        let v = tonum(gtext);
         if gneg == 1 { v = 0 - v; }
         pos = pos + 1;
         expect_punct(ref tokens, ref pos, src, ";");
@@ -2787,7 +2799,7 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         pos = pos + 1;
         expect_punct(ref tokens, ref pos, src, ";");
         let text_off = len(data);
-        append_bytes(ref data, v);
+        let vlen = append_uesc(ref data, v);
         let off = len(data);
         let i = 0;
         while i < STR_DESC_BYTES {
@@ -2814,7 +2826,7 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         push(ref g_gstr_desc, off);
         push(ref g_gstr_slot, str_slot);
         push(ref g_gstr_text, text_off);
-        push(ref g_gstr_len, len(v));
+        push(ref g_gstr_len, vlen);
       } else if gkind == TK_IDENT && ttext(ref tokens, pos, src) == "Buf" {
         pos = pos + 1;
         expect_punct(ref tokens, ref pos, src, "(");
@@ -2839,7 +2851,7 @@ pub fn parse_program(src: string, ref data: Buf, ref nodes: List[Node],
         if szt.kind != TK_INT {
           fail_at(ref tokens, pos, "global buffer() needs a literal size");
         }
-        let n = int(ttext(ref tokens, pos, src));
+        let n = tonum(ttext(ref tokens, pos, src));
         if n < 0 {
           fail_at(ref tokens, pos, "global buffer() size must not be negative");
         }

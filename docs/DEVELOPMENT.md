@@ -23,7 +23,6 @@ reference later declarations.
 | `compiler/cg_io_tasks.sd` | Printing, I/O and task setup |
 | `compiler/cg_control.sd` | Branches, loops and statements |
 | `compiler/cg_function.sd` | Function setup and emission |
-| `compiler/target_macos_arm64.sd` | M1/M2 dynamic Mach-O arm64 writer (ints, control, calls, recursion, structs, arrays, string locals, print) |
 | `compiler/target_macos_x86_64.sd` | M5 dynamic Mach-O x86-64 container/writer (core subset + pthread tasks, files/directories/sockets, args(), libSystem FFI bind table, non-PIE low image, self-contained 4 KiB ad-hoc signature); `make macos-x86-64-gates` runs the smoke, the 370-case corpus and the self-host fixed point |
 | `bootstrap/` | C stage-0 compiler and its fixtures |
 | `tests/` | Native, safety, bootstrap and optimization gates |
@@ -72,7 +71,7 @@ The primary gate groups are:
 - `compiler`, `compiler-selfhost`, `compiler-cold`, `seed0-diff`: stage-0, native, fixed-point and
   self-host behavior. `seed0-diff` compares the corpus against the recorded
   sha of the emitted image, so an intentional codegen change must be
-  re-anchored with `tests/bootstrap/record_goldens.sh` (`ONLY=` limits it to the
+  re-anchored with `tests/gates/seed_bootstrap_record.sd` (`ONLY=` limits it to the
   corpus leg); check that the recorded exit codes and stderr stay identical
   first, because a re-anchor is a promise about byte layout and not about
   behavior.

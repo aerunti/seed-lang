@@ -3907,21 +3907,6 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
       si = si + 1;
     }
   }
-  // Code addresses in the data image (function tables) are still found by
-  // scanning aligned words.
-  i = 0;
-  while i + 8 <= data_filesz {
-    let w = ma_get64(ref img, data_file + i);
-    if ma_is_code(w) == 1 {
-      ma_put64(ref g_ma_data_out, i, 0);
-      push(ref g_ma_reloc_offsets, i);
-      push(ref g_ma_patches, i);
-      push(ref g_ma_patches, w);
-      push(ref g_ma_patches, 7);
-      push(ref g_ma_patches, 0);
-    }
-    i = i + 8;
-  }
   ma_emit_stub();
   ma_emit_clone_helper();
   ma_decode_all();
@@ -3932,6 +3917,10 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
     ma_translate_one(get(ref g_ma_ins, j));
     j = j + 1;
   }
+  // The data image has no code pointers to scan for: every pointer slot that
+  // the writer needs is named in data_slots above. Scanning raw words for
+  // values in the code range corrupts string literals whose bytes happen to
+  // land on an instruction address (e.g. "ref", ".sd").
   ma_resolve();
   if g_shared == 1 {
     ma_build_export_trie();

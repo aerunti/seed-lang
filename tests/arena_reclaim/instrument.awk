@@ -175,11 +175,11 @@ in_scan && mutant == "scan-state-omitted" && /eb\(ref em, 0x83\); eb\(ref em, 0x
 }
 in_scan && skip_state && /eb\(ref em, 0x08\); eb\(ref em, 0xff\);/ { next }
 in_scan && skip_state && /pjcc\(ref em, ref patches, 0x85, done\);/ { skip_state = 0; next }
-in_scan && mutant == "reset-store-omitted" && /eb\(ref em, 0x49\); eb\(ref em, 0x89\); eb\(ref em, 0x38\);/ {
+in_scan && mutant == "reset-store-omitted" && /eb\(ref em, 0x4d\); eb\(ref em, 0x89\); eb\(ref em, 0x08\);/ {
     mutations++
     next
 }
-in_scan && /eb\(ref em, 0x49\); eb\(ref em, 0x89\); eb\(ref em, 0x38\);/ {
+in_scan && /eb\(ref em, 0x4d\); eb\(ref em, 0x89\); eb\(ref em, 0x08\);/ {
     print
     scan_trap(20)
     resets++
@@ -200,8 +200,21 @@ in_scan && /bindl\(ref em, ref labels, done\);/ {
     if (mode == "" || mode == "plain") { scans++; next }
     keepscan++
 }
+/^pub fn emit_rt_block_alloc\(/ { in_block_alloc = 1 }
+in_block_alloc && /eb\(ref em, 0xc3\);                                         \/\/ ret/ {
+    trap_event(21)
+    print
+    next
+}
+/^pub fn emit_rt_block_free\(/ { in_block_free = 1 }
+in_block_free && !bf_started && /\) \{/ {
+    bf_started = 1
+    print
+    trap_event(22)
+    next
+}
 { print }
-/^}/ { in_alloc = 0; in_base = 0; in_release = 0; in_hold = 0; in_copy = 0; in_transfer = 0; in_adopt = 0; in_string_owner = 0; in_map_replace = 0; in_scan = 0 }
+/^}/ { in_alloc = 0; in_base = 0; in_release = 0; in_hold = 0; in_copy = 0; in_transfer = 0; in_adopt = 0; in_string_owner = 0; in_map_replace = 0; in_scan = 0; in_block_alloc = 0; in_block_free = 0; bf_started = 0 }
 END {
     if (unit == "runtime" && (enter != 1 || returned != 1 || string_enter != 1 || string_return != 1)) exit 1
     if (unit == "runtime" && (scan_enter != 1 || scan_exit != 1)) exit 1

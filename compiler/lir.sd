@@ -217,6 +217,12 @@ fn lir_cc_name(cc: int) -> string {
   if cc == CC_LE {
     return "jle";
   }
+  if cc == CC_G {
+    return "jg";
+  }
+  if cc == CC_L {
+    return "jl";
+  }
   return "jg";
 }
 

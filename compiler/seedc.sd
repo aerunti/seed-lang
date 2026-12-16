@@ -1,15 +1,8 @@
-// seedc.sd â€” compiler: lexer, parser, and ELF64 emitter written in Seed.
+// seedc.sd - Seed compiler: lexer, parser, checker, LIR and target emitters
+// written in Seed. Targets: Linux x86-64 ELF (static or dynamic), Windows
+// x86-64 PE/COFF and macOS Mach-O (x86-64 and arm64).
 //
-// Compiled subset: 64-bit integers and string literals.
-//   fn / parameters (up to 6) / return / let / assignment
-//   print(int) and print("texto") / if / else / while / for i in a..b
-//   + - * / % / comparisons / - unary / calls
-// Outside the subset (diagnosed, never silently accepted): unsafe, tasks.
-// (struct, enum, match, List/Map/Buf, f64, rune and imports landed after
-// this header was first written.)
-//
-// Usage: python3 -m prototype.seedcore run compiler/seedc.sd -- \
-//        alvo.sd saida.elf
+// Usage: seedc [--check] SOURCE.sd OUTPUT [mode] [target]
 
 const TK_IDENT = 1;
 const TK_STRING = 2;
@@ -154,7 +147,7 @@ let g_promote_on = 0;            // O1: 1 while a promoted loop is being emitted
 let g_promote_active = 0;        // O1: one promoted loop at a time
 let g_par_seq = 0;               // unique names for the block runners
 let g_par_red = "";             // the reduction variable of the loop being emitted
-// O6 bounds facts (docs/DEVELOPMENT.md Â§8): while a `while V < N` body is being
+// O6 bounds facts (docs/DEVELOPMENT.md §8): while a `while V < N` body is being
 // emitted, g_bce_venc is the index the guard bounds and g_bce_b0..b3 are the
 // buffers whose length is N, so B[V] needs no bounds test. The four values are
 // facts only while g_bce_on is 1, so they need no sentinel of their own.
@@ -311,6 +304,7 @@ let g_rt_mem_size = 0;
 let g_rt_mem_hold = 0;
 let g_rt_str_retain = 0;
 let g_rt_str_release = 0;
+let g_rt_str_drop = 0;
 let g_rt_str_retain_chars = 0;
 let g_rt_mem_release = 0;
 let g_rt_file_open_raw = 0;
@@ -325,6 +319,11 @@ let g_rt_file_release = 0;
 let g_rt_list_reserve = 0;
 let g_rt_list_grow = 0;
 let g_rt_list_copy = 0;
+let g_rt_list_copy_str = 0;
+let g_rt_block_alloc = 0;
+let g_rt_block_free = 0;
+let g_rt_heap_slab = 0;
+let g_rt_heap_exit = 0;
 // Experimental typed List copies: labels are reserved before dependencies.
 let g_list_copy_sidx = List[int]();
 let g_list_copy_labels = List[int]();
@@ -534,6 +533,9 @@ let g_gstr_desc = List[int]();     // string descriptor offsets
 let g_gstr_slot = List[int]();     // slots that point to the descriptors
 let g_gstr_text = List[int]();     // text offsets
 let g_gstr_len = List[int]();
+let g_lstr_desc = List[int]();      // local string-literal descriptors (static)
+let g_lstr_text = List[int]();
+let g_lstr_len = List[int]();
 // Offsets (in the x86 code buffer) of the eight-byte label immediates that
 // patch_code wrote for kind-3 mova records. The arm64 translator must relocate
 // exactly these immediates; a plain literal that happens to fall inside the
@@ -560,7 +562,8 @@ let g_fn_allocs = Map[string, int](); // 1 = the function's subtree may
 let g_fn_localallocs = Map[string, int](); // direct allocation requiring a
                                             // function-local scope scan
 let g_fn_icallocs = Map[string, int](); // 1 = a call into the function allocates
-let g_fn_aggret = Map[string, int]();   // 1 = the callee allocates its aggregate return block
+let g_fn_aggret = Map[string, int]();
+let g_struct_move_strings = 0; // caller moves string holds out of a returned aggregate block   // 1 = the callee allocates its aggregate return block
                                         // implicitly (by-value bytes parameters
                                         // deep-copy their payload). Feeds only
                                         // alloc_walk so callers arm; the callee
@@ -743,11 +746,11 @@ import "rt_fs.sd";
 import "rt_term.sd";
 import "rt_containers.sd";
 import "rt_alloc.sd";
+import "rt_heap.sd";
 import "rt_image.sd";
 import "rt_net.sd";
 
 // ------------------------------------------------ macOS arm64 Mach-O target
-import "target_macos_arm64.sd";
 import "macos_arm64.sd";
 import "target_macos_x86_64.sd";
 

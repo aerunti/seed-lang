@@ -3,6 +3,7 @@ pub fn list_owned_sidx(t: string) -> int {
   let inner = t[5..len(t) - 1];
   if inner == "file" { return 0 - 1; }
   if is_list_type(inner) { return 0 - 2; }   // C2.1: elements are List descriptors
+  if inner == "string" { return 0 - 3; }     // P3 string RC elements
   if has(ref g_sindex, inner) { return struct_sidx(inner); }
   return 0;
 }
@@ -189,6 +190,13 @@ pub fn emit_list_walks(ref em: Buf, ref labels: List[int], ref patches: List[int
       // Release/hold the inner list with the plain (scalar/string) element
       // rule; nested owning elements are refused by the checker.
       mem_list_lifetime(ref em, ref labels, ref patches, 0, hold);
+    } else if sidx == 0 - 3 {
+      // List[string]: every copy already retained its element descriptors
+      // (g_rt_list_copy_str), so hold only charges the backing memory; release
+      // still drops each element's hold once.
+      if !hold {
+        lower_call(ref em, ref patches, g_rt_str_release);
+      }
     } else {
       mem_struct_lifetime(ref em, ref labels, ref patches, sidx, hold);
     }
@@ -327,8 +335,8 @@ pub fn mem_release_site(ref em: Buf, ref labels: List[int], ref patches: List[in
         lea_rdi_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
         mem_list_lifetime(ref em, ref labels, ref patches, list_owned_sidx(ft), false);
       } else if has(ref g_sindex, ft) && !is_user_resource(ft) &&
-                struct_has_list(struct_sidx(ft)) {
-        // A plain struct field that holds List data: walk it the same way.
+                struct_has_drop(struct_sidx(ft)) {
+        // A plain struct field that owns string/List data: walk it the same way.
         mem_release_site(ref em, ref labels, ref patches,
                          enc + get(ref foffs, i) * TAG_SCALE,
                          RK_USER_BASE + struct_sidx(ft));
@@ -416,11 +424,16 @@ pub fn struct_has_drop(sidx: int) -> bool {
   let i = 0;
   while i < len(ftypes) {
     let ft = get(ref ftypes, i);
+    if ft == "string" { return true; }
     if has(ref g_sindex, ft) && enum_variants(struct_sidx(ft)) > 0 {
       if enum_holds_resource(struct_sidx(ft)) &&
          enum_drop_files_only(struct_sidx(ft)) {
         return true;
       }
+    }
+    if has(ref g_sindex, ft) && !is_user_resource(ft) &&
+       struct_has_drop(struct_sidx(ft)) {
+      return true;
     }
     i = i + 1;
   }
@@ -443,6 +456,29 @@ pub fn struct_has_list(sidx: int) -> bool {
     i = i + 1;
   }
   return false;
+}
+
+// Release every string field of a displaced struct, recursing into nested
+// plain structs because their fields own their own holds.
+pub fn mem_release_struct_strings(ref em: Buf, ref labels: List[int],
+                                 ref patches: List[int], enc: int, sidx: int) {
+  let sd = struct_def(sidx);
+  let ftypes = sd.ftypes;
+  let foffs = sd.foffs;
+  let i = 0;
+  while i < len(ftypes) {
+    let ft = get(ref ftypes, i);
+    if ft == "string" {
+      lea_rdi_disp(ref em, slot_addr(enc) - 8 * get(ref foffs, i));
+      lower_call(ref em, ref patches, g_rt_str_release);
+    } else if has(ref g_sindex, ft) && !is_user_resource(ft) &&
+              struct_has_drop(struct_sidx(ft)) {
+      mem_release_struct_strings(ref em, ref labels, ref patches,
+                                 enc + get(ref foffs, i) * TAG_SCALE,
+                                 struct_sidx(ft));
+    }
+    i = i + 1;
+  }
 }
 
 pub fn mem_hold_list_fields(ref em: Buf, ref labels: List[int], ref patches: List[int],
@@ -531,7 +567,9 @@ pub fn mem_str_arg_temp(ref em: Buf, id: int, ref nodes: List[Node],
   // it after the call. Variable and field aliases are borrowed. Indexed List
   // string reads register their own temporary in emit_expr.
   let an = get(ref nodes, id);
-  if an.kind == N_VAR || an.kind == N_FIELD || an.kind == N_INDEX {
+  // Static literal descriptors need no release and no temporary slot.
+  if an.kind == N_VAR || an.kind == N_FIELD || an.kind == N_INDEX ||
+     an.kind == N_STR {
     return;
   }
   let tenc = next_slot * TAG_SCALE + TAG_STR;
@@ -733,8 +771,13 @@ pub fn emit_rt_mem_release(ref em: Buf, ref labels: List[int],
   emit_owned_base(ref em, ref labels, ref patches);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);     // test rax,rax
   lower_jcond(ref em, ref patches, CC_E, lnomark);                 // jz (no base)
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
-  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rax-8],-1 (dead)
+  // Dual path: a heap block returns to its size-class list; an arena block
+  // (0 in the class byte) is dead-marked for the scope scan. block_free
+  // preserves rdi/rsi/rax, which the size accounting still needs.
+  lower_push(ref em, REG_ARG0);
+  lower_mov(ref em, REG_ARG0, REG_ACC);     // mov rdi,rax (owned base)
+  lower_call(ref em, ref patches, g_rt_block_free);
+  lower_pop(ref em, REG_ARG0);
   bindl(ref em, ref labels, lnomark);
   lower_pop(ref em, REG_ACC);                               // pop rax
   lower_call(ref em, ref patches, g_rt_mem_size);
@@ -845,7 +888,7 @@ fn emit_result_err(ref em: Buf, ref labels: List[int],
     eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 27);
     lower_jcond(ref em, ref patches, CC_NE, regular);
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, STR_DESC_BYTES);
-    lower_call(ref em, ref patches, g_rt_alloc);
+    lower_call(ref em, ref patches, g_rt_block_alloc);
     lower_mov(ref em, REG_POOL_B, REG_ACC);
     plea_data(ref em, ref patches, g_msg_efbig_off);
     lower_movi(ref em, REG_RDX, g_msg_efbig_len, 0);
@@ -853,8 +896,7 @@ fn emit_result_err(ref em: Buf, ref labels: List[int],
     eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x56); eb(ref em, 8);
     lower_mov(ref em, REG_ACC, REG_POOL_B);
     emit_str_owner(ref em, 0 - 1);
-    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x46); eb(ref em, 32);
-    e32(ref em, 1);                                        // static message
+    emit_str_rc_init(ref em);                              // mortal descriptor
     eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
     lower_call(ref em, ref patches, g_rt_alloc);
     eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30); // [rax]=message desc
@@ -873,7 +915,7 @@ fn emit_result_err(ref em: Buf, ref labels: List[int],
   let lbuilt = nlabel(ref labels);
   lower_mov(ref em, REG_POOL_A, REG_ACC);    // mov r12, rax (errno)
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, STR_DESC_BYTES);
-  lower_call(ref em, ref patches, g_rt_alloc);
+  lower_call(ref em, ref patches, g_rt_block_alloc);
   lower_mov(ref em, REG_POOL_B, REG_ACC);    // mov r14, rax (message desc)
   lower_mov(ref em, REG_ACC, REG_POOL_A);    // mov rax, r12
   eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 0 - 2);
@@ -917,8 +959,7 @@ fn emit_result_err(ref em: Buf, ref labels: List[int],
   // mov [r14+8],rdx
   lower_mov(ref em, REG_ACC, REG_POOL_B);
   emit_str_owner(ref em, 0 - 1);
-  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0x46);     // mov qword
-  eb(ref em, 32); e32(ref em, 1);                           //   [r14+32],1 (static)
+  emit_str_rc_init(ref em);                                 // mortal descriptor
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc7); e32(ref em, 16);
   lower_call(ref em, ref patches, g_rt_alloc);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x30);      // mov [rax],r14
@@ -960,16 +1001,22 @@ pub fn emit_string_result(ref em: Buf, node: Node, ref nodes: List[Node],
   if len(kids) == 1 {
     emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);
-    if as_path == 1 {
+    if expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_STR {
       mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
     }
     lower_mov(ref em, REG_ARG0, REG_ACC);      // mov rdi,rax (path)
   } else if len(kids) == 2 {
     emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);
+    if expr_tag(get(ref kids, 0), ref nodes, ref slots) == TAG_STR {
+      mem_str_arg_temp(ref em, get(ref kids, 0), ref nodes, ref next_slot);
+    }
     lower_push(ref em, REG_ACC);
     emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
               ref patches, ref flabels, rt, ref next_slot);
+    if expr_tag(get(ref kids, 1), ref nodes, ref slots) == TAG_STR {
+      mem_str_arg_temp(ref em, get(ref kids, 1), ref nodes, ref next_slot);
+    }
     lower_mov(ref em, REG_ARG1, REG_ACC);
     lower_pop(ref em, REG_ARG0);
   } else {

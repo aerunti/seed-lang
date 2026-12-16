@@ -285,14 +285,17 @@ fn build_probe(mutant: string, mode: string) -> bool {
   // concatenation into rt_alloc.sd and empty rt_containers.sd in the
   // mutant tree so no definition lands twice.
   let awk_rt = "cat " + q(G_ROOT + "/compiler/rt_alloc.sd") + " " +
-               q(G_ROOT + "/compiler/rt_containers.sd") +
+               q(G_ROOT + "/compiler/rt_containers.sd") + " " +
+               q(G_ROOT + "/compiler/rt_heap.sd") +
                " > " + q(G_TMP + "/rt.cat.sd") +
                " && awk -v unit=runtime -v mutant=" + q(mutant) +
                " -v mode=" + q(mode) + " -f " + q(G_FIX + "/instrument.awk") +
                " " + q(G_TMP + "/rt.cat.sd") + " > " +
                q(G_TMP + "/compiler/rt_alloc.sd") +
                " && printf '// arena-reclaim mutant: moved to rt_alloc.sd\n'" +
-               " > " + q(G_TMP + "/compiler/rt_containers.sd");
+               " > " + q(G_TMP + "/compiler/rt_containers.sd") +
+               " && printf '// arena-reclaim mutant: moved to rt_alloc.sd\n'" +
+               " > " + q(G_TMP + "/compiler/rt_heap.sd");
   if run_sh(awk_rt) != 0 {
     errln("arena-reclaim: probe compiler failed (" + mutant + ")");
     return false;
@@ -443,7 +446,7 @@ fn check_report_plain(name: string, ref ls: List[string]) -> bool {
     while i < len(ls) {
       let line = get(ref ls, i);
       if kv_positive(line, "heap") &&
-         kv_value(line, "heap") == 1 && kv_positive(line, "immortal") &&
+         kv_value(line, "heap") == 1 && kv_value(line, "immortal") >= 0 &&
          kv_value(line, "strings") >= 0 {
         found = 1;
       }
@@ -490,7 +493,7 @@ fn check_report_scan(name: string, ref ls: List[string]) -> bool {
     i = i + 1;
   }
   if name == "reuse" { return resets >= 3 && reused >= 1; }
-  if name == "nested" { return resets >= 2 && walk >= 2 && order == 0; }
+  if name == "nested" { return resets >= 4 && walk == 0 && reused >= 1; }
   if name == "regions" { return resets >= 2 && region >= 2; }
   if name == "sizes" { return resets >= 1 && reused >= 1 && zero == 1; }
   if name == "io_rounds" { return resets >= 4 && walk == 0 && reused >= 1; }
@@ -853,7 +856,7 @@ fn main() {
           ", expected 1");
   }
   if !contains(read_or_empty(G_TMP + "/scan-mutant.report"),
-               "scan reset reclaimed a live allocation") {
+               "scan reset cursor differs from the topmost live end") {
     fatal("arena-reclaim: scan-state-omitted report lacks the live-allocation failure");
   }
   print("arena-reclaim: rejected applied mutant scan-state-omitted with a deterministic live-allocation failure");

@@ -671,6 +671,7 @@ pub fn emit_bytes_store(ref em: Buf, id: int, ref nodes: List[Node],
       // bytes(str): copy from the string descriptor [ptr, len].
       emit_expr(ref em, a0, ref nodes, ref slots, ref labels, ref patches,
                 ref flabels, rt, ref next_slot);
+      mem_str_arg_temp(ref em, a0, ref nodes, ref next_slot);
       lower_ld(ref em, REG_ARG1, REG_ACC, 0);   // mov rsi,[rax]
       lower_ld8(ref em, REG_RDX, REG_ACC, 8);  // mov rdx,[rax+8]
     } else {
@@ -1195,6 +1196,12 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   desk_st_zero(ref em, 72);                                 // segment
   desk_st_zero(ref em, 80);                                 // first segment
   desk_st_zero(ref em, 88);                                 // region (P4)
+  // Per-desk heap free lists (16 class heads) start empty on a reused stack.
+  let hz = 0;
+  while hz < 16 {
+    desk_st_zero(ref em, HEAP_DESK_OFF + hz * 8);
+    hz = hz + 1;
+  }
   // the stack floor is this thread's own: its stack is the block the clone gave it.
   // The frame this stub just took is part of that block, so the distance from rsp is
   // the stack size minus the frame, not the stack size: with a pool-bearing frame a
@@ -1302,6 +1309,7 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x44);
   eb(ref em, 0x24); eb(ref em, 0x18);                      // mov [r12+24],rax
   bindl(ref em, ref labels, done);
+  lower_call(ref em, ref patches, g_rt_heap_exit);
   // S2: what the task still owns moves to the caller with the result, so its live
   // bytes are added to the caller's counter; the peak is lifted with a CAS loop
   // because two threads may finish at the same time.
@@ -1339,8 +1347,21 @@ pub fn emit_task_stub(ref em: Buf, name: string, ref flabels: Map[string, int],
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x4c);
   eb(ref em, 0x24); eb(ref em, 0x18);
   }
+  let scalar_ret = 0;
+  if has(ref g_fret, name) {
+    let srt = get(ref g_fret, name);
+    if srt == 0 || srt == 1 || srt == TAG_RUNE || srt == TAG_F64 {
+      scalar_ret = 1;
+    }
+  }
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
-  pjcc(ref em, ref patches, 0x85, no_push);
+  if scalar_ret == 0 {
+    // Owning/non-scalar results may point into the task arena; their segments
+    // stay parked until the caller consumes the value. A scalar result cannot
+    // reference arena bytes, so its segments always go back to the parent
+    // free list even if the live accounting is nonzero.
+    pjcc(ref em, ref patches, 0x85, no_push);
+  }
   emit_arena_lock(ref em, ref labels, ref patches, REG_R11);
   if g_macos_x64 == 1 {
     eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0xad); e32(ref em, 72);

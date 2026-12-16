@@ -1,7 +1,7 @@
 # Testing
 
 Seed has two test layers: **project tests** (run by `seed test`) and the
-**package tests** of `seed-libs` (run by its `run-tests.sh`). Both are
+**package tests** of `seed-libs` (compiled from `run-tests.sd`). Both are
 convention-based: a test is a Seed program, and the runner only knows how to
 build it, run it, and compare what the contract says.
 

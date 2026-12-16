@@ -227,7 +227,12 @@ fn stem(name: string) -> string {
 }
 
 fn norm_write(src: string, dst: string) {
-  write_file(dst, replace_all(read_or_empty(src), G_TMP, "@TMP@"));
+  let text = replace_all(read_or_empty(src), G_TMP, "@TMP@");
+  if len(text) == 0 {
+    rm_file(dst);
+  } else {
+    write_file(dst, text);
+  }
 }
 
 fn files_equal(a: string, b: string) -> bool {

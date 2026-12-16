@@ -115,9 +115,9 @@ pub fn compile(src: string, out_path: string) {
   // the offset must be settled before anything the source contributes lands here
   // (literals, global Maps, the panic strings). Right after the descriptor block
   // is the last point that is the same for every program: the guard is what says so.
-  if len(data) > TASK_POOL_OFF {
+  if len(data) > HEAP_STATE_OFF {
     die("seedc: static desk header is " + str(len(data)) +
-        " bytes, TASK_POOL_OFF must be larger");
+        " bytes, HEAP_STATE_OFF must be larger");
   }
   while len(data) < TASK_POOL_OFF {
     append_u8(ref data, 0);
@@ -713,6 +713,7 @@ pub fn compile(src: string, out_path: string) {
   g_rt_str_int = nlabel(ref labels);
   g_rt_str_retain = nlabel(ref labels);
   g_rt_str_release = nlabel(ref labels);
+  g_rt_str_drop = nlabel(ref labels);
   g_rt_str_retain_chars = nlabel(ref labels);
   g_rt_str_rune = nlabel(ref labels);
   g_rt_utf8_at = nlabel(ref labels);
@@ -728,6 +729,11 @@ pub fn compile(src: string, out_path: string) {
   g_rt_list_reserve = nlabel(ref labels);
   g_rt_list_grow = nlabel(ref labels);
   g_rt_list_copy = nlabel(ref labels);
+  g_rt_list_copy_str = nlabel(ref labels);
+  g_rt_block_alloc = nlabel(ref labels);
+  g_rt_block_free = nlabel(ref labels);
+  g_rt_heap_slab = nlabel(ref labels);
+  g_rt_heap_exit = nlabel(ref labels);
   g_rt_write_file = nlabel(ref labels);
   g_rt_read_file = nlabel(ref labels);
   g_rt_read_file_soft = nlabel(ref labels);
@@ -847,6 +853,8 @@ pub fn compile(src: string, out_path: string) {
   emit_rt_str_retain(ref em, ref labels, ref patches);
   bindl(ref em, ref labels, g_rt_str_release);
   emit_rt_str_release(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_str_drop);
+  emit_rt_str_drop(ref em, ref labels, ref patches);
   bindl(ref em, ref labels, g_rt_str_retain_chars);
   emit_rt_str_retain_chars(ref em, ref labels, ref patches);
   bindl(ref em, ref labels, g_rt_str_rune);
@@ -879,7 +887,7 @@ pub fn compile(src: string, out_path: string) {
   }
   // The release pair stays: `mem_release` dispatches on the record tag and
   // jumps to file_release for a handle, so the target that links mem_release
-  // has to resolve that jump â€” which is why CloseHandle is emitted here and
+  // has to resolve that jump - which is why CloseHandle is emitted here and
   // not with the open/write group.
   bindl(ref em, ref labels, g_rt_file_release_raw);
   emit_rt_file_release_raw(ref em, ref labels, ref patches);
@@ -891,6 +899,16 @@ pub fn compile(src: string, out_path: string) {
   emit_rt_list_grow(ref em, ref labels, ref patches);
   bindl(ref em, ref labels, g_rt_list_copy);
   emit_rt_list_copy(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_list_copy_str);
+  emit_rt_list_copy_str(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_block_alloc);
+  emit_rt_block_alloc(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_block_free);
+  emit_rt_block_free(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_heap_slab);
+  emit_rt_heap_slab(ref em, ref labels, ref patches);
+  bindl(ref em, ref labels, g_rt_heap_exit);
+  emit_rt_heap_exit(ref em, ref labels, ref patches);
   if cap_files() == 1 {
     bindl(ref em, ref labels, g_rt_write_file);
     emit_rt_write_file(ref em, ref labels, ref patches);
@@ -1295,6 +1313,11 @@ pub fn compile(src: string, out_path: string) {
       push(ref data_slots, get(ref g_gstr_slot, gi));
       gi = gi + 1;
     }
+    let li = 0;
+    while li < len(g_lstr_desc) {
+      push(ref data_slots, get(ref g_lstr_desc, li));
+      li = li + 1;
+    }
     // Global buffer() pointer words too: without a DIR64 entry the loader
     // never rebases them off the preferred image base and the first store
     // through the descriptor faults (the macOS path already slides them).
@@ -1440,6 +1463,20 @@ pub fn compile(src: string, out_path: string) {
       k4 = k4 + 1;
     }
     gi = gi + 1;
+  }
+  let lk = 0;
+  while lk < len(g_lstr_desc) {
+    let ldoff = get(ref g_lstr_desc, lk);
+    let ltoff = get(ref g_lstr_text, lk);
+    let llen = get(ref g_lstr_len, lk);
+    let laddr = g_vaddr + data_rva + ltoff;
+    let m0 = 0;
+    while m0 < 8 {
+      put8(ref img, data_foff + ldoff + m0, laddr >> (8 * m0));
+      put8(ref img, data_foff + ldoff + 8 + m0, llen >> (8 * m0));
+      m0 = m0 + 1;
+    }
+    lk = lk + 1;
   }
   if g_macos_x64 == 1 {
     let data_pages = (data_len + HEAP + PAGE_MASK) / PAGE;
@@ -1662,6 +1699,11 @@ pub fn compile(src: string, out_path: string) {
       push(ref slots, get(ref g_gstr_desc, gi));
       push(ref slots, get(ref g_gstr_slot, gi));
       gi = gi + 1;
+    }
+    let lj = 0;
+    while lj < len(g_lstr_desc) {
+      push(ref slots, get(ref g_lstr_desc, lj));
+      lj = lj + 1;
     }
     // Global buffer() descriptors are also static in the data image: the
     // initializer writes [len at slot][pointer at slot-8] with the ELF data

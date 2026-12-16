@@ -77,7 +77,7 @@ pub fn check_all(ref nodes: List[Node], ref fns: List[Fn]) {
     // P4 S2b: implicit work per call. A by-value (non-ref) bytes parameter
     // deep-copies its payload inside the callee's prologue, which the tree
     // walk cannot see. Callers arm through g_fn_icallocs; the callee itself
-    // stays unarmed so a hot callee pays no mark/epi-scan of its own â€” its
+    // stays unarmed so a hot callee pays no mark/epi-scan of its own - its
     // dead copy is reclaimed by the caller's body scan instead.
     let ia = 0;
     let pi1 = 0;

@@ -62,16 +62,16 @@ make libs              # optional: needs ../seed-libs
 
 The macOS native gates are documented in
 [docs/PLATFORMS.md](docs/PLATFORMS.md); the x86-64 smoke test is
-`tests/macos_x86_64_smoke.sh`.
+`make macos-x86-64-smoke`.
 
 ### Windows
 
 Git Bash, MSYS2 and GNU make are **not** part of the Windows path.
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd `
   --out .\.build\seedc.exe --cache .\.build\seed-cache
-pwsh -NoProfile -File .\tests\gates.ps1 -CheckInstructions
+.\bootstrap\seed0.exe .\tools\seed\seed_install.sd -- .\prefix
 ```
 
 See [docs/WINDOWS_POWERSHELL.md](docs/WINDOWS_POWERSHELL.md) and
@@ -98,7 +98,7 @@ See [docs/WINDOWS_POWERSHELL.md](docs/WINDOWS_POWERSHELL.md) and
    gain from instruction counts alone.
 
 Run the narrowest gate while iterating, then `make gates` before calling a
-compiler change complete. On Windows, run `tests\gates.ps1`; on macOS, run the
+compiler change complete. On Windows, run `.build\seed_gates.exe --check-instructions`; on macOS, run the
 native gates named in `docs/PLATFORMS.md`.
 
 ## Pull requests

@@ -213,9 +213,12 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x10); eb(ref em, 0x00);
   let gok = nlabel(ref labels);
   pjcc(ref em, ref patches, 0x85, gok);                     // jnz gok (may grow)
+  eb(ref em, 0x56);                                         // push rsi
   eb(ref em, 0x52);
   eb(ref em, 0x41); eb(ref em, 0x50);
   eb(ref em, 0x41); eb(ref em, 0x51);
+  eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10 (scratch)
+  eb(ref em, 0x41); eb(ref em, 0x53);                       // push r11 (scratch)
   // N5.2 S11: a task's arena is a chain of SIZED segments. The size is
   // max(TASK_CHUNK, round_up(request + 16)), so a 400-byte task takes 64 KiB and a
   // single buffer(200000) gets a segment that actually holds it (the fixed-size
@@ -253,21 +256,56 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   pjcc(ref em, ref patches, 0x87, fail);
   // One lock protects both free-list ownership and parent cursor/region changes.
   emit_arena_lock(ref em, ref labels, ref patches, REG_R8);
-  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 48);
   let pop_bump = nlabel(ref labels);
   let got = nlabel(ref labels);
-  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);
-  pjcc(ref em, ref patches, 0x84, pop_bump);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x51); eb(ref em, 8);
-  eb(ref em, 0x4c); eb(ref em, 0x39); eb(ref em, 0xca);
-  pjcc(ref em, ref patches, 0x82, pop_bump);
-  eb(ref em, 0x48); eb(ref em, 0x03); eb(ref em, 0x50); eb(ref em, 64);
-  eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xfa); e32(ref em, task_chunk_max);
-  pjcc(ref em, ref patches, 0x87, pop_bump);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x11);
-  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x50); eb(ref em, 48);
-  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x49); eb(ref em, 8);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc8);
+  let search = nlabel(ref labels);
+  let search_next = nlabel(ref labels);
+  let search_done = nlabel(ref labels);
+  let take = nlabel(ref labels);
+  let unlink_search = nlabel(ref labels);
+  let unlink = nlabel(ref labels);
+  // Best fit over the free-segment chain: first-fit let a 64 KiB request take
+  // the 1.1 MiB segment and forced every later big buffer to carve a fresh one
+  // (measured: main arena growth every h2 connection batch). rsi = best node.
+  eb(ref em, 0x31); eb(ref em, 0xf6);                       // xor esi,esi
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 48); // rcx=[r8+48]
+  bindl(ref em, ref labels, search);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  pjcc(ref em, ref patches, 0x84, search_done);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x51); eb(ref em, 8); // rdx=[rcx+8] size
+  eb(ref em, 0x4c); eb(ref em, 0x39); eb(ref em, 0xca);     // cmp rdx,r9 need
+  pjcc(ref em, ref patches, 0x82, search_next);             // jb next
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xd2);     // mov r10,rdx
+  eb(ref em, 0x4c); eb(ref em, 0x03); eb(ref em, 0x50); eb(ref em, 64); // add r10,[rax+64]
+  eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xfa); e32(ref em, task_chunk_max);
+  pjcc(ref em, ref patches, 0x87, search_next);             // ja next
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xf6);     // test rsi,rsi
+  pjcc(ref em, ref patches, 0x84, take);                    // jz take
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x56); eb(ref em, 8); // r10=[rsi+8]
+  eb(ref em, 0x4c); eb(ref em, 0x39); eb(ref em, 0xd2);     // cmp rdx? rdx vs r10
+  pjcc(ref em, ref patches, 0x83, search_next);             // jae next
+  bindl(ref em, ref labels, take);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xce);     // mov rsi,rcx (best)
+  bindl(ref em, ref labels, search_next);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x09);     // mov rcx,[rcx]
+  pjmp(ref em, ref patches, search);
+  bindl(ref em, ref labels, search_done);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xf6);     // test rsi,rsi
+  pjcc(ref em, ref patches, 0x84, pop_bump);                // jz none
+  // Unlink the best node: walk from &parent.free to its predecessor.
+  eb(ref em, 0x4d); eb(ref em, 0x8d); eb(ref em, 0x58); eb(ref em, 48); // lea r11,[r8+48]
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x48); eb(ref em, 48); // rcx=[r8+48]
+  bindl(ref em, ref labels, unlink_search);
+  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xf1);     // cmp rcx,rsi
+  pjcc(ref em, ref patches, 0x84, unlink);
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xcb);     // mov r11,rcx
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x09);     // mov rcx,[rcx]
+  pjmp(ref em, ref patches, unlink_search);
+  bindl(ref em, ref labels, unlink);
+  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x16);     // mov rdx,[rsi]
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x13);     // mov [r11],rdx
+  eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x4e); eb(ref em, 8); // mov r9,[rsi+8]
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf0);     // mov rax,rsi
   pjmp(ref em, ref patches, got);
   bindl(ref em, ref labels, pop_bump);
   eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x08);
@@ -275,9 +313,18 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0xca);
   pjcc(ref em, ref patches, 0x82, fail);
   eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x50); eb(ref em, 8);
-  pjcc(ref em, ref patches, 0x87, fail);
+  let carve_map = nlabel(ref labels);
+  if g_bare != 1 && g_windows != 1 {
+    // Parent arena exhausted: a hosted task can map its own segment instead of
+    // failing. This keeps many concurrent connection tasks from hitting the
+    // main desk's fixed 64 MiB reservation limit. The segment is handed to the
+    // parent's free list at task exit like any carved segment.
+    pjcc(ref em, ref patches, 0x87, carve_map);
+  } else {
+    pjcc(ref em, ref patches, 0x87, fail);
+  }
   eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x10);
-  // P4: the carve publishes task-segment bytes inside the parent's arena ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
+  // P4: the carve publishes task-segment bytes inside the parent's arena --
   // segment headers and free-list words, not alloc headers. The parent's
   // region bump (same critical section) makes every parent mark refuse to
   // scan from now on; the parent scan holding this lock cannot run
@@ -287,6 +334,8 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc8);
   bindl(ref em, ref labels, got);
   emit_arena_unlock(ref em, REG_R8);
+  eb(ref em, 0x41); eb(ref em, 0x5b);                       // pop r11
+  eb(ref em, 0x41); eb(ref em, 0x5a);                       // pop r10
   // header: [base] = current segment (the link), [base+8] = size; usable starts +16
   emit_desk_load(ref em, ref patches, 0x48, 0x15);           // mov rdx,[desk] (this task)
   // P4: the task's own cursor jumped to another segment; a helper running on
@@ -318,10 +367,48 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x4c); eb(ref em, 0x01); eb(ref em, 0x4a);     // add [rdx+64],r9 (used)
   eb(ref em, 0x40);
   emit_arena_unlock(ref em, REG_RDX);
-  eb(ref em, 0x41); eb(ref em, 0x59);
+  eb(ref em, 0x41); eb(ref em, 0x59);                       // pop r9 (task segment)
   eb(ref em, 0x41); eb(ref em, 0x58);
   eb(ref em, 0x5a);
+  eb(ref em, 0x5e);                                         // pop rsi
   pjmp(ref em, ref patches, retry);                          // bump again
+  if g_bare != 1 && g_windows != 1 {
+    bindl(ref em, ref labels, carve_map);
+    // Parent lock (r8) is held; r9 = segment size. Preserve every register
+    // the retry/exit paths expect, map one segment, and join the common got
+    // path (which records it on the task and releases the parent lock).
+    eb(ref em, 0x57);                                        // push rdi
+    eb(ref em, 0x56);                                        // push rsi
+    eb(ref em, 0x52);                                        // push rdx
+    eb(ref em, 0x41); eb(ref em, 0x50);                      // push r8
+    eb(ref em, 0x41); eb(ref em, 0x51);                      // push r9
+    eb(ref em, 0x41); eb(ref em, 0x52);                      // push r10
+    eb(ref em, 0x41); eb(ref em, 0x53);                      // push r11
+    eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xff);    // xor rdi,rdi
+    eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xce);    // mov rsi,r9 (size)
+    eb(ref em, 0xba); e32(ref em, 3);                        // mov edx,PROT_RW
+    eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 34);     // mov r10d,PRIVATE|ANON
+    eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0);
+    e32(ref em, 0 - 1);                                      // mov r8,-1
+    eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);    // xor r9,r9
+    lower_movi(ref em, REG_ACC, SYS_MMAP, 0);
+    os_service(SYS_MMAP);
+    os_enter(ref em);
+    eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);
+    e32(ref em, 0 - 4095);
+    eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xc8);    // cmp rax,rcx
+    let map_ok = nlabel(ref labels);
+    pjcc(ref em, ref patches, 0x83, fail);                  // jae MAP_FAILED
+    bindl(ref em, ref labels, map_ok);
+    eb(ref em, 0x41); eb(ref em, 0x5b);                      // pop r11
+    eb(ref em, 0x41); eb(ref em, 0x5a);                      // pop r10
+    eb(ref em, 0x41); eb(ref em, 0x59);                      // pop r9
+    eb(ref em, 0x41); eb(ref em, 0x58);                      // pop r8
+    eb(ref em, 0x5a);                                        // pop rdx
+    eb(ref em, 0x5e);                                        // pop rsi
+    eb(ref em, 0x5f);                                        // pop rdi
+    pjmp(ref em, ref patches, got);
+  }
   bindl(ref em, ref labels, gok);
   // Reserve a fresh anonymous region and retry the bump there.
   // Fail-closed: MAP_FAILED from the kernel still panics.
@@ -333,8 +420,8 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x41); eb(ref em, 0x52);                       // push r10
   eb(ref em, 0x41); eb(ref em, 0x53);                       // push r11
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xfe);     // mov rsi,rdi
-  // P4: the region must hold size_total = round16(request)+16 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â at most
-  // request+31 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â or a 4081..4096-byte request exhausts the fresh region and
+  // P4: the region must hold size_total = round16(request)+16 -- at most
+  // request+31 -- or a 4081..4096-byte request exhausts the fresh region and
   // the retry loops forever on the same size.
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc6);     // add rsi,PAGE_MASK+31
   e32(ref em, PAGE_MASK + 31);
@@ -410,6 +497,8 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
 pub fn emit_rt_scope_scan(ref em: Buf, ref labels: List[int],
                           ref patches: List[int], unlocked: int) {
   let walk_loop = nlabel(ref labels);
+  let walk_init = nlabel(ref labels);
+  let region_same = nlabel(ref labels);
   let reset = nlabel(ref labels);
   let done = nlabel(ref labels);
   eb(ref em, 0x51);                                          // push rcx
@@ -422,7 +511,24 @@ pub fn emit_rt_scope_scan(ref em: Buf, ref labels: List[int],
   }
   eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x70);     // cmp rsi,
   eb(ref em, 0x58);                                         //   [r8+88] (region)
-  pjcc(ref em, ref patches, 0x85, done);                    // jne done
+  pjcc(ref em, ref patches, 0x84, region_same);             // je same region
+  // The mark was taken in a segment that is no longer current (a callee
+  // carved a new segment, which bumped the region). The old segment cannot
+  // be walked from the mark, but the CURRENT segment starts empty and holds
+  // only allocations made since the carve: walk it from its usable start so
+  // dead blocks above the topmost live one are reclaimed instead of every
+  // loop iteration leaking a whole segment until the task arena cap panics.
+  eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x48);     // mov rcx,[r8+72]
+  eb(ref em, 72);                                           //   (current seg)
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);     // test rcx,rcx
+  pjcc(ref em, ref patches, 0x84, done);                    // no task segment
+  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc1);     // add rcx,16
+  eb(ref em, 0x10);                                         //   (usable start)
+  eb(ref em, 0x49); eb(ref em, 0x3b); eb(ref em, 0x08);     // cmp rcx,[r8]
+  pjcc(ref em, ref patches, 0x83, done);                    // start >= cursor
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc9);     // mov r9,rcx
+  pjmp(ref em, ref patches, walk_init);
+  bindl(ref em, ref labels, region_same);
   eb(ref em, 0x49); eb(ref em, 0x39); eb(ref em, 0x38);     // cmp [r8],rdi
   pjcc(ref em, ref patches, 0x82, done);                    // jb done (cur < mark)
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xf9);     // mov rcx,rdi (p = mark)
@@ -430,6 +536,7 @@ pub fn emit_rt_scope_scan(ref em: Buf, ref labels: List[int],
   // Bound the walk: a long dead-only prefix below the first survivor would
   // otherwise be re-walked on every armed exit (O(n^2) in the compiler's own
   // build). Aborting at the cap keeps the scan conservative (no reset).
+  bindl(ref em, ref labels, walk_init);
   eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc2);     // mov r10,8192 (cap)
   e32(ref em, 8192);
   bindl(ref em, ref labels, walk_loop);

@@ -467,9 +467,27 @@ fn main() {
     if !ends(text, "\n") { text = text + "\n"; }
     write_file(mutant, text + "safe_builtins no_such_builtin\n");
     let outf = G_TMP + "/control.out";
-    let cmd = q(G_SEED0) + " " +
-              q(G_ROOT + "/tests/gates/seed_surface_exists.sd") +
-              " -- --control " + q(mutant) + " >" + q(outf) + " 2>&1";
+    let gate = G_TMP + "/control-gate";
+    let build = G_HOST + " " +
+                q(G_ROOT + "/tests/gates/seed_surface_exists.sd") +
+                " " + q(gate) + " >" + q(G_TMP + "/control.build") +
+                " 2>&1";
+    if run_secs(build, 900) != 0 {
+      fatal("surface-exists: FAIL — control build failed");
+    }
+    chmod_x(gate);
+    if env("SEED_SURFACE_HOST") == "macos" {
+      // Apple Silicon refuses to exec an unsigned arm64 binary as killed: 9.
+      let cs = List[string]();
+      push(ref cs, "codesign");
+      push(ref cs, "--force");
+      push(ref cs, "--sign");
+      push(ref cs, "-");
+      push(ref cs, gate);
+      proc_run(cs);
+    }
+    let cmd = q(gate) + " --control " + q(mutant) +
+              " >" + q(outf) + " 2>&1";
     let rc = run_secs(cmd, 900);
     let out = read_or_empty(outf);
     if rc == 0 {

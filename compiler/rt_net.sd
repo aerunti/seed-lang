@@ -355,7 +355,7 @@ pub fn emit_rt_read_dir_soft(ref em: Buf, ref labels: List[int],
   if g_windows == 1 { os_service(SYS_CLOSE); }
   os_enter(ref em);
   rx_movi(ref em, 7, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   rx_ld(ref em, 1, 3, 8);
   rx_st(ref em, 1, 0, 0);                                        // [desc]=chars
   rx_movr(ref em, 2, 14);
@@ -695,6 +695,14 @@ pub fn emit_rt_net_connect(ref em: Buf, ref labels: List[int],
   net_os_enter(ref em, SYS_CONNECT);
   rx_testr(ref em, 0, 0);
   pjcc(ref em, ref patches, 0x88, fail);
+  rx_sti32(ref em, 4, 0, 1);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, 6); // IPPROTO_TCP
+  rx_movi(ref em, 2, 1); // TCP_NODELAY
+  rx_leai(ref em, 10, 4, 0);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
   rx_ld(ref em, 0, 4, 24);
   pjmp(ref em, ref patches, out);
   bindl(ref em, ref labels, fail);
@@ -906,7 +914,7 @@ pub fn emit_rt_net_udp_recv_from(ref em: Buf, ref labels: List[int],
   rx_ld8(ref em, 1, 4, 3); rx_st8(ref em, 1, 14, 5);
   rx_addi(ref em, 12, 6);
   rx_movi(ref em, 7, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   rx_st(ref em, 14, 0, 0);                                       // [desc]=data
   rx_st(ref em, 12, 0, 8);                                       // [desc+8]=length
   rx_movr(ref em, 12, 14);                                       // owner=chunk
@@ -1122,7 +1130,7 @@ pub fn emit_rt_net_udp_recv_from6(ref em: Buf, ref labels: List[int],
   rx_ld8(ref em, 1, 4, 3); rx_st8(ref em, 1, 14, 17);
   rx_addi(ref em, 12, 18);
   rx_movi(ref em, 7, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   rx_st(ref em, 14, 0, 0);
   rx_st(ref em, 12, 0, 8);
   rx_movr(ref em, 12, 14);
@@ -1269,6 +1277,14 @@ pub fn emit_rt_net_connect_addr(ref em: Buf, ref labels: List[int],
   net_os_enter(ref em, SYS_CONNECT);
   rx_testr(ref em, 0, 0);
   pjcc(ref em, ref patches, 0x88, fail);
+  rx_sti32(ref em, 4, 0, 1);
+  rx_ld(ref em, 7, 4, 24);
+  rx_movi(ref em, 6, 6); // IPPROTO_TCP
+  rx_movi(ref em, 2, 1); // TCP_NODELAY
+  rx_leai(ref em, 10, 4, 0);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
   rx_ld(ref em, 0, 4, 24);
   pjmp(ref em, ref patches, out);
   bindl(ref em, ref labels, fail);
@@ -1418,6 +1434,14 @@ pub fn emit_rt_net_connect6(ref em: Buf, ref labels: List[int],
   net_os_enter(ref em, SYS_CONNECT);
   rx_testr(ref em, 0, 0);
   pjcc(ref em, ref patches, 0x88, fail);
+  rx_sti32(ref em, 4, 0, 1);
+  rx_ld(ref em, 7, 4, 48);
+  rx_movi(ref em, 6, 6); // IPPROTO_TCP
+  rx_movi(ref em, 2, 1); // TCP_NODELAY
+  rx_leai(ref em, 10, 4, 0);
+  rx_movi(ref em, 8, 4);
+  rx_movi(ref em, 0, SYS_SETSOCKOPT);
+  net_os_enter(ref em, SYS_SETSOCKOPT);
   rx_ld(ref em, 0, 4, 48);
   pjmp(ref em, ref patches, out);
   bindl(ref em, ref labels, fail);
@@ -1564,7 +1588,7 @@ pub fn emit_rt_net_read(ref em: Buf, ref labels: List[int],
   pjcc(ref em, ref patches, 0x88, ioerr);
   rx_movr(ref em, 12, 0);                                        // n
   rx_movi(ref em, 7, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   rx_st(ref em, 13, 0, 0);                                       // [desc]=chunk
   rx_st(ref em, 12, 0, 8);                                       // [desc+8]=n
   rx_movr(ref em, 12, 13);                                       // owner=chunk
@@ -1634,7 +1658,7 @@ pub fn emit_rt_net_try_read(ref em: Buf, ref labels: List[int],
   pjcc(ref em, ref patches, 0x88, ioerr);                         // js
   rx_movr(ref em, 12, 0);                                        // bytes read
   rx_movi(ref em, 7, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   rx_st(ref em, 13, 0, 0);                                       // [desc]=chunk
   rx_st(ref em, 12, 0, 8);                                       // [desc+8]=n
   rx_movr(ref em, 12, 13);                                       // owner=chunk
@@ -1805,9 +1829,8 @@ pub fn emit_rt_clock_monotonic_us(ref em: Buf, ref labels: List[int],
     // contract at millisecond granularity on that target.
     os_service(SYS_CLOCK_GETTIME);
     os_enter(ref em);
-    eb(ref em, 0x4d); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul r8,r8,1000
+    eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xc0);       // imul rax,rax,1000
     e32(ref em, 1000);
-    rx_movr(ref em, 0, 8);
     eb(ref em, 0xc3);
     return;
   }
@@ -2005,7 +2028,7 @@ pub fn emit_rt_net_udp_exchange_impl(ref em: Buf, ref labels: List[int],
   rx_movi(ref em, 0, SYS_CLOSE);
   net_os_enter(ref em, SYS_CLOSE);
   rx_movi(ref em, 7, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   rx_st(ref em, 14, 0, 0);                                       // [desc]=data
   rx_st(ref em, 12, 0, 8);                                       // [desc+8]=length
   rx_movr(ref em, 12, 14);                                       // owner=chunk
@@ -2185,7 +2208,7 @@ pub fn emit_rt_net_udp_exchange6_impl(ref em: Buf, ref labels: List[int],
   rx_movi(ref em, 0, SYS_CLOSE);
   net_os_enter(ref em, SYS_CLOSE);
   rx_movi(ref em, 7, STR_DESC_BYTES);
-  pcall(ref em, ref patches, g_rt_alloc);
+  pcall(ref em, ref patches, g_rt_block_alloc);
   rx_st(ref em, 14, 0, 0);                                       // [desc]=data
   rx_st(ref em, 12, 0, 8);                                       // [desc+8]=length
   rx_movr(ref em, 12, 14);                                       // owner=chunk

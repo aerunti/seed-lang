@@ -1,1 +1,0 @@
-seedc: check: a closure cannot be passed as a value; call it directly in 'main'

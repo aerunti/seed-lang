@@ -1,1 +1,0 @@
-calling 'inc' inside a parallel loop would touch mutable global 'g'

@@ -19,7 +19,7 @@ pub fn emit_runtime(ref em: Buf) {
   push(ref r, 0xc1); push(ref r, 0x48); push(ref r, 0xc7); push(ref r, 0xc0); push(ref r, 0x01); push(ref r, 0x00);
   push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x48); push(ref r, 0xc7); push(ref r, 0xc7); push(ref r, 0x01);
   push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x00); push(ref r, 0x48); push(ref r, 0x89); push(ref r, 0xca);
-  // The list stops at the transfer. WINDOWS_PORT.md ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§0.3 counted this blob as
+  // The list stops at the transfer. WINDOWS_PORT.md §0.3 counted this blob as
   // the 113rd syscall site precisely because it spells the bytes with `push`
   // instead of `eb`, so the funnel had to be called here rather than copied
   // into the list. The SysV moves above stay in the list: rdi = fd and
@@ -53,7 +53,7 @@ pub fn patch_code(ref code: bytes, ref labels: List[int],
       }
     } else if kind == 4 {
       // Pillar B frame pass: absolute u32 value (per-function frame size),
-      // not a displacement ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the site keeps its instruction encoding.
+      // not a displacement -- the site keeps its instruction encoding.
       put32(ref code, site, arg);
     } else {
       let target = 0;
@@ -125,7 +125,7 @@ pub fn emit_header(ref img: bytes, rx_len: int, rw_off: int,
   put8(ref img, 52, ELF_HDR_SIZE);
   put8(ref img, 54, ELF_PH_ENTSIZE);
   put8(ref img, 56, ELF_PH_NUM);
-  // ---- phdr0: PT_LOAD R+X ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â header, note, code: [0, rw_off)
+  // ---- phdr0: PT_LOAD R+X -- header, note, code: [0, rw_off)
   put8(ref img, 64, PT_LOAD);
   put8(ref img, 68, PF_RX);
   put32(ref img, 80, g_vaddr);                              // p_vaddr
@@ -133,7 +133,7 @@ pub fn emit_header(ref img: bytes, rx_len: int, rw_off: int,
   put32(ref img, 96, rx_len);                             // p_filesz
   put32(ref img, 104, rx_len);                            // p_memsz
   put32(ref img, 112, PAGE);                              // p_align
-  // ---- phdr1: PT_LOAD R+W ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â data image + heap reservation. The
+  // ---- phdr1: PT_LOAD R+W -- data image + heap reservation. The
   // reservation is memory-only (bss semantics): p_memsz exceeds p_filesz
   // by HEAP, so no file bytes carry it.
   put8(ref img, 120, PT_LOAD);

@@ -1,1 +1,0 @@
-seedc: check: a function value needs an explicit fn(...) annotation in 'main'

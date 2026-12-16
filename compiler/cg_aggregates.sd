@@ -97,11 +97,15 @@ pub fn emit_struct_lit_heap(ref em: Buf, id: int, ref nodes: List[Node],
     }
     mov_off_r15(ref em, 0 - 8 * off);
     if t == "string" {
-      // The field aliases the descriptor. A variable source keeps rc=1 in its
-      // own slot and the scope exit releases it; without this hold the
-      // returned struct keeps a dead descriptor (fns[i].name lost "main").
-      lower_mov(ref em, REG_ARG0, REG_ACC);
-      lower_call(ref em, ref patches, g_rt_str_retain);
+      // An alias source keeps rc=1 in its own slot and its scope exit releases
+      // it, so the returned field takes its own hold. A fresh producer (literal,
+      // concat, call result) transfers its hold to the field instead, or the
+      // block would leave an orphaned reference that pins the arena.
+      let fsn = get(ref nodes, fid);
+      if fsn.kind == N_VAR || fsn.kind == N_FIELD || fsn.kind == N_INDEX {
+        lower_mov(ref em, REG_ARG0, REG_ACC);
+        lower_call(ref em, ref patches, g_rt_str_retain);
+      }
     }
     i = i + 1;
   }
@@ -465,8 +469,12 @@ pub fn emit_adopt_return(ref em: Buf, ref patches: List[int], dest: int, kind: i
   // to the topmost live block, so the payload below it was never reclaimed
   // (measured: a loop over a bytes-returning call grew the arena ~13 KiB per
   // iteration with live bytes at zero).
+  // The returned pointer sits at the payload start for bytes but at payload+8
+  // for a list descriptor ({backing, len}): mark the allocation's header state
+  // word, which is at -8 for bytes and -16 for lists.
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x40);     // mov qword
-  eb(ref em, 0xf8); e32(ref em, 0 - 1);                     //   [rax-8],-1
+  if kind == RK_LIST { eb(ref em, 0xf0); } else { eb(ref em, 0xf8); }
+  e32(ref em, 0 - 1);                                       //   [rax-st],-1
 }
 
 pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
@@ -511,7 +519,7 @@ pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
       lea_var_rcx(ref em, ref patches, dest);
       lower_push(ref em, REG_IDX);
       lower_push(ref em, REG_R10);
-      lower_call(ref em, ref patches, g_rt_alloc);
+      lower_call(ref em, ref patches, g_rt_block_alloc);
       lower_pop(ref em, REG_R10);
       lower_pop(ref em, REG_R11);
       lower_st(ref em, REG_R10, REG_ACC, 0);    // backing[0] = capacity
@@ -567,7 +575,7 @@ pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
       lower_mov(ref em, REG_ARG1, REG_ACC);
       lea_var_rdi(ref em, ref patches, dest);
       lower_movi(ref em, REG_RDX, 8, 0);
-      lower_call(ref em, ref patches, g_rt_list_copy);
+      lower_call(ref em, ref patches, g_rt_list_copy_str);
       lea_var_rdi(ref em, ref patches, dest);
       lower_movi(ref em, REG_ARG1, RK_LIST, 0);
       lower_call(ref em, ref patches, g_rt_mem_hold);
@@ -619,7 +627,8 @@ pub fn emit_commit_words(ref em: Buf, ref patches: List[int], dest: int,
 pub fn emit_list_replace(ref em: Buf, id: int, ref nodes: List[Node],
                      ref slots: Map[string, int], ref labels: List[int],
                      ref patches: List[int], ref flabels: Map[string, int],
-                     rt: int, ref next_slot: int, dest: int, offset: int) {
+                     rt: int, ref next_slot: int, dest: int, offset: int,
+                     sidx: int) {
   let node = get(ref nodes, id);
   if (node.kind == N_CALL && node.name != "args") || node.kind == N_TRY {
     emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
@@ -627,7 +636,7 @@ pub fn emit_list_replace(ref em: Buf, id: int, ref nodes: List[Node],
     lower_push(ref em, REG_ACC);
     lea_var_rdi(ref em, ref patches, dest);
     if offset != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, offset); }
-    mem_list_lifetime(ref em, ref labels, ref patches, mem_list_sidx(dest), false);
+    mem_list_lifetime(ref em, ref labels, ref patches, sidx, false);
     lower_pop(ref em, REG_ACC);
     emit_adopt_return(ref em, ref patches, dest, RK_LIST, offset);
     // A transferred value already carries every hold (creation, grows and the
@@ -645,18 +654,18 @@ pub fn emit_list_replace(ref em: Buf, id: int, ref nodes: List[Node],
     lower_mov(ref em, REG_ARG1, REG_ACC);
     lea_rdi_disp(ref em, slot_addr(temp));
     lower_movi(ref em, REG_RDX, 8, 0);
-    lower_call(ref em, ref patches, g_rt_list_copy);
+    lower_call(ref em, ref patches, g_rt_list_copy_str);
   } else {
     emit_list_store(ref em, id, ref nodes, ref slots, ref patches,
                     ref labels, ref flabels, rt, ref next_slot, temp);
   }
   lea_var_rdi(ref em, ref patches, dest);
   if offset != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, offset); }
-  mem_list_lifetime(ref em, ref labels, ref patches, mem_list_sidx(dest), false);
+  mem_list_lifetime(ref em, ref labels, ref patches, sidx, false);
   emit_commit_words(ref em, ref patches, dest, offset, temp, 2);
   lea_var_rdi(ref em, ref patches, dest);
   if offset != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, offset); }
-  mem_list_lifetime(ref em, ref labels, ref patches, mem_list_sidx(dest), true);
+  mem_list_lifetime(ref em, ref labels, ref patches, sidx, true);
 }
 
 pub fn emit_map_store(ref em: Buf, id: int, ref nodes: List[Node],
@@ -1084,7 +1093,13 @@ pub fn emit_list_copy(ref em: Buf, ref labels: List[int],
          etag == TAG_RUNE || (etag > TAG_WIDTH && etag < TAG_ARRAY)) {
       die("seedc: experimental List copy: unsupported or move-only element");
     }
-    lower_call(ref em, ref patches, g_rt_list_copy);
+    if etag == TAG_STR {
+      // A List[string] copy owns one hold per element; list_walk release drops
+      // that hold, while hold only charges memory (no second retain).
+      lower_call(ref em, ref patches, g_rt_list_copy_str);
+    } else {
+      lower_call(ref em, ref patches, g_rt_list_copy);
+    }
   }
 }
 
@@ -1345,8 +1360,9 @@ pub fn emit_struct_copy(ref em: Buf, ref labels: List[int], ref patches: List[in
       }
       w = w + 1;
     }
-    if t == "string" {
+    if t == "string" && g_struct_move_strings == 0 {
       // The copy aliases the field's descriptor: hold it for the new owner.
+      // A returned aggregate block instead transfers its existing holds.
       if dest_reg {
         lower_ld32(ref em, REG_ARG0, REG_TASK, dest_disp - 8 * off);
       } else {
@@ -1454,6 +1470,9 @@ pub fn emit_list_push(ref em: Buf, node: Node, ref nodes: List[Node],
       if width_of(element_type) > 0 { emit_norm(ref em, width_of(element_type)); }
     }
     if etag == TAG_STR {
+      // A temporary producer (literal, concat, call result) dies at the end of
+      // the enclosing statement; register it before the list takes its hold.
+      mem_str_arg_temp(ref em, vid, ref nodes, ref next_slot);
       // The list element aliases the descriptor: hold it (P3 string RC).
       lower_mov(ref em, REG_ARG0, REG_ACC);
       lower_call(ref em, ref patches, g_rt_str_retain);
@@ -1751,17 +1770,9 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
       eb(ref em, 0x7e); eb(ref em, 0xc0); // movq rax, xmm0
     }
     if etag == TAG_STR {
+      mem_str_arg_temp(ref em, vid, ref nodes, ref next_slot);
       lower_mov(ref em, REG_ARG0, REG_ACC);
       lower_call(ref em, ref patches, g_rt_str_retain);
-    }
-    if etag == TAG_STR {
-      let strtemp = next_slot * TAG_SCALE + TAG_STR;
-      slot_bump(ref next_slot, 1);
-      if next_slot > MAX_SLOTS { die("seedc: assignment temporary does not fit in the frame"); }
-      store_disp(ref em, slot_addr(strtemp));
-      push(ref g_temp_nodes, vid);
-      push(ref g_temp_slots, strtemp);
-      push(ref g_temp_kinds, RK_STR);
     }
     lower_push(ref em, REG_ACC);
   }
@@ -1786,6 +1797,7 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
       if width_of(element_type) > 0 { emit_norm(ref em, width_of(element_type)); }
     }
     if etag == TAG_STR {
+      mem_str_arg_temp(ref em, vid, ref nodes, ref next_slot);
       lower_mov(ref em, REG_ARG0, REG_ACC);
       lower_call(ref em, ref patches, g_rt_str_retain);
     }
@@ -1799,8 +1811,16 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
              g_msg_index_off, g_msg_index_len);
   lower_ld8(ref em, REG_RDX, REG_IDX, -8);  // mov rdx,[rcx-8]
   if !st && words == 1 {
+    if etag == TAG_STR {
+      // Drop the displaced element's string hold before overwriting it.
+      lower_mov(ref em, REG_ARG0, REG_ACC);              // rdi = index
+      eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe7); eb(ref em, 0x03); // shl rdi,3
+      eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xd7); // add rdi,rdx
+      eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7); eb(ref em, 0x08); // add rdi,8
+      lower_ld(ref em, REG_ARG0, REG_ARG0, 0);
+      lower_call(ref em, ref patches, g_rt_str_drop);
+    }
     lower_stix(ref em, REG_DIV, REG_RDX, REG_ACC, 8);  // mov [rdx+rax*8+8],rbx
-    if ordered && etag == TAG_STR { mem_temp_forget(vid); }
     return;
   }
   if 8 * words <= 127 {
@@ -1814,6 +1834,10 @@ pub fn emit_list_set(ref em: Buf, node: Node, ref nodes: List[Node],
   eb(ref em, 0x48); eb(ref em, 0x81); eb(ref em, 0xc2);     // add rdx,bytes
   e32(ref em, 8 * words);
   if !st {
+    if etag == TAG_STR {
+      lower_ld(ref em, REG_ARG0, REG_RDX, 0);
+      lower_call(ref em, ref patches, g_rt_str_drop);
+    }
     lower_st(ref em, REG_DIV, REG_RDX, 0);   // mov [rdx],rbx
     return;
   }

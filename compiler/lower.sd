@@ -346,7 +346,12 @@ pub fn aggret_walk(id: int, ref nodes: List[Node], ref seen: int,
         ok = 0;
       } else {
         let rv = get(ref nodes, get(ref rks, 0));
-        let passes = rv.kind == N_STRUCTLIT || rv.kind == N_VARIANT;
+        // `return local` copies the frame struct into a fresh heap block, so
+        // the caller must mark that block dead; omitting it leaked one block
+        // per call and pinned the loop arena. Same for a field/index read.
+        let passes = rv.kind == N_STRUCTLIT || rv.kind == N_VARIANT ||
+                     rv.kind == N_VAR || rv.kind == N_FIELD ||
+                     rv.kind == N_INDEX;
         if rv.kind == N_CALL && has(ref g_fn_aggret, rv.name) &&
            get(ref g_fn_aggret, rv.name) == 1 {
           // `return f()` hands the callee's fresh block straight through.

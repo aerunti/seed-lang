@@ -55,7 +55,7 @@ chmod +x /tmp/seedc
 Windows:
 
 ```powershell
-pwsh -NoProfile -File .\tools\seedbuild.ps1 build .\compiler\seedc.sd `
+.\bootstrap\seed0.exe .\tools\seed\seedbuild.sd -- build .\compiler\seedc.sd `
   --out .\.build\seedc.exe
 .\.build\seedc.exe .\examples\01_hello.sd .\hello.exe windows
 ```
@@ -80,7 +80,7 @@ Run the library gate:
 ```sh
 git clone https://github.com/aerunti/seed-libs.git libs
 cd libs
-./run-tests.sh
+../seed-lang/.build/seedc run-tests.sd run-tests && ./run-tests
 ```
 
 ---

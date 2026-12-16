@@ -197,7 +197,7 @@ pub fn ck_call_argtypes(node: Node, ref nodes: List[Node],
     }
     // A view may travel to a `ref` parameter (a borrow of a borrow), never to a
     // by-value one: that would need a copy, which is what the caller wanted to
-    // avoid â€” say so instead of copying silently.
+    // avoid - say so instead of copying silently.
     if expr_is_view(get(ref kids, ai), ref nodes, ref slots, g_ck_fn) &&
        (get(ref g_fref, node.name) / (1 << ai)) % 2 == 0 {
       die("seedc: check: a view can only be passed to a 'ref' parameter; copy it " +
