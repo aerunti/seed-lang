@@ -3187,7 +3187,8 @@ fn ma_sect(ref img: bytes, off: int, sname: string, segname: string,
 
 fn ma_is_libsystem(lib: string) -> int {
   if lib == "libc.so.6" || lib == "libpthread.so.0" || lib == "libm.so.6" ||
-     lib == "libdl.so.2" || lib == "libSystem.B.dylib" ||
+     lib == "libdl.so.2" || lib == "libatomic.so.1" ||
+     lib == "libSystem.B.dylib" ||
      lib == "libSystem.dylib" || lib == "/usr/lib/libSystem.B.dylib" {
     return 1;
   }
@@ -3356,7 +3357,10 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     while k < ext_n {
       let name = get(ref g_ext_names, k);
       let lib = get(ref g_ext_libs, k);
-      if ma_is_macos_atomic(name) == 1 { k = k + 1; } else {
+      if ma_is_macos_atomic(name) == 1 {
+        k = k + 1;
+        continue;
+      } else {
       let ord = 1;
       if ma_is_libsystem(lib) == 0 {
         ord = 2 + ma_list_index(ref extra_libs, ma_macos_lib(lib));
