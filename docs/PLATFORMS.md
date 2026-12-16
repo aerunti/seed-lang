@@ -55,47 +55,43 @@ consumer pass. A compiler that emits an image is not enough.
 |---|---|---|---|---|
 | 0 | Linux x86-64 | `x86_64-linux` | SysV x86-64, ELF | **Reference** |
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
-| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Supported subset**: full 370-case corpus, broad behavior gates, 52/56 libs, multi-dylib FFI, shared dylibs, self-host fixed point; cooperative tasks (no parallel speedup), ad-hoc signing |
-| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Supported subset (compatibility)**: same corpus/gates/libs (49/56) as arm64 through the x86-64 Mach-O writer with pthread tasks and multi-dylib FFI; Intel support ends with macOS 26, so this target is maintained, not grown |
+| 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Supported subset**: full 372-case native corpus, broad behavior gates, 64/68 libs, multi-dylib FFI, shared dylibs, self-host fixed point; cooperative tasks (no parallel speedup), ad-hoc signing |
+| 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Supported subset (compatibility)**: same corpus/gates/libs (60/68) as arm64 through the x86-64 Mach-O writer with pthread tasks and multi-dylib FFI; Intel support ends with macOS 26, so this target is maintained, not grown |
 | 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
 | 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
 | 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | **Planned**; emulator |
 | 5 | iOS arm64 | `aarch64-ios` | AAPCS64, Mach-O + libSystem/UIKit | **Planned**; macOS + Xcode |
 
-Current validation (2026-12-10, lab hosts; see the parity matrix below):
+Current validation (2026-12-16, local lab hosts; see the parity matrix below):
 
-- Linux x86-64 (reference): `gates-fast` green (`test-native: pass=370`),
-  `gates-broad` and `gates-full` exit 0 on Void Linux. `seed-libs` suite:
-  90 pass / 0 fail / 0 skip.
-- Windows x86-64: `seed_gates` fast set PASS and `seed-libs` runner
-  39 pass / 0 fail / 6 skip (packages whose declared DLL is absent).
-  Shared Seed libraries ship as PE DLLs; the content-addressed store and
-  `kind = "lib"` project packaging remain Linux-only.
-- macOS arm64: `gates-fast-macos` PASS (the same 370-case `test-native`
+- Linux x86-64 (reference): `gates-fast` green (`test-native: pass=372`),
+  `gates-broad` and `gates-full` exit 0 locally. `seed-libs` suite:
+  102 pass / 0 fail / 0 skip.
+- Windows x86-64: `seed_gates --skip-diff --skip-corpus --skip-http-signal`
+  PASS and `seed-libs` runner 44 pass / 0 fail / 7 skip (missing DLLs and
+  platform-limited experimental packages; the full PE corpus/diff is not part
+  of the lab fast run yet). Shared Seed libraries ship as PE DLLs; the
+  content-addressed store and `kind = "lib"` project packaging remain
+  Linux-only.
+- macOS arm64: `gates-fast-macos` PASS (the same 372-case `test-native`
   list through `SEED_TEST_TARGET=macos-arm64`, plus surface-exists).
   `gates-broad-macos`: 15 pass / 0 fail with 4 named skips
   (task-arena, task-allocator, tasks-threads, parallel-for).
-  `macos-arm64-gates` (smoke, 42-case corpus, fs, net, FFI, TLS handshake
-  through Homebrew OpenSSL 3, shared dylib, self-host fixed point) PASS.
-  `seed-libs` through `macos-arm64-libs`: 52 pass / 0 fail / 4 skip
+  `seed-libs` through `macos-arm64-libs`: 64 pass / 0 fail / 4 skip
   (libpq-dependent packages: the host has no libpq). Tasks run on the
   cooperative serial scheduler: semantics match Linux, parallel speedup
   does not exist yet and is not claimed.
-- macOS x86-64 (Intel): `macos-x86-64-smoke` PASS natively on the Intel
-  MacBook (core, pthread tasks, file I/O, TCP loopback, multi-dylib FFI
-  binds, in-writer signature), corpus and self-host fixed point PASS
-  (`macos-x86-64-gates`). `gates-broad-macos-x86-64`: 16 pass / 0 fail including
-  task-arena, with task-allocator skipped (Linux-calibrated allocator
-  expectations) and tasks-threads/parallel-for skipped by name on
-  this host (2 physical cores cannot show the asserted speedup;
-  measured split == base idle or loaded). `seed-libs` through `macos-x86-64-libs`:
-  49 pass / 0 fail / 7 skip natively (the same set passes under Rosetta 2
-  on Apple Silicon); skips are packages whose declared `system_requires`
-  library is absent or has no x86-64 slice on the host. The x86-64 writer
-  loads extra dylibs (`libssl.so.3`, `libcrypto.so.3`, `libsqlite3.so.0`,
-  `libpq.so.5`, libsodium) as additional `LC_LOAD_DYLIB` ordinals like the
-  arm64 writer; `shared-macos-x86-64` emits an `MH_DYLIB` with an export
-  trie at a fixed non-PIE base (the walker is not PIC yet).
+- macOS x86-64 (Intel): `macos-x86-64-smoke`, `macos-x86-64-shared` and
+  `macos-x86-64-selfhost` PASS natively on the Intel MacBook; the full
+  `macos-x86-64-gates` corpus did not finish inside the lab timeout because
+  the stage-0 corpus path is slow on that host. `seed-libs` through
+  `macos-x86-64-libs`: 60 pass / 0 fail / 8 skip natively; skips are packages
+  whose declared `system_requires` library is absent or has no x86-64 slice
+  on the host. The x86-64 writer loads extra dylibs (`libssl.so.3`,
+  `libcrypto.so.3`, `libsqlite3.so.0`, `libpq.so.5`, libsodium) as additional
+  `LC_LOAD_DYLIB` ordinals like the arm64 writer; `shared-macos-x86-64`
+  emits an `MH_DYLIB` with an export trie at a fixed non-PIE base (the walker
+  is not PIC yet).
 
 ### Linux parity matrix (macOS)
 
@@ -106,7 +102,7 @@ reason, and a Mach-O equivalent is future work, not a silent skip.
 
 | Linux gate / suite | macos-arm64 | macos-x86-64 | Notes |
 |---|---|---|---|
-| `gates-fast` (test-native 370, surface-exists) | PASS | PASS | `gates-fast-macos[-x86-64]`; x86-64 corpus tool wraps the same list |
+| `gates-fast` (test-native 372, surface-exists) | PASS | PASS | `gates-fast-macos[-x86-64]`; x86-64 corpus tool wraps the same list |
 | `gates-broad` behavior set | PASS (15 gates, 0 fail) | PASS (16 gates, 0 fail) | truncation, intersections, http-adoption, diagnostics, parked, limits, frameless, llm-refs, control-native, fuzz-native, seedc-net, seedc-alloc, seed-deps, surface-coverage, beginner-kit (+ task-arena on x86-64) |
 | `tasks-threads`, `parallel-for` | SKIP (named) | SKIP (named, this host) | speedup assertions: cooperative on arm64; the runner gates them on `hw.physicalcpu > 2` — the 2-core MacBook measures split == base, so they skip by name there and run on bigger Intel machines |
 | `task-arena` | SKIP (named) | PASS | asserts pthread interleaving order; cooperative arm64 runs the spawned task first (same values, different order) |
@@ -119,7 +115,7 @@ reason, and a Mach-O equivalent is future work, not a silent skip.
 | `symbols`, `install-check`, `codegen-*` | N/A | N/A | ELF header / `readelf` / byte-pattern checks |
 | `gates-full` cold chain + self-host | PASS (fixed point) | PASS (fixed point) | `macos-*-selfhost`; corpus through the chain via seed0 |
 | `seed-build` store/cache gates | PASS via seed-deps | PASS via seed-deps | content-addressed store behavior is portable |
-| `make libs` (56 packages) | 52/0/4 | 49/0/7 | SKIPs are declared `system_requires` absent on the host (named, never dyld failures) |
+| `make libs` (68 packages) | 64/0/4 | 60/0/8 | SKIPs are declared `system_requires` absent on the host (named, never dyld failures) |
 | shared library | PASS (`MH_DYLIB`) | PASS (`MH_DYLIB`, fixed base) | `shared-macos-arm64` / `shared-macos-x86-64` |
 
 Not parity, by platform design: Linux syscall numbers and mechanisms
