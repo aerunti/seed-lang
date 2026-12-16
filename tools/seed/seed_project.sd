@@ -124,9 +124,10 @@ fn maybe_sign(path: string) {
 }
 
 fn quiet_status(args: List[string]) -> int {
-  let ignored = proc_capture_stdout(args);
-  if len(ignored) >= 0 { return proc_status(); }
-  return proc_status();
+  let o = proc_options_new();
+  let r = proc_capture(args, ref o);
+  if len(r.stderr) > 0 { eprint(r.stderr); }
+  return r.status;
 }
 
 fn check_units(entry: string) -> int {

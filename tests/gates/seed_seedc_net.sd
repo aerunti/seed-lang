@@ -265,12 +265,15 @@ fn main() {
   }
   run_sh("mkdir -p " + q(G_TMP + "/dir/sub") + " " +
          q(G_TMP + "/net/src") + " " + q(G_TMP + "/http/src") + " " +
-         q(G_TMP + "/crawler/src") + " " + q(G_TMP + "/www"));
+         q(G_TMP + "/io/src") + " " +
+         q(G_TMP + "/web/src") + " " + q(G_TMP + "/www"));
   write_file(G_TMP + "/www/page.txt", "static-data");
   run_sh("cp " + q(libs + "/http/src/http.sd") + " " +
          q(G_TMP + "/http/src/http.sd"));
-  run_sh("cp " + q(libs + "/crawler/src/crawler.sd") + " " +
-         q(G_TMP + "/crawler/src/crawler.sd"));
+  run_sh("cp " + q(libs + "/io/src/io.sd") + " " +
+         q(G_TMP + "/io/src/io.sd"));
+  run_sh("cp " + q(libs + "/web/src/web.sd") + " " +
+         q(G_TMP + "/web/src/web.sd"));
   run_sh("cp " + q(libs + "/net/src/net.sd") + " " +
          q(G_TMP + "/net/src/net.sd"));
   write_file(G_TMP + "/dir/a.txt", "abc");

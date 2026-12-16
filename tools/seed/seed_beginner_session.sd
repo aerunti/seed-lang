@@ -6,12 +6,11 @@
 //
 // Invoked either compiled or interpreted by seed0 (the beginner-kit gate
 // uses the latter, like seed_install.sd). Env: SEED_ROOT.
-import "vendor/process.sd";
 
 let G_ROOT = ".";
 
 fn errln(msg: string) {
-  eprintln(msg);
+  print(msg);
 }
 
 fn trim(s: string) -> string {
@@ -90,7 +89,7 @@ fn run_sh(cmd: string) -> int {
   push(ref a, "/bin/sh");
   push(ref a, "-c");
   push(ref a, cmd);
-  return proc_run(a);
+  return process_run(a);
 }
 
 fn read_or_empty(path: string) -> string {

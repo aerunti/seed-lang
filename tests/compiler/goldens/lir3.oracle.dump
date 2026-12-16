@@ -1,7 +1,7 @@
 :
 movi acc : 158
 main:
-jae @L37
+jae @L43
 push fp
 mov fp, sp
 frame 32768
@@ -24,8 +24,6 @@ pop idx
 ld acc, [acc + 0]
 strref %v3, @dstrdata_0, 2
 call rt_print_str(%v3)
-call @L8
-st [acc + 0], idx
 mov div, acc
 movi acc : 1
 movi arg0 : 1
@@ -70,7 +68,7 @@ movi arg0 : 1
 movi acc : 10
 mov div, acc
 cmp gt, rax, rbx
-jle @L63
+jle @L69
 movi acc : 1
 mov arg0, acc
 call @L7
@@ -80,7 +78,7 @@ push acc
 push acc
 ld arg0, [fp + -128]
 ld arg1, [fp + -136]
-call @L34
+call @L40
 pop acc
 pop acc
 movi acc : 2
@@ -92,11 +90,11 @@ push acc
 push acc
 ld arg0, [fp + -128]
 ld arg1, [fp + -136]
-call @L34
+call @L40
 pop acc
 pop acc
 movi acc : 0
-jg @L73
+jl @L79
 mov arg0, acc
 call @L7
 movi acc : 1
@@ -105,62 +103,69 @@ push acc
 push acc
 ld arg0, [fp + -8]
 ld arg1, [fp + -16]
-call @L34
+call @L40
 pop acc
 pop acc
 mov sp, fp
 pop fp
+movi acc : 9
 push acc
 push dx
-jg @L120
-jle @L121
+jg @L136
+jle @L137
 pop dx
 pop acc
-jne @L125
+jne @L141
 movi acc : 1
 ld acc, [arg0 + 0]
-jb @L122
-je @L123
-je @L124
+jb @L138
+je @L139
+je @L140
 ld idx, [acc + 0]
 mov acc, idx
-call @L17
+call @L18
 mov arg0, acc
-je @L126
+je @L142
 push acc
-je @L128
-je @L129
+je @L144
+je @L145
 ld acc, [arg0 + -8]
 ld acc, [arg0 + 0]
 movi acc : 0
-je @L127
+je @L143
+push arg0
+mov arg0, acc
+call @L31
+pop arg0
 pop acc
-call @L17
+call @L18
 mov arg0, acc
 push arg1
 push arg0
-call @L31
+call @L37
 pop idx
 pop arg1
 mov arg0, acc
 ld acc, [arg1 + 0]
-je @L131
-je @L132
-je @L133
+je @L147
+je @L148
+je @L149
 movi acc : 2
-call @L20
-js @L136
-jle @L138
+call @L21
+js @L152
+jle @L154
 movi acc : 1
-jle @L139
+jle @L155
 ld acc, [arg0 + 0]
-js @L140
+js @L156
 push acc
 push arg0
-call @L16
+call @L17
 pop arg0
 pop acc
 mov arg0, acc
 movi acc : 3
-call @L23
-js @L141
+call @L24
+js @L157
+call @L8
+movi acc : 9

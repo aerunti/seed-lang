@@ -991,10 +991,10 @@ browser automation are unsupported.
 `net_try_write` can report a partial write. These packages target the x86-64
 Linux runtime.
 
-The experimental `../seed-libs/crawler` package adds breadth-first IPv4 and
+The experimental `../seed-libs/web` package adds breadth-first IPv4 and
 hostname crawlers for quoted, origin-relative HTML `href` paths, with a
-caller-provided page limit. `crawler_crawl_host` accepts an explicit resolver
-and `crawler_crawl` uses `/etc/resolv.conf`; DNS failures are `Result.Err`. It
+caller-provided page limit. `web_crawl_host` accepts an explicit resolver
+and `web_crawl` uses `/etc/resolv.conf`; DNS failures are `Result.Err`. It
 does not execute JavaScript or follow external hosts.
 
 **Not in the current native subset:** `read(f, n)`, `assert(cond, msg)` and

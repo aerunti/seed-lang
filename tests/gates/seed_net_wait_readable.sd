@@ -6,15 +6,25 @@ import "std.os";
 // the probe to print "ok" and exit 0.
 //
 // Env: SEED_ROOT, SEED0 (else first arg), SEEDC/SEEDC_BIN, SEED_TEST_TARGET.
-import "../../tools/seed/vendor/process.sd";
-
 let G_ROOT = ".";
+
+fn proc_run(a: List[string]) -> int {
+  return process_run(a);
+}
+
+fn proc_capture_stdout(a: List[string]) -> string {
+  return process_capture(a);
+}
+
+fn proc_status() -> int {
+  return process_status();
+}
 let G_TMP = "";
 let G_TIMEOUT_BIN = "";
 let G_TARGET = "";
 
 fn errln(msg: string) {
-  eprintln(msg);
+  print(msg);
 }
 
 fn trim(s: string) -> string {
