@@ -3,7 +3,7 @@
 # SHA-256 against SHA256SUMS and unpacks it under $SEED_HOME (~/.seed).
 #
 #   sh install.sh                 install or upgrade in place
-#   SEED_VERSION=0.1.4-alpha sh install.sh   a specific release
+#   SEED_VERSION=0.1.8-alpha sh install.sh   a specific release
 #   SEED_HOME=/opt/seed sh install.sh        another prefix
 #
 # The artifacts are unsigned (alpha), so the checksum proves integrity, not

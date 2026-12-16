@@ -25,7 +25,7 @@ You need a C compiler, bash 5+, awk, jq and coreutils. No Python, no network.
 cc -std=c11 -O2 -o /tmp/seed0 bootstrap/*.c    # the stage-0 interpreter
 make install PREFIX=/tmp/seed-prefix    # builds seedc, then installs it
 export PATH=/tmp/seed-prefix/bin:$PATH
-seed --version                                 # seed 0.1.7-alpha
+seed --version                                 # seed 0.1.8-alpha
 ```
 
 `tools/seed/seed_install.sd` puts the compiler at `PREFIX/lib/seed/seedc` and a

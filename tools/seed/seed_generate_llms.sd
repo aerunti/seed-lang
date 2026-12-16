@@ -2,7 +2,7 @@ import "std.os";
 // seed_generate_llms.sd — generate llms.txt and llms-full.txt from the
 // docs (port of site/scripts/generate_llms.ps1).
 //
-//   seed_generate_llms
+//   seed_generate_llms [--site-root DIR]
 //
 // Runs after sync_docs. llms.txt is a compact index; llms-full.txt
 // concatenates the canonical documentation pages in site order.
@@ -411,8 +411,23 @@ fn join_lines_ln(ref xs: List[string]) -> string {
 fn main() {
   let root_env = env("SEED_ROOT");
   if len(root_env) > 0 { G_ROOT = slash(root_env); }
-  let docs_dir = G_ROOT + "/site/content/docs";
-  let static_dir = G_ROOT + "/site/static";
+  let all = args();
+  let site_arg = "";
+  let ai = 0;
+  while ai < len(all) {
+    let a = get(ref all, ai);
+    if a == "--site-root" && ai + 1 < len(all) {
+      site_arg = get(ref all, ai + 1);
+      ai = ai + 2;
+    } else {
+      errln("usage: seed_generate_llms [--site-root DIR]");
+      exit(2);
+    }
+  }
+  let site_root = site_arg;
+  if len(site_root) == 0 { site_root = G_ROOT + "/site"; }
+  let docs_dir = site_root + "/content/docs";
+  let static_dir = site_root + "/static";
   if is_dir(docs_dir) == 0 {
     errln("generate-llms: docs directory not found: " + docs_dir);
     exit(1);

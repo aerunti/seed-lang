@@ -7,7 +7,7 @@ import "std.os";
 // Metadata comes from seed-libs/catalog.json (summary/status/platforms)
 // plus each package's seed.toml (name/version/dependencies). The
 // compiler version is the seed-lang VERSION. The output is
-// site/data/libs.json, consumed by the libs-catalog shortcode.
+// site/data/catalog.json, consumed by the libs-catalog shortcode.
 //
 // Note: platforms and dependencies are kept as '|'-joined strings
 // because the checker rejects pushing a List into a List inside a
@@ -491,7 +491,12 @@ fn main() {
     exit(1);
   }
   let out = out_arg;
-  if len(out) == 0 { out = repo_root + "/site/data/libs.json"; }
+  if len(out) == 0 {
+    let site_dir = repo_root + "/site";
+    let sibling_site = dirname_of(absolutize(repo_root)) + "/site";
+    if is_dir(sibling_site) == 1 { site_dir = sibling_site; }
+    out = site_dir + "/data/catalog.json";
+  }
   out = absolutize(out);
 
   let catalog = json_new();

@@ -1,8 +1,8 @@
 import "std.os";
 // seed_sync_docs.sd — render the canonical repository Markdown into
-// the Hugo site (port of site/scripts/sync_docs.ps1).
+// the site tree (port of site/scripts/sync_docs.ps1).
 //
-//   seed_sync_docs [--repo-root DIR]
+//   seed_sync_docs [--repo-root DIR] [--site-root DIR]
 //
 // The repository docs stay the single source of truth. This tool
 // copies the selected files, adds front matter, strips the leading H1
@@ -479,21 +479,27 @@ fn main() {
   if len(G_ROOT) == 0 { G_ROOT = "."; }
   let all = args();
   let repo_arg = "";
+  let site_arg = "";
   let ai = 0;
   while ai < len(all) {
     let a = get(ref all, ai);
     if a == "--repo-root" && ai + 1 < len(all) {
       repo_arg = get(ref all, ai + 1);
       ai = ai + 2;
+    } else if a == "--site-root" && ai + 1 < len(all) {
+      site_arg = get(ref all, ai + 1);
+      ai = ai + 2;
     } else {
-      errln("usage: seed_sync_docs [--repo-root DIR]");
+      errln("usage: seed_sync_docs [--repo-root DIR] [--site-root DIR]");
       exit(2);
     }
   }
   let repo = repo_arg;
   if len(repo) == 0 { repo = G_ROOT; }
   repo = absolutize(repo);
-  let site_root = repo + "/site";
+  let site_root = site_arg;
+  if len(site_root) == 0 { site_root = repo + "/site"; }
+  else { site_root = absolutize(site_root); }
   let docs_dir = site_root + "/content/docs";
   mkdir_p(docs_dir);
 

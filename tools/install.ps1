@@ -7,7 +7,7 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Yes      # no prompts
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -NoRoot   # never touch the trust store
-#   $env:SEED_VERSION = "0.1.6-alpha"; ...
+#   $env:SEED_VERSION = "0.1.8-alpha"; ...
 #
 # The certificate is shipped inside the checksummed archive, so its
 # integrity is covered by SHA256SUMS; nothing is fetched out of band.

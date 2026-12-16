@@ -3,6 +3,65 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [0.1.8-alpha] - 2026-12-16
+
+### Added
+
+- 2026-12-12: `process_capture2` captures stdout and stderr separately with
+  byte caps and truncation reporting; `isatty`, `term_width` and
+  `read_password` builtins; `eprint` writes to stderr without a newline.
+- 2026-12-13: `clock_monotonic_us` adds a microsecond monotonic clock.
+- 2026-12-13: runtime ownership fixes: scope scans rewind to the topmost live
+  block, aggregate returns through calls and wrappers adopt and release their
+  heap block, and materialised slice/bytes descriptors are dead-marked after
+  adoption. `arena_used()` reports the current desk's carved bytes.
+- 2026-12-15: stricter documentation, surface, target-ABI, link and vendor
+  gates; the macOS library gates use the prebuilt compiler and a deeper
+  `seed0` stack for the larger suite cases.
+- 2026-12-12..15: `seed-libs` compatibility commit `e940348` adds the
+  ever-growing library suite: streaming HTTP/1.1 and deferred large proxy
+  responses, HTTP/2 and HTTP/3, QUIC, ML-KEM/X25519MLKEM768, ACME, Brotli,
+  Zstd, WebSocket, HTTP cache, rate limiting, terminal policy and the expanded
+  catalog (68 packages).
+
+### Changed
+
+- macOS arm64/x86-64: translate `dup`/`dup2` and socket option syscalls,
+  repair the arm64 FFI bind-table ordering and `libatomic` mapping, use
+  portable byte-copy fallbacks with safe `io_macos` pointer offsets, align
+  the macOS x86-64 stack around libc/ioctl calls and bound the `capture2` poll
+  loop.
+- Windows: fix `capture2` stream encoding, stack arguments, register moves and
+  `lea` targets; resolve `PATH` entries with native separators and `.exe`
+  retries. The Windows library runner skips platform-limited experimental
+  packages by name instead of reporting failures.
+- Site/release tooling: `seed_sync_docs` and `seed_generate_llms` accept
+  `--site-root`, and `seed_generate_libs` writes the site catalog by default;
+  the site data, generated docs and version references track the release.
+- CI remains the local operator lab only; no hosted GitHub workflow is
+  shipped.
+
+### Fixed
+
+- Linux x86-64, Windows and macOS runtime regressions found by the lab:
+  aggregate-return leaks in loops, slice/bytes lifetime bugs, macOS `capture2`
+  hangs, macOS `io` byte-copy fallbacks and missing deferred-proxy descriptors.
+- Documentation and site metadata now match the current macOS support matrix,
+  release version and `seed-libs` catalog.
+
+### Known limitations
+
+- Artifacts are **unsigned**. Windows SmartScreen may warn and a machine-wide
+  install is refused until a trusted certificate is configured; see
+  `docs/CODE_SIGNING.md`.
+- Linux x86-64 is the reference target. Windows x86-64 and macOS arm64/x86-64
+  are supported subsets with documented gaps: Windows skips platform-limited
+  packages and the quick gate does not cover the ELF-shaped corpus; macOS arm64
+  tasks are cooperative; the Intel macOS host has two physical cores and full
+  corpus timing depends on the host.
+- Linux arm64, Android and iOS remain planned; there is no compatibility or
+  support promise beyond the alpha.
+
 ## [0.1.7-alpha] - 2026-12-11
 
 ### Added
