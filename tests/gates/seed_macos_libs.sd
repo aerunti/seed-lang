@@ -474,6 +474,13 @@ fn main() {
                     q(G_ROOT + "/compiler/seedc.sd") + " -- " + q(src) +
                     " " + q(bin) + " " + G_TARGET + " 2>" +
                     q(G_TMP + "/" + pkg + ".build");
+    let pre = env("SEEDC");
+    if len(pre) == 0 { pre = env("SEEDC_BIN"); }
+    if len(pre) > 0 && file_exists(pre) {
+      build_cmd = "cd " + q(G_ROOT) + " && " + q(pre) + " " + q(src) +
+                  " " + q(bin) + " " + G_TARGET + " 2>" +
+                  q(G_TMP + "/" + pkg + ".build");
+    }
     if run_secs(build_cmd, 600) != 0 {
       print("FAIL " + pkg + " (compile)");
       print_prefixed(G_TMP + "/" + pkg + ".build");
