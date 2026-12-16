@@ -1808,6 +1808,7 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     let l_close = nlabel(ref labels);
     let l_fstat = nlabel(ref labels);
     let l_poll = nlabel(ref labels);
+    let l_dup = nlabel(ref labels);
     let l_socket = nlabel(ref labels);
     let l_connect = nlabel(ref labels);
     let l_accept = nlabel(ref labels);
@@ -1901,6 +1902,8 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
     pjcc(ref em, ref patches, 0x84, l_openat);   // cmp eax,257 (openat)
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x03);
     pjcc(ref em, ref patches, 0x84, l_close);
+    eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x20);
+    pjcc(ref em, ref patches, 0x84, l_dup);       // cmp eax,32 (dup)
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x05);
     pjcc(ref em, ref patches, 0x84, l_fstat);
     eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 0x07);
@@ -1999,6 +2002,11 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
 
     bindl(ref em, ref labels, l_poll);
     eb(ref em, 0xb8); e32(ref em, 0x020000e6);              // poll(2) -> 230
+    eb(ref em, 0x0f); eb(ref em, 0x05);
+    pjmp(ref em, ref patches, l_sysdone);
+
+    bindl(ref em, ref labels, l_dup);
+    eb(ref em, 0xb8); e32(ref em, 0x02000029);              // dup(2) -> 41
     eb(ref em, 0x0f); eb(ref em, 0x05);
     pjmp(ref em, ref patches, l_sysdone);
 
