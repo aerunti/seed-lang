@@ -470,7 +470,7 @@ fn main() {
     }
     let bin = G_TMP + "/" + pkg;
     run_sh("rm -f " + q(bin));
-    let build_cmd = "cd " + q(G_ROOT) + " && SEED_STACK=4096 " + q(seed0) + " " +
+    let build_cmd = "cd " + q(G_ROOT) + " && SEED_STACK=8192 " + q(seed0) + " " +
                     q(G_ROOT + "/compiler/seedc.sd") + " -- " + q(src) +
                     " " + q(bin) + " " + G_TARGET + " 2>" +
                     q(G_TMP + "/" + pkg + ".build");
