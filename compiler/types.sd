@@ -1052,6 +1052,9 @@ pub fn list_elem_tag(ref slots: Map[string, int], id: int,
     return get(ref g_ltag, node.name);
   }
   if node.kind == N_CALL {
+    if node.name == "args" {
+      return TAG_STR;
+    }
     if (node.name == "get" || node.name == "value_at") && len(node.kids) > 0 {
       let lt = list_expr_type(id, ref nodes, ref slots);
       if is_list_type(lt) {

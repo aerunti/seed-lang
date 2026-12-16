@@ -571,27 +571,13 @@ pub fn emit_list_store(ref em: Buf, id: int, ref nodes: List[Node],
   if node.kind == N_CALL || node.kind == N_TRY {
     emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
               ref flabels, rt, ref next_slot);
-    if node.kind == N_CALL && node.name == "args" {
-      lower_mov(ref em, REG_ARG1, REG_ACC);
-      lea_var_rdi(ref em, ref patches, dest);
-      lower_movi(ref em, REG_RDX, 8, 0);
-      lower_call(ref em, ref patches, g_rt_list_copy_str);
-      lea_var_rdi(ref em, ref patches, dest);
-      lower_movi(ref em, REG_ARG1, RK_LIST, 0);
-      lower_call(ref em, ref patches, g_rt_mem_hold);
-    } else {
-      // A call-returned List is transferred: the callee's creation hold
-      // travels with the value (the return path keeps it) and the consumer's
-      // release walks it, so the adoption moves the descriptor and holds
-      // nothing. The old code held with a stale rdi — the dispatcher read it
-      // as a descriptor and segfaulted — and never adopted the value at all.
-      // The node's call-result temporary must be forgotten: emit_stmt's
-      // release would otherwise adopt the (already moved) value into the
-      // temp slot and release a zeroed descriptor, charging -16 per result.
-      mem_list_type(dest, list_owned_sidx(list_expr_type(id, ref nodes, ref slots)));
-      emit_adopt_return(ref em, ref patches, dest, RK_LIST, 0);
-      mem_temp_forget(id);
-    }
+    // A call-returned List is transferred: the callee's creation hold
+    // travels with the value (the return path keeps it) and the consumer's
+    // release walks it, so the adoption moves the descriptor and holds
+    // nothing. args() uses this same owned-return convention.
+    mem_list_type(dest, list_owned_sidx(list_expr_type(id, ref nodes, ref slots)));
+    emit_adopt_return(ref em, ref patches, dest, RK_LIST, 0);
+    mem_temp_forget(id);
     return;
   }
   if node.kind == N_INDEX {
@@ -630,7 +616,7 @@ pub fn emit_list_replace(ref em: Buf, id: int, ref nodes: List[Node],
                      rt: int, ref next_slot: int, dest: int, offset: int,
                      sidx: int) {
   let node = get(ref nodes, id);
-  if (node.kind == N_CALL && node.name != "args") || node.kind == N_TRY {
+  if node.kind == N_CALL || node.kind == N_TRY {
     emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
               ref flabels, rt, ref next_slot);
     lower_push(ref em, REG_ACC);
@@ -648,17 +634,8 @@ pub fn emit_list_replace(ref em: Buf, id: int, ref nodes: List[Node],
   let temp = next_slot * TAG_SCALE + TAG_LIST;
   slot_bump(ref next_slot, 2);
   if next_slot > MAX_SLOTS { die("seedc: assignment temporary does not fit in the frame"); }
-  if node.kind == N_CALL && node.name == "args" {
-    emit_expr(ref em, id, ref nodes, ref slots, ref labels, ref patches,
-              ref flabels, rt, ref next_slot);
-    lower_mov(ref em, REG_ARG1, REG_ACC);
-    lea_rdi_disp(ref em, slot_addr(temp));
-    lower_movi(ref em, REG_RDX, 8, 0);
-    lower_call(ref em, ref patches, g_rt_list_copy_str);
-  } else {
-    emit_list_store(ref em, id, ref nodes, ref slots, ref patches,
-                    ref labels, ref flabels, rt, ref next_slot, temp);
-  }
+  emit_list_store(ref em, id, ref nodes, ref slots, ref patches,
+                  ref labels, ref flabels, rt, ref next_slot, temp);
   lea_var_rdi(ref em, ref patches, dest);
   if offset != 0 { lower_lea(ref em, REG_ARG0, REG_ARG0, offset); }
   mem_list_lifetime(ref em, ref labels, ref patches, sidx, false);

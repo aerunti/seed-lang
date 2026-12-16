@@ -386,7 +386,7 @@ fn main() {
   run_capture(q(G_RUN) + " " + q(here + "/hello.sd"));
   eq("hello via seed run", trim_end_nl(cap_sh_result), "hello-script");
 
-  // 3. argv: 0, spaces, 64 cap
+  // 3. argv: 0, spaces, and no fixed cap (70 arguments survive)
   reset_cache();
   run_capture(q(G_RUN) + " " + q(here + "/args.sd"));
   let first_line = "";
@@ -417,7 +417,7 @@ fn main() {
     let ls = lines_of(cap_sh_result);
     if len(ls) > 0 { cap_first = get(ref ls, 0); }
   }
-  eq("args cap through the dispatcher", cap_first, "63");
+  eq("args beyond the old 64 cap through the dispatcher", cap_first, "70");
 
   // 4. stdin (LF and CRLF)
   run_capture("printf 'one\\ntwo\\n' | " + q(G_RUN) + " " +

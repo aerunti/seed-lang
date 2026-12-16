@@ -436,8 +436,10 @@ fn check_report_plain(name: string, ref ls: List[string]) -> bool {
     return false;
   }
   if name == "ref_returns" {
+    // args() now returns an owned List through the normal adoption path:
+    // replace_args' assignment and len(args()) each add one list adoption.
     return any_line_equals(ref ls,
-      "moves bytes=0 list=2 adoptions_bytes=0 adoptions_list=2 empty_bytes=0 empty_list=0");
+      "moves bytes=0 list=2 adoptions_bytes=0 adoptions_list=4 empty_bytes=0 empty_list=0");
   }
   if name == "paths" {
     let found = 0;

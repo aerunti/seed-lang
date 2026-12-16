@@ -542,7 +542,12 @@ static void event(unsigned kind, const struct user_regs_struct *r) {
         Allocation *descriptor = &allocations[move_descriptor_id];
         if (heap - descriptor->base > descriptor->size || descriptor->size - (heap - descriptor->base) < 16)
             fail("transfer descriptor escapes recorded allocation");
-        if (kind == 11 || owners[i].expression) {
+        // A runtime-created List return (args()): the hold registered the
+        // 16-byte return descriptor directly, so adoption follows the hold
+        // without an intervening emit_return_transfer event.
+        if (kind == 11 || owners[i].expression ||
+            (kind == 13 && r->rsi == 3 && descriptor->base == heap &&
+             descriptor->size == 16)) {
             if (descriptor->base != heap || descriptor->size != 16)
                 fail("return descriptor is not recorded 16-byte allocation");
         } else if (r->rsi != 3 || descriptor->size < 24 || heap + 16 >= descriptor->base + descriptor->size) {
@@ -572,6 +577,13 @@ static void event(unsigned kind, const struct user_regs_struct *r) {
         fprintf(report, "transfer source=0x%llx destination=0x%llx kind=%llu id=%zu expression=%d\n",
                 r->rdi, r->rdx, r->rsi, move_id, kind == 12);
         moving = 0;
+    } else if (kind == 23) {
+        // args() publishes its descriptor cache: a process-lifetime mmap of
+        // n 40-byte immortal descriptors. Register it as static/immortal so
+        // known_string accepts those descriptors and their argv pointers.
+        if (!r->rdi || r->rsi < 40 || (r->rsi % 40) != 0)
+            fail("invalid args descriptor cache registration");
+        add_immortal(r->rdi, r->rsi, 0);
     } else if (kind == 18) {
         if (scan_active || allocating || resolving || release_pending || building_string ||
             slice_source || moving || replacing_map)

@@ -364,7 +364,7 @@ fn main() {
   push(ref a2, hello);
   eq("hello via seed_project", invoke_project(ref a2), "hello-script");
 
-  // 3. argv: 0, spaces, 63 cap
+  // 3. argv: 0, spaces, and no fixed cap (70 arguments survive)
   reset_cache();
   let args_file = here + "/args.sd";
   let a3 = List[string]();
@@ -398,7 +398,7 @@ fn main() {
   let ls5 = lines_of(out5);
   let c5 = "";
   if len(ls5) > 0 { c5 = get(ref ls5, 0); }
-  eq("args 63 cap", c5, "63");
+  eq("args beyond the old 64 cap", c5, "70");
 
   // 4. stdin (cmd pipe, CRLF)
   let stdin_file = here + "/stdin.sd";

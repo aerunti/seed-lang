@@ -4147,13 +4147,24 @@ pub fn win_start(ref em: Buf) {
   }
 }
 
-// Decode the Windows command line with the OS parser, then copy the four
-// language-visible arguments into a process-lifetime UTF-8 buffer. args()
-// deliberately excludes argv[0], matching the ELF entry contract.
+// Decode the Windows command line with the OS parser, convert each visible
+// argument to UTF-8 in the process-lifetime argbuf, and publish a canonical
+// char** (g_argc_off/g_argv_off) for the shared rt_args_init cache. There is
+// no fixed argument count: the pointer array is sized from argc.
 pub fn win_args(ref em: Buf) {
   let loop_args = w_nlabel();
   let done_args = w_nlabel();
+  let no_alloc = w_nlabel();
+  let after_alloc = w_nlabel();
+  let conv_fail = w_nlabel();
+  let mmap_fail = w_nlabel();
   let no_args = w_nlabel();
+  // Canonical argc/argv start empty; a parser or mmap failure leaves them empty.
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0); // xor rax,rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
+  w_add_patch(len(em), 2, g_argc_off); e32(ref em, 0);
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
+  w_add_patch(len(em), 2, g_argv_off); e32(ref em, 0);
   // GetCommandLineW(); CommandLineToArgvW(command, &argc).
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 48);
   w_call(ref em, 1004);
@@ -4166,73 +4177,83 @@ pub fn win_args(ref em: Buf) {
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 48);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   w_jcc(ref em, 0x84, no_args);
-  // r14 = wide argv, r15 = argc, r12 = index, rbx/r13 = UTF-8 buffer/cursor.
+  // r14 = wide argv, r15 = argc, r12 = index, rbx/r13 = argbuf/cursor,
+  // rbp = dynamically allocated char** pointer array.
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x35); // mov r14,[rip+wargv]
   w_add_patch(len(em), 2, w_wargv_off); e32(ref em, 0);
   eb(ref em, 0x4c); eb(ref em, 0x8b); eb(ref em, 0x3d); // mov r15,[rip+argc]
   w_add_patch(len(em), 2, w_argc_off); e32(ref em, 0);
-  w_lea(ref em, 0x48, 0x1d, w_argbuf_off);            // lea rbx,[rip+argbuf]
-  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xdd); // mov r13,rbx
-  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc4); // mov r12,1
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xf8); // mov rax,r15
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05); // publish full argc
+  w_add_patch(len(em), 2, g_argc_off); e32(ref em, 0);
+  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xff); eb(ref em, 1);
+  w_jcc(ref em, 0x8e, no_alloc);                        // argc <= 1: no array
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xfe); // mov rsi,r15
+  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe6); eb(ref em, 3); // rsi *= 8
+  eb(ref em, 0x31); eb(ref em, 0xff);                    // xor edi,edi
+  eb(ref em, 0xba); e32(ref em, 3);                      // mov edx,3
+  eb(ref em, 0x41); eb(ref em, 0xba); e32(ref em, 34);   // mov r10d, PRIVATE|ANON
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc0); e32(ref em, 0 - 1); // r8=-1
+  eb(ref em, 0x41); eb(ref em, 0xb9); e32(ref em, 1);    // r9d=1 standalone mmap
+  lower_movi(ref em, REG_ACC, SYS_MMAP, 0);
+  os_service(SYS_MMAP);
+  os_enter(ref em);
+  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
+  w_jcc(ref em, 0x88, mmap_fail);                        // js failure
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc5);  // mov rbp,rax
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x2d);  // publish argv array
+  w_add_patch(len(em), 2, g_argv_off); e32(ref em, 0);
+  w_jmp(ref em, after_alloc);
+  w_bind(ref em, mmap_fail);
+  eb(ref em, 0x48); eb(ref em, 0x31); eb(ref em, 0xc0);  // reset argc to 0 on OOM
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
+  w_add_patch(len(em), 2, g_argc_off); e32(ref em, 0);
+  w_jmp(ref em, no_args);
+  w_bind(ref em, no_alloc);
+  eb(ref em, 0x31); eb(ref em, 0xed);                    // xor ebp,ebp (argv=0)
+  w_bind(ref em, after_alloc);
+  w_lea(ref em, 0x48, 0x1d, w_argbuf_off);               // lea rbx,[rip+argbuf]
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xdd);  // mov r13,rbx
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc4);  // mov r12,1
   e32(ref em, 1);
   w_bind(ref em, loop_args);
-  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xfc); // cmp r12,r15
-  w_jcc(ref em, 0x8d, done_args);                       // jge: no more argv
-  eb(ref em, 0x49); eb(ref em, 0x83); eb(ref em, 0xfc); eb(ref em, 65);
-  w_jcc(ref em, 0x83, done_args);                       // cap at 64 user args
+  eb(ref em, 0x4d); eb(ref em, 0x39); eb(ref em, 0xfc);  // cmp r12,r15
+  w_jcc(ref em, 0x8d, done_args);                        // jge: no more argv
   // WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, cursor, remaining, NULL, NULL)
-  eb(ref em, 0xb9); e32(ref em, CP_UTF8);               // mov ecx,65001
-  eb(ref em, 0x31); eb(ref em, 0xd2);                   // xor edx,edx
+  eb(ref em, 0xb9); e32(ref em, CP_UTF8);                // mov ecx,65001
+  eb(ref em, 0x31); eb(ref em, 0xd2);                    // xor edx,edx
   eb(ref em, 0x4b); eb(ref em, 0x8b); eb(ref em, 0x04); eb(ref em, 0xe6); // rax=[r14+r12*8]
-  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0); // mov r8,rax
-  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1); // r9=-1
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc0);  // mov r8,rax
+  eb(ref em, 0x49); eb(ref em, 0xc7); eb(ref em, 0xc1);  // r9=-1
   e32(ref em, 0 - 1);
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xec); eb(ref em, 64);
   eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x6c); eb(ref em, 0x24); eb(ref em, 0x20); // arg5 cursor
   eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x83); e32(ref em, W_ARGBUF_BYTES); // rax=end
-  eb(ref em, 0x4c); eb(ref em, 0x29); eb(ref em, 0xe8); // rax-=cursor
+  eb(ref em, 0x4c); eb(ref em, 0x29); eb(ref em, 0xe8);  // rax-=cursor
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x28); // arg6 capacity
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x30); e32(ref em, 0);
   eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 0x38); e32(ref em, 0);
   w_call(ref em, 1005);
   eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc4); eb(ref em, 64);
   eb(ref em, 0x85); eb(ref em, 0xc0);
-  w_jcc(ref em, 0x8e, done_args);                       // conversion failure -> stop
-  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc2); // r10=bytes including NUL
-  // rdi = descriptor[i-1], ptr/len; elem[i-1] = descriptor.
-  eb(ref em, 0x4b); eb(ref em, 0x8d); eb(ref em, 0x04); eb(ref em, 0xa4); // rax=i*5
-  eb(ref em, 0x48); eb(ref em, 0xc1); eb(ref em, 0xe0); eb(ref em, 3); // *8
-  w_lea(ref em, 0x48, 0x3d, g_sdesc_off);               // lea rdi,[rip+sdesc]
-  eb(ref em, 0x48); eb(ref em, 0x01); eb(ref em, 0xc7); // + i*40
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xef); eb(ref em, 40); // -40
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x2f); // descriptor.ptr=cursor
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xd2); // rdx=bytes
-  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xca); // len=bytes-1
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x57); eb(ref em, 8);
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0); // rax=i
-  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc8); // rax=i-1
-  w_lea(ref em, 0x48, 0x0d, g_elem_off);                // lea rcx,[rip+elem]
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x3c); eb(ref em, 0xc1); // elem[i-1]=rdi
-  eb(ref em, 0x4d); eb(ref em, 0x01); eb(ref em, 0xd5); // cursor+=bytes
-  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc4); // i++
+  w_jcc(ref em, 0x8e, conv_fail);                        // conversion failure -> stop
+  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0xc2);  // r10=bytes including NUL
+  // arr[i] = cursor (UTF-8 bytes in argbuf); cursor += bytes; i++.
+  eb(ref em, 0x4e); eb(ref em, 0x89); eb(ref em, 0x6c);  // mov [rbp+r12*8],r13
+  eb(ref em, 0xe5); eb(ref em, 0x00);
+  eb(ref em, 0x4d); eb(ref em, 0x01); eb(ref em, 0xd5);  // add r13,r10 (cursor+=bytes)
+  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc4);  // inc r12
   w_jmp(ref em, loop_args);
+  w_bind(ref em, conv_fail);
+  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0);  // mov rax,r12 (successful prefix)
+  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
+  w_add_patch(len(em), 2, g_argc_off); e32(ref em, 0);
   w_bind(ref em, done_args);
-  // List descriptor points at its element words; length is min(argc-1,64).
-  w_lea(ref em, 0x48, 0x05, g_elem_off - 8);             // rax=&elem[-1]
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
-  w_add_patch(len(em), 2, g_ldesc_off - 8); e32(ref em, 0);
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0xe0); // rax=i
-  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc8); // i-1
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf8); eb(ref em, 64);
-  w_jcc(ref em, 0x8e, no_args);                        // length <= 64
-  eb(ref em, 0xb8); e32(ref em, 64);                   // clamp to 64
-  w_bind(ref em, no_args);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x05);
-  w_add_patch(len(em), 2, g_ldesc_off); e32(ref em, 0);
   // Release CommandLineToArgvW's temporary array.
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);
   w_add_patch(len(em), 2, w_wargv_off); e32(ref em, 0);
   w_call(ref em, 1006);
+  w_bind(ref em, no_args);
 }
 
 // Windows keeps gs at the TEB. The executable and created threads use a full

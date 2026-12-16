@@ -57,7 +57,7 @@ Estado original que bloqueava a trilha (2026-12-06):
 | Item | Estado |
 |---|---|
 | shebang no lexer | `compiler/lexer.sd` pula a linha 1; diagnósticos mantêm a linha real |
-| `args()` | 64 elementos; loop na entrada (POSIX) e decodificador Windows; testado 0/6/64 e espaços |
+| `args()` | sem cap fixo (cache dinâmico de descritores); POSIX e decodificador Windows; testado 0/6/70 e espaços |
 | `seed run FILE.sd` | `tools/seed/seed_run.sd` no POSIX, também no dispatcher e no wrapper instalado |
 | `seed FILE.sd` | executa pelo cache; `-o OUT` mantém a compilação |
 | cache | `<cache>/seed/bin/scripts`, nome por conteúdo, índice `.meta`, hit por `stat`, `touch` sem recompilar, TTL ocioso, lock |
@@ -241,7 +241,7 @@ Entregáveis:
 
 1. lexer aceita shebang;
 2. `seed run arquivo.sd [args]` compila e executa;
-3. `args()` completo (64);
+3. `args()` completo (sem cap fixo);
 4. `read_line()`/`env()`/`eprintln` mínimos;
 5. shebang `#!/usr/bin/env seed` validado;
 6. testes: `tests/scripting/` (21 checks no Linux).
@@ -407,7 +407,7 @@ $env:SEEDC_BIN = "$PWD\.build\seedc.exe"
 
 1. `./script.sd` com shebang funciona em Linux e macOS; `sdrun` funciona no
    Windows.
-2. `args()` aceita pelo menos 64 argumentos; 0/1/8/64 testados.
+2. `args()` sem cap fixo (limitado pelo SO); 0/1/8/70 testados.
 3. stdin, env, cwd, stdout/stderr e exit code funcionam nos três.
 4. Imports relativos e `seed-libs` opcional funcionam; erros apontam a linha
    correta com shebang.

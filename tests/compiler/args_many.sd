@@ -1,0 +1,7 @@
+// args_many.sd — args() has no fixed 64-element cap; the gate runs it with
+// 100 arguments and checks the count and the last element.
+fn main() {
+  let a = args();
+  print(len(a));
+  print(a[len(a) - 1]);
+}

@@ -139,6 +139,13 @@ in_adopt && /lower_st8\(ref em, REG_IDX, REG_ACC, ptr_off\);/ && mutant == "adop
     next
 }
 in_adopt && /^}/ { move_event(14, 0); adopt_return++ }
+/^pub fn emit_rt_args_init\(/ { in_args_init = 1 }
+in_args_init && /cache base\)/ {
+    print
+    print "  lower_mov(ref em, REG_ARG0, REG_LIVE);"
+    trap_event(23)
+    next
+}
 /^pub fn emit_rt_mem_hold\(/ { in_hold = 1 }
 in_hold && /lower_call\(ref em, ref patches, g_rt_mem_size\);/ {
     trap_event(5)
@@ -214,7 +221,7 @@ in_block_free && !bf_started && /\) \{/ {
     next
 }
 { print }
-/^}/ { in_alloc = 0; in_base = 0; in_release = 0; in_hold = 0; in_copy = 0; in_transfer = 0; in_adopt = 0; in_string_owner = 0; in_map_replace = 0; in_scan = 0; in_block_alloc = 0; in_block_free = 0; bf_started = 0 }
+/^}/ { in_alloc = 0; in_base = 0; in_release = 0; in_hold = 0; in_copy = 0; in_transfer = 0; in_adopt = 0; in_string_owner = 0; in_map_replace = 0; in_scan = 0; in_block_alloc = 0; in_block_free = 0; bf_started = 0; in_args_init = 0 }
 END {
     if (unit == "runtime" && (enter != 1 || returned != 1 || string_enter != 1 || string_return != 1)) exit 1
     if (unit == "runtime" && (scan_enter != 1 || scan_exit != 1)) exit 1

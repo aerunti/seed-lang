@@ -1250,8 +1250,10 @@ R1 and arena/COW accounting in R5.5.
 
 `args() -> List[string]` and `read_line()` are std functions, not builtins of the
 core; they enter after R1, when `List` exists. They do not count in the budget.
-In the prototype, `args()` already exists (it is what gives input to `seedc-mini` in R7);
-`read_line()` remains absent.
+`args()` returns a fresh owned `List[string]` containing `argv[1..]` per call;
+its length is bounded only by the host's argument/command-line limit, not by a
+language cap. On bare metal there is no process argv, so the list is empty.
+`read_line()` reads one line from stdin.
 
 ### 7.5 Std containers (R1)
 

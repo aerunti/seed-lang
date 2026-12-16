@@ -1,7 +1,7 @@
 :
 movi acc : 158
 main:
-jae @L43
+jae @L37
 push fp
 mov fp, sp
 frame 32768
@@ -47,63 +47,63 @@ st [fp + -96], acc
 lea idx, [fp + -88]
 ld acc, [idx + 0]
 mov arg0, acc
-call @L7
+call @L1
 movi acc : 1
 movi arg0 : 1
 arithi mul : 3
 mov arg0, acc
-call @L7
+call @L1
 movi acc : 1
 movi arg0 : 1
 pow2 div : 2
 mov arg0, acc
-call @L7
+call @L1
 movi acc : 1
 movi arg0 : 1
 pow2 mod : 4
 mov arg0, acc
-call @L7
+call @L1
 movi acc : 1
 movi arg0 : 1
 movi acc : 10
 mov div, acc
 cmp gt, rax, rbx
-jle @L69
+jle @L63
 movi acc : 1
 mov arg0, acc
-call @L7
+call @L1
 movi acc : 1
 movi arg0 : 1
 push acc
 push acc
 ld arg0, [fp + -128]
 ld arg1, [fp + -136]
-call @L40
+call @L34
 pop acc
 pop acc
 movi acc : 2
 mov arg0, acc
-call @L7
+call @L1
 movi acc : 1
 movi arg0 : 1
 push acc
 push acc
 ld arg0, [fp + -128]
 ld arg1, [fp + -136]
-call @L40
+call @L34
 pop acc
 pop acc
 movi acc : 0
-jl @L79
+jl @L73
 mov arg0, acc
-call @L7
+call @L1
 movi acc : 1
 movi arg0 : 1
 push acc
 push acc
 ld arg0, [fp + -8]
 ld arg1, [fp + -16]
-call @L40
+call @L34
 pop acc
 pop acc
 mov sp, fp
@@ -111,61 +111,61 @@ pop fp
 movi acc : 9
 push acc
 push dx
-jg @L136
-jle @L137
+jg @L130
+jle @L131
 pop dx
 pop acc
-jne @L141
+jne @L135
 movi acc : 1
 ld acc, [arg0 + 0]
-jb @L138
-je @L139
-je @L140
+jb @L132
+je @L133
+je @L134
 ld idx, [acc + 0]
 mov acc, idx
-call @L18
+call @L12
 mov arg0, acc
-je @L142
+je @L136
 push acc
-je @L144
-je @L145
+je @L138
+je @L139
 ld acc, [arg0 + -8]
 ld acc, [arg0 + 0]
 movi acc : 0
-je @L143
+je @L137
 push arg0
 mov arg0, acc
-call @L31
+call @L25
 pop arg0
 pop acc
-call @L18
+call @L12
 mov arg0, acc
 push arg1
 push arg0
-call @L37
+call @L31
 pop idx
 pop arg1
 mov arg0, acc
 ld acc, [arg1 + 0]
-je @L147
-je @L148
-je @L149
+je @L141
+je @L142
+je @L143
 movi acc : 2
-call @L21
-js @L152
-jle @L154
+call @L15
+js @L146
+jle @L148
 movi acc : 1
-jle @L155
+jle @L149
 ld acc, [arg0 + 0]
-js @L156
+js @L150
 push acc
 push arg0
-call @L17
+call @L11
 pop arg0
 pop acc
 mov arg0, acc
 movi acc : 3
-call @L24
-js @L157
-call @L8
+call @L18
+js @L151
+call @L2
 movi acc : 9

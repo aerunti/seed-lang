@@ -89,32 +89,25 @@ pub fn compile(src: string, out_path: string) {
   }
   // The stack floor is per-thread at gs:8, not in the arena desk.
   g_argv_off = len(data);
-  // These were hand-maintained absolute offsets (32/64/136) that happened to match
-  // the layout; adding one word in front of them silently broke argv and the
-  // entry stub's zeroing. They are derived now, so the layout can move.
-  g_elem_off = g_argv_off + 8;      // 64 argv element pointers (512 B)
-  g_sdesc_off = g_elem_off + 64 * 8; // 64 string descriptors (2560 B)
-  g_ldesc_off = g_sdesc_off + 64 * STR_DESC_BYTES + 8; // gap for list data pointer at -8
   z = 0;
-  while z < g_ldesc_off - g_argv_off + 16 {
-    // argv string owner_base fields stay zero; the 64 static descriptors
-    // (argv args[i] and panic messages) get category 1 (immortal).
-    let here = g_argv_off + z;
-    let cat = 0;
-    if here >= g_sdesc_off + 32 {
-      let rel = here - g_sdesc_off - 32;
-      if rel % STR_DESC_BYTES == 0 && rel / STR_DESC_BYTES < 64 {
-        cat = 1;
-      }
-    }
-    append_u8(ref data, u8(cat));
+  while z < 8 {
+    append_u8(ref data, 0);
+    z = z + 1;
+  }
+  // args() builds its descriptor cache lazily at entry (mmap, process lifetime)
+  // and stores the base here. There is no fixed argv table: the old 64-slot
+  // static block was the cap and also left only 104 bytes before HEAP_STATE_OFF.
+  g_argcache_off = len(data);
+  z = 0;
+  while z < 8 {
+    append_u8(ref data, 0);
     z = z + 1;
   }
   // B1: the two per-thread task pools. They live at a fixed offset from the desk
   // -- the main thread's desk is this image, a task's desk is its stub frame -- so
   // the offset must be settled before anything the source contributes lands here
-  // (literals, global Maps, the panic strings). Right after the descriptor block
-  // is the last point that is the same for every program: the guard is what says so.
+  // (literals, global Maps, the panic strings). Right after the static header is
+  // the last point that is the same for every program: the guard is what says so.
   if len(data) > HEAP_STATE_OFF {
     die("seedc: static desk header is " + str(len(data)) +
         " bytes, HEAP_STATE_OFF must be larger");
@@ -704,6 +697,14 @@ pub fn compile(src: string, out_path: string) {
     set(ref g_stub_label, get(ref g_spawn_list, stl), nlabel(ref labels));
     stl = stl + 1;
   }
+  g_use_args = 0;
+  g_rt_args = 0;
+  g_rt_args_init = 0;
+  if program_calls("args", ref nodes) == 1 {
+    g_use_args = 1;
+    g_rt_args_init = nlabel(ref labels);
+    g_rt_args = nlabel(ref labels);
+  }
   let em = Buf();
   emit_runtime_stub(ref em, ref patches, entry_main,
                     ref labels);
@@ -909,6 +910,12 @@ pub fn compile(src: string, out_path: string) {
   emit_rt_heap_slab(ref em, ref labels, ref patches);
   bindl(ref em, ref labels, g_rt_heap_exit);
   emit_rt_heap_exit(ref em, ref labels, ref patches);
+  if g_use_args == 1 {
+    bindl(ref em, ref labels, g_rt_args_init);
+    emit_rt_args_init(ref em, ref labels, ref patches);
+    bindl(ref em, ref labels, g_rt_args);
+    emit_rt_args(ref em, ref labels, ref patches);
+  }
   if cap_files() == 1 {
     bindl(ref em, ref labels, g_rt_write_file);
     emit_rt_write_file(ref em, ref labels, ref patches);
@@ -2727,73 +2734,9 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0d);      // mov [rip+argv],rcx
   let q2 = len(em); e32(ref em, 0); add_patch(ref patches, q2, 2, g_argv_off);
   }
-  // Build args() as a List[string] from the loader's argv[1..]. A loop keeps
-  // the contract at 64 elements instead of unrolling four copies; the cap is
-  // documented and matches the Windows decoder. List layout: data pointer at
-  // ldesc-8, length at ldesc, elements point at the static descriptors.
-  let arg_cap = 64;
-  let arg_zero = nlabel(ref labels);
-  let arg_store = nlabel(ref labels);
-  let arg_end = nlabel(ref labels);
-  let arg_loop = nlabel(ref labels);
-  let arg_str = nlabel(ref labels);
-  let arg_strdone = nlabel(ref labels);
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x0d);      // mov rcx,[rip+argc]
-  let a0 = len(em); e32(ref em, 0); add_patch(ref patches, a0, 2, g_argc_off);
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,1
-  eb(ref em, 0x01);
-  pjcc(ref em, ref patches, 0x86, arg_zero);                 // jbe arg_zero
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xe9);      // sub rcx,1
-  eb(ref em, 0x01);
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xf9);      // cmp rcx,64
-  eb(ref em, arg_cap);
-  pjcc(ref em, ref patches, 0x86, arg_store);                // jbe arg_store
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0xc1);      // mov rcx,64
-  e32(ref em, arg_cap);
-  pjmp(ref em, ref patches, arg_store);
-  bindl(ref em, ref labels, arg_zero);
-  eb(ref em, 0x31); eb(ref em, 0xc9);                        // xor ecx,ecx
-  bindl(ref em, ref labels, arg_store);
-  // The list may be empty, but its data pointer is always initialized.
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05);      // lea rax,[rip+ldesc-8]
-  let a1 = len(em); e32(ref em, 0); add_patch(ref patches, a1, 2, g_ldesc_off - 8);
-  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x0d);      // lea r9,[rip+elem-8]
-  let a2 = len(em); e32(ref em, 0); add_patch(ref patches, a2, 2, g_elem_off - 8);
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x08);      // mov [rax],r9
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x0d);      // mov [rip+ldesc],rcx
-  let a3 = len(em); e32(ref em, 0); add_patch(ref patches, a3, 2, g_ldesc_off);
-  eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);      // test rcx,rcx
-  pjcc(ref em, ref patches, 0x84, arg_end);                  // jz arg_end
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x35);      // mov rsi,[rip+argv]
-  let a4 = len(em); e32(ref em, 0); add_patch(ref patches, a4, 2, g_argv_off);
-  eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x3d);      // lea rdi,[rip+sdesc]
-  let a5 = len(em); e32(ref em, 0); add_patch(ref patches, a5, 2, g_sdesc_off);
-  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x05);      // lea r8,[rip+elem]
-  let a6 = len(em); e32(ref em, 0); add_patch(ref patches, a6, 2, g_elem_off);
-  eb(ref em, 0x31); eb(ref em, 0xd2);                        // xor edx,edx
-  bindl(ref em, ref labels, arg_loop);
-  eb(ref em, 0x48); eb(ref em, 0x39); eb(ref em, 0xca);      // cmp rdx,rcx
-  pjcc(ref em, ref patches, 0x83, arg_end);                  // jae arg_end
-  eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44);      // mov rax,[rsi+rdx*8+8]
-  eb(ref em, 0xd6); eb(ref em, 0x08);
-  eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0x07);      // mov [rdi],rax
-  eb(ref em, 0x4d); eb(ref em, 0x31); eb(ref em, 0xc9);      // xor r9,r9
-  bindl(ref em, ref labels, arg_str);
-  eb(ref em, 0x42); eb(ref em, 0x80); eb(ref em, 0x3c);      // cmp byte [rax+r9],0
-  eb(ref em, 0x08); eb(ref em, 0x00);
-  pjcc(ref em, ref patches, 0x84, arg_strdone);              // je arg_strdone
-  eb(ref em, 0x49); eb(ref em, 0xff); eb(ref em, 0xc1);      // inc r9
-  pjmp(ref em, ref patches, arg_str);
-  bindl(ref em, ref labels, arg_strdone);
-  eb(ref em, 0x4c); eb(ref em, 0x89); eb(ref em, 0x4f);      // mov [rdi+8],r9
-  eb(ref em, 0x08);
-  eb(ref em, 0x49); eb(ref em, 0x89); eb(ref em, 0x3c);      // mov [r8+rdx*8],rdi
-  eb(ref em, 0xd0);
-  eb(ref em, 0x48); eb(ref em, 0x83); eb(ref em, 0xc7);      // add rdi,40
-  eb(ref em, 0x28);
-  eb(ref em, 0x48); eb(ref em, 0xff); eb(ref em, 0xc2);      // inc rdx
-  pjmp(ref em, ref patches, arg_loop);
-  bindl(ref em, ref labels, arg_end);
+  }
+  if g_use_args == 1 && g_bare == 0 {
+    pcall(ref em, ref patches, g_rt_args_init);              // build args() cache once
   }
   if g_needs_mmio == 1 && g_macos_arm64 == 0 {
     // Boot-time fixed window [0x1000,0x5000) for unsafe peek/poke.

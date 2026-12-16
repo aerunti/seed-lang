@@ -785,12 +785,32 @@ fn main() {
     let acmd = "cd " + q(G_TMP) + " && " + q(G_TMP + "/ar.elf") + " " +
                q(G_TMP + "/arg.txt") + " 2>/dev/null";
     let aout = replace_all(cap_sh(acmd), "\n", " ");
-    if aout != "args 1 3 97 " {
+    if aout != "args 1 3 97 2 1 " {
       fail("args: output '" + aout + "'");
     }
   } else {
     fail("args: compile");
     print(read_or_empty(G_TMP + "/ar.err"));
+  }
+  if compile_dispatch(G_ROOT + "/tests/compiler/args_many.sd",
+                      G_TMP + "/am.elf", G_TMP + "/am.err") == 0 {
+    chmod_xp(G_TMP + "/am.elf");
+    let many_args = "";
+    let mi = 1;
+    while mi <= 100 {
+      if mi > 1 { many_args = many_args + " "; }
+      many_args = many_args + str(mi);
+      mi = mi + 1;
+    }
+    let amcmd = "cd " + q(G_TMP) + " && " + q(G_TMP + "/am.elf") + " " +
+                many_args + " 2>/dev/null";
+    let amout = replace_all(cap_sh(amcmd), "\n", " ");
+    if amout != "100 100 " {
+      fail("args_many: output '" + amout + "'");
+    }
+  } else {
+    fail("args_many: compile");
+    print(read_or_empty(G_TMP + "/am.err"));
   }
 
   // bytes: write_file payload

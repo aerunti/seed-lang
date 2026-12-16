@@ -682,19 +682,6 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
                     ref labels, ref patches, ref flabels, rt, ref next_slot);
       return;
     }
-    if av.kind == N_CALL && av.name == "args" {
-      push(ref g_list_names, node.name);
-      push(ref g_list_types, "List[string]");
-      let slot = next_slot;
-      slot_bump(ref next_slot, 1);
-      set(ref slots, node.name, (6144 + slot) * TAG_SCALE + TAG_LIST);
-      set(ref g_ltag, node.name, TAG_STR);
-      set(ref g_lel, node.name, 1);
-      eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05);  // lea rax,[rip+ldesc]
-      let g6 = len(em); e32(ref em, 0); add_patch(ref patches, g6, 2, g_ldesc_off);
-      store_slot(ref em, slot * TAG_SCALE);
-      return;
-    }
     if av.kind == N_CALL && av.name == "open" {
       if len(av.kids) != 2 || av.ival != 0 {
         die("seedc: open expects two arguments");
@@ -1958,18 +1945,9 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
           }
           emit_return_transfer(ref em, ref patches, transferred, kind);
         } else if rvn.kind == N_CALL {
-          if rvn.name == "args" {
-            let enc = next_slot * TAG_SCALE + TAG_LIST;
-            slot_bump(ref next_slot, 2);
-            if next_slot > MAX_SLOTS { die("seedc: return copy does not fit in the frame"); }
-            emit_list_store(ref em, rv, ref nodes, ref slots, ref patches,
-                             ref labels, ref flabels, rt, ref next_slot, enc);
-            emit_return_transfer(ref em, ref patches, enc, kind);
-          } else {
-            emit_expr(ref em, rv, ref nodes, ref slots, ref labels,
-                      ref patches, ref flabels, rt, ref next_slot);
-            mem_temp_forget(rv);
-          }
+          emit_expr(ref em, rv, ref nodes, ref slots, ref labels,
+                    ref patches, ref flabels, rt, ref next_slot);
+          mem_temp_forget(rv);
         } else {
           if expected == TAG_BYTES { die("seedc: bytes return form not covered"); }
           die("seedc: List return form not covered");

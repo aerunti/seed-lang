@@ -113,7 +113,8 @@ pub fn emit_expr(ref em: Buf, id: int, ref nodes: List[Node],
     lea_rax_disp(ref em, slot_addr(enc));
   }
   if (tag == TAG_BYTES || tag == TAG_LIST) &&
-     ((node.kind == N_CALL && has(ref g_farity, node.name)) || node.kind == N_TRY) {
+     ((node.kind == N_CALL &&
+       (has(ref g_farity, node.name) || node.name == "args")) || node.kind == N_TRY) {
     let enc = next_slot * TAG_SCALE + tag;
     slot_bump(ref next_slot, 3);
     if next_slot > MAX_SLOTS { die("seedc: return temporary does not fit in the frame"); }
@@ -3141,8 +3142,7 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     return;
   }
   if node.name == "args" && n == 0 {
-    eb(ref em, 0x48); eb(ref em, 0x8d); eb(ref em, 0x05);    // lea rax,[rip+ldesc]
-    let g1 = len(em); e32(ref em, 0); add_patch(ref patches, g1, 2, g_ldesc_off);
+    lower_call(ref em, ref patches, g_rt_args);
     return;
   }
   if node.name == "append_bytes" && n == 2 {
