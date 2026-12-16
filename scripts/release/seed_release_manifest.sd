@@ -567,11 +567,11 @@ fn main() {
   let text = "";
   let mj = 0;
   while mj < len(ml) {
-    if mj > 0 { text = text + "\r\n"; }
+    if mj > 0 { text = text + "\n"; }
     text = text + get(ref ml, mj);
     mj = mj + 1;
   }
-  text = text + "\r\n";
+  text = text + "\n";
   let manifest_path = dist + "/release.json";
   write_file(manifest_path, text);
 
@@ -579,12 +579,12 @@ fn main() {
   let sums = "";
   let sj = 0;
   while sj < len(order) {
-    if sj > 0 { sums = sums + "\r\n"; }
+    if sj > 0 { sums = sums + "\n"; }
     sums = sums + get(ref a_hashes, get(ref order, sj)) + "  " +
            get(ref a_archives, get(ref order, sj));
     sj = sj + 1;
   }
-  sums = sums + "\r\n";
+  sums = sums + "\n";
   write_file(sums_path, sums);
 
   print("release-manifest: " + version + " (" + commit + ")");
