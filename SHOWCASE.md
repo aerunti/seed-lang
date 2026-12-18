@@ -25,6 +25,7 @@ language is an alpha; see [`ROADMAP.md`](ROADMAP.md) and
 | **Seed toolchain** | this repository | A self-hosted compiler (written in Seed), a C11 bootstrap, the runtime, the spec and the target `std` modules. |
 | **seed-libs** | [`aerunti/seed-libs`](https://github.com/aerunti/seed-libs) | The ordinary library set: HTTP/HTTPS, JSON, SQL drivers, crypto, TLS, JWT, X.509, text, fs, CLI, markdown, i18n, ... |
 | **DBMesh** | [`aerunti/dbmesh`](https://github.com/aerunti/dbmesh) | A federated data mesh: provider/consumer over SQLite, PostgreSQL, MySQL and MariaDB, with offline writes, grants, outbox, registry, edge, federation and a pg-api-shaped SQL CRUD surface. |
+| **nib** | [`aerunti/nib`](https://github.com/aerunti/nib) | A small cross-platform nano-like terminal editor built on the Seed TUI stack: toggleable filesystem sidebar with new/rename/delete, live search, replace-all, Save As, undo/redo, bracket paste, dirty guards, terminal restoration and pure-Seed installers. |
 | **Seed website** | workspace `site/` | `seed-lang.com` served in pure Seed: HTTP server, Markdown rendering, templates, i18n and static assets. |
 | **sortfield** | [`seed-libs`](https://github.com/aerunti/seed-libs) `sortfield.sd` | A small CLI text tool with recoverable errors and a package layout that stays inside the tree. |
 | **Examples / corpus** | `examples/`, `tests/` | The reference programs and the compiler/runtime corpus used by the gates. |
@@ -146,6 +147,42 @@ EOF
 The full matrix (registration, federation, grants, offline writes, SQL CRUD,
 mTLS, edge) is documented in the repository's `USAGE.md`, and every feature has
 an E2E suite under `tests/` that runs on Linux, Windows and macOS arm64.
+
+---
+
+## nib
+
+[nib](https://github.com/aerunti/nib) (formerly seed-editor) is a small
+nano-like full-screen terminal editor and the real consumer of the Seed TUI
+stack (`pty`, `tui_input`, `tui_surface`, `tui_layout`, `tui_core`, `tui_widgets`,
+`tui_test` and `vtbuf`). It has line-numbered rendering, `Shift` selection,
+internal copy/paste, bracketed terminal paste, word and document navigation,
+UTF-8 text entry, resize handling, explicit save and terminal restoration on
+exit and caught signals. `Ctrl-T` opens a lazily loaded left filesystem sidebar
+(`fs_list`/`stat`, folders first, expand/collapse, ascend, open file); in it
+`n` creates a file, `m` a folder, `r` renames and `d` deletes a file or empty
+folder after confirmation. `Ctrl-W` is live incremental search with
+next/previous (`Ctrl-N`/`Ctrl-P`), `Ctrl-R` replaces all, `Ctrl-O` is Save As,
+`Ctrl-Z`/`Ctrl-Y` undo/redo, and dirty quit/open use Save/Discard/Cancel
+prompts. Saves preserve LF/CRLF and trailing-newline state; NUL files are
+refused as binary. Release `v0.6.0` ships Linux, macOS and Windows binaries
+plus pure-Seed installers (`tools/install.sd`).
+
+```sh
+git clone https://github.com/aerunti/nib.git nib
+# inside a Seed workspace with sibling seed-lang and seed-libs checkouts:
+cd nib
+../../seed-lang/.build/seedc src/main.sd build/nib
+./build/nib notes.txt
+# or install the latest release:
+../../seed-lang/.build/seedc tools/install.sd build/nib-install && ./build/nib-install
+```
+
+`tests/editor_test.sd` exercises the editing model deterministically,
+`tests/pty_test.py` drives the real binary through a PTY (save, terminal
+restore, `SIGTERM`/`SIGABRT`, sidebar flow), `tests/conpty_test.py` covers the
+same sidebar flow on Windows ConPTY, and `tests/install_test.sh` covers the
+offline installer flow.
 
 ---
 
