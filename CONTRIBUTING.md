@@ -163,3 +163,16 @@ Open an issue for a bug or a concrete proposal. For a design question, include
 the consumer, the concept cost, the platforms affected and the tests you expect.
 A question without a consumer is still welcome, but it may be recorded as an
 open question rather than accepted as a slice.
+
+## Scripting standard: Seed, not `.sh`/`.py`
+
+This repository follows the workspace standard in `../AGENTS.md` and
+`../COLLABORATING.md`: **avoid `.sh` and `.py` scripts**. Write tools,
+fixtures and test glue as Seed `.sd` scripts using `seed`/`seedc` and
+`seed-libs` (`process`, `fs`, `text`, `json`, `testkit`, ...). Do not add new
+`.sh`/`.py` files; convert existing ones when touching them and update all
+callers and documentation. Only `seed-lang/tools/install.sh` is a bootstrap
+exception; legacy `seed-bench/devtime/` scratch is outside the migration.
+Rationale: portability across supported targets and exercising Seed itself in
+more real scenarios. Avoid replacing scripts with wrappers around `/bin/sh -c`
+or `python3 -c`; use argv-structured `process` APIs.

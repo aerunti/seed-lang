@@ -1,0 +1,214 @@
+import "std.os";
+// seed_sysreq_win.sd — Windows authorization gate for project system_requires.
+//
+// Builds seed_project from source, then verifies:
+//   - a present fake UCRT64 DLL passes pkg verify and is added to project PATH;
+//   - a missing DLL with SEED_INSTALL_DEPS=no fails;
+//   - a missing DLL with SEED_INSTALL_DEPS=ask prompts and fails on "n".
+//
+//   seed_sysreq_win
+//
+// Env: SEED_ROOT (default "."), SEEDC_BIN (default <root>/.build/seedc.exe).
+import "../../tools/seed/vendor/process.sd";
+
+let G_ROOT = ".";
+let G_TMP = "";
+let G_SEEDC = "";
+let G_PROJECT = "";
+let G_RUNS = 0;
+
+fn trim(s: string) -> string {
+  let a = 0;
+  while a < len(s) && (byte_at(s, a) == 32 || byte_at(s, a) == 9 ||
+                       byte_at(s, a) == 10 || byte_at(s, a) == 13) {
+    a = a + 1;
+  }
+  let b = len(s);
+  while b > a && (byte_at(s, b - 1) == 32 || byte_at(s, b - 1) == 9 ||
+                  byte_at(s, b - 1) == 10 || byte_at(s, b - 1) == 13) {
+    b = b - 1;
+  }
+  return s[a .. b];
+}
+
+fn slash(p: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(p) {
+    if byte_at(p, i) == 92 { out = out + "/"; }
+    else { out = out + p[i .. i + 1]; }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn backslash(p: string) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(p) {
+    if byte_at(p, i) == 47 { out = out + "\\"; }
+    else { out = out + p[i .. i + 1]; }
+    i = i + 1;
+  }
+  return out;
+}
+
+fn contains(s: string, p: string) -> bool {
+  let i = 0;
+  while i + len(p) <= len(s) {
+    let j = 0;
+    while j < len(p) && byte_at(s, i + j) == byte_at(p, j) { j = j + 1; }
+    if j == len(p) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn mkdir_p(path: string) {
+  let p = slash(path);
+  let parts = List[string]();
+  let start = 0;
+  let i = 0;
+  while i < len(p) {
+    if byte_at(p, i) == 47 {
+      push(ref parts, p[start .. i]);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  push(ref parts, p[start .. len(p)]);
+  let cum = "";
+  let j = 0;
+  while j < len(parts) {
+    let part = get(ref parts, j);
+    if len(part) > 0 {
+      if len(cum) == 0 { cum = part; }
+      else { cum = cum + "/" + part; }
+      mkdir(cum);
+    }
+    j = j + 1;
+  }
+}
+
+fn remove_tree(path: string) {
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, "rmdir /s /q \"" + backslash(path) + "\" >nul 2>nul");
+  process_run(a);
+}
+
+fn read_or_empty(path: string) -> string {
+  if !file_exists(path) { return ""; }
+  return read_file(path);
+}
+
+fn fail(msg: string) {
+  eprintln("FAIL: " + msg);
+  remove_tree(G_TMP);
+  exit(1);
+}
+
+fn check(name: string, cond: bool, detail: string) {
+  if !cond { fail(name + ": " + detail); }
+  print("ok: " + name);
+}
+
+// Runs G_PROJECT under a controlled env; returns exit code and captures
+// combined output in G_TMP + "/out.txt".
+fn run_project(extra_env: string, args: string, stdin_file: string) -> int {
+  G_RUNS = G_RUNS + 1;
+  let outf = G_TMP + "/out-" + str(G_RUNS) + ".txt";
+  let line = "set \"SEED_ROOT=" + backslash(G_ROOT) + "\"&" +
+    "set \"SEEDC_BIN=" + backslash(G_SEEDC) + "\"&" +
+    "set \"SEED_PROJECT_CACHE=" + backslash(G_TMP + "/cache") + "\"&" +
+    "set \"PATH=C:\\msys64\\usr\\bin;C:\\Windows\\System32;C:\\Windows\"&" +
+    extra_env + "\"" + backslash(G_PROJECT) + "\" " + args;
+  if len(stdin_file) > 0 {
+    line = line + " < \"" + backslash(stdin_file) + "\"";
+  }
+  line = line + " >\"" + backslash(outf) + "\" 2>&1";
+  let a = List[string]();
+  push(ref a, "cmd");
+  push(ref a, "/c");
+  push(ref a, line);
+  return process_run_timeout(a, 120000);
+}
+
+fn last_output() -> string {
+  return read_or_empty(G_TMP + "/out-" + str(G_RUNS) + ".txt");
+}
+
+fn main() {
+  if env("OS") != "Windows_NT" {
+    eprintln("seed_sysreq_win: Windows only");
+    exit(2);
+  }
+  let root_env = env("SEED_ROOT");
+  if len(root_env) > 0 { G_ROOT = slash(root_env); }
+  G_SEEDC = env("SEEDC_BIN");
+  if len(G_SEEDC) == 0 { G_SEEDC = G_ROOT + "/.build/seedc.exe"; }
+  let base = env("TEMP");
+  if len(base) == 0 { base = "."; }
+  G_TMP = slash(base) + "/seed-sysreq-" + str(clock_epoch_ms()) + "-" +
+          str(clock_monotonic_ms());
+  mkdir_p(G_TMP);
+  G_PROJECT = G_TMP + "/seed_project.exe";
+
+  let build = List[string]();
+  push(ref build, G_SEEDC);
+  push(ref build, G_ROOT + "/tools/seed/seed_project.sd");
+  push(ref build, G_PROJECT);
+  push(ref build, "windows");
+  if proc_run(build) != 0 || !file_exists(G_PROJECT) {
+    fail("seed_project build failed");
+  }
+
+  let proj = G_TMP + "/proj";
+  mkdir_p(proj + "/src");
+  write_file(proj + "/seed.toml",
+    "[package]\nname = \"sysreq_proj\"\nversion = \"0.1.0\"\n" +
+    "kind = \"bin\"\nsystem_requires = [\"libsodium.so.23\"]\n\n" +
+    "[dependencies]\n");
+  write_file(proj + "/seed.lock",
+    "{\n  \"package\": {\"name\": \"sysreq_proj\", \"version\": \"0.1.0\"},\n" +
+    "  \"dependencies\": {}\n}\n");
+  write_file(proj + "/src/main.sd",
+    "fn main() { print(\"PATH=\" + env(\"PATH\")); }\n");
+
+  let fake = G_TMP + "/fake_msys2";
+  mkdir_p(fake + "/ucrt64/bin");
+  write_file(fake + "/ucrt64/bin/libsodium.dll", "stub");
+  let fake_env = "set \"MSYS2_ROOT=" + backslash(fake) + "\"&" +
+                 "set \"SEED_INSTALL_DEPS=no\"&";
+
+  let rc = run_project(fake_env, "pkg verify \"" + backslash(proj) + "\"", "");
+  check("present fake DLL verifies", rc == 0, str(rc) + ": " + last_output());
+
+  rc = run_project(fake_env, "run \"" + backslash(proj) + "\"", "");
+  let out = slash(last_output());
+  check("run adds UCRT64 to project PATH",
+    rc == 0 && contains(out, fake + "/ucrt64/bin"),
+    str(rc) + ": " + out);
+
+  let missing = G_TMP + "/missing_msys2";
+  let no_env = "set \"MSYS2_ROOT=" + backslash(missing) + "\"&" +
+               "set \"SEED_INSTALL_DEPS=no\"&";
+  rc = run_project(no_env, "pkg verify \"" + backslash(proj) + "\"", "");
+  check("missing DLL refused without authorization",
+    rc != 0 && contains(last_output(), "missing Windows DLLs"),
+    str(rc) + ": " + last_output());
+
+  let ansin = G_TMP + "/n.txt";
+  write_file(ansin, "n\n");
+  let ask_env = "set \"MSYS2_ROOT=" + backslash(missing) + "\"&" +
+                "set \"SEED_INSTALL_DEPS=ask\"&";
+  rc = run_project(ask_env, "pkg verify \"" + backslash(proj) + "\"", ansin);
+  let ask_out = last_output();
+  check("authorization prompt declines on n",
+    rc != 0 && contains(ask_out, "Install/download these dependencies now?"),
+    str(rc) + ": " + ask_out);
+
+  print("seed_sysreq_win: ok");
+  remove_tree(G_TMP);
+}

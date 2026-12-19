@@ -3,6 +3,7 @@
 fn par_file_builtin(n: string) -> bool {
   return n == "write_file" || n == "read_file" || n == "open" ||
     n == "try_read_file_beneath" || n == "close" || n == "write" || n == "is_open" ||
+    n == "read" || n == "pid" ||
     n == "net_try_write" || n == "net_set_timeout" ||
     n == "net_wait_readable" || n == "net_dup" || n == "net_accept_wait" ||
     n == "net_accept_wait_signal" ||

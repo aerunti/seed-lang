@@ -179,9 +179,9 @@ cd nib
 ```
 
 `tests/editor_test.sd` exercises the editing model deterministically,
-`tests/pty_test.py` drives the real binary through a PTY (save, terminal
-restore, `SIGTERM`/`SIGABRT`, sidebar flow), `tests/conpty_test.py` covers the
-same sidebar flow on Windows ConPTY, and `tests/install_test.sh` covers the
+`tests/pty_test.sd` drives the real binary through a PTY (save, terminal
+restore, `SIGTERM`/`SIGABRT`, sidebar flow), `tests/conpty_test.sd` covers the
+same sidebar flow on Windows ConPTY, and `tests/install_test.sd` covers the
 offline installer flow.
 
 ---

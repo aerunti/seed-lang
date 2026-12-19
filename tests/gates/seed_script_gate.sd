@@ -169,9 +169,8 @@ fn allowed_py_lang() -> List[string] {
 
 fn allowed_sh_libs() -> List[string] {
   let xs = List[string]();
-  // Postgres integration harness: needs a live server, documented in
-  // web_auth/README.md (PostgreSQL adapters section).
-  push(ref xs, "web_auth/tests/run-postgres-integration.sh");
+  // Postgres integration harness and the PTY password probe are now Seed
+  // scripts (run-postgres-integration.sd, pty_probe.sd); no shell exceptions.
   return xs;
 }
 
@@ -182,9 +181,6 @@ fn allowed_ps1_libs() -> List[string] {
 
 fn allowed_py_libs() -> List[string] {
   let xs = List[string]();
-  // term's no-echo password gate needs a real PTY, which Seed does not
-  // expose; the probe is documented in term/README.md.
-  push(ref xs, "term/tests/pty_probe.py");
   return xs;
 }
 

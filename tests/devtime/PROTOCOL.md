@@ -22,6 +22,16 @@ no ciclo, mas são medidas separadamente para explicar o resultado.
 7. Ao final, rode `.build/seed_devtime measure <LANG>` e registre os números.
 8. Preencha uma seção nova em `RESULTS.md`.
 
+## Requisito específico do Seed
+
+Para a linguagem Seed, `spec/ENVIRONMENT.md` exige o uso do framework
+`seed-web` fornecido (`seed-apps/seed-web`, disponibilizado no toolchain da
+execução): a implementação deve importar e chamar APIs do framework no fluxo
+do binário, não apenas herdá-lo como dependência morta. A sessão Seed deve
+ler e seguir a skill `spec/seed_web.md` (`seed-apps/seed-web/seed_web.md`),
+que resume imports, APIs e armadilhas conhecidas. O prompt continua idêntico
+entre linguagens; a orientação fica em `ENVIRONMENT.md`.
+
 ## Prompt
 
 ```

@@ -132,6 +132,10 @@ fn main() {
   push(ref rels, "fs/src/fs.sd");
   push(ref rels, "toml/src/toml.sd");
   push(ref rels, "process/src/process.sd");
+  // The vendored tools do not call the new platform spawn API yet; keep the
+  // portable declarations beside process.sd so its import resolves without
+  // pulling platform FFI files (linux/macos target backends) into vendor/.
+  push(ref rels, "process/src/process_spawn.sd");
   push(ref rels, "cache/src/cache.sd");
   push(ref rels, "store/src/store.sd");
   push(ref rels, "project/src/project.sd");
@@ -142,6 +146,7 @@ fn main() {
   push(ref names, "fs.sd");
   push(ref names, "toml.sd");
   push(ref names, "process.sd");
+  push(ref names, "process_spawn.sd");
   push(ref names, "cache.sd");
   push(ref names, "store.sd");
   push(ref names, "project.sd");

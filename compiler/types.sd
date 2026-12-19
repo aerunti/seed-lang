@@ -603,6 +603,9 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
   if node.kind == N_CALL && node.name == "read_file" {
     return TAG_STR;
   }
+  if node.kind == N_CALL && node.name == "read" {
+    return TAG_STR;
+  }
   if node.kind == N_CALL && node.name == "f64" {
     return TAG_F64;
   }
@@ -651,6 +654,9 @@ pub fn expr_tag(id: int, ref nodes: List[Node],
     return TAG_STR;
   }
   if node.kind == N_CALL && node.name == "process_status" {
+    return 0;
+  }
+  if node.kind == N_CALL && node.name == "pid" {
     return 0;
   }
   if node.kind == N_CALL && (node.name == "isatty" || node.name == "term_width") {

@@ -10,7 +10,7 @@ Website: <https://seed-lang.com> · Releases:
 <https://github.com/aerunti/seed-libs>
 
 The language and the target ABI are counted separately. The language surface is
-[`spec/surface.txt`](spec/surface.txt) (23 keywords, 12 type names, 27 safe
+[`spec/surface.txt`](spec/surface.txt) (23 keywords, 12 type names, 29 safe
 builtins); the names the compiler implements for one target or instruction set
 are [`spec/target-abi.txt`](spec/target-abi.txt) and do not enter the concept
 budget. See [`std/README.md`](std/README.md) for the boundary.

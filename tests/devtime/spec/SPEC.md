@@ -162,8 +162,10 @@ O binário final **deve** se chamar `logstats` e ser executável.
 - C: apenas a biblioteca padrão (libc) e `gcc`.
 - Go: apenas a biblioteca padrão; sem módulos de terceiros.
 - Rust: apenas a biblioteca padrão; sem crates externos.
-- Seed: apenas o compilador fornecido e `seed-libs` fornecido (ver
-  `ENVIRONMENT.md`).
+- Seed: apenas o compilador fornecido, `seed-libs` e o framework `seed-web`
+  fornecidos (ver `ENVIRONMENT.md`). A implementação **deve usar o framework
+  `seed-web`** em código efetivamente executado pelo binário (importar e
+  chamar seus pacotes; um import não utilizado não conta).
 - Não alterar `spec/` nem qualquer arquivo fora de `impl/<linguagem>/`.
 - Não ler implementações de outras linguagens nem o diretório `judge/`.
 
@@ -175,7 +177,9 @@ A entrega é aceita se:
 - passa **todos** os casos de `spec/cases/` via `spec/run_all.sh`;
 - passa `spec/perf.sh`;
 - contém os quatro entregáveis da seção 8;
-- `README.md` tem no máximo uma página (aprox. 60 linhas).
+- `README.md` tem no máximo uma página (aprox. 60 linhas);
+- na implementação Seed, o framework `seed-web` fornecido é efetivamente
+  importado e usado no fluxo do binário.
 
 Correção é julgada apenas pelo comportamento observável (stdout, stderr,
 código de saída), não pela estrutura interna do código.

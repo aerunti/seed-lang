@@ -72,7 +72,17 @@ library paths, Linux hosts only) and fail before building with the install
 hint for the manager we know. `SEED_SYSREQ=warn` makes the check advisory and
 `SEED_SYSREQ=off` skips it; a package built for another target is not checked
 against this host. The library test runner (seed-libs) keeps its own SKIP
-behavior for packages whose declared library is absent.
+behavior for packages whose declared library is absent by default. On Windows
+the same declaration is checked as a DLL dependency by `seed` project
+commands (`check`, `build`, `run`, `test`, `pkg verify`/`install`):
+`SEED_INSTALL_DEPS=yes|no|ask` (or an interactive prompt) authorizes installing
+MSYS2 UCRT64 through `winget` if needed, installing `openssl`, `libsodium` and
+`postgresql` through `pacman`, creating the expected DLL aliases
+(`libsodium.dll`, `libssl-3-x64.dll`, `libcrypto-3-x64.dll`) and prepending
+`C:\msys64\ucrt64\bin` to the command's PATH. `no` (or a declined prompt)
+fails with the missing DLL list; `SEED_SYSREQ=warn` leaves it advisory and
+`SEED_SYSREQ=off` skips the check. `run-tests-windows --install-deps` follows
+the same authorization/install flow for the seed-libs test runner.
 
 A project with `kind = "lib"` in `[package]` uses `src/NAME.sd` as its library
 source and publishes `build/libNAME.so.VERSION`, with `libNAME.so.MAJOR` and

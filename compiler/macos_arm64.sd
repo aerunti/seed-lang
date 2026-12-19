@@ -158,6 +158,7 @@ let g_ma_clone_helper_off = 0;
 let g_ma_syscall_next = 0;
 let g_ma_rax_val = 0;
 let g_ma_clock_slot = 0;
+let g_ma_jni_active = 0;
 let g_ma_text_base = 0;
 let g_ma_data_vaddr = 0;
 let g_ma_entry = 0;
@@ -1558,7 +1559,261 @@ fn ma_futex() {
   ma_b_fix(snocount_b, done_at);
 }
 
+fn ma_put16(ref b: bytes, off: int, v: int) {
+  put8(ref b, off, v);
+  put8(ref b, off + 1, v >> 8);
+}
+
+// Linux generic AArch64 syscall numbers; -1 when the service has no arm64
+// equivalent yet. The x86-64 runtime's argument registers are already in the
+// AArch64 positions (rdi->x0, rsi->x1, rdx->x2, r10->x3, r8->x4, r9->x5).
+fn ma_linux_nr(n: int) -> int {
+  if n == 0 { return 63; }        // read
+  if n == 1 { return 64; }        // write
+  if n == 3 { return 57; }        // close
+  if n == 5 { return 80; }        // fstat
+  if n == 7 { return 73; }        // poll
+  if n == 9 { return 222; }       // mmap
+  if n == 10 { return 226; }      // mprotect
+  if n == 11 { return 215; }      // munmap
+  if n == 12 { return 214; }      // brk
+  if n == 16 { return 29; }       // ioctl
+  if n == 24 { return 124; }      // sched_yield
+  if n == 28 { return 233; }      // madvise
+  if n == 32 { return 23; }       // dup
+  if n == 35 { return 101; }      // nanosleep
+  if n == 39 { return 172; }      // getpid
+  if n == 41 { return 198; }      // socket
+  if n == 42 { return 203; }      // connect
+  if n == 43 { return 202; }      // accept
+  if n == 44 { return 206; }      // sendto
+  if n == 45 { return 207; }      // recvfrom
+  if n == 48 { return 210; }      // shutdown
+  if n == 49 { return 200; }      // bind
+  if n == 50 { return 201; }      // listen
+  if n == 51 { return 204; }      // getsockname
+  if n == 52 { return 205; }      // getpeername
+  if n == 54 { return 208; }      // setsockopt
+  if n == 55 { return 209; }      // getsockopt
+  if n == 59 { return 221; }      // execve
+  if n == 61 { return 260; }      // wait4
+  if n == 62 { return 129; }      // kill
+  if n == 72 { return 25; }       // fcntl
+  if n == 79 { return 17; }       // getcwd
+  if n == 80 { return 49; }       // chdir
+  if n == 157 { return 167; }     // prctl
+  if n == 186 { return 178; }     // gettid
+  if n == 202 { return 98; }      // futex
+  if n == 217 { return 61; }      // getdents64
+  if n == 228 { return 113; }     // clock_gettime
+  if n == 234 { return 131; }     // tgkill
+  if n == 257 { return 56; }      // openat
+  if n == 262 { return 79; }      // newfstatat
+  if n == 267 { return 78; }      // readlinkat
+  if n == 288 { return 242; }     // accept4
+  if n == 289 { return 74; }      // signalfd4
+  if n == 290 { return 19; }      // eventfd2
+  if n == 291 { return 20; }      // epoll_create1
+  if n == 233 { return 21; }      // epoll_ctl
+  if n == 232 { return 22; }      // epoll_wait
+  if n == 318 { return 278; }     // getrandom
+  if n == 437 { return 437; }     // openat2
+  if n == 13 { return 134; }      // rt_sigaction
+  if n == 14 { return 135; }      // rt_sigprocmask
+  if n == 15 { return 139; }      // rt_sigreturn
+  if n == 131 { return 130; }     // sigaltstack
+  return -1;
+}
+
+fn ma_linux_syscall(n: int) {
+  // x1-x5 and x8 double as the x86-model registers (x4 is rsp), and the
+  // argument shuffle overwrites them; the kernel itself preserves everything
+  // but x0. x16-x21 are outside the x86 register model, so the stash lives in
+  // registers: a memory stash would race between threads sharing the stack.
+  ma_mov_reg(16, 1);
+  ma_mov_reg(17, 2);
+  ma_mov_reg(18, 3);
+  ma_mov_reg(19, 4);
+  ma_mov_reg(20, 5);
+  ma_mov_reg(21, 8);
+  ma_linux_syscall_body(n);
+  ma_mov_reg(1, 16);
+  ma_mov_reg(2, 17);
+  ma_mov_reg(3, 18);
+  ma_mov_reg(4, 19);
+  ma_mov_reg(5, 20);
+  ma_mov_reg(8, 21);
+  g_ma_rax_known = 0;
+}
+
+fn ma_linux_syscall_body(n: int) {
+  if n == 158 {  // arch_prctl(ARCH_SET_GS): gs accesses become MA_GS reads
+    ma_mov_reg(MA_GS, 6);
+    ma_mov_u64(0, 0, 8);
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 60 {  // exit: ends only the calling thread
+    ma_mov_reg(0, 7);
+    ma_mov_u64(8, 93, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 231 {  // exit_group: ends every thread
+    ma_mov_reg(0, 7);
+    ma_mov_u64(8, 94, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 57 {  // fork: clone(SIGCHLD, 0, 0, 0, 0)
+    ma_mov_u64(0, 17, 8);
+    ma_mov_u64(1, 0, 8);
+    ma_mov_u64(2, 0, 8);
+    ma_mov_u64(3, 0, 8);
+    ma_mov_u64(4, 0, 8);
+    ma_mov_u64(8, 220, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 56 {  // clone: arm64 orders (flags, stack, ptid, tls, ctid)
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_reg(2, 2);
+    ma_mov_reg(3, 8);
+    ma_mov_reg(4, 10);
+    ma_mov_u64(8, 220, 8);
+    ma_svc();
+    // The child runs on the kernel-provided stack (SP), while the x86-model
+    // rsp lives in x4 and still points at the parent's stack: publish SP into
+    // the stashed rsp slot in the child only, or the two threads would share
+    // one stack.
+    let pstart = len(g_ma_patches);
+    ma_cbnz(0, 0);
+    push(ref g_ma_patches, g_ma_em_len - 4);
+    push(ref g_ma_patches, 0);
+    push(ref g_ma_patches, 8);
+    push(ref g_ma_patches, 0);
+    ma_add_imm(19, 31, 0, 0);
+    let target = g_ma_em_len / 4;
+    let pi = pstart;
+    while pi < len(g_ma_patches) {
+      if get(ref g_ma_patches, pi + 2) == 8 {
+        set(ref g_ma_patches, pi + 1, target);
+      }
+      pi = pi + 4;
+    }
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 2 {  // open -> openat(AT_FDCWD, path, flags, mode)
+    ma_mov_reg(3, 2);
+    ma_mov_reg(2, 6);
+    ma_mov_reg(1, 7);
+    ma_mov_u64(0, 0 - 100, 8);
+    ma_mov_u64(8, 56, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 22 {  // pipe -> pipe2(fds, 0)
+    ma_mov_reg(0, 7);
+    ma_mov_u64(1, 0, 8);
+    ma_mov_u64(8, 59, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 33 {  // dup2 -> dup3(old, new, 0)
+    ma_mov_reg(0, 7);
+    ma_mov_reg(1, 6);
+    ma_mov_u64(2, 0, 8);
+    ma_mov_u64(8, 24, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 4 || n == 6 {  // stat/lstat -> newfstatat(AT_FDCWD, path, buf, 0)
+    ma_mov_reg(2, 6);
+    ma_mov_reg(1, 7);
+    ma_mov_u64(0, 0 - 100, 8);
+    ma_mov_u64(3, 0, 8);
+    ma_mov_u64(8, 79, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 82 {  // rename -> renameat(AT_FDCWD, old, AT_FDCWD, new)
+    ma_mov_reg(3, 6);
+    ma_mov_reg(2, 7);
+    ma_mov_u64(1, 0 - 100, 8);
+    ma_mov_u64(0, 0 - 100, 8);
+    ma_mov_u64(8, 38, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 83 {  // mkdir -> mkdirat(AT_FDCWD, path, mode)
+    ma_mov_reg(2, 6);
+    ma_mov_reg(1, 7);
+    ma_mov_u64(0, 0 - 100, 8);
+    ma_mov_u64(8, 34, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 84 {  // rmdir -> unlinkat(AT_FDCWD, path, AT_REMOVEDIR)
+    ma_mov_reg(1, 7);
+    ma_mov_u64(0, 0 - 100, 8);
+    ma_mov_u64(2, 512, 8);
+    ma_mov_u64(8, 35, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 87 {  // unlink -> unlinkat(AT_FDCWD, path, 0)
+    ma_mov_reg(1, 7);
+    ma_mov_u64(0, 0 - 100, 8);
+    ma_mov_u64(2, 0, 8);
+    ma_mov_u64(8, 35, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  if n == 89 {  // readlink -> readlinkat(AT_FDCWD, path, buf, len)
+    ma_mov_reg(3, 2);
+    ma_mov_reg(2, 6);
+    ma_mov_reg(1, 7);
+    ma_mov_u64(0, 0 - 100, 8);
+    ma_mov_u64(8, 78, 8);
+    ma_svc();
+    g_ma_rax_known = 0;
+    return;
+  }
+  let nr = ma_linux_nr(n);
+  if nr < 0 {
+    ma_mov_u64(0, 0 - 38, 8);   // -ENOSYS
+    g_ma_rax_known = 0;
+    return;
+  }
+  ma_mov_reg(0, 7);
+  ma_mov_reg(1, 6);
+  ma_mov_reg(2, 2);
+  ma_mov_reg(3, 10);
+  ma_mov_reg(4, 8);
+  ma_mov_reg(5, 9);
+  ma_mov_u64(8, nr, 8);
+  ma_svc();
+  g_ma_rax_known = 0;
+}
+
 fn ma_syscall_known(n: int) {
+  if g_linux_arm64 == 1 {
+    ma_linux_syscall(n);
+    return;
+  }
   // Save the x86 caller-saved registers the Darwin syscall ABI may clobber.
   ma_sub_imm(31, 31, 128, 0);
   ma_str(2, 31, 0, 8);
@@ -2184,9 +2439,58 @@ fn ma_syscall_known(n: int) {
   g_ma_rax_known = 0;
 }
 
+// JNI exports are entered from ART (the C ABI), where x4 is not the Seed
+// stack; publish SP once at the entry so the translated prologue is valid.
+fn ma_jni_entry(x: MIns) -> int {
+  if g_shared == 0 || g_linux_arm64 == 0 { return 0; }
+  let i = 0;
+  while i < len(g_shared_export_names) {
+    let name = get(ref g_shared_export_names, i);
+    if len(name) >= 5 && name[0 .. 5] == "Java_" &&
+       get(ref g_shared_export_x86, i) == x.addr {
+      return 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
 fn ma_translate_one(x: MIns) {
   let off = g_ma_em_len / 4;
   ma_lab_put(x.addr, off);
+  if ma_jni_entry(x) == 1 {
+    // A JNI entry loaded by ART never runs the Seed entry stub. Preserve the
+    // AArch64 callee-saved registers on the real stack, seed the x86-model
+    // stack (x4) with the return address below it, and point MA_GS at a
+    // zeroed word in the data reservation so the stack-floor guard reads 0.
+    // The label is recorded first so the exported symbol points here.
+    g_ma_jni_active = 1;
+    ma_sub_imm(31, 31, 112, 0);
+    ma_str(19, 31, 0, 8); ma_str(20, 31, 8, 8);
+    ma_str(21, 31, 16, 8); ma_str(22, 31, 24, 8);
+    ma_str(23, 31, 32, 8); ma_str(24, 31, 40, 8);
+    ma_str(25, 31, 48, 8); ma_str(26, 31, 56, 8);
+    ma_str(27, 31, 64, 8); ma_str(28, 31, 72, 8);
+    ma_str(29, 31, 80, 8);
+    // AAPCS64 incoming x0..x5 -> Seed's x86 register map (rdi=x7, rsi=x6,
+    // rdx=x2, rcx=x1, r8=x8, r9=x9) before x4 becomes the stack register.
+    ma_mov_reg(19, 0); ma_mov_reg(20, 1); ma_mov_reg(21, 2);
+    ma_mov_reg(22, 3); ma_mov_reg(23, 4); ma_mov_reg(24, 5);
+    ma_mov_reg(7, 19); ma_mov_reg(6, 20); ma_mov_reg(2, 21);
+    ma_mov_reg(1, 22); ma_mov_reg(8, 23); ma_mov_reg(9, 24);
+    ma_sub_imm(4, 31, 16, 0);
+    ma_str(30, 4, 0, 8);
+    ma_adrp_add_abs(29, MA_DATA_BASE + ma_align(g_ma_data_len, 16));
+  } else if g_ma_jni_active == 1 {
+    let i = 0;
+    while i < len(g_shared_export_x86) {
+      if get(ref g_shared_export_x86, i) == x.addr {
+        g_ma_jni_active = 0;
+        break;
+      }
+      i = i + 1;
+    }
+  }
   g_ma_imm_site = -1;
   let op = x.op;
   if op == 0x0f {
@@ -2298,6 +2602,15 @@ fn ma_translate_one(x: MIns) {
   if op == 0xc3 {
     ma_ldr(MA_LR, 4, 0, 8);
     ma_add_imm(4, 4, 8, 0);
+    if g_ma_jni_active == 1 {
+      ma_ldr(19, 31, 0, 8); ma_ldr(20, 31, 8, 8);
+      ma_ldr(21, 31, 16, 8); ma_ldr(22, 31, 24, 8);
+      ma_ldr(23, 31, 32, 8); ma_ldr(24, 31, 40, 8);
+      ma_ldr(25, 31, 48, 8); ma_ldr(26, 31, 56, 8);
+      ma_ldr(27, 31, 64, 8); ma_ldr(28, 31, 72, 8);
+      ma_ldr(29, 31, 80, 8);
+      ma_add_imm(31, 31, 112, 0);
+    }
     ma_br(MA_LR);
     return;
   }
@@ -3202,11 +3515,35 @@ fn ma_is_libsystem(lib: string) -> int {
 // A Seed library is a relative Mach-O dylib. Its functions follow the Seed
 // calling convention (x4 is the Seed stack, arguments stay in the x86-mapped
 // registers), unlike a C library reached through libSystem/the FFI path.
+// A Seed shared object carries the SEEDLIB marker in its table segment, so a
+// relative .so name can be classified without guessing from its name. The
+// declared file is looked up next to the source being compiled.
+fn ma_has_seed_marker(lib: string) -> int {
+  let path = lib;
+  if len(g_cur_dir) > 0 { path = g_cur_dir + "/" + lib; }
+  if !file_exists(path) { return 0; }
+  let content = read_file(path);
+  let marker = "SEEDLIB";
+  let i = 0;
+  while i + len(marker) <= len(content) {
+    let j = 0;
+    while j < len(marker) && byte_at(content, i + j) == byte_at(marker, j) {
+      j = j + 1;
+    }
+    if j == len(marker) { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
 fn ma_is_seed_lib(lib: string) -> int {
   let n = len(lib);
   if n < 6 { return 0; }
   if byte_at(lib, 0) == 47 { return 0; }        // absolute path: a C library
   if ma_is_libsystem(lib) == 1 { return 0; }
+  if g_linux_arm64 == 1 {
+    return ma_has_seed_marker(lib);
+  }
   if byte_at(lib, n - 6) != 46 { return 0; }    // .
   if byte_at(lib, n - 5) != 100 { return 0; }   // d
   if byte_at(lib, n - 4) != 121 { return 0; }   // y
@@ -3889,6 +4226,7 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   g_ma_em_len = 0;
   g_ma_patches = List[int]();
   ma_lab_init();
+  g_ma_jni_active = 0;
   g_ma_reloc_offsets = List[int]();
   g_ma_rax_known = 0;
   g_ma_data_out = buffer(data_filesz);
@@ -3915,8 +4253,16 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
       si = si + 1;
     }
   }
-  ma_emit_stub();
-  ma_emit_clone_helper();
+  if g_linux_arm64 == 1 {
+    // The Linux kernel already enters with SP = [argc][argv...][envp...], so
+    // the only setup is the x86-model stack register (arm64 x4); the original
+    // Linux entry stub is translated and runs after this jump.
+    ma_add_imm(4, 31, 0, 0);
+    ma_jump_patch(g_ma_em_len / 4, g_ma_entry);
+  } else {
+    ma_emit_stub();
+    ma_emit_clone_helper();
+  }
   ma_decode_all();
   let j = 0;
   while j < len(g_ma_ins) {
@@ -3930,7 +4276,7 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   // values in the code range corrupts string literals whose bytes happen to
   // land on an instruction address (e.g. "ref", ".sd").
   ma_resolve();
-  if g_shared == 1 {
+  if g_shared == 1 && g_linux_arm64 == 0 {
     ma_build_export_trie();
   } else {
     g_ma_export_trie = buffer(1);
@@ -3945,6 +4291,593 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   let code_bytes = bytes(g_ma_em)[0..g_ma_em_len];
   let data_bytes = bytes(g_ma_data_out);
   let table_bytes = bytes(table)[0..8 * len(g_ma_reloc_offsets)];
+  if g_linux_arm64 == 1 {
+    if g_shared == 1 {
+      ma_write_linux_shared_elf(out_path, ref code_bytes, g_ma_em_len,
+                                ref data_bytes, data_filesz);
+    } else if len(g_ext_names) > 0 {
+      ma_write_linux_dynamic_elf(out_path, ref code_bytes, g_ma_em_len,
+                                 ref data_bytes, data_filesz);
+    } else {
+      ma_write_linux_elf(out_path, ref code_bytes, g_ma_em_len, ref data_bytes,
+                         data_filesz);
+    }
+    return;
+  }
   ma_write_macho(out_path, ref code_bytes, g_ma_em_len, ref data_bytes, data_filesz,
                  ref table_bytes, 8 * len(g_ma_reloc_offsets));
+}
+
+// Static ELF64 AArch64 executable for the Linux-target translation: the code
+// sits where the patch resolver expects it (MA_TEX_BASE + MA_CODE_OFF) and the
+// data segment covers the arena/scratch reservation the runtime addresses.
+fn ma_write_linux_elf(out_path: string, ref code: bytes, code_len: int,
+                      ref data: bytes, data_len: int) {
+  let page = 4096;
+  if g_android_arm64 == 1 { page = 16384; }
+  let code_off = 4096;
+  let data_off = ma_align(code_off + code_len, page);
+  let data_vm = ma_align(data_len + MA_HEAP + MA_XMM + MA_SCRATCH, page);
+  let total = data_off + data_len;
+  let img = buffer(total);
+  put8(ref img, 0, 127);
+  put8(ref img, 1, 69);
+  put8(ref img, 2, 76);
+  put8(ref img, 3, 70);
+  put8(ref img, 4, 2);          // ELFCLASS64
+  put8(ref img, 5, 1);          // little endian
+  put8(ref img, 6, 1);          // EV_CURRENT
+  ma_put16(ref img, 16, 2);     // ET_EXEC
+  ma_put16(ref img, 18, 183);   // EM_AARCH64
+  put32(ref img, 20, 1);
+  ma_put64(ref img, 24, MA_TEX_BASE + MA_CODE_OFF);  // e_entry
+  ma_put64(ref img, 32, 64);    // e_phoff
+  ma_put64(ref img, 40, 0);     // e_shoff
+  put32(ref img, 48, 0);        // e_flags
+  ma_put16(ref img, 52, 64);    // e_ehsize
+  ma_put16(ref img, 54, 56);    // e_phentsize
+  ma_put16(ref img, 56, 2);     // e_phnum
+  ma_put16(ref img, 58, 0);     // e_shentsize
+  ma_put16(ref img, 60, 0);     // e_shnum
+  ma_put16(ref img, 62, 0);     // e_shstrndx
+  // PT_LOAD: headers + code, R+X. The header is mapped so the image looks
+  // like a normal executable to loaders that expect it.
+  put32(ref img, 64, 1);
+  put32(ref img, 68, 5);
+  ma_put64(ref img, 72, 0);
+  ma_put64(ref img, 80, MA_TEX_BASE);
+  ma_put64(ref img, 88, MA_TEX_BASE);
+  ma_put64(ref img, 96, code_off + code_len);
+  ma_put64(ref img, 104, code_off + code_len);
+  ma_put64(ref img, 112, page);
+  // PT_LOAD: data + arena/scratch reservation, R+W.
+  put32(ref img, 120, 1);
+  put32(ref img, 124, 6);
+  ma_put64(ref img, 128, data_off);
+  ma_put64(ref img, 136, MA_DATA_BASE);
+  ma_put64(ref img, 144, MA_DATA_BASE);
+  ma_put64(ref img, 152, data_len);
+  ma_put64(ref img, 160, data_vm);
+  ma_put64(ref img, 168, page);
+  let i = 0;
+  while i < code_len {
+    put8(ref img, code_off + i, u8(code[i]));
+    i = i + 1;
+  }
+  i = 0;
+  while i < data_len {
+    put8(ref img, data_off + i, u8(data[i]));
+    i = i + 1;
+  }
+  write_file(out_path, img);
+}
+
+// Shared AArch64 ELF: ET_DYN with a .dynsym/.dynstr/.hash/.dynamic table set.
+// The translated code assumes code at MA_TEX_BASE+MA_CODE_OFF and data at
+// MA_DATA_BASE; the segments below keep that relative layout (code 0x1000,
+// data 0x1000000 apart), so every adrp/add stays correct under any load slide.
+fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
+                            ref data: bytes, data_len: int) {
+  let page = 4096;
+  if g_android_arm64 == 1 { page = 16384; }
+  let code_off = 4096;
+  let data_off = ma_align(code_off + code_len, page);
+  let data_vm = ma_align(data_len + MA_HEAP + MA_XMM + MA_SCRATCH, page);
+  let dynstr = Buf();
+  append_u8(ref dynstr, 0);
+  let soname_off = len(dynstr);
+  append_bytes(ref dynstr, g_shared_soname);
+  append_u8(ref dynstr, 0);
+  let name_offs = List[int]();
+  let values = List[int]();
+  let i = 0;
+  while i < len(g_shared_export_names) {
+    let eoff = ma_lab_get(get(ref g_shared_export_x86, i));
+    if eoff >= 0 {
+      push(ref name_offs, len(dynstr));
+      append_bytes(ref dynstr, get(ref g_shared_export_names, i));
+      append_u8(ref dynstr, 0);
+      push(ref values, MA_CODE_OFF + eoff * 4);
+    }
+    i = i + 1;
+  }
+  let nsyms = 1 + len(values);
+  let dynsym = Buf();
+  i = 0;
+  while i < 24 { append_u8(ref dynsym, 0); i = i + 1; }
+  i = 0;
+  while i < len(values) {
+    ma_put32_buf(ref dynsym, get(ref name_offs, i));
+    append_u8(ref dynsym, 0x12);   // STB_GLOBAL | STT_FUNC
+    append_u8(ref dynsym, 0);
+    append_u8(ref dynsym, 1);      // st_shndx: .text
+    append_u8(ref dynsym, 0);
+    ma_put32_buf(ref dynsym, get(ref values, i));
+    ma_put32_buf(ref dynsym, get(ref values, i) >> 32);
+    ma_put32_buf(ref dynsym, 0);
+    ma_put32_buf(ref dynsym, 0);
+    i = i + 1;
+  }
+  let hash = Buf();
+  ma_put32_buf(ref hash, 1);
+  ma_put32_buf(ref hash, nsyms);
+  if nsyms > 1 { ma_put32_buf(ref hash, 1); } else { ma_put32_buf(ref hash, 0); }
+  ma_put32_buf(ref hash, 0);   // chain[0] is reserved
+  i = 1;
+  while i < nsyms {
+    if i + 1 < nsyms { ma_put32_buf(ref hash, i + 1); }
+    else { ma_put32_buf(ref hash, 0); }
+    i = i + 1;
+  }
+  let str_rel = 0;
+  let sym_rel = ma_align(str_rel + len(dynstr), 8);
+  let hash_rel = ma_align(sym_rel + len(dynsym), 8);
+  let dyn_rel = ma_align(hash_rel + len(hash), 8);
+  let dyn_size = 7 * 16;
+  let marker_rel = ma_align(dyn_rel + dyn_size, 8);
+  let tables_len = marker_rel + 8;
+  let table_off = ma_align(data_off + data_len, page);
+  // The data segment's BSS covers the arena and scratch reserve, so the
+  // tables live past it or the loader would map one over the other.
+  let table_vaddr = 0x1000000 + data_vm;
+  let img = buffer(table_off + tables_len);
+  put8(ref img, 0, 127);
+  put8(ref img, 1, 69);
+  put8(ref img, 2, 76);
+  put8(ref img, 3, 70);
+  put8(ref img, 4, 2);
+  put8(ref img, 5, 1);
+  put8(ref img, 6, 1);
+  ma_put16(ref img, 16, 3);       // ET_DYN
+  ma_put16(ref img, 18, 183);     // EM_AARCH64
+  put32(ref img, 20, 1);
+  ma_put64(ref img, 24, 0);       // no entry point
+  ma_put64(ref img, 32, 64);
+  ma_put64(ref img, 40, 0);
+  put32(ref img, 48, 0);
+  ma_put16(ref img, 52, 64);
+  ma_put16(ref img, 54, 56);
+  ma_put16(ref img, 56, 4);
+  ma_put16(ref img, 58, 0);
+  ma_put16(ref img, 60, 0);
+  ma_put16(ref img, 62, 0);
+  // PT_LOAD code: headers + code, R+X, vaddr 0.
+  put32(ref img, 64, 1);
+  put32(ref img, 68, 5);
+  ma_put64(ref img, 72, 0);
+  ma_put64(ref img, 80, 0);
+  ma_put64(ref img, 88, 0);
+  ma_put64(ref img, 96, code_off + code_len);
+  ma_put64(ref img, 104, code_off + code_len);
+  ma_put64(ref img, 112, page);
+  // PT_LOAD data, R+W, vaddr 0x1000000.
+  put32(ref img, 120, 1);
+  put32(ref img, 124, 6);
+  ma_put64(ref img, 128, data_off);
+  ma_put64(ref img, 136, 0x1000000);
+  ma_put64(ref img, 144, 0x1000000);
+  ma_put64(ref img, 152, data_len);
+  ma_put64(ref img, 160, data_vm);
+  ma_put64(ref img, 168, page);
+  // PT_LOAD dynamic tables, R+W, vaddr 0x2000000.
+  put32(ref img, 176, 1);
+  put32(ref img, 180, 6);
+  ma_put64(ref img, 184, table_off);
+  ma_put64(ref img, 192, table_vaddr);
+  ma_put64(ref img, 200, table_vaddr);
+  ma_put64(ref img, 208, tables_len);
+  ma_put64(ref img, 216, tables_len);
+  ma_put64(ref img, 224, page);
+  // PT_DYNAMIC.
+  put32(ref img, 232, 2);
+  put32(ref img, 236, 6);
+  ma_put64(ref img, 240, table_off + dyn_rel);
+  ma_put64(ref img, 248, table_vaddr + dyn_rel);
+  ma_put64(ref img, 256, table_vaddr + dyn_rel);
+  ma_put64(ref img, 264, dyn_size);
+  ma_put64(ref img, 272, dyn_size);
+  ma_put64(ref img, 280, 8);
+  i = 0;
+  while i < code_len {
+    put8(ref img, code_off + i, u8(code[i]));
+    i = i + 1;
+  }
+  i = 0;
+  while i < data_len {
+    put8(ref img, data_off + i, u8(data[i]));
+    i = i + 1;
+  }
+  let dynstr_bytes = bytes(dynstr);
+  let dynsym_bytes = bytes(dynsym);
+  let hash_bytes = bytes(hash);
+  let str_at = table_off + str_rel;
+  i = 0;
+  while i < len(dynstr_bytes) {
+    put8(ref img, str_at + i, u8(dynstr_bytes[i]));
+    i = i + 1;
+  }
+  let sym_at = table_off + sym_rel;
+  i = 0;
+  while i < len(dynsym_bytes) {
+    put8(ref img, sym_at + i, u8(dynsym_bytes[i]));
+    i = i + 1;
+  }
+  let hash_at = table_off + hash_rel;
+  i = 0;
+  while i < len(hash_bytes) {
+    put8(ref img, hash_at + i, u8(hash_bytes[i]));
+    i = i + 1;
+  }
+  let dyn_at = table_off + dyn_rel;
+  let entries = List[int]();
+  push(ref entries, 14); push(ref entries, soname_off);          // DT_SONAME
+  push(ref entries, 5); push(ref entries, table_vaddr + str_rel); // DT_STRTAB
+  push(ref entries, 6); push(ref entries, table_vaddr + sym_rel); // DT_SYMTAB
+  push(ref entries, 4); push(ref entries, table_vaddr + hash_rel); // DT_HASH
+  push(ref entries, 10); push(ref entries, len(dynstr));         // DT_STRSZ
+  push(ref entries, 11); push(ref entries, 24);                  // DT_SYMENT
+  push(ref entries, 0); push(ref entries, 0);
+  i = 0;
+  while i < len(entries) {
+    ma_put64(ref img, dyn_at + i * 8, get(ref entries, i));
+    i = i + 1;
+  }
+  let marker = "SEEDLIB";
+  i = 0;
+  while i < len(marker) {
+    put8(ref img, table_off + marker_rel + i, byte_at(marker, i));
+    i = i + 1;
+  }
+  put8(ref img, table_off + marker_rel + len(marker), 0);
+  // Android's linker looks .dynamic up through the section table and requires
+  // its sh_link to name a SHT_STRTAB; emit a full section header table for the
+  // shared object: .text/.data/.dynstr/.dynsym/.hash/.dynamic/.shstrtab.
+  let shstr = Buf();
+  let shname_off = List[int]();
+  let shnames = List[string]();
+  push(ref shnames, "");
+  push(ref shnames, ".text");
+  push(ref shnames, ".data");
+  push(ref shnames, ".dynstr");
+  push(ref shnames, ".dynsym");
+  push(ref shnames, ".hash");
+  push(ref shnames, ".dynamic");
+  push(ref shnames, ".shstrtab");
+  i = 0;
+  while i < len(shnames) {
+    push(ref shname_off, len(shstr));
+    append_bytes(ref shstr, get(ref shnames, i));
+    append_u8(ref shstr, 0);
+    i = i + 1;
+  }
+  let shstr_bytes = bytes(shstr);
+  let shstr_off = ma_align(table_off + tables_len, 8);
+  let shoff = ma_align(shstr_off + len(shstr_bytes), 8);
+  let shnum = 8;
+  let out = buffer(shoff + 64 * shnum);
+  i = 0;
+  while i < len(img) {
+    put8(ref out, i, u8(img[i]));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(shstr_bytes) {
+    put8(ref out, shstr_off + i, u8(shstr_bytes[i]));
+    i = i + 1;
+  }
+  // ELF header section fields.
+  ma_put64(ref out, 40, shoff);
+  ma_put16(ref out, 58, 64);
+  ma_put16(ref out, 60, shnum);
+  ma_put16(ref out, 62, 7);
+  let sec_types = List[int]();
+  let sec_flags = List[int]();
+  let sec_addrs = List[int]();
+  let sec_offs = List[int]();
+  let sec_sizes = List[int]();
+  let sec_links = List[int]();
+  let sec_infos = List[int]();
+  let sec_aligns = List[int]();
+  let sec_ents = List[int]();
+  // .text
+  push(ref sec_types, 1); push(ref sec_flags, 6);
+  push(ref sec_addrs, code_off); push(ref sec_offs, code_off);
+  push(ref sec_sizes, code_len); push(ref sec_links, 0);
+  push(ref sec_infos, 0); push(ref sec_aligns, 16); push(ref sec_ents, 0);
+  // .data
+  push(ref sec_types, 1); push(ref sec_flags, 3);
+  push(ref sec_addrs, 0x1000000); push(ref sec_offs, data_off);
+  push(ref sec_sizes, data_len); push(ref sec_links, 0);
+  push(ref sec_infos, 0); push(ref sec_aligns, 8); push(ref sec_ents, 0);
+  // .dynstr
+  push(ref sec_types, 3); push(ref sec_flags, 2);
+  push(ref sec_addrs, table_vaddr + str_rel);
+  push(ref sec_offs, table_off + str_rel);
+  push(ref sec_sizes, len(dynstr)); push(ref sec_links, 0);
+  push(ref sec_infos, 0); push(ref sec_aligns, 1); push(ref sec_ents, 0);
+  // .dynsym
+  push(ref sec_types, 11); push(ref sec_flags, 2);
+  push(ref sec_addrs, table_vaddr + sym_rel);
+  push(ref sec_offs, table_off + sym_rel);
+  push(ref sec_sizes, len(dynsym)); push(ref sec_links, 3);
+  push(ref sec_infos, 1); push(ref sec_aligns, 8); push(ref sec_ents, 24);
+  // .hash
+  push(ref sec_types, 5); push(ref sec_flags, 2);
+  push(ref sec_addrs, table_vaddr + hash_rel);
+  push(ref sec_offs, table_off + hash_rel);
+  push(ref sec_sizes, len(hash)); push(ref sec_links, 4);
+  push(ref sec_infos, 0); push(ref sec_aligns, 8); push(ref sec_ents, 4);
+  // .dynamic
+  push(ref sec_types, 6); push(ref sec_flags, 3);
+  push(ref sec_addrs, table_vaddr + dyn_rel);
+  push(ref sec_offs, table_off + dyn_rel);
+  push(ref sec_sizes, dyn_size); push(ref sec_links, 3);
+  push(ref sec_infos, 0); push(ref sec_aligns, 8); push(ref sec_ents, 16);
+  // .shstrtab
+  push(ref sec_types, 3); push(ref sec_flags, 0);
+  push(ref sec_addrs, 0); push(ref sec_offs, shstr_off);
+  push(ref sec_sizes, len(shstr_bytes)); push(ref sec_links, 0);
+  push(ref sec_infos, 0); push(ref sec_aligns, 1); push(ref sec_ents, 0);
+  i = 1;
+  while i < shnum {
+    let h = shoff + 64 * i;
+    put32(ref out, h, get(ref shname_off, i));
+    put32(ref out, h + 4, get(ref sec_types, i - 1));
+    ma_put64(ref out, h + 8, get(ref sec_flags, i - 1));
+    ma_put64(ref out, h + 16, get(ref sec_addrs, i - 1));
+    ma_put64(ref out, h + 24, get(ref sec_offs, i - 1));
+    ma_put64(ref out, h + 32, get(ref sec_sizes, i - 1));
+    put32(ref out, h + 40, get(ref sec_links, i - 1));
+    put32(ref out, h + 44, get(ref sec_infos, i - 1));
+    ma_put64(ref out, h + 48, get(ref sec_aligns, i - 1));
+    ma_put64(ref out, h + 56, get(ref sec_ents, i - 1));
+    i = i + 1;
+  }
+  write_file(out_path, out);
+}
+
+// Dynamic AArch64 executable: PIE with PT_INTERP, DT_NEEDED and one
+// R_AARCH64_GLOB_DAT relocation per imported symbol, resolved into the GOT
+// slots the translated code already reads from the data segment.
+fn ma_write_linux_dynamic_elf(out_path: string, ref code: bytes, code_len: int,
+                              ref data: bytes, data_len: int) {
+  let page = 4096;
+  if g_android_arm64 == 1 { page = 16384; }
+  let code_off = 4096;
+  let data_off = ma_align(code_off + code_len, page);
+  let data_vm = ma_align(data_len + MA_HEAP + MA_XMM + MA_SCRATCH, page);
+  let table_off = ma_align(data_off + data_len, page);
+  let table_vaddr = MA_TABLE_BASE;
+  let dynstr = Buf();
+  append_u8(ref dynstr, 0);
+  let needed = List[string]();
+  let needed_offs = List[int]();
+  let i = 0;
+  while i < len(g_ext_libs) {
+    let lib = get(ref g_ext_libs, i);
+    let seen = 0;
+    let k = 0;
+    while k < len(needed) {
+      if get(ref needed, k) == lib { seen = 1; }
+      k = k + 1;
+    }
+    if seen == 0 {
+      push(ref needed, lib);
+      push(ref needed_offs, len(dynstr));
+      append_bytes(ref dynstr, lib);
+      append_u8(ref dynstr, 0);
+    }
+    i = i + 1;
+  }
+  let name_offs = List[int]();
+  i = 0;
+  while i < len(g_ext_names) {
+    push(ref name_offs, len(dynstr));
+    append_bytes(ref dynstr, get(ref g_ext_names, i));
+    append_u8(ref dynstr, 0);
+    i = i + 1;
+  }
+  let nsyms = 1 + len(g_ext_names);
+  let dynsym = Buf();
+  i = 0;
+  while i < 24 { append_u8(ref dynsym, 0); i = i + 1; }
+  i = 0;
+  while i < len(g_ext_names) {
+    ma_put32_buf(ref dynsym, get(ref name_offs, i));
+    append_u8(ref dynsym, 0x12);
+    append_u8(ref dynsym, 0);
+    append_u8(ref dynsym, 0);   // SHN_UNDEF
+    append_u8(ref dynsym, 0);
+    ma_put32_buf(ref dynsym, 0);
+    ma_put32_buf(ref dynsym, 0);
+    i = i + 1;
+  }
+  let hash = Buf();
+  ma_put32_buf(ref hash, 1);
+  ma_put32_buf(ref hash, nsyms);
+  if nsyms > 1 { ma_put32_buf(ref hash, 1); } else { ma_put32_buf(ref hash, 0); }
+  ma_put32_buf(ref hash, 0);
+  i = 1;
+  while i < nsyms {
+    if i + 1 < nsyms { ma_put32_buf(ref hash, i + 1); }
+    else { ma_put32_buf(ref hash, 0); }
+    i = i + 1;
+  }
+  let rela = Buf();
+  i = 0;
+  while i < len(g_ext_names) {
+    ma_put32_buf(ref rela, MA_DATA_BASE + get(ref g_ext_got, get(ref g_ext_names, i)));
+    ma_put32_buf(ref rela,
+      (MA_DATA_BASE + get(ref g_ext_got, get(ref g_ext_names, i))) >> 32);
+    ma_put32_buf(ref rela, 1025);   // R_AARCH64_GLOB_DAT
+    ma_put32_buf(ref rela, i + 1);  // symbol index
+    ma_put32_buf(ref rela, 0);
+    ma_put32_buf(ref rela, 0);
+    i = i + 1;
+  }
+  let interp = "/lib/ld-linux-aarch64.so.1";
+  if g_android_arm64 == 1 { interp = "/system/bin/linker64"; }
+  let str_rel = 0;
+  let sym_rel = ma_align(str_rel + len(dynstr), 8);
+  let hash_rel = ma_align(sym_rel + len(dynsym), 8);
+  let rela_rel = ma_align(hash_rel + len(hash), 8);
+  let dyn_rel = ma_align(rela_rel + len(rela), 8);
+  let dyn_entries = len(needed) + 9;
+  let dyn_size = dyn_entries * 16;
+  let tables_len = dyn_rel + dyn_size;
+  // PT_INTERP lives in the code segment, where p_vaddr == p_offset (the
+  // loader reads one of them depending on the path it takes).
+  let interp_off = code_off + code_len;
+  let img = buffer(table_off + tables_len);
+  put8(ref img, 0, 127);
+  put8(ref img, 1, 69);
+  put8(ref img, 2, 76);
+  put8(ref img, 3, 70);
+  put8(ref img, 4, 2);
+  put8(ref img, 5, 1);
+  put8(ref img, 6, 1);
+  ma_put16(ref img, 16, 2);       // ET_EXEC: fixed vaddrs, l_addr stays 0
+  ma_put16(ref img, 18, 183);     // EM_AARCH64
+  put32(ref img, 20, 1);
+  ma_put64(ref img, 24, MA_TEX_BASE + MA_CODE_OFF);  // translated stub
+  ma_put64(ref img, 32, 64);
+  ma_put64(ref img, 40, 0);
+  put32(ref img, 48, 0);
+  ma_put16(ref img, 52, 64);
+  ma_put16(ref img, 54, 56);
+  ma_put16(ref img, 56, 5);
+  ma_put16(ref img, 58, 0);
+  ma_put16(ref img, 60, 0);
+  ma_put16(ref img, 62, 0);
+  // PT_LOAD code (headers included), R+X.
+  put32(ref img, 64, 1);
+  put32(ref img, 68, 5);
+  ma_put64(ref img, 72, 0);
+  ma_put64(ref img, 80, MA_TEX_BASE);
+  ma_put64(ref img, 88, MA_TEX_BASE);
+  ma_put64(ref img, 96, interp_off + len(interp) + 1);
+  ma_put64(ref img, 104, interp_off + len(interp) + 1);
+  ma_put64(ref img, 112, page);
+  // PT_LOAD data, R+W.
+  put32(ref img, 120, 1);
+  put32(ref img, 124, 6);
+  ma_put64(ref img, 128, data_off);
+  ma_put64(ref img, 136, MA_DATA_BASE);
+  ma_put64(ref img, 144, MA_DATA_BASE);
+  ma_put64(ref img, 152, data_len);
+  ma_put64(ref img, 160, data_vm);
+  ma_put64(ref img, 168, page);
+  // PT_LOAD tables, R+W.
+  put32(ref img, 176, 1);
+  put32(ref img, 180, 6);
+  ma_put64(ref img, 184, table_off);
+  ma_put64(ref img, 192, table_vaddr);
+  ma_put64(ref img, 200, table_vaddr);
+  ma_put64(ref img, 208, tables_len);
+  ma_put64(ref img, 216, tables_len);
+  ma_put64(ref img, 224, page);
+  // PT_INTERP.
+  put32(ref img, 232, 3);
+  put32(ref img, 236, 4);
+  ma_put64(ref img, 240, interp_off);
+  ma_put64(ref img, 248, MA_TEX_BASE + interp_off);
+  ma_put64(ref img, 256, MA_TEX_BASE + interp_off);
+  ma_put64(ref img, 264, len(interp) + 1);
+  ma_put64(ref img, 272, len(interp) + 1);
+  ma_put64(ref img, 280, 1);
+  // PT_DYNAMIC.
+  put32(ref img, 288, 2);
+  put32(ref img, 292, 6);
+  ma_put64(ref img, 296, table_off + dyn_rel);
+  ma_put64(ref img, 304, table_vaddr + dyn_rel);
+  ma_put64(ref img, 312, table_vaddr + dyn_rel);
+  ma_put64(ref img, 320, dyn_size);
+  ma_put64(ref img, 328, dyn_size);
+  ma_put64(ref img, 336, 8);
+  i = 0;
+  while i < code_len {
+    put8(ref img, code_off + i, u8(code[i]));
+    i = i + 1;
+  }
+  i = 0;
+  while i < data_len {
+    put8(ref img, data_off + i, u8(data[i]));
+    i = i + 1;
+  }
+  let dynstr_bytes = bytes(dynstr);
+  let dynsym_bytes = bytes(dynsym);
+  let hash_bytes = bytes(hash);
+  let rela_bytes = bytes(rela);
+  let str_at = table_off + str_rel;
+  i = 0;
+  while i < len(dynstr_bytes) {
+    put8(ref img, str_at + i, u8(dynstr_bytes[i]));
+    i = i + 1;
+  }
+  let sym_at = table_off + sym_rel;
+  i = 0;
+  while i < len(dynsym_bytes) {
+    put8(ref img, sym_at + i, u8(dynsym_bytes[i]));
+    i = i + 1;
+  }
+  let hash_at = table_off + hash_rel;
+  i = 0;
+  while i < len(hash_bytes) {
+    put8(ref img, hash_at + i, u8(hash_bytes[i]));
+    i = i + 1;
+  }
+  let rela_at = table_off + rela_rel;
+  i = 0;
+  while i < len(rela_bytes) {
+    put8(ref img, rela_at + i, u8(rela_bytes[i]));
+    i = i + 1;
+  }
+  let dyn_at = table_off + dyn_rel;
+  let entries = List[int]();
+  i = 0;
+  while i < len(needed) {
+    push(ref entries, 1);
+    push(ref entries, get(ref needed_offs, i));
+    i = i + 1;
+  }
+  push(ref entries, 5); push(ref entries, table_vaddr + str_rel);
+  push(ref entries, 6); push(ref entries, table_vaddr + sym_rel);
+  push(ref entries, 4); push(ref entries, table_vaddr + hash_rel);
+  push(ref entries, 10); push(ref entries, len(dynstr));
+  push(ref entries, 11); push(ref entries, 24);
+  push(ref entries, 7); push(ref entries, table_vaddr + rela_rel);
+  push(ref entries, 8); push(ref entries, len(rela));
+  push(ref entries, 9); push(ref entries, 24);
+  push(ref entries, 0); push(ref entries, 0);
+  i = 0;
+  while i < len(entries) {
+    ma_put64(ref img, dyn_at + i * 8, get(ref entries, i));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(interp) {
+    put8(ref img, interp_off + i, byte_at(interp, i));
+    i = i + 1;
+  }
+  write_file(out_path, img);
 }

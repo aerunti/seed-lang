@@ -196,7 +196,9 @@ pub fn shared_collect_exports(ref flabels: Map[string, int],
 pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: int,
                               ref flabels: Map[string, int],
                               ref labels: List[int], ref fns: List[Fn],
-                              ref dynamic_off: int, ref dynamic_len: int) {
+                              ref dynamic_off: int, ref dynamic_len: int,
+                              ref dynstr_off_out: int,
+                              ref dynstr_len_out: int) {
   shared_collect_exports(ref flabels, ref labels, ref fns, code_rva);
   let export_names = List[string]();
   let export_values = List[int]();
@@ -259,6 +261,8 @@ pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: 
   }
   ffi_align_data(ref data, 8);
   let dynstr_off = image_data_off + len(data);
+  dynstr_off_out = dynstr_off;
+  dynstr_len_out = len(dynstr);
   ffi_append_buffer(ref data, bytes(dynstr));
 
   ffi_align_data(ref data, 8);

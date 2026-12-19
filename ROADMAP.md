@@ -101,6 +101,12 @@ AI tooling or native model inference—are optional product tracks. Start one
 when there is a user or concrete use case, and let it expose gaps in the core;
 do not make it a prerequisite for a useful general-purpose language.
 
+The conditional GUI/desktop/game/mobile/iOS/Windows tracks are restored in
+[roadmaps/](roadmaps/README.md) because two named consumers now exist: Sprout
+validates a portable GUI core on Windows, Linux and macOS, and Seed Garden
+validates the mobile track as a headless match-3 core first. The order is
+desktop GUI before mobile backends; see `roadmaps/roadmap-gui-native.md`.
+
 **Acceptance:** each reference project can be built and tested through the
 documented installed workflow, with its dependencies and platform limits
 visible.

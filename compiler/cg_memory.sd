@@ -603,6 +603,17 @@ pub fn mem_temp_release(ref em: Buf, ref labels: List[int], ref patches: List[in
     } else if kind >= RK_USER_BASE && kind < RK_ENUM_BASE {
       lea_rdi_disp(ref em, slot_addr(enc));
       mem_struct_lifetime(ref em, ref labels, ref patches, kind - RK_USER_BASE, false);
+    } else if kind == RK_BYTES_TEMP {
+      // N_BYTESOF expression temp: saved descriptor pointer -> free the
+      // copied content (descriptor is already marked dead at birth; no
+      // accounting hold was taken for either allocation).
+      let rskip = nlabel(ref labels);
+      lower_ld32(ref em, REG_IDX, REG_FP, slot_addr(enc) - 16);
+      eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc9);   // test rcx,rcx
+      lower_jcond(ref em, ref patches, CC_E, rskip);
+      lower_ld8(ref em, REG_ARG0, REG_IDX, 8);
+      lower_call(ref em, ref patches, g_rt_block_free);
+      bindl(ref em, ref labels, rskip);
     } else if kind == RK_SLICE {
       // A bytes-slice descriptor passed by value dies once the callee has
       // consumed the frame copy bytes_arg_frame built. Dead-mark only the

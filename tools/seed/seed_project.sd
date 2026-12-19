@@ -5,6 +5,7 @@ import "vendor/build.sd";
 import "vendor/process.sd";
 import "vendor/json.sd";
 import "vendor/sha256.sd";
+import "vendor/sysreq.sd";
 
 let G_ROOT = ".";
 let G_PROJECT = ".";
@@ -822,27 +823,7 @@ struct WLock {
 }
 
 fn w_errln_line(msg: string) {
-  let a = List[string]();
-  push(ref a, "cmd");
-  push(ref a, "/c");
-  if len(msg) == 0 {
-    push(ref a, "echo.>&2");
-    proc_run(a);
-    return;
-  }
-  let esc = Buf();
-  let i = 0;
-  while i < len(msg) {
-    let c = byte_at(msg, i);
-    if c == 38 || c == 124 || c == 60 || c == 62 || c == 94 || c == 34 ||
-       c == 37 {
-      append_u8(ref esc, 94);
-    }
-    append_u8(ref esc, c);
-    i = i + 1;
-  }
-  push(ref a, "echo " + str(bytes(esc)) + ">&2");
-  proc_run(a);
+  eprintln(msg);
 }
 
 fn w_errln(msg: string) {
@@ -2009,6 +1990,278 @@ fn w_new_files(name: string, dir: string, allow_existing: int) {
   w_write_lock(dir, ref toml);
 }
 
+fn w_sysreq_dll(soname: string) -> string {
+  if w_starts(soname, "libsodium.so.") { return "libsodium.dll"; }
+  if soname == "libpq.so.5" { return "libpq.dll"; }
+  if soname == "libssl.so.3" { return "libssl-3-x64.dll"; }
+  return "";
+}
+
+fn w_sysreq_find_in_path(name: string) -> string {
+  let path_env = env("PATH");
+  let sep = 59;
+  if index_of_sub(path_env, ";", 0) < 0 && index_of_sub(path_env, ":", 0) >= 0 { sep = 58; }
+  let start = 0;
+  let i = 0;
+  while i <= len(path_env) {
+    if i == len(path_env) || byte_at(path_env, i) == sep {
+      let dir = trim(path_env[start .. i]);
+      if len(dir) > 0 {
+        let cand = dir;
+        let last = byte_at(cand, len(cand) - 1);
+        if last != 92 && last != 47 { cand = cand + "\\"; }
+        cand = cand + name;
+        if file_exists(cand) { return cand; }
+        let alt = dir;
+        if byte_at(alt, len(alt) - 1) != 47 { alt = alt + "/"; }
+        alt = alt + name;
+        if file_exists(alt) { return alt; }
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return "";
+}
+
+fn w_sysreq_msys_root() -> string {
+  let root = env("MSYS2_ROOT");
+  if len(root) == 0 { root = "C:\\msys64"; }
+  return root;
+}
+
+fn w_sysreq_present(dll: string) -> bool {
+  if len(w_sysreq_find_in_path(dll)) > 0 { return true; }
+  if file_exists("C:\\Windows\\System32\\" + dll) { return true; }
+  if file_exists(w_sysreq_msys_root() + "\\ucrt64\\bin\\" + dll) { return true; }
+  return false;
+}
+
+fn w_sysreq_has(ref names: List[string], value: string) -> bool {
+  let i = 0;
+  while i < len(names) {
+    if get(ref names, i) == value { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn w_sysreq_join(ref names: List[string]) -> string {
+  let out = "";
+  let i = 0;
+  while i < len(names) {
+    if i > 0 { out = out + ", "; }
+    out = out + get(ref names, i);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn w_sysreq_collect_toml(ref toml: WToml, ref missing: List[string]) {
+  let i = 0;
+  while i < len(toml.sys_reqs) {
+    let dll = w_sysreq_dll(get(ref toml.sys_reqs, i));
+    if len(dll) > 0 && !w_sysreq_present(dll) &&
+       !w_sysreq_has(ref missing, dll) {
+      push(ref missing, dll);
+    }
+    i = i + 1;
+  }
+}
+
+fn w_sysreq_add_path(dir: string) {
+  let old = env("PATH");
+  if len(old) == 0 {
+    let ignored = sysreq_set_env("PATH", dir);
+    return;
+  }
+  let ignored = sysreq_set_env("PATH", dir + ";" + old);
+}
+
+fn w_sysreq_pkg_for_dll(dll: string) -> string {
+  if dll == "libsodium.dll" { return "mingw-w64-ucrt-x86_64-libsodium"; }
+  if dll == "libssl-3-x64.dll" || dll == "libcrypto-3-x64.dll" {
+    return "mingw-w64-ucrt-x86_64-openssl";
+  }
+  if dll == "libpq.dll" { return "mingw-w64-ucrt-x86_64-postgresql"; }
+  return "";
+}
+
+fn w_sysreq_copy_file(src: string, dst: string) -> bool {
+  match try_read_file(src) {
+    Result.Ok(data) => {
+      write_file(dst, data);
+      return file_exists(dst);
+    }
+    Result.Err(_) => { return false; }
+  }
+  return false;
+}
+
+fn w_sysreq_ensure_alias(dir: string, expected: string, prefix: string) -> bool {
+  let target = dir + "\\" + expected;
+  if file_exists(target) { return true; }
+  match read_dir(dir) {
+    Result.Ok(text) => {
+      let ls = split_lines(text);
+      let i = 0;
+      while i < len(ls) {
+        let line = get(ref ls, i);
+        let tab = index_of_sub(line, "\t", 0);
+        let nm = line;
+        if tab > 0 { nm = line[0 .. tab]; }
+        if len(nm) > len(prefix) + 4 && w_starts(nm, prefix) &&
+           w_ends(nm, ".dll") {
+          if w_sysreq_copy_file(dir + "\\" + nm, target) { return true; }
+        }
+        i = i + 1;
+      }
+    }
+    Result.Err(_) => { }
+  }
+  return file_exists(target);
+}
+
+fn w_sysreq_ensure_names(dir: string) -> bool {
+  let ok = true;
+  if !w_sysreq_ensure_alias(dir, "libsodium.dll", "libsodium-") { ok = false; }
+  if !w_sysreq_ensure_alias(dir, "libssl-3-x64.dll", "libssl-") { ok = false; }
+  if !w_sysreq_ensure_alias(dir, "libcrypto-3-x64.dll", "libcrypto-") { ok = false; }
+  return ok && file_exists(dir + "\\libpq.dll");
+}
+
+fn w_sysreq_authorize(ref missing: List[string]) -> bool {
+  let mode = env("SEED_INSTALL_DEPS");
+  if mode == "yes" { return true; }
+  if mode == "no" { return false; }
+  if mode == "ask" || (isatty(0) == 1 && isatty(1) == 1) {
+    print("seed: missing Windows DLLs: " + w_sysreq_join(ref missing));
+    print("seed: proposed action: install MSYS2 UCRT64 via winget if absent, then");
+    print("  pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-openssl|libsodium|postgresql");
+    print("  and prepend C:\\msys64\\ucrt64\\bin to this process PATH.");
+    print("Install/download these dependencies now? [y/N] ");
+    let answer = trim(read_line());
+    return answer == "y" || answer == "Y" || answer == "yes" || answer == "YES";
+  }
+  return false;
+}
+
+fn w_sysreq_install(ref missing: List[string]) -> bool {
+  let root = w_sysreq_msys_root();
+  let pacman = root + "\\usr\\bin\\pacman.exe";
+  if !file_exists(pacman) {
+    let wg = List[string]();
+    push(ref wg, "winget");
+    push(ref wg, "install");
+    push(ref wg, "--id");
+    push(ref wg, "MSYS2.MSYS2");
+    push(ref wg, "--exact");
+    push(ref wg, "--accept-package-agreements");
+    push(ref wg, "--accept-source-agreements");
+    print("seed: installing MSYS2 UCRT64 via winget (authorization/UAC may be requested)...");
+    let wrc = process_run(wg);
+    if wrc != 0 {
+      print("seed: winget MSYS2 install failed (exit " + str(wrc) + ")");
+      return false;
+    }
+  }
+  if !file_exists(pacman) {
+    print("seed: pacman.exe not found at " + pacman);
+    return false;
+  }
+  let pkgs = List[string]();
+  let i = 0;
+  while i < len(missing) {
+    let pkg = w_sysreq_pkg_for_dll(get(ref missing, i));
+    if len(pkg) > 0 && !w_sysreq_has(ref pkgs, pkg) { push(ref pkgs, pkg); }
+    i = i + 1;
+  }
+  if len(pkgs) == 0 { return false; }
+  let refresh = List[string]();
+  push(ref refresh, pacman);
+  push(ref refresh, "-Sy");
+  push(ref refresh, "--noconfirm");
+  let rrc = process_run(refresh);
+  if rrc != 0 {
+    print("seed: pacman -Sy failed (exit " + str(rrc) + ")");
+    return false;
+  }
+  let cmd = List[string]();
+  push(ref cmd, pacman);
+  push(ref cmd, "-S");
+  push(ref cmd, "--needed");
+  push(ref cmd, "--noconfirm");
+  let pi = 0;
+  while pi < len(pkgs) {
+    push(ref cmd, get(ref pkgs, pi));
+    pi = pi + 1;
+  }
+  print("seed: downloading/installing packages via pacman: " + w_sysreq_join(ref pkgs));
+  let irc = process_run(cmd);
+  if irc != 0 {
+    print("seed: pacman install failed (exit " + str(irc) + ")");
+    return false;
+  }
+  let ucrt_bin = root + "\\ucrt64\\bin";
+  if !file_exists(ucrt_bin) {
+    print("seed: MSYS2 UCRT64 bin directory not found at " + ucrt_bin);
+    return false;
+  }
+  if !w_sysreq_ensure_names(ucrt_bin) {
+    print("seed: expected DLL names were not produced under " + ucrt_bin);
+    return false;
+  }
+  w_sysreq_add_path(ucrt_bin);
+  return true;
+}
+
+fn w_sysreq_check(project: string, ref toml: WToml, ref lock: WLock) {
+  if env("OS") != "Windows_NT" { return; }
+  let mode = env("SEED_SYSREQ");
+  if mode == "off" { return; }
+  let msys_bin = w_sysreq_msys_root() + "\\ucrt64\\bin";
+  if file_exists(msys_bin) { w_sysreq_add_path(msys_bin); }
+  let missing = List[string]();
+  w_sysreq_collect_toml(ref toml, ref missing);
+  let di = 0;
+  while di < len(lock.dep_paths) {
+    let dep = project + "/" + get(ref lock.dep_paths, di);
+    if file_exists(dep + "/seed.toml") {
+      let dep_toml = w_read_toml(dep + "/seed.toml");
+      w_sysreq_collect_toml(ref dep_toml, ref missing);
+    }
+    di = di + 1;
+  }
+  if len(missing) == 0 { return; }
+  if mode == "warn" {
+    eprintln("seed: warning: missing Windows DLLs: " + w_sysreq_join(ref missing));
+    return;
+  }
+  if !w_sysreq_authorize(ref missing) {
+    w_fail("missing Windows DLLs: " + w_sysreq_join(ref missing) +
+      " (install the MSYS2 UCRT64 packages or run with SEED_INSTALL_DEPS=yes; SEED_SYSREQ=warn continues)");
+  }
+  if !w_sysreq_install(ref missing) {
+    w_fail("Windows dependency installation did not complete for: " +
+      w_sysreq_join(ref missing));
+  }
+  let remaining = List[string]();
+  w_sysreq_collect_toml(ref toml, ref remaining);
+  di = 0;
+  while di < len(lock.dep_paths) {
+    let dep = project + "/" + get(ref lock.dep_paths, di);
+    if file_exists(dep + "/seed.toml") {
+      let dep_toml = w_read_toml(dep + "/seed.toml");
+      w_sysreq_collect_toml(ref dep_toml, ref remaining);
+    }
+    di = di + 1;
+  }
+  if len(remaining) > 0 {
+    w_fail("Windows DLLs still missing after installation: " +
+      w_sysreq_join(ref remaining));
+  }
+}
+
 fn w_invoke_project(cmd: string, ref args: List[string]) {
   // Script-mode shortcut: seed run FILE.sd [args...]
   if cmd == "run" && len(args) >= 1 && w_ends(get(ref args, 0), ".sd") &&
@@ -2107,6 +2360,9 @@ fn w_invoke_project(cmd: string, ref args: List[string]) {
   let toml = w_read_toml(project + "/seed.toml");
   let lock = w_read_lock(project);
   w_assert_lock(project, ref toml, ref lock);
+  if cmd != "doc" {
+    w_sysreq_check(project, ref toml, ref lock);
+  }
   let entry = "src/main.sd";
   if toml.kind == "lib" { entry = "src/" + toml.name + ".sd"; }
 
@@ -2339,12 +2595,14 @@ fn w_pkg(ref args: List[string]) {
   if sub == "install" {
     let lock = w_read_lock(project);
     w_assert_lock(project, ref toml, ref lock);
+    w_sysreq_check(project, ref toml, ref lock);
     print("seed: local dependencies are ready");
     return;
   }
   if sub == "verify" {
     let lock = w_read_lock(project);
     w_assert_lock(project, ref toml, ref lock);
+    w_sysreq_check(project, ref toml, ref lock);
     print("seed: dependencies verified");
     return;
   }

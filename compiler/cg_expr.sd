@@ -114,7 +114,8 @@ pub fn emit_expr(ref em: Buf, id: int, ref nodes: List[Node],
   }
   if (tag == TAG_BYTES || tag == TAG_LIST) &&
      ((node.kind == N_CALL &&
-       (has(ref g_farity, node.name) || node.name == "args")) || node.kind == N_TRY) {
+       (has(ref g_farity, node.name) || node.name == "args")) || node.kind == N_TRY ||
+      (node.kind == N_BYTESOF && tag == TAG_BYTES)) {
     let enc = next_slot * TAG_SCALE + tag;
     slot_bump(ref next_slot, 3);
     if next_slot > MAX_SLOTS { die("seedc: return temporary does not fit in the frame"); }
@@ -125,6 +126,8 @@ pub fn emit_expr(ref em: Buf, id: int, ref nodes: List[Node],
     if tag == TAG_LIST {
       kind = RK_LIST;
       mem_list_type(enc, list_owned_sidx(list_expr_type(id, ref nodes, ref slots)));
+    } else if node.kind == N_BYTESOF {
+      kind = RK_BYTES_TEMP;
     }
     push(ref g_temp_kinds, kind);
   }
@@ -2579,6 +2582,7 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       node.name == "try_close" || node.name == "try_read_file" ||
       node.name == "try_read_file_beneath" ||
       node.name == "write" || node.name == "close" ||
+      node.name == "read" ||
       node.name == "is_open" || node.name == "read_dir" ||
       node.name == "net_listen" || node.name == "net_accept" ||
       node.name == "net_udp_bind" ||
@@ -2892,6 +2896,23 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
     emit_int_result(ref em, ref labels, ref patches);
     return;
   }
+  if node.name == "read" && n == 2 && node.ival == 0 {
+    if g_bare == 1 {
+      die("seedc: check: read is not available on this target yet in '" +
+          g_ck_fn + "' (needs a file descriptor)");
+    }
+    let rk = node.kids;
+    emit_expr(ref em, get(ref rk, 0), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_ARG0, REG_ACC);                    // fd
+    lower_push(ref em, REG_ARG0);
+    emit_expr(ref em, get(ref rk, 1), ref nodes, ref slots, ref labels,
+              ref patches, ref flabels, rt, ref next_slot);
+    lower_mov(ref em, REG_ARG1, REG_ACC);                    // max
+    lower_pop(ref em, REG_ARG0);
+    lower_call(ref em, ref patches, g_rt_read);
+    return;
+  }
   if node.name == "net_read" && n == 2 && node.ival == 0 {
     if g_use_net == 0 {
       die("seedc: internal: net stub labels were not reserved");
@@ -3197,8 +3218,10 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
       return;
     }
     eb(ref em, 0x89); eb(ref em, 0xc7);              // mov edi,eax
-    lower_movi(ref em, REG_ACC, SYS_EXIT, 0);
-    os_service(SYS_EXIT);        // mov eax,60
+    // exit(code) ends the process, including helper threads from native
+    // libraries; SYS_EXIT would terminate only the calling thread.
+    lower_movi(ref em, REG_ACC, SYS_EXIT_GROUP, 0);
+    os_service(SYS_EXIT_GROUP);  // mov eax,231
     os_enter(ref em);
     return;
   }
@@ -3333,6 +3356,19 @@ fn emit_call(ref em: Buf, node: Node, ref nodes: List[Node],
           g_ck_fn + "' (Linux, macOS and Windows only)");
     }
     lower_call(ref em, ref patches, g_rt_process_status);
+    return;
+  }
+  if node.name == "pid" && n == 0 && node.ival == 0 {
+    if g_bare == 1 {
+      die("seedc: check: pid is not available on this target yet in '" +
+          g_ck_fn + "' (Linux, macOS and Windows only)");
+    }
+    if g_windows == 1 {
+      os_num(ref em, SVC_GET_CURRENT_PID);
+    } else {
+      os_num(ref em, SYS_GETPID);
+    }
+    os_enter(ref em);
     return;
   }
   if node.name == "process_capture2" && n == 3 {

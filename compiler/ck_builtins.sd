@@ -40,6 +40,7 @@ pub fn is_ck_builtin(n: string) -> bool {
     n == "load64le" || n == "load64be" || n == "store64be" || n == "xor_bytes3" ||
     n == "gcm_counter_blocks" || n == "umul128" ||
     n == "die" || n == "exit" || n == "read_file" || n == "write_file" ||
+    n == "read" || n == "pid" ||
     n == "len" || n == "byte_at" || n == "str" || n == "rune" ||
     n == "int" || n == "u8" || n == "f64" || n == "sqrt" || n == "bytes" || n == "buffer" ||
     n == "open" || n == "try_open" || n == "try_close" ||
@@ -281,7 +282,8 @@ pub fn ck_builtin_arity(name: string, k: int) {
             name == "key_at" || name == "value_at" ||
             name == "append_u8" || name == "append_bytes" ||
             name == "net_read" || name == "net_try_read" ||
-            name == "net_try_write" || name == "net_set_timeout" {
+            name == "net_try_write" || name == "net_set_timeout" ||
+            name == "read" {
     want = 2;
   } else if name == "net_wait_readable" {
     want = 3;
@@ -321,7 +323,7 @@ pub fn ck_builtin_arity(name: string, k: int) {
     name == "read_password" || name == "process_stdout" ||
     name == "process_stderr" || name == "process_truncated" ||
      name == "clock_monotonic_ms" || name == "clock_monotonic_us" ||
-     name == "clock_epoch_ms" ||
+     name == "clock_epoch_ms" || name == "pid" ||
      name == "task_mark" {
     want = 0;
   } else if name == "task_pending" || name == "task_join_last" ||

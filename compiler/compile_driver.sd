@@ -738,6 +738,9 @@ pub fn compile(src: string, out_path: string) {
   g_rt_write_file = nlabel(ref labels);
   g_rt_read_file = nlabel(ref labels);
   g_rt_read_file_soft = nlabel(ref labels);
+  if program_calls("read", ref nodes) == 1 {
+    g_rt_read = nlabel(ref labels);
+  }
   if program_calls("read_line", ref nodes) == 1 {
     g_rt_read_line = nlabel(ref labels);
   }
@@ -923,6 +926,10 @@ pub fn compile(src: string, out_path: string) {
     emit_rt_read_file(ref em, ref labels, ref patches);
     bindl(ref em, ref labels, g_rt_read_file_soft);
     emit_rt_read_file_soft(ref em, ref labels, ref patches);
+    if g_rt_read != 0 {
+      bindl(ref em, ref labels, g_rt_read);
+      emit_rt_net_read(ref em, ref labels, ref patches);
+    }
   }
   if program_calls("read_line", ref nodes) == 1 {
     bindl(ref em, ref labels, g_rt_read_line);
@@ -1242,10 +1249,13 @@ pub fn compile(src: string, out_path: string) {
   let interp_len = 0;
   let dynamic_off = 0;
   let dynamic_len = 0;
+  let dynstr_off = 0;
+  let dynstr_len = 0;
   if g_shared == 1 && g_windows == 0 && g_macos_x64 == 0 {
     shared_append_dynamic_data(ref data, data_rva, code_rva,
                                ref flabels, ref labels, ref fns,
-                               ref dynamic_off, ref dynamic_len);
+                               ref dynamic_off, ref dynamic_len,
+                               ref dynstr_off, ref dynstr_len);
   } else if g_shared == 1 && g_macos_x64 == 1 {
     // Mach-O dylib: no ELF dynamic tables in __DATA; the writer builds the
     // export trie from the collected exports instead.
@@ -1549,6 +1559,16 @@ pub fn compile(src: string, out_path: string) {
     push(ref shnames, ".strtab");
     push(ref shnames, ".shstrtab");
     if has_meta == 1 { push(ref shnames, ".seed"); }
+    // A shared ELF needs a real .dynamic section header: glibc reads only
+    // PT_DYNAMIC, but Android's linker looks the section up by name.
+    let dynstr_sec = 0 - 1;
+    let dyn_sec = 0 - 1;
+    if g_shared == 1 && g_macos_arm64 == 0 {
+      dynstr_sec = len(shnames);
+      push(ref shnames, ".dynstr");
+      dyn_sec = len(shnames);
+      push(ref shnames, ".dynamic");
+    }
     let sh_off = List[int]();
     let sj = 0;
     while sj < len(shnames) {
@@ -1569,6 +1589,7 @@ pub fn compile(src: string, out_path: string) {
     let shoff_un = meta_off + meta_len;
     let shoff = ((shoff_un + 7) / 8) * 8;
     let shnum = 6 + has_meta;
+    if dyn_sec >= 0 { shnum = shnum + 2; }
     let newtotal = shoff + 64 * shnum;
     let img2 = buffer(newtotal);
     let cp = 0;
@@ -1646,6 +1667,24 @@ pub fn compile(src: string, out_path: string) {
         put32(ref img2, h + 32, shstr_len);
         put32(ref img2, h + 48, 1);
       }
+      if sec == dynstr_sec {
+        put32(ref img2, h + 4, 3);                // SHT_STRTAB
+        put8(ref img2, h + 8, 2);                 // ALLOC
+        put32(ref img2, h + 16, g_vaddr + dynstr_off);
+        put32(ref img2, h + 24, data_foff + dynstr_off - data_rva);
+        put32(ref img2, h + 32, dynstr_len);
+        put32(ref img2, h + 48, 1);               // sh_addralign
+      }
+      if sec == dyn_sec {
+        put32(ref img2, h + 4, 6);                // SHT_DYNAMIC
+        put8(ref img2, h + 8, 3);                 // ALLOC | WRITE
+        put32(ref img2, h + 16, g_vaddr + dynamic_off);  // sh_addr
+        put32(ref img2, h + 24, data_foff + dynamic_off - data_rva);
+        put32(ref img2, h + 32, dynamic_len);     // sh_size
+        put32(ref img2, h + 40, dynstr_sec);      // sh_link = .dynstr
+        put32(ref img2, h + 48, 8);               // sh_addralign
+        put32(ref img2, h + 56, 16);              // sh_entsize
+      }
       if sec == 6 && has_meta == 1 {
         put32(ref img2, h + 4, 1);                // PROGBITS
         put32(ref img2, h + 24, meta_off);
@@ -1695,7 +1734,7 @@ pub fn compile(src: string, out_path: string) {
     write_file(out_path, out);
     return;
   }
-  if g_macos_arm64 == 1 {
+  if g_macos_arm64 == 1 || g_linux_arm64 == 1 {
     let image_bytes = img;
     let slots = List[int]();
     push(ref slots, g_cursor_off);
@@ -2768,7 +2807,9 @@ fn emit_runtime_stub(ref em: Buf, ref patches: List[int], main_label: int,
   }
   pcall(ref em, ref patches, main_label);                    // call main
   eb(ref em, 0x48); eb(ref em, 0x89); eb(ref em, 0xc7);      // mov rdi, rax
-  os_num(ref em, SYS_EXIT);                         // mov eax, 60
+  // Normal process exit kills helper threads from native libraries (for
+  // example Pango's fontconfig worker); SYS_EXIT would leave them running.
+  os_num(ref em, SYS_EXIT_GROUP);                   // mov eax, 231
   os_enter(ref em);
 }
 

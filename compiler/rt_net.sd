@@ -757,7 +757,7 @@ pub fn emit_rt_net_listen_addr(ref em: Buf, ref labels: List[int],
   rx_ld(ref em, 7, 4, 24);
   rx_movi(ref em, 6, SOL_SOCKET);
   rx_movi(ref em, 2, SO_REUSEADDR);
-  rx_leai(ref em, 1, 4, 16);
+  rx_leai(ref em, 10, 4, 16);
   rx_movi(ref em, 8, 4);
   rx_movi(ref em, 0, SYS_SETSOCKOPT);
   net_os_enter(ref em, SYS_SETSOCKOPT);
@@ -829,14 +829,6 @@ pub fn emit_rt_net_udp_bind(ref em: Buf, ref labels: List[int],
   rx_rol16(ref em, 3);
   rx_st16(ref em, 3, 4, 2);                                      // port
   rx_sti32(ref em, 4, 8, 0);
-  rx_sti32(ref em, 4, 16, 1);                                    // SO_REUSEADDR
-  rx_ld(ref em, 7, 4, 24);
-  rx_movi(ref em, 6, SOL_SOCKET);
-  rx_movi(ref em, 2, SO_REUSEADDR);
-  rx_leai(ref em, 1, 4, 16);
-  rx_movi(ref em, 8, 4);
-  rx_movi(ref em, 0, SYS_SETSOCKOPT);
-  net_os_enter(ref em, SYS_SETSOCKOPT);
   rx_ld(ref em, 7, 4, 24);
   rx_movr(ref em, 6, 4);
   rx_movi(ref em, 2, 16);
@@ -1043,14 +1035,6 @@ pub fn emit_rt_net_udp_bind6(ref em: Buf, ref labels: List[int],
   rx_st16(ref em, 11, 4, 2);                                     // port
   rx_sti32(ref em, 4, 4, 0);                                     // flowinfo
   rx_sti32(ref em, 4, 24, 0);                                    // scope id
-  rx_sti32(ref em, 4, 40, 1);                                    // optval (alias)
-  rx_ld(ref em, 7, 4, 32);
-  rx_movi(ref em, 6, SOL_SOCKET);
-  rx_movi(ref em, 2, SO_REUSEADDR);
-  rx_leai(ref em, 1, 4, 40);
-  rx_movi(ref em, 8, 4);
-  rx_movi(ref em, 0, SYS_SETSOCKOPT);
-  net_os_enter(ref em, SYS_SETSOCKOPT);
   rx_ld(ref em, 7, 4, 32);
   rx_movr(ref em, 6, 4);
   rx_movi(ref em, 2, 28);

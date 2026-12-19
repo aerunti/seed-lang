@@ -1,0 +1,12 @@
+// P1: bounded incremental read of a file handle and the process id builtin.
+fn main() {
+  let out = open("seedc_read_handle.txt", "w");
+  write(out, "abc\n");
+  close(out);
+  let f = open("seedc_read_handle.txt", "r");
+  print(read(f, 2));
+  print(read(f, 8));
+  print(read(f, 8));
+  if pid() > 0 { print("pid ok"); }
+  close(f);
+}

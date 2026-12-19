@@ -155,11 +155,16 @@ records its current status in `../seed-libs/README.md`.
   (per-component `openat` + `O_NOFOLLOW`, rejecting `..` and absolute paths),
   `args()` (`LC_MAIN` rdi/rsi), UDP and `accept4` are implemented.
 - **ARM64:** the `macos-arm64` emitter covers the M2 integer/control/calls plus
-  struct/array slice; there is no general aarch64 backend or other ARM64 target
-  yet.
-- **Android and iOS:** no backend, runtime or packaging path exists. They are
-  planned vertical slices after desktop macOS; see
-  [docs/PLATFORMS.md](docs/PLATFORMS.md).
+  struct/array slice. `linux-arm64` and `android-arm64` reuse the AArch64
+  translator with the Linux syscall table: the full native corpus passes under
+  `qemu-aarch64`, shared objects and a dynamic Seed consumer load under QEMU,
+  and `android-arm64` adds the bionic linker and 16 KiB segment alignment.
+- **Android and iOS:** Android arm64 has an early validation slice, not a
+  packaging path: `android-arm64` shared libraries with JNI exports run in the
+  Seed Garden activity on x86-64 and arm64 emulators, and a scalar JNI host
+  prototype runs on the Android x86-64 emulator. The NDK/APK build, full
+  runtime/library matrix and device coverage remain planned; iOS has no host
+  yet. See [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 ## Versions used for the reference measurements
 

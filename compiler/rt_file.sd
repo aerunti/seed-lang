@@ -48,7 +48,7 @@ pub fn emit_rt_die(ref em: Buf) {
   eb(ref em, 0x49); eb(ref em, 0x8b); eb(ref em, 0x50);     // mov rdx,[r8+8]
   eb(ref em, 0x08);
   os_enter(ref em);
-  os_num(ref em, SYS_EXIT);              // mov eax,60
+  os_num(ref em, SYS_EXIT_GROUP);        // mov eax,231 (process-wide)
   eb(ref em, 0xbf); e32(ref em, 1);                         // mov edi,1
   os_enter(ref em);
   eb(ref em, 0xc3);                                         // ret

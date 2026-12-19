@@ -51,6 +51,8 @@ safe_builtins len
 safe_builtins open
 safe_builtins print
 safe_builtins read_file
+safe_builtins read
+safe_builtins pid
 safe_builtins remove_at
 safe_builtins rune
 safe_builtins str

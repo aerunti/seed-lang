@@ -1,0 +1,22 @@
+// sysreq/windows.sd — Windows target override for sysreq.sd.
+
+extern fn SetEnvironmentVariableA(name: ptr u8, value: ptr u8) -> int
+  from "kernel32.dll";
+
+fn sysreq_env_bytes(text: string) -> bytes {
+  let output = buffer(len(text) + 1);
+  let index = 0;
+  while index < len(text) {
+    output[index] = byte_at(text, index);
+    index = index + 1;
+  }
+  return output;
+}
+
+pub fn sysreq_set_env(name: string, value: string) -> bool {
+  let nb = sysreq_env_bytes(name);
+  let vb = sysreq_env_bytes(value);
+  let rc = 0;
+  unsafe { rc = SetEnvironmentVariableA(bytes_ptr(nb), bytes_ptr(vb)); }
+  return rc != 0;
+}

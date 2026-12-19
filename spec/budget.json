@@ -1,11 +1,12 @@
 {
   "keywords": 23,
   "types": 12,
-  "safe_builtins": 27,
+  "safe_builtins": 29,
   "unsafe_builtins": 7,
   "diagnostic_builtins": 2,
   "notes": [
     "2026-12-03: safe builtins 25 -> 26 for remove_at(ref list, index), which moves a resource element out and preserves the order of the remaining elements. The fs resource-list pilot exercises ownership, failure cleanup and indexed borrowing.",
+    "2026-12-16: safe builtins 27 -> 29 for read(handle, max) and pid(). read is a bounded incremental read of a file handle; its body reuses the existing net_read stub and the semantic case is tests/compiler/read_handle.sd. pid() returns the OS process id from the existing getpid syscall mapping (Linux, macOS x86-64/arm64) and the GetCurrentProcessId import on Windows; its consumer is the unpredictable temp-name suffix in seed-libs/fs. Both are refused on bare metal, and the decision is recorded in docs/DECISIONS.md.",
     "Counts are names, not overload families. Standard-library types are excluded from the core type count.",
     "The non-nameable task handle is a type form, not a source-level type name.",
     "Any surface or budget change requires a concrete consumer, semantic tests and an updated decision record.",

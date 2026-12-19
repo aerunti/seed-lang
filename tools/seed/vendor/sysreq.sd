@@ -1,0 +1,9 @@
+// sysreq.sd — portable fallback for seed_project's system_requires helpers.
+//
+// The Windows target overrides this file with sysreq/windows.sd, which binds
+// kernel32.dll. Keeping that FFI out of the portable file lets Linux/macOS
+// binaries stay statically loadable.
+
+pub fn sysreq_set_env(name: string, value: string) -> bool {
+  return false;
+}

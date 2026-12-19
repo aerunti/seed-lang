@@ -906,7 +906,7 @@ let p = Point { x: 1, y: 2 };
 ## 7. Core builtins
 
 Builtins are special functions; they are not methods and cannot be redefined.
-The language budget is **27 safe + 7 unsafe**, plus 2 diagnostic builtins
+The language budget is **29 safe + 7 unsafe**, plus 2 diagnostic builtins
 (`mem_live`/`mem_peak`) that do not count in the stable surface. The 35 target
 ABI names in §7.1.4 are counted separately in `spec/target-abi.txt`; their
 stubs are emitted only in programs that name them. A target name is not part of
@@ -927,6 +927,8 @@ the language and must have a portable fallback in the library that uses it.
 | `int(x)`, `u8(x)`, `u32(x)`, `u64(x)`, `i32(x)`, `f32(x)`, `f64(x)` | `(numeric\|string\|rune) -> type` | explicit conversions; no `as` |
 | `rune(x)` | `(int\|string) -> rune` | `rune(65)` or `rune("A")`; invalid scalar is `die` |
 | `read_file(path)` | `(string) -> string` | fails with `die` on error |
+| `read(f, n)` | `(file, int) -> string` | borrows `f`; up to `n` bytes, `""` at EOF; I/O error is fatal like `read_file`. Bounded incremental reads need a loop until `""` |
+| `pid()` | `() -> int` | OS process id; `getpid` on Linux/macOS, `GetCurrentProcessId` on Windows; refused on bare metal |
 | `write_file(path, data)` | `(string, string\|bytes) -> void` | fails with `die` |
 | `open(path, mode)` | `(string, string) -> file` | modes `"r"`, `"w"`, `"a"`; fails with `die` |
 | `try_open(path, mode)` | `(string, string) -> Result[file, string]` | recoverable form; the arm owns the handle |
@@ -997,11 +999,11 @@ caller-provided page limit. `web_crawl_host` accepts an explicit resolver
 and `web_crawl` uses `/etc/resolv.conf`; DNS failures are `Result.Err`. It
 does not execute JavaScript or follow external hosts.
 
-**Not in the current native subset:** `read(f, n)`, `assert(cond, msg)` and
-**`str(f64)`** are *specified elsewhere in this document* but the compiler refuses
-them, so they are not in the table above: a name in that table is a name that
-compiles. `read_file`/`try_read_file` provide whole-file reads, but do not provide
-bounded incremental reads. Use `if !cond { die(msg); }` in place of
+**Not in the current native subset:** `assert(cond, msg)` and **`str(f64)`** are
+*specified elsewhere in this document* but the compiler refuses them, so they
+are not in the table above: a name in that table is a name that compiles.
+`read(f, n)` is implemented now (bounded incremental reads) and
+`read_file`/`try_read_file` remain the whole-file forms. Use `if !cond { die(msg); }` in place of
 `assert(cond, msg)` (`str` has an integer
 formatter only — it silently produced a wrong string, e.g. `str(3.5)` = "100");
 `print(x)` has a float path (its format is declared in §7.1.2 below), so that is the
@@ -1009,7 +1011,9 @@ workaround for floats. Until 2026-11-12 `exit(code)` was in
 that list too and all three were counted in `spec/surface.txt`, so `make budget`
 reported 26 safe builtins of which several did not exist; `exit(code)` is
 **implemented now** (the N7a CLI consumer needs a status other than 0/1) and the
-surface lists the **27 implemented** ones against the ≤ 28 cap. `disk_byte` and
+surface lists the **29 implemented** ones. `read(f, n)` and `pid()` were the 28th
+and 29th names, added together with the decision and the cap bump recorded in
+`spec/budget.json`. `disk_byte` and
 `disk_set_byte` exist because the bare-metal target has no kernel and therefore no
 filesystem: on that target every file builtin is refused by name, and on the host
 target the two disk builtins are refused by name — the block device and the file are
@@ -1164,8 +1168,8 @@ this table is the reviewed list that keeps the language budget honest.
 | `read_dir(path)` | `(string) -> Result[string, string]` | one `name<TAB>size<TAB>kind` line per entry (`kind` is `d` or `f`), `.`/`..` excluded, filesystem order; host only |
 | `net_listen(port)` | `(int) -> Result[file, string]` | compatibility form: IPv4 127.0.0.1 |
 | `net_listen(address, port)` | `(bytes, int) -> Result[file, string]` | requires exactly four network-order IPv4 octets; `0.0.0.0` accepts on all local interfaces; `SO_REUSEADDR`, backlog 128 |
-| `net_udp_bind(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on exactly four network-order IPv4 octets; `SO_REUSEADDR`; the handle is ready for `recvfrom`/`sendto` |
-| `net_udp_bind6(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on 16 network-order IPv6 octets; `SO_REUSEADDR` |
+| `net_udp_bind(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on exactly four network-order IPv4 octets (duplicate bind refused); the handle is ready for `recvfrom`/`sendto` |
+| `net_udp_bind6(address, port)` | `(bytes, int) -> Result[file, string]` | binds a `SOCK_DGRAM` socket on 16 network-order IPv6 octets (duplicate bind refused) |
 | `net_udp_recv_from6(fd, max)` | `(int, int) -> Result[string, string]` | one datagram with an 18-byte peer prefix (16 IPv6 octets + port, network order); `max` is 1..65507 |
 | `net_udp_send_to6(fd, payload, address, port)` | `(int, string|bytes, bytes, int) -> Result[int, string]` | sends one datagram to 16 IPv6 octets and port; returns the byte count |
 | `net_udp_recv_from(fd, max)` | `(int, int) -> Result[string, string]` | one datagram as a string prefixed with 6 peer bytes (IPv4 in network order + port in network order); `max` is 1..65507 |
@@ -1378,7 +1382,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the implementation and safety gates.
 |---|---:|---:|
 | Keywords | ≤ 23 | 23 |
 | Data type names | ≤ 12 | 12 (`int i32 u32 u64 u8 f32 f64 bool rune string bytes file`) |
-| Safe builtins | = 27 | 27 |
+| Safe builtins | = 29 | 29 |
 | Target ABI names | ≤ 45 | 45 (`spec/target-abi.txt`) |
 | Unsafe builtins | ≤ 7 | 7 (`peek8 peek64 poke8 poke64 bytes_ptr file_fd syscall`) |
 | Diagnostic builtins | ≤ 2 | 2 (`mem_live`, `mem_peak`) |

@@ -3,6 +3,75 @@
 All notable changes to Seed are recorded here. The project is alpha; the
 `0.x` line makes no compatibility promise beyond what a release documents.
 
+## [Unreleased]
+
+### Fixed
+
+- 2026-12-18: shared ELF libraries emit `.dynstr` and `.dynamic` section
+  headers (Android's linker looks up `.dynamic` by name and requires its
+  `sh_link` to index a `SHT_STRTAB` section), and exported functions of a
+  shared ELF preserve the SysV callee-saved registers `rbx`, `r12`-`r15`, so
+  foreign hosts (JNI/ART) can call them safely. Validated by the Linux
+  `gates-fast` suite and by a Seed-backed JNI activity on the Android 16
+  x86_64 emulator (`SeedJNI nativeAdd(20,22)=42`).
+- 2026-12-18: the Linux X11 shim waits (bounded) for a window to become
+  viewable before `XGetImage`, so `gui_platform_window_pixel` no longer
+  raises `BadMatch` on a just-mapped window under load.
+
+### Added
+
+- 2026-12-19: Android arm64 JNI validated on the arm64 `macmini` emulator:
+  the AArch64 shared writer emits `.dynstr/.dynsym/.hash/.dynamic` section
+  headers, page-congruent 16 KiB segments and aligned dynamic tables; JNI
+  exports preserve x19-x29, seed the x86-model stack from SP, point MA_GS at
+  zeroed data and shuffle AAPCS64 arguments into the x86 register map. The
+  Seed Garden activity logs lifecycle/surface/insets/touch (`adb input` tap
+  and swipe) and shows `nativeAdd=42`, on both the 4 KiB and the
+  `google_apis_ps16k` 16 KiB-page emulators; EditText keyboard/IME input,
+  system clipboard and a real Android `Bitmap` view filled pixel-by-pixel
+  from the Seed JNI raster (screenshot-verified, tap toggles green-to-red).
+- 2026-12-19: embedded 8x9 ASCII bitmap font in `gui_core`
+  (`gui_font_row`, `gui_canvas_draw_text`, `gui_core_render_tree_text`):
+  clipped text with newlines, password text suppressed, tested on x86-64 and
+  `linux-arm64`.
+- 2026-12-19: deterministic software surface in `gui_core`: `gui_canvas_*`
+  (clear, clipped rectangle fill, pixel read) and `gui_core_render_tree`
+  (visible widgets in paint order, platform-view marker color), tested on
+  x86-64 and `linux-arm64`.
+- 2026-12-19: mobile platform-view input capture: DOWN captures the pointer,
+  moves/UP forward local coordinates to the same widget, and pause/resize
+  report a cancel record; `gui_core_display_list` lists visible widgets with
+  paint order and platform markers.
+- 2026-12-19: pure Seed Android `gui_platform` shim (`android.sd`, no C):
+  lifecycle state machine, bounded event queue, touch/key/IME events and
+  clipboard, tested headless on x86-64 and `linux-arm64`; a scalar pure Seed
+  JNI bridge in Seed Garden's Android activity runs on the x86_64 emulator.
+- 2026-12-19: `android-arm64` target mode: reuses the `linux-arm64` AArch64 ELF
+  backend and selects the bionic `/system/bin/linker64` interpreter for
+  dynamic images. A static Seed program runs under `qemu-aarch64`; running the
+  dynamic image needs an Android arm64 system image, and 16 KiB segment
+  alignment: the AArch64 writers align segment offsets/`p_align` to 16 KiB
+  when `android-arm64` is selected (code stays at `MA_CODE_OFF`); `linux-arm64`
+  keeps 4 KiB.
+- 2026-12-19: `linux-arm64` target mode: the x86-64 walker and arm64
+  instruction translator emit a static AArch64 ELF with the Linux generic
+  syscall table, keeping the Linux entry stub (the kernel's argc/argv stack)
+  and the x86-model stack register. `make linux-arm64-corpus` runs the shared
+  native corpus runner through `qemu-aarch64`: the full corpus passes
+  (`pass=372 fail=0 skip=0`, 91 positives, 235 refusals, 22 runtime failures)
+  after arm64 `clone` argument ordering, the child stack handoff, `exit`
+  (thread) vs `exit_group` and the thread-safe register stash were fixed.
+  `shared linux-arm64` writes an ET_DYN AArch64 object with `.dynsym`,
+  `.dynstr`, SysV hash, `.dynamic`/`DT_SONAME` and export values mapped to
+  arm64 code offsets; the system loader under `qemu-aarch64` loads it and
+  `dlsym` resolves every export (calling exported functions from the C host
+  needs the Seed runtime's `MA_GS` setup, delivered with the dynamic
+  executable slice). The dynamic executable writer emits PT_INTERP,
+  DT_NEEDED and R_AARCH64_GLOB_DAT; a SEEDLIB marker in the shared object's
+  table segment lets the FFI keep the Seed stack convention for Seed .so
+  libraries. A Seed app calling `seed_add` from `libmath.so` prints `42` under
+  `qemu-aarch64` with the glibc aarch64 sysroot.
+
 ## [0.1.8-alpha] - 2026-12-16
 
 ### Added

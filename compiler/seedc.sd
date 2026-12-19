@@ -185,6 +185,7 @@ const RK_SLICE = 7;  // bytes view descriptor temp: dead-marks only the
                      // view pointer with no header, and the descriptor's
                      // allocation is unaccounted
 const RK_LIST_FRAME = 8; // a List temporary already stored in a frame slot
+const RK_BYTES_TEMP = 9; // N_BYTESOF expression temp: free copied content only
 const RK_USER_BASE = 100; // user resource: kind = RK_USER_BASE + struct index
 const RK_ENUM_BASE = 100000; // N2/A2: an enum local dropped at scope exit (tag walk)
 // .bss for descriptors, lists, and concatenation. Compiling seedc.sd itself
@@ -330,6 +331,7 @@ let g_list_copy_labels = List[int]();
 let g_rt_write_file = 0;
 let g_rt_read_file = 0;
 let g_rt_read_file_soft = 0;
+let g_rt_read = 0;
 let g_rt_read_file_beneath = 0;
 let g_rt_read_line = 0;
 let g_rt_env = 0;
@@ -409,6 +411,8 @@ let g_bare = 0;          // 1 = write a bootable image instead of an ELF        
 let g_windows = 0;       // 1 = PE/COFF + Win32 services (mode word "windows"); sibling of g_bare
 let g_windows_gui = 0;   // 1 = PE GUI subsystem (no automatically-created console)
 let g_macos_arm64 = 0;   // 1 = dynamic Mach-O arm64 (mode word "macos-arm64")
+let g_linux_arm64 = 0;   // 1 = static ELF arm64 on Linux (mode word "linux-arm64")
+let g_android_arm64 = 0; // 1 = Android arm64: linux-arm64 with the bionic linker
 let g_macos_x64 = 0;     // 1 = dynamic Mach-O x86-64 (mode word "macos-x86-64")
 let g_macos_syscall_off = 0; // Mach-O x86-64: bytes offset of the BSD syscall trampoline
 let g_macos_entry_off = 0;   // Mach-O x86-64: entry point offset inside the code block
@@ -1522,7 +1526,7 @@ fn main() {
     return;
   }
   if len(a) < 2 || len(a) > 8 {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-macos-x86-64] [shared-windows] [lib=NAME@X.Y.Z] [abi=TAG] [icon=FILE.ico] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-macos-x86-64] [shared-windows] [linux-arm64] [lib=NAME@X.Y.Z] [abi=TAG] [icon=FILE.ico] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
   }
   let wmode = 2;
   while wmode < len(a) {
@@ -1551,6 +1555,17 @@ fn main() {
       g_windows = 1;
       g_windows_gui = 1;
       g_vaddr = PE_IMAGE_BASE;
+    } else if w == "android-arm64" {
+      // Same AArch64 ELF backend; Android differs at the dynamic linker path
+      // (bionic linker64) and, later, 16 KiB segment alignment.
+      g_linux_arm64 = 1;
+      g_android_arm64 = 1;
+      g_vaddr = VADDR;
+    } else if w == "linux-arm64" {
+      // Reuse the x86-64 walker and the arm64 instruction translator, but keep
+      // the Linux entry stub and write an AArch64 ELF with Linux syscalls.
+      g_linux_arm64 = 1;
+      g_vaddr = VADDR;
     } else if w == "macos-arm64" {
       // M1: a compiler-owned dynamic Mach-O arm64 image. The writer is a
       // sibling target module, not a branch inside the x86-64 walker.
@@ -1630,6 +1645,9 @@ fn main() {
     }
     wmode = wmode + 1;
   }
+  // A shared image is position-relative: keep the x86 walker's zero base no
+  // matter the mode-word order, so the arm64 translator sees PIC code.
+  if g_shared == 1 && g_linux_arm64 == 1 { g_vaddr = 0; }
   if g_windows == 0 && g_macos_arm64 == 0 && g_macos_x64 == 0 &&
      g_shared == 0 && g_bare == 0 {
     // No target word: build for this host. The default stays the Linux

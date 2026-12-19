@@ -15,6 +15,7 @@ Servidor Linux x86-64 (Debian 13), 8 vCPU, 62 GB RAM, sem rede.
 | rustc | 1.96.1 | sem crates |
 | seedc | commit `cf38a5f` | `feat/expressiveness`; o artefato também foi validado na `main` `4c16f1e` |
 | seed-libs | commit `9ec26a1` | checkout irmão `../seed-libs` |
+| seed-web | checkout `seed-apps/seed-web` | framework obrigatório para a implementação Seed (copiado para o toolchain da execução ou via `SEED_WEB`) |
 
 O `seedc` foi construído com `make toolchain` (gcc → seed0 → seedc →
 self-host). No repositório, o binário fica em `.build/seedc`.
@@ -47,11 +48,25 @@ cópia temporária de cada caso; use os caminhos relativos recebidos em
 - `rustc` 1.96.1. Sem crates; `BUILD_CLEAN=1` remove `logstats` e `target/`.
 
 ### Seed
+- **Skill obrigatória:** antes de implementar, leia `spec/seed_web.md` (ao lado
+  deste arquivo). Ele resume imports, APIs, padrões de uso e armadilhas
+  conhecidas do SeedWeb/runtime e deve orientar a implementação.
 - Compilador: `<repo>/.build/seedc` (construa com `make toolchain` ou defina
   `SEEDC`).
 - Bibliotecas: `<repo>/../seed-libs` (checkout irmão, ou defina `SEED_LIBS`).
-- `build.sh` resolve `import "fs/src/fs.sd"`, `text` e `cli` por links
-  simbólicos temporários; o checkout não é modificado.
+- **SeedWeb obrigatório:** a implementação deve usar o framework `seed-web`
+  fornecido, disponível no checkout irmão
+  `<repo>/../seed-apps/seed-web` (ou em `SEED_WEB`). Em `impl/seed/` há o link
+  simbólico `seed_web -> .../seed-web/src`, então
+  `import "seed_web/web_framework/src/web_framework.sd";` (ou o agregador
+  `import "seed_web/seed_web.sd";`) resolve sem alterar o toolchain.
+  Importe e chame APIs do framework no caminho executado pelo binário — não
+  basta um import não usado. Documente no `README.md` quais APIs do SeedWeb
+  foram usadas. Referências: `../seed-apps/seed-web/README.md` e
+  `../seed-apps/seed-web/src/web_framework/README.md`.
+- `build.sh` resolve `import "fs/src/fs.sd"`, `text`, `cli` e `seed_web` por
+  links simbólicos disponíveis em `impl/seed/` ou em cópia temporária própria;
+  o checkout não é modificado.
 - `args()` retorna `List[string]` sem o nome do programa; `str(int)` formata
   inteiro; `+` concatena strings; `print` escreve em stdout com `\n`.
 - **stderr:** não há builtin. `die(msg)` escreve em stderr e encerra com

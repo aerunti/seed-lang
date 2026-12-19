@@ -70,6 +70,7 @@ Estado original que bloqueava a trilha (2026-12-06):
 | cwd/chdir | `cwd() -> string` e `chdir(path) -> int` (0 ou negativo) nos três alvos; suíte cobre ida/volta e falha |
 | fs mutável | `mkdir(path)`, `remove(path)` (arquivo ou diretório vazio), `rename(old,new)` e `stat(path)` (−1 ausente, 0 arquivo, 1 diretório, 2 outro) nos três |
 | processo | `process_run(argv)`, `process_capture(argv)` e `process_status()` no Linux (fork/execve/pipe/wait4), no macOS arm64 (posix_spawn + file actions + waitpid) e no Windows (`CreateProcessA` + `CreatePipe` + `STARTUPINFOA`); o runner Windows cita só os argumentos que precisam |
+| stdio de filho | `seed-libs/process`: `proc_spawn(argv, ref opts)` sobe argv em background com `cwd`, `env`, `unset` e arquivos de `stdin/stdout/stderr`; `proc_wait`/`proc_try_wait`/`proc_wait_timeout`/`proc_kill` esperam e sinalizam (Linux e macOS via FFI libc/libSystem; outros alvos retornam `Result.Err`). `proc_spawn_io(argv, ref in, ref out, ref err)` e `proc_pipeline(ref cmds)` seguem como formas Linux `/dev/fd` |
 | timeout/kill | `process_run_timeout(argv, ms)` espera no máximo `ms`; no estouro mata o filho (SIGKILL/`TerminateProcess`) e retorna/registra 124 |
 | sinais | POSIX: o filho herda o grupo, então Ctrl-C/SIGTERM do terminal atinge os dois; a suíte verifica SIGINT=130 e SIGTERM=143 e que o filho some. Windows: Ctrl-C do console é herdado; `TerminateProcess` é o primitivo de kill e está coberto pelo timeout |
 | hardening do cache | symlink/junction recusado; teto `SEED_SCRIPT_MAX_BYTES` com LRU; `.stats` com hits/misses/compiles; `--clear-cache` |
@@ -163,8 +164,8 @@ grupo/terminal; não há handler para `kill <pid-do-pai>` encaminhar ao filho.
 - `seed-libs/fs`: `mkdir`/`mkdir_all`, `remove`, `rename`, `stat`/`exists`,
   `read_link`; target-specific (syscall no Linux/macOS, Win32 no Windows).
 - `seed-libs/process`: `run(argv) -> int`, `capture(argv) -> {code,out,err}`,
-  `spawn` de processo, pipes; POSIX `fork+exec`/`posix_spawn`, Windows
-  `CreateProcess`; timeout/kill.
+  `spawn` de processo em background com env/cwd/stdio e wait/kill (POSIX via
+  FFI libc/libSystem) e `proc_spawn_io`/`proc_pipeline`; timeout/kill.
 - `seed-libs/shell`: conveniências (`which`, `quote`, `basename`, `dirname`,
   `glob`) — opcional.
 

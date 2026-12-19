@@ -6,7 +6,8 @@
 // runtime failures exit 1 with their message; UTF-8 boundaries and exit status
 // are pinned.
 //
-// Env: SEED_TEST_TARGET (native|macos-arm64|macos-x86-64), SEED_TEST_SUBSET,
+// Env: SEED_TEST_TARGET (native|macos-arm64|macos-x86-64|linux-arm64),
+// SEED_TEST_SUBSET,
 // COLD_CHAIN_ONLY, SEEDC, SEED0, CC, SEED_TEST_* timeouts.
 import "../../tools/seed/vendor/process.sd";
 
@@ -17,6 +18,8 @@ let G_SEEDC = "";
 let G_TARGET = "native";
 let G_MACOS = 0;
 let G_MACOS_X64 = 0;
+let G_ARM64 = 0;
+let G_QEMU = "";
 let G_COMPILE_TIMEOUT = 120;
 let G_SELF_TIMEOUT = 600;
 let G_CASE_TIMEOUT = 30;
@@ -273,6 +276,9 @@ fn compile_case(src: string, out: string, errfile: string) -> int {
   if G_MACOS == 1 {
     cmd = q(G_NAT) + " " + q(G_SEEDC) + " -- " + q(src) + " " + q(out) +
           " " + q(G_TARGET) + " >/dev/null 2>" + q(errfile);
+  } else if G_ARM64 == 1 {
+    cmd = q(G_NAT) + " " + q(src) + " " + q(out) +
+          " linux-arm64 >/dev/null 2>" + q(errfile);
   } else {
     cmd = q(G_NAT) + " " + q(src) + " " + q(out) + " >/dev/null 2>" + q(errfile);
   }
@@ -296,7 +302,10 @@ fn check_case(src: string, errfile: string) -> int {
 }
 
 fn run_prog(wd: string, prog: string, outfile: string, errfile: string) -> int {
-  let cmd = "cd " + q(wd) + " && " + q(prog) + " >" + q(outfile) + " 2>" + q(errfile);
+  let runner = "";
+  if G_ARM64 == 1 { runner = q(G_QEMU) + " "; }
+  let cmd = "cd " + q(wd) + " && " + runner + q(prog) + " >" + q(outfile) +
+            " 2>" + q(errfile);
   return run_shell(cmd, G_CASE_TIMEOUT * 1000);
 }
 
@@ -627,6 +636,14 @@ fn main() {
   if len(G_TARGET) == 0 { G_TARGET = "native"; }
   if G_TARGET == "macos-arm64" || G_TARGET == "macos-x86-64" { G_MACOS = 1; }
   if G_TARGET == "macos-x86-64" { G_MACOS_X64 = 1; }
+  if G_TARGET == "linux-arm64" {
+    G_ARM64 = 1;
+    G_QEMU = which("qemu-aarch64");
+    if len(G_QEMU) == 0 {
+      print("test-native: linux-arm64 skipped (qemu-aarch64 not installed)");
+      return;
+    }
+  }
   G_COMPILE_TIMEOUT = to_int_or(env("SEED_TEST_COMPILE_TIMEOUT"), 120);
   G_SELF_TIMEOUT = to_int_or(env("SEED_TEST_SELF_TIMEOUT"), 600);
   G_CASE_TIMEOUT = to_int_or(env("SEED_TEST_CASE_TIMEOUT"), 30);

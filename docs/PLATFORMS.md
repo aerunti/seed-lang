@@ -57,9 +57,9 @@ consumer pass. A compiler that emits an image is not enough.
 | 0 | Windows x86-64 | `x86_64-windows` | Win64, PE/COFF | **Supported subset (beta)** |
 | 1 | macOS arm64 | `aarch64-macos` | AAPCS64, Mach-O + libSystem | **Supported subset**: full 372-case native corpus, broad behavior gates, 64/68 libs, multi-dylib FFI, shared dylibs, self-host fixed point; cooperative tasks (no parallel speedup), ad-hoc signing |
 | 2 | macOS x86-64 | `x86_64-macos` | SysV Darwin, Mach-O + libSystem | **Supported subset (compatibility)**: same corpus/gates/libs (60/68) as arm64 through the x86-64 Mach-O writer with pthread tasks and multi-dylib FFI; Intel support ends with macOS 26, so this target is maintained, not grown |
-| 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **Planned**; prerequisite for Android |
-| 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Planned**; NDK, emulator and device |
-| 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | **Planned**; emulator |
+| 3 | Linux arm64 | `aarch64-linux` | AAPCS64, ELF | **First slice** (`seedc ... linux-arm64`): static ELF and dynamic executable/shared-object writers through the arm64 translator; the full 372-case native corpus passes under `qemu-aarch64`; shared objects expose `.dynstr/.dynamic` and SysV hash, and a Seed consumer calling an exported `.so` function runs under `qemu-aarch64`; production packaging and the broader library matrix remain open |
+| 4 | Android arm64 | `aarch64-linux-android` | AAPCS64, ELF/bionic + JNI | **Early validation slice**: `android-arm64` mode reuses the `linux-arm64` backend with the bionic `/system/bin/linker64` interpreter and 16 KiB segment alignment; a scalar JNI shared library and the Seed Garden activity run on Android 16 arm64 emulators (4 KiB and 16 KiB pages); NDK/APK packaging and the full library matrix remain planned |
+| 4 | Android x86-64 | `x86_64-linux-android` | SysV, ELF/bionic + JNI | **Prototype**: a scalar pure-Seed JNI host runs on the Android x86-64 emulator; no packaged compiler target yet |
 | 5 | iOS arm64 | `aarch64-ios` | AAPCS64, Mach-O + libSystem/UIKit | **Planned**; macOS + Xcode |
 
 Current validation (2026-12-16, local lab hosts; see the parity matrix below):
@@ -260,7 +260,7 @@ SignPath Foundation and its eligibility/applications checklist, see
 | Product | Stack | Packaging |
 |---|---|---|
 | Desktop game | SDL3 + SDL3_GPU (Metal, Vulkan, D3D12), `cimgui` for tools | `.app`/DMG, `.exe`/installer, AppImage/tar |
-| Desktop app | Seed core + native UI (AppKit, Win32/WinUI, GTK) or a webview | Platform-native bundle |
+| Desktop app | Seed core + portable GUI framework (`seed-libs/gui_core` + `gui_platform`; `roadmap-gui-native.md`) or a webview | Platform-native bundle |
 | Android game | SDL3 + SDL3_GPU/Vulkan, NDK, JNI | APK/AAB |
 | Android app | Native UI or webview, Seed core through JNI | APK/AAB |
 | iOS game | SDL3 + Metal, Xcode | `.app`/`.ipa`, App Store |
@@ -276,6 +276,13 @@ Practical notes:
   accessibility and native dialogs.
 - Mobile is a product slice, not a new triple only: app lifecycle, permissions,
   safe areas, store rules, privacy manifests and signing all need owners.
+- The conditional product tracks are in [../roadmaps/README.md](../roadmaps/README.md).
+  Sprout is the named consumer for the portable GUI core (`seed-libs/gui_core`
+  has a headless test; `seed-libs/gui_platform` has Linux X11 and macOS AppKit
+  implementations validated by Sprout's fixture gates; Windows still uses the
+  native Win32 adapter behind the same public wrappers, and its backend
+  promotion remains open); Seed Garden is the named consumer for games and
+  mobile, starting with its headless rules core before any backend is claimed.
 
 ## `seed-libs` boundary
 

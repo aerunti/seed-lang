@@ -77,6 +77,7 @@ const SYS_TERM_NOECHO = 1062;    // internal Windows service: echo toggle
 const SYS_PIPE = 22;
 const SYS_DUP2 = 33;
 const SYS_FORK = 57;
+const SYS_GETPID = 39;           // Linux getpid; Darwin maps 39 -> 20 already
 const SYS_EXECVE = 59;
 const SYS_WAIT4 = 61;
 const SYS_KILL = 62;
@@ -108,7 +109,7 @@ const FUTEX_WAKE_PRIVATE = 129;         // wake whoever sleeps on the word
 // N5.2 S3: a thread shares the address space, the file table and the signal
 // handlers; it has no TLS (the runtime keeps its state in registers and data), so
 // CLONE_SETTLS is not requested.
-const CLONE_THREAD = 0x10f00;          // VM|FS|FILES|SIGHAND|THREAD|SYSVSEM
+const CLONE_THREAD = 0x50f00;          // VM|FS|FILES|SIGHAND|THREAD|SYSVSEM
 const TASK_STACK = 65536;              // 64 KiB per task
 const PAR_BLOCKS = 4;                  // threads behind one `parallel for`
 // Below this many iterations one flow is cheaper than a clone: a block costs about
