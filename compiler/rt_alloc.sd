@@ -234,11 +234,14 @@ pub fn emit_rt_alloc(ref em: Buf, ref labels: List[int], ref patches: List[int],
   eb(ref em, 0x38);
   eb(ref em, 0x4d); eb(ref em, 0x85); eb(ref em, 0xc0);     // test r8,r8
   pjcc(ref em, ref patches, 0x84, fail);                     // je fail (no parent)
-  // wanted size in r9 = max(TASK_CHUNK, round_up(rdi+16, 4096))
-  // REX.WR (4c) for an r9 destination: 0x48 would write rcx, and the size then
-  // collapsed to the 64 KiB floor (a 600 KB request "succeeded").
-  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x8f);     // lea r9,[rdi+16]
-  e32(ref em, 16);
+  // wanted size in r9 = max(TASK_CHUNK, round_up(rdi+32, 4096)):
+  // request + 16 block header + 16 segment header, so the single allocation
+  // always fits the segment it carves (rdi near a page boundary needed the
+  // extra 16 and looped until the budget tripped). REX.WR (4c) for an r9
+  // destination: 0x48 would write rcx, and the size then collapsed to the
+  // 64 KiB floor (a 600 KB request "succeeded").
+  eb(ref em, 0x4c); eb(ref em, 0x8d); eb(ref em, 0x8f);     // lea r9,[rdi+32]
+  e32(ref em, 32);
   eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xc1);     // add r9,4095
   e32(ref em, 4095);
   eb(ref em, 0x49); eb(ref em, 0x81); eb(ref em, 0xe1);     // and r9,-4096
