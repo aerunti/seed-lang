@@ -7,6 +7,12 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Fixed
 
+- 2026-12-21: task arenas reclaim fully dead older segments before a grow would
+  exceed the 8 MiB budget, so the cap measures the live working set instead of a
+  task's lifetime churn. Task segments carry a 32-byte header with the saved
+  cursor. Gates: `gates-fast` 372/372, task-arena, task-allocator,
+  arena-reclaim, tasks-threads, parallel-for, runtime-limits, limits and the
+  `seed-libs/mem` test.
 - 2026-12-18: shared ELF libraries emit `.dynstr` and `.dynamic` section
   headers (Android's linker looks up `.dynamic` by name and requires its
   `sh_link` to index a `SHT_STRTAB` section), and exported functions of a
