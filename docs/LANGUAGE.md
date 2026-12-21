@@ -783,8 +783,11 @@ scope rules above. Internally it is dual-path:
   the cursor to the end of the topmost live block (the mark when none
   survived). Dead blocks above a live survivor are reclaimed; live blocks are
   never moved. Hosted tasks reuse a fully dead current segment before carving
-  another, and carve a dedicated `mmap` segment when the parent arena is full
-  (task segments are returned to the parent at task exit).
+  another, and before a grow would exceed the task budget they return older
+  segments whose allocations are all dead to the parent free list, releasing
+  their budget, so the cap tracks the live working set; a dedicated `mmap`
+  segment is carved when the parent arena is full (remaining task segments are
+  returned to the parent at task exit).
 - **Size-class heap** for explicitly released blocks up to 4 KiB: string
   descriptors and characters, list/Buf/Map backings and small temporary
   buffers. Sixteen classes (16..4096 bytes) are served from per-desk
