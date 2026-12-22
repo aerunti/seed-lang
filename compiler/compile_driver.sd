@@ -1251,11 +1251,14 @@ pub fn compile(src: string, out_path: string) {
   let dynamic_len = 0;
   let dynstr_off = 0;
   let dynstr_len = 0;
+  let shared_rela_off = 0;
+  let shared_rela_len = 0;
   if g_shared == 1 && g_windows == 0 && g_macos_x64 == 0 {
     shared_append_dynamic_data(ref data, data_rva, code_rva,
                                ref flabels, ref labels, ref fns,
                                ref dynamic_off, ref dynamic_len,
-                               ref dynstr_off, ref dynstr_len);
+                               ref dynstr_off, ref dynstr_len,
+                               ref shared_rela_off, ref shared_rela_len);
   } else if g_shared == 1 && g_macos_x64 == 1 {
     // Mach-O dylib: no ELF dynamic tables in __DATA; the writer builds the
     // export trie from the collected exports instead.
@@ -1405,8 +1408,8 @@ pub fn compile(src: string, out_path: string) {
   if g_bare == 1 {
     heap = 4 * 1024 * 1024;   // the identity map covers 16 MiB and the stack sits at 15
   }
-  if g_shared == 1 && g_windows == 0 {
-    heap = 0;                 // the first shared slice has no private arena
+  if g_shared == 1 && g_windows == 0 && g_android_x64 == 0 {
+    heap = 0;                 // generic shared slice has no private arena
   }
   let heap_end = heap_start + heap;
   i = 0;
@@ -1426,6 +1429,17 @@ pub fn compile(src: string, out_path: string) {
     put8(ref img, data_foff + g_desk_ptr_off + i,
          desk_vaddr >> (8 * i));
     i = i + 1;
+  }
+  if g_android_x64 == 1 && shared_rela_len >= 48 {
+    // The first two RELATIVE entries are heap cursor and heap end; their
+    // addends depend on the final data length, so patch them in the image.
+    let rela_file = data_foff + (shared_rela_off - data_rva);
+    let kr = 0;
+    while kr < 8 {
+      put8(ref img, rela_file + 16 + kr, heap_start >> (8 * kr));
+      put8(ref img, rela_file + 40 + kr, heap_end >> (8 * kr));
+      kr = kr + 1;
+    }
   }
   let gq = 0;
   while gq < len(g_gint_off) {

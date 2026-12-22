@@ -38,8 +38,11 @@ const MA_LC_SYMTAB = 0x02;
 const MA_LC_DYSYMTAB = 0x0b;
 const MA_LC_DYLD_INFO_ONLY = 0x80000022;
 const MA_PLATFORM_MACOS = 1;
+const MA_PLATFORM_IOSSIMULATOR = 7;
 const MA_MINOS = 0x000d0000;
 const MA_SDK = 0x001a0000;
+const MA_IOS_MINOS = 0x001a0000;   // iOS 26.0
+const MA_IOS_SDK = 0x001a0500;     // iOS 26.5 simulator runtime
 
 // ---- x86 register mapping ------------------------------------------------
 // rax..r15 -> x0..x15 (rsp=x4, rbp=x5). x19..x27 scratch, x28 software flags,
@@ -2442,12 +2445,18 @@ fn ma_syscall_known(n: int) {
 // JNI exports are entered from ART (the C ABI), where x4 is not the Seed
 // stack; publish SP once at the entry so the translated prologue is valid.
 fn ma_jni_entry(x: MIns) -> int {
-  if g_shared == 0 || g_linux_arm64 == 0 { return 0; }
+  if g_shared == 0 { return 0; }
+  if g_linux_arm64 == 0 && g_ios_simulator == 0 { return 0; }
+  let any_c = 0;
+  if g_ios_simulator == 1 { any_c = 1; }
   let i = 0;
   while i < len(g_shared_export_names) {
     let name = get(ref g_shared_export_names, i);
-    if len(name) >= 5 && name[0 .. 5] == "Java_" &&
-       get(ref g_shared_export_x86, i) == x.addr {
+    let want = any_c;
+    if want == 0 && len(name) >= 5 && name[0 .. 5] == "Java_" {
+      want = 1;
+    }
+    if want == 1 && get(ref g_shared_export_x86, i) == x.addr {
       return 1;
     }
     i = i + 1;
@@ -2459,36 +2468,54 @@ fn ma_translate_one(x: MIns) {
   let off = g_ma_em_len / 4;
   ma_lab_put(x.addr, off);
   if ma_jni_entry(x) == 1 {
-    // A JNI entry loaded by ART never runs the Seed entry stub. Preserve the
-    // AArch64 callee-saved registers on the real stack, seed the x86-model
-    // stack (x4) with the return address below it, and point MA_GS at a
-    // zeroed word in the data reservation so the stack-floor guard reads 0.
-    // The label is recorded first so the exported symbol points here.
+    // A C/JNI entry never runs the Seed entry stub. Give each export a
+    // private prologue/epilogue: preserve AAPCS64 callee-saved state on the
+    // real stack, seed the Seed stack (x4) with a return address to the
+    // inline epilogue, and map incoming x0..x5 into the Seed register map.
+    // Internal Seed helper returns stay ordinary rets (no epilogue).
     g_ma_jni_active = 1;
+    let epi_instrs = 14;
+    ma_b(epi_instrs + 1);
+    let epi_byte = g_ma_em_len;
+    ma_ldr(19, 31, 0, 8); ma_ldr(20, 31, 8, 8);
+    ma_ldr(21, 31, 16, 8); ma_ldr(22, 31, 24, 8);
+    ma_ldr(23, 31, 32, 8); ma_ldr(24, 31, 40, 8);
+    ma_ldr(25, 31, 48, 8); ma_ldr(26, 31, 56, 8);
+    ma_ldr(27, 31, 64, 8); ma_ldr(28, 31, 72, 8);
+    ma_ldr(29, 31, 80, 8); ma_ldr(30, 31, 88, 8);
+    ma_add_imm(31, 31, 112, 0);
+    ma_br(MA_LR);
     ma_sub_imm(31, 31, 112, 0);
     ma_str(19, 31, 0, 8); ma_str(20, 31, 8, 8);
     ma_str(21, 31, 16, 8); ma_str(22, 31, 24, 8);
     ma_str(23, 31, 32, 8); ma_str(24, 31, 40, 8);
     ma_str(25, 31, 48, 8); ma_str(26, 31, 56, 8);
     ma_str(27, 31, 64, 8); ma_str(28, 31, 72, 8);
-    ma_str(29, 31, 80, 8);
-    // AAPCS64 incoming x0..x5 -> Seed's x86 register map (rdi=x7, rsi=x6,
-    // rdx=x2, rcx=x1, r8=x8, r9=x9) before x4 becomes the stack register.
+    ma_str(29, 31, 80, 8); ma_str(30, 31, 88, 8);
     ma_mov_reg(19, 0); ma_mov_reg(20, 1); ma_mov_reg(21, 2);
     ma_mov_reg(22, 3); ma_mov_reg(23, 4); ma_mov_reg(24, 5);
     ma_mov_reg(7, 19); ma_mov_reg(6, 20); ma_mov_reg(2, 21);
     ma_mov_reg(1, 22); ma_mov_reg(8, 23); ma_mov_reg(9, 24);
-    ma_sub_imm(4, 31, 16, 0);
+    // Keep the Seed stack below the fixed 128-byte Darwin syscall save area
+    // that translated syscalls carve under the real SP.
+    ma_sub_imm(4, 31, 256, 0);
+    let adr_pc = g_ma_em_len;
+    ma_adr(30, epi_byte - adr_pc);
+    ma_sub_imm(4, 4, 8, 0);
     ma_str(30, 4, 0, 8);
-    ma_adrp_add_abs(29, MA_DATA_BASE + ma_align(g_ma_data_len, 16));
-  } else if g_ma_jni_active == 1 {
-    let i = 0;
-    while i < len(g_shared_export_x86) {
-      if get(ref g_shared_export_x86, i) == x.addr {
-        g_ma_jni_active = 0;
-        break;
-      }
-      i = i + 1;
+    // The runtime loads the arena desk through gs:[0] and the stack floor
+    // through gs:[8]; point MA_GS at the relocated desk slot (its second word
+    // is the stack floor) for every JNI entry, including Android shared ELFs.
+    ma_adrp_add_abs(29, MA_DATA_BASE + g_desk_ptr_off);
+    if g_linux_arm64 == 1 {
+      // JNI entries skip the ELF entry stub, so publish the stack floor in the
+      // desk pair's second word instead of leaving gs:[8] zero.
+      // shortcut: one shared floor word per library, fine for single-UI-thread
+      // JNI; move to TLS if exports become multi-threaded.
+      ma_add_imm(16, 31, 0, 0);                    // mov x16, sp
+      ma_mov_u64(17, STACK_FLOOR, 8);
+      ma_sub_reg(16, 16, 17, 0, 0);                // x16 = sp - 7 MiB
+      ma_str(16, 29, 8, 8);
     }
   }
   g_ma_imm_site = -1;
@@ -2602,15 +2629,6 @@ fn ma_translate_one(x: MIns) {
   if op == 0xc3 {
     ma_ldr(MA_LR, 4, 0, 8);
     ma_add_imm(4, 4, 8, 0);
-    if g_ma_jni_active == 1 {
-      ma_ldr(19, 31, 0, 8); ma_ldr(20, 31, 8, 8);
-      ma_ldr(21, 31, 16, 8); ma_ldr(22, 31, 24, 8);
-      ma_ldr(23, 31, 32, 8); ma_ldr(24, 31, 40, 8);
-      ma_ldr(25, 31, 48, 8); ma_ldr(26, 31, 56, 8);
-      ma_ldr(27, 31, 64, 8); ma_ldr(28, 31, 72, 8);
-      ma_ldr(29, 31, 80, 8);
-      ma_add_imm(31, 31, 112, 0);
-    }
     ma_br(MA_LR);
     return;
   }
@@ -3370,6 +3388,7 @@ fn ma_resolve() {
 let g_ma_data_out = buffer(1);
 let g_ma_reloc_offsets = List[int]();
 let g_ma_export_trie = buffer(1);
+let g_ma_export_bytes = List[int]();
 let g_ma_export_len = 0;
 
 fn ma_uleb5(ref b: Buf, v: int) {
@@ -3435,8 +3454,14 @@ fn ma_build_export_trie() {
     append_u8(ref trie, 0);     // no children
     i = i + 1;
   }
-  g_ma_export_trie = bytes(trie);
-  g_ma_export_len = len(trie);
+  let tb = bytes(trie);
+  g_ma_export_bytes = List[int]();
+  let pi = 0;
+  while pi < len(tb) {
+    push(ref g_ma_export_bytes, u8(tb[pi]));
+    pi = pi + 1;
+  }
+  g_ma_export_len = len(tb);
 }
 
 fn ma_emit_string(ref img: bytes, off: int, s: string) {
@@ -3631,6 +3656,11 @@ fn ma_put32_buf(ref b: Buf, v: int) {
   append_u8(ref b, (v >> 24) & 255);
 }
 
+fn ma_put64_buf(ref b: Buf, v: int) {
+  ma_put32_buf(ref b, v & 0xffffffff);
+  ma_put32_buf(ref b, (v >> 32) & 0xffffffff);
+}
+
 fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
                   ref data: bytes, data_len: int, ref table: bytes, table_len: int) {
   let dylinker = "/usr/lib/dyld";
@@ -3757,10 +3787,26 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     }
     append_u8(ref bind, 0);
   }
-  let bind_off = total;
+  // Dylibs load slid, so every absolute pointer in __DATA needs a dyld
+  // rebase entry; executables instead slide their table in the entry stub.
+  let rebase = Buf();
+  if is_dylib == 1 && len(g_ma_reloc_offsets) > 0 {
+    let rb_i = 0;
+    while rb_i < len(g_ma_reloc_offsets) {
+      append_u8(ref rebase, 0x11);          // SET_TYPE_IMM(POINTER)
+      append_u8(ref rebase, 0x22);          // SET_SEGMENT_AND_OFFSET_ULEB(2)
+      ma_uleb(ref rebase, get(ref g_ma_reloc_offsets, rb_i));
+      append_u8(ref rebase, 0x51);          // DO_REBASE_IMM_TIMES(1)
+      rb_i = rb_i + 1;
+    }
+    append_u8(ref rebase, 0);               // DONE
+  }
+  let rebase_off = total;
+  let rebase_len = len(rebase);
+  let bind_off = ma_align(total + rebase_len, 8);
   let bind_len = len(bind);
   // LINKEDIT export data must begin on an eight-byte boundary on arm64.
-  let export_off = ma_align(total + bind_len, 8);
+  let export_off = ma_align(bind_off + bind_len, 8);
   let symoff = ma_align(export_off + export_len, 8);
   let stroff = symoff + 16 * nsyms;
   let str_len = len(strtab);
@@ -3857,15 +3903,23 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   }
   put32(ref img, off, MA_LC_BUILD_VERSION);
   put32(ref img, off + 4, 24);
-  put32(ref img, off + 8, MA_PLATFORM_MACOS);
-  put32(ref img, off + 12, MA_MINOS);
-  put32(ref img, off + 16, MA_SDK);
+  let build_plat = MA_PLATFORM_MACOS;
+  let build_minos = MA_MINOS;
+  let build_sdk = MA_SDK;
+  if g_ios_simulator == 1 {
+    build_plat = MA_PLATFORM_IOSSIMULATOR;
+    build_minos = MA_IOS_MINOS;
+    build_sdk = MA_IOS_SDK;
+  }
+  put32(ref img, off + 8, build_plat);
+  put32(ref img, off + 12, build_minos);
+  put32(ref img, off + 16, build_sdk);
   put32(ref img, off + 20, 0);
   off = off + 24;
   if nsyms > 0 || export_len > 0 {
     put32(ref img, off, MA_LC_DYLD_INFO_ONLY);
     put32(ref img, off + 4, 48);
-    put32(ref img, off + 8, 0); put32(ref img, off + 12, 0);      // rebase
+    put32(ref img, off + 8, rebase_off); put32(ref img, off + 12, rebase_len);
     put32(ref img, off + 16, bind_off); put32(ref img, off + 20, bind_len);
     put32(ref img, off + 24, 0); put32(ref img, off + 28, 0);     // weak bind
     put32(ref img, off + 32, 0); put32(ref img, off + 36, 0);     // lazy bind
@@ -3905,6 +3959,11 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
     put8(ref img, table_off + i, table[i]);
     i = i + 1;
   }
+  if rebase_len > 0 {
+    let rebase_bytes = bytes(rebase);
+    i = 0;
+    while i < rebase_len { put8(ref img, rebase_off + i, rebase_bytes[i]); i = i + 1; }
+  }
   if bind_len > 0 {
     let bind_bytes = bytes(bind);
     i = 0;
@@ -3912,7 +3971,10 @@ fn ma_write_macho(out_path: string, ref code: bytes, code_len: int,
   }
   if export_len > 0 {
     i = 0;
-    while i < export_len { put8(ref img, export_off + i, g_ma_export_trie[i]); i = i + 1; }
+    while i < export_len {
+      put8(ref img, export_off + i, get(ref g_ma_export_bytes, i));
+      i = i + 1;
+    }
   }
   if nsyms > 0 {
     let symtab_bytes = bytes(symtab);
@@ -4241,17 +4303,26 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   // Known pointer slots are rebased at their exact offsets. They are not
   // always 8-aligned (a string literal can precede one), so walk the slot
   // list rather than the aligned word grid.
-  if g_shared == 0 {
-    let si = 0;
-    while si < len(data_slots) {
-      let off = get(ref data_slots, si);
-      if off >= 0 && off + 8 <= data_filesz {
-        let sw = ma_get64(ref img, data_file + off);
-        ma_put64(ref g_ma_data_out, off, MA_DATA_BASE + (sw - data_vaddr));
-        push(ref g_ma_reloc_offsets, off);
-      }
-      si = si + 1;
+  let si = 0;
+  while si < len(data_slots) {
+    let off = get(ref data_slots, si);
+    if off >= 0 && off + 8 <= data_filesz {
+      let sw = ma_get64(ref img, data_file + off);
+      ma_put64(ref g_ma_data_out, off, MA_DATA_BASE + (sw - data_vaddr));
+      push(ref g_ma_reloc_offsets, off);
     }
+    si = si + 1;
+  }
+  if g_shared == 1 {
+    // A dylib has no entry stub to slide data pointers or seed the arena.
+    // The Mach-O image is fixed at MA_DATA_BASE, so publish an aligned heap
+    // slice inside the reserved __bss tail (the ELF intermediate used a
+    // different base and a zero-byte shared heap).
+    let heap_base = MA_DATA_BASE + ma_align(data_filesz, 16);
+    ma_put64(ref g_ma_data_out, g_cursor_off, heap_base);
+    ma_put64(ref g_ma_data_out, g_heap_end_off, heap_base + MA_HEAP);
+    ma_put64(ref g_ma_data_out, g_desk_ptr_off,
+             MA_DATA_BASE + g_desk_off);
   }
   if g_linux_arm64 == 1 {
     // The Linux kernel already enters with SP = [argc][argv...][envp...], so
@@ -4279,7 +4350,7 @@ pub fn emit_macho_elf(out_path: string, ref img: bytes, ref data_slots: List[int
   if g_shared == 1 && g_linux_arm64 == 0 {
     ma_build_export_trie();
   } else {
-    g_ma_export_trie = buffer(1);
+    g_ma_export_bytes = List[int]();
     g_ma_export_len = 0;
   }
   let table = buffer(8 * len(g_ma_reloc_offsets) + 8);
@@ -4383,6 +4454,46 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   let code_off = 4096;
   let data_off = ma_align(code_off + code_len, page);
   let data_vm = ma_align(data_len + MA_HEAP + MA_XMM + MA_SCRATCH, page);
+  // A shared ELF is loaded at an arbitrary bias. The data image holds
+  // absolute pointers in the translator's fixed pseudo space (starting at
+  // MA_TEX_BASE); convert each known pointer slot to a load-relative addend
+  // and emit R_AARCH64_RELATIVE relocations so the Android linker slides them
+  // (and the private arena/desk pointers) before any JNI export runs.
+  let reloc_offsets = List[int]();
+  let data_fix = buffer(data_len);
+  let cf = 0;
+  while cf < data_len {
+    put8(ref data_fix, cf, u8(data[cf]));
+    cf = cf + 1;
+  }
+  let ro = 0;
+  while ro < len(g_ma_reloc_offsets) {
+    let off = get(ref g_ma_reloc_offsets, ro);
+    let seen = 0;
+    let rk = 0;
+    while rk < len(reloc_offsets) {
+      if get(ref reloc_offsets, rk) == off { seen = 1; }
+      rk = rk + 1;
+    }
+    if seen == 0 && off >= 0 && off + 8 <= data_len {
+      push(ref reloc_offsets, off);
+      let ptr = ma_get64(ref data, off);
+      let adj = ptr;
+      if ptr >= MA_TEX_BASE { adj = ptr - MA_TEX_BASE; }
+      ma_put64(ref data_fix, off, adj);
+    }
+    ro = ro + 1;
+  }
+  let rela_buf = Buf();
+  let rl = 0;
+  while rl < len(reloc_offsets) {
+    let off = get(ref reloc_offsets, rl);
+    ma_put64_buf(ref rela_buf, 0x1000000 + off);   // r_offset (data vaddr)
+    ma_put64_buf(ref rela_buf, 1027);              // R_AARCH64_RELATIVE
+    ma_put64_buf(ref rela_buf, ma_get64(ref data_fix, off)); // r_addend
+    rl = rl + 1;
+  }
+  let rela_bytes = bytes(rela_buf);
   let dynstr = Buf();
   append_u8(ref dynstr, 0);
   let soname_off = len(dynstr);
@@ -4432,8 +4543,9 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   let str_rel = 0;
   let sym_rel = ma_align(str_rel + len(dynstr), 8);
   let hash_rel = ma_align(sym_rel + len(dynsym), 8);
-  let dyn_rel = ma_align(hash_rel + len(hash), 8);
-  let dyn_size = 7 * 16;
+  let rela_rel = ma_align(hash_rel + len(hash), 8);
+  let dyn_rel = ma_align(rela_rel + len(rela_bytes), 8);
+  let dyn_size = 10 * 16;
   let marker_rel = ma_align(dyn_rel + dyn_size, 8);
   let tables_len = marker_rel + 8;
   let table_off = ma_align(data_off + data_len, page);
@@ -4504,7 +4616,7 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   }
   i = 0;
   while i < data_len {
-    put8(ref img, data_off + i, u8(data[i]));
+    put8(ref img, data_off + i, u8(data_fix[i]));
     i = i + 1;
   }
   let dynstr_bytes = bytes(dynstr);
@@ -4528,6 +4640,12 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
     put8(ref img, hash_at + i, u8(hash_bytes[i]));
     i = i + 1;
   }
+  let rela_at = table_off + rela_rel;
+  i = 0;
+  while i < len(rela_bytes) {
+    put8(ref img, rela_at + i, u8(rela_bytes[i]));
+    i = i + 1;
+  }
   let dyn_at = table_off + dyn_rel;
   let entries = List[int]();
   push(ref entries, 14); push(ref entries, soname_off);          // DT_SONAME
@@ -4536,6 +4654,9 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   push(ref entries, 4); push(ref entries, table_vaddr + hash_rel); // DT_HASH
   push(ref entries, 10); push(ref entries, len(dynstr));         // DT_STRSZ
   push(ref entries, 11); push(ref entries, 24);                  // DT_SYMENT
+  push(ref entries, 7); push(ref entries, table_vaddr + rela_rel); // DT_RELA
+  push(ref entries, 8); push(ref entries, len(rela_bytes));      // DT_RELASZ
+  push(ref entries, 9); push(ref entries, 24);                   // DT_RELAENT
   push(ref entries, 0); push(ref entries, 0);
   i = 0;
   while i < len(entries) {
@@ -4561,6 +4682,7 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   push(ref shnames, ".dynstr");
   push(ref shnames, ".dynsym");
   push(ref shnames, ".hash");
+  push(ref shnames, ".rela.dyn");
   push(ref shnames, ".dynamic");
   push(ref shnames, ".shstrtab");
   i = 0;
@@ -4573,7 +4695,7 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   let shstr_bytes = bytes(shstr);
   let shstr_off = ma_align(table_off + tables_len, 8);
   let shoff = ma_align(shstr_off + len(shstr_bytes), 8);
-  let shnum = 8;
+  let shnum = 9;
   let out = buffer(shoff + 64 * shnum);
   i = 0;
   while i < len(img) {
@@ -4589,7 +4711,7 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   ma_put64(ref out, 40, shoff);
   ma_put16(ref out, 58, 64);
   ma_put16(ref out, 60, shnum);
-  ma_put16(ref out, 62, 7);
+  ma_put16(ref out, 62, 8);
   let sec_types = List[int]();
   let sec_flags = List[int]();
   let sec_addrs = List[int]();
@@ -4627,6 +4749,12 @@ fn ma_write_linux_shared_elf(out_path: string, ref code: bytes, code_len: int,
   push(ref sec_offs, table_off + hash_rel);
   push(ref sec_sizes, len(hash)); push(ref sec_links, 4);
   push(ref sec_infos, 0); push(ref sec_aligns, 8); push(ref sec_ents, 4);
+  // .rela.dyn
+  push(ref sec_types, 4); push(ref sec_flags, 2);
+  push(ref sec_addrs, table_vaddr + rela_rel);
+  push(ref sec_offs, table_off + rela_rel);
+  push(ref sec_sizes, len(rela_bytes)); push(ref sec_links, 4);
+  push(ref sec_infos, 0); push(ref sec_aligns, 8); push(ref sec_ents, 24);
   // .dynamic
   push(ref sec_types, 6); push(ref sec_flags, 3);
   push(ref sec_addrs, table_vaddr + dyn_rel);

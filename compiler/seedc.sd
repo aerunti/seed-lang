@@ -411,8 +411,10 @@ let g_bare = 0;          // 1 = write a bootable image instead of an ELF        
 let g_windows = 0;       // 1 = PE/COFF + Win32 services (mode word "windows"); sibling of g_bare
 let g_windows_gui = 0;   // 1 = PE GUI subsystem (no automatically-created console)
 let g_macos_arm64 = 0;   // 1 = dynamic Mach-O arm64 (mode word "macos-arm64")
+let g_ios_simulator = 0; // 1 = ios-simulator-arm64: Mach-O platform 7 using macOS arm64 backend
 let g_linux_arm64 = 0;   // 1 = static ELF arm64 on Linux (mode word "linux-arm64")
 let g_android_arm64 = 0; // 1 = Android arm64: linux-arm64 with the bionic linker
+let g_android_x64 = 0;   // 1 = Android x86-64 shared: private arena + RIP-relative desk
 let g_macos_x64 = 0;     // 1 = dynamic Mach-O x86-64 (mode word "macos-x86-64")
 let g_macos_syscall_off = 0; // Mach-O x86-64: bytes offset of the BSD syscall trampoline
 let g_macos_entry_off = 0;   // Mach-O x86-64: entry point offset inside the code block
@@ -1526,7 +1528,7 @@ fn main() {
     return;
   }
   if len(a) < 2 || len(a) > 8 {
-    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-macos-x86-64] [shared-windows] [linux-arm64] [lib=NAME@X.Y.Z] [abi=TAG] [icon=FILE.ico] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
+    die("usage: seedc <input.sd> <output> [lir] [no-idioms] [opt] [shared] [shared-macos-arm64] [shared-macos-x86-64] [shared-windows] [android-arm64] [android-x86-64] [linux-arm64] [ios-simulator-arm64] [shared-ios-simulator-arm64] [lib=NAME@X.Y.Z] [abi=TAG] [icon=FILE.ico] | seedc --boot <image> | seedc --check <input.sd> | seedc --lib-info <image> [out] | seedc --lib-check <image> [library...|@list]");
   }
   let wmode = 2;
   while wmode < len(a) {
@@ -1561,6 +1563,12 @@ fn main() {
       g_linux_arm64 = 1;
       g_android_arm64 = 1;
       g_vaddr = VADDR;
+    } else if w == "android-x86-64" {
+      // x86-64 Android shared object: private arena + R_X86_64_RELATIVE
+      // relocations; ART owns %gs, so generated desk loads stay RIP-relative.
+      g_android_x64 = 1;
+      g_shared = 1;
+      g_vaddr = 0;
     } else if w == "linux-arm64" {
       // Reuse the x86-64 walker and the arm64 instruction translator, but keep
       // the Linux entry stub and write an AArch64 ELF with Linux syscalls.
@@ -1570,6 +1578,12 @@ fn main() {
       // M1: a compiler-owned dynamic Mach-O arm64 image. The writer is a
       // sibling target module, not a branch inside the x86-64 walker.
       g_macos_arm64 = 1;
+      g_vaddr = VADDR;
+    } else if w == "ios-simulator-arm64" {
+      // IOS1: same Darwin arm64 runtime/writer, Mach-O platform 7 so the
+      // iOS simulator runtime accepts the executable.
+      g_macos_arm64 = 1;
+      g_ios_simulator = 1;
       g_vaddr = VADDR;
     } else if w == "macos-x86-64" {
       // M5: the x86-64 walker with a BSD syscall trampoline and a Mach-O
@@ -1597,6 +1611,11 @@ fn main() {
       // assumes one, and the translator reads the base from the ELF headers.
       g_shared = 1;
       g_macos_arm64 = 1;
+      g_vaddr = 4194304;
+    } else if w == "shared-ios-simulator-arm64" {
+      g_shared = 1;
+      g_macos_arm64 = 1;
+      g_ios_simulator = 1;
       g_vaddr = 4194304;
     } else if w == "shared-windows" {
       // A PE DLL: export directory in .data, no entry point, reusing the
@@ -1649,7 +1668,7 @@ fn main() {
   // matter the mode-word order, so the arm64 translator sees PIC code.
   if g_shared == 1 && g_linux_arm64 == 1 { g_vaddr = 0; }
   if g_windows == 0 && g_macos_arm64 == 0 && g_macos_x64 == 0 &&
-     g_shared == 0 && g_bare == 0 {
+     g_linux_arm64 == 0 && g_shared == 0 && g_bare == 0 {
     // No target word: build for this host. The default stays the Linux
     // ELF on Linux; on macOS a bare invocation used to emit an ELF the
     // host cannot exec (every tool that invokes seedc bare hit this),

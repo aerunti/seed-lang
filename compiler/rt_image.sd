@@ -190,8 +190,10 @@ pub fn emit_shared_header(ref img: bytes, rx_len: int, rw_off: int,
   // PT_LOAD RW: language data, GOT and the dynamic tables.
   put32(ref img, 120, PT_LOAD); put32(ref img, 124, PF_RW);
   put64(ref img, 128, rw_off); put64(ref img, 136, g_vaddr + data_rva);
+  let rw_memsz = rw_filesz;
+  if g_android_x64 == 1 { rw_memsz = rw_filesz + HEAP + 16; }
   put64(ref img, 144, g_vaddr + data_rva); put64(ref img, 152, rw_filesz);
-  put64(ref img, 160, rw_filesz); put64(ref img, 168, PAGE);
+  put64(ref img, 160, rw_memsz); put64(ref img, 168, PAGE);
   // PT_DYNAMIC
   put32(ref img, 176, 2); put32(ref img, 180, PF_RW);
   put64(ref img, 184, dynamic_off); put64(ref img, 192, g_vaddr + dynamic_off);
@@ -268,7 +270,9 @@ pub fn emit_desk_load(ref em: Buf, ref patches: List[int], rex: int, modrm: int)
     eb(ref em, modrm - 1); eb(ref em, 0x25); e32(ref em, 40);
     return;
   }
-  if g_bare == 1 {
+  if g_bare == 1 || g_android_x64 == 1 {
+    // Android x86-64 cannot use gs:[0]: ART owns %gs for its own TLS. The
+    // relocated desk slot is read directly instead.
     eb(ref em, rex); eb(ref em, 0x8b); eb(ref em, modrm);    // mov reg,[rip+d]
     let d = len(em); e32(ref em, 0);
     add_patch(ref patches, d, 2, g_desk_ptr_off);
@@ -309,6 +313,18 @@ pub fn emit_desk_load(ref em: Buf, ref patches: List[int], rex: int, modrm: int)
 pub fn emit_floor_guard(ref em: Buf, reg: int, ref patches: List[int]) {
   if g_windows == 1 {
     w_guard_cmp(ref em, reg);
+    return;
+  }
+  if g_android_x64 == 1 {
+    // Same reason as emit_desk_load: avoid %gs. The static floor word beside
+    // the desk slot is published by each exported function's prologue.
+    if reg == 15 {
+      eb(ref em, 0x4c); eb(ref em, 0x3b); eb(ref em, 0x3d);  // cmp r15,[rip+d]
+    } else {
+      eb(ref em, 0x48); eb(ref em, 0x3b); eb(ref em, 0x05);  // cmp rax,[rip+d]
+    }
+    let d = len(em); e32(ref em, 0);
+    add_patch(ref patches, d, 2, g_desk_ptr_off + 8);
     return;
   }
   if g_macos_x64 == 1 {

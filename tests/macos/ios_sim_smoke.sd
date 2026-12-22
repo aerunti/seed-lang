@@ -1,0 +1,21 @@
+// iOS simulator smoke for the ios-simulator-arm64 target (Mach-O platform 7).
+// Run under an Xcode simulator runtime, e.g.:
+//   seedc ios_sim_smoke.sd /tmp/ios_smoke ios-simulator-arm64
+//   codesign -f -s - /tmp/ios_smoke
+//   xcrun simctl spawn "Seed iOS Test" /tmp/ios_smoke
+import "std.os";
+fn main() {
+  let sum = 0;
+  let i = 1;
+  while i <= 10 { sum = sum + i; i = i + 1; }
+  print("ios-sim-seed sum=" + str(sum));
+  let path = "/tmp/seed-ios-smoke.txt";
+  write_file(path, "ios-file-ok");
+  let content = "";
+  match try_read_file(path) {
+    Result.Ok(v) => { content = v; }
+    Result.Err(e) => { die("read failed: " + e); }
+  }
+  print("read=" + content + " stat=" + str(stat(path)));
+  let ignored = remove(path);
+}

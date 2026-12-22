@@ -166,7 +166,7 @@ pub fn emit_rt_read_dir_soft(ref em: Buf, ref labels: List[int],
     bindl(ref em, ref labels, windows_directory);
     rx_movi(ref em, 0, 16384);                                // S_IFDIR
     bindl(ref em, ref labels, windows_mode_done);
-    rx_st(ref em, 0, 13, RD_STAT + 24);
+    rx_st(ref em, 0, 13, RD_STAT + stat_mode_offset());
   } else {
     rx_movi64(ref em, 7, 0 - 100);                             // AT_FDCWD
     rx_movr(ref em, 6, 13);
@@ -233,7 +233,7 @@ pub fn emit_rt_read_dir_soft(ref em: Buf, ref labels: List[int],
   rx_movi(ref em, 0, 9);
   rx_st8(ref em, 0, 14, 0);                                      // '\t'
   rx_addi(ref em, 14, 1);
-  rx_ld(ref em, 0, 13, RD_STAT + 24);                            // st_mode
+  rx_ld(ref em, 0, 13, RD_STAT + stat_mode_offset());            // st_mode
   rx_andi(ref em, 0, S_IFMT);
   rx_cmpi(ref em, 0, S_IFDIR);
   pjcc(ref em, ref patches, 0x85, notdir);

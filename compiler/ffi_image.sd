@@ -198,7 +198,9 @@ pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: 
                               ref labels: List[int], ref fns: List[Fn],
                               ref dynamic_off: int, ref dynamic_len: int,
                               ref dynstr_off_out: int,
-                              ref dynstr_len_out: int) {
+                              ref dynstr_len_out: int,
+                              ref rela_off_out: int,
+                              ref rela_len_out: int) {
   shared_collect_exports(ref flabels, ref labels, ref fns, code_rva);
   let export_names = List[string]();
   let export_values = List[int]();
@@ -207,6 +209,41 @@ pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: 
     push(ref export_names, get(ref g_shared_export_names, i));
     push(ref export_values, get(ref g_shared_export_x86, i));
     i = i + 1;
+  }
+
+  // Android x86-64 shared ELFs load at an arbitrary bias: every data pointer
+  // slot is relative to the image base. The first two entries are the heap
+  // cursor/end (addends patched after the final data length is known), then the
+  // desk pointer, string descriptors/slots and global-buffer pointers.
+  let rel_slots = List[int]();
+  let rel_targets = List[int]();
+  if g_android_x64 == 1 {
+    push(ref rel_slots, g_cursor_off);
+    push(ref rel_targets, 0);
+    push(ref rel_slots, g_heap_end_off);
+    push(ref rel_targets, 0);
+    push(ref rel_slots, g_desk_ptr_off);
+    push(ref rel_targets, g_desk_off);
+    let rgi = 0;
+    while rgi < len(g_gstr_desc) {
+      push(ref rel_slots, get(ref g_gstr_desc, rgi));
+      push(ref rel_targets, get(ref g_gstr_text, rgi));
+      push(ref rel_slots, get(ref g_gstr_slot, rgi));
+      push(ref rel_targets, get(ref g_gstr_desc, rgi));
+      rgi = rgi + 1;
+    }
+    let rli = 0;
+    while rli < len(g_lstr_desc) {
+      push(ref rel_slots, get(ref g_lstr_desc, rli));
+      push(ref rel_targets, get(ref g_lstr_text, rli));
+      rli = rli + 1;
+    }
+    let rbi = 0;
+    while rbi < len(g_gbuf_slot) {
+      push(ref rel_slots, get(ref g_gbuf_slot, rbi) - 8);
+      push(ref rel_targets, get(ref g_gbuf_text, rbi));
+      rbi = rbi + 1;
+    }
   }
 
   let needed = List[string]();
@@ -354,10 +391,20 @@ pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: 
 
   let rela_off = 0;
   let rela_len = 0;
-  if len(g_ext_names) > 0 {
+  if g_android_x64 == 1 || len(g_ext_names) > 0 {
     ffi_align_data(ref data, 8);
     rela_off = image_data_off + len(data);
     let rela = Buf();
+    let rri = 0;
+    while rri < len(rel_slots) {
+      let slot = get(ref rel_slots, rri);
+      let tgt = get(ref rel_targets, rri);
+      ffi_append_u64(ref rela, g_vaddr + image_data_off + slot);
+      ffi_append_u64(ref rela, 8); // R_X86_64_RELATIVE, symbol 0
+      if rri < 2 { ffi_append_u64(ref rela, 0); }
+      else { ffi_append_u64(ref rela, g_vaddr + image_data_off + tgt); }
+      rri = rri + 1;
+    }
     i = 0;
     while i < len(g_ext_names) {
       ffi_append_u64(ref rela, g_vaddr + image_data_off +
@@ -367,9 +414,11 @@ pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: 
       ffi_append_u64(ref rela, 0);
       i = i + 1;
     }
+    rela_len = len(bytes(rela));
     ffi_append_buffer(ref data, bytes(rela));
-    rela_len = len(g_ext_names) * 24;
   }
+  rela_off_out = rela_off;
+  rela_len_out = rela_len;
 
   ffi_align_data(ref data, 8);
   dynamic_off = image_data_off + len(data);
@@ -406,7 +455,7 @@ pub fn shared_append_dynamic_data(ref data: Buf, image_data_off: int, code_rva: 
   entries = entries + 1;
   ffi_append_u64(ref dyn, 11); ffi_append_u64(ref dyn, 24);
   entries = entries + 1;
-  if len(g_ext_names) > 0 {
+  if rela_len > 0 {
     ffi_append_u64(ref dyn, 7); ffi_append_u64(ref dyn, g_vaddr + rela_off);
     entries = entries + 1;
     ffi_append_u64(ref dyn, 8); ffi_append_u64(ref dyn, rela_len);

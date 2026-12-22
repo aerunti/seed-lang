@@ -40,8 +40,8 @@ pub fn emit_rt_stat(ref em: Buf, ref labels: List[int],
     os_enter(ref em);
     eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);  // test rax,rax
     pjcc(ref em, ref patches, 0x88, missing);              // js missing
-    eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);  // mov eax,[rsp+24]
-    eb(ref em, 0x18);
+    eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24);  // mov eax,[rsp+mode]
+    eb(ref em, stat_mode_offset());
   }
   eb(ref em, 0x25); e32(ref em, 0xf000);                   // and eax,0xF000
   eb(ref em, 0x3d); e32(ref em, 0x8000);                   // cmp eax,0x8000
@@ -241,7 +241,7 @@ pub fn emit_rt_read_file_beneath(ref em: Buf, ref labels: List[int],
   os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x88, stat_fail);
-  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); // mode
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, stat_mode_offset()); // mode
   eb(ref em, 0x25); e32(ref em, 0xf000);
   eb(ref em, 0x3d); e32(ref em, 0x8000);                    // S_IFREG
   pjcc(ref em, ref patches, 0x85, invalid_type);
@@ -507,7 +507,7 @@ fn emit_rt_read_file_beneath_macos(ref em: Buf, ref labels: List[int],
   os_enter(ref em);
   rx_testr(ref em, 0, 0);
   pjcc(ref em, ref patches, 0x88, l_stat_fail);
-  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); // mode
+  eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, stat_mode_offset()); // mode
   eb(ref em, 0x25); e32(ref em, 0xf000);
   eb(ref em, 0x3d); e32(ref em, 0x8000);                   // S_IFREG
   pjcc(ref em, ref patches, 0x85, l_bad_type);
@@ -703,7 +703,8 @@ fn emit_rt_read_file_beneath_windows(ref em: Buf, ref labels: List[int],
   os_service(SYS_FSTAT); os_enter(ref em);
   eb(ref em, 0x48); eb(ref em, 0x85); eb(ref em, 0xc0);
   pjcc(ref em, ref patches, 0x88, stat_fail);
-  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, 24); e32(ref em, 32768); // S_IFREG
+  eb(ref em, 0x48); eb(ref em, 0xc7); eb(ref em, 0x44); eb(ref em, 0x24);
+  eb(ref em, stat_mode_offset()); e32(ref em, 32768); // S_IFREG
   eb(ref em, 0x48); eb(ref em, 0x8b); eb(ref em, 0x44); eb(ref em, 0x24); eb(ref em, STAT_SIZE_OFFSET);
   eb(ref em, 0x48); eb(ref em, 0x3d); e32(ref em, 1048576);
   pjcc(ref em, ref patches, 0x87, too_large);
