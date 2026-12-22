@@ -133,6 +133,420 @@ pub fn emit_expr(ref em: Buf, id: int, ref nodes: List[Node],
   }
 }
 
+// Straight-line scalar register cache: eligible leaf functions keep their
+// local int variables in caller-saved registers instead of frame slots.
+let g_rc_role = Map[string, int]();       // "<fn>#<name>" -> register role
+let g_rc_enc_role = Map[string, int]();   // "<fn>#<enc>" -> register role
+
+pub fn rc_role_of(name: string) -> int {
+  let key = g_current_fn + "#" + name;
+  if has(ref g_rc_role, key) { return get(ref g_rc_role, key); }
+  return 0 - 1;
+}
+
+fn rc_enc_role(enc: int) -> int {
+  let key = g_current_fn + "#" + str(enc);
+  if has(ref g_rc_enc_role, key) { return get(ref g_rc_enc_role, key); }
+  return 0 - 1;
+}
+
+fn rc_bin_op_ok(op: int) -> bool {
+  return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_BAND ||
+      op == OP_BOR || op == OP_BXOR || op == OP_SHL || op == OP_SHR;
+}
+
+fn rc_expr_ok(id: int, ref known: Map[string, int],
+              ref nodes: List[Node]) -> bool {
+  let n = get(ref nodes, id);
+  let k = n.kind;
+  if k == N_INT { return true; }
+  if k == N_VAR { return has(ref known, n.name); }
+  if k == N_NEG || k == N_NOT {
+    let nk = n.kids;
+    if len(nk) != 1 { return false; }
+    return rc_expr_ok(get(ref nk, 0), ref known, ref nodes);
+  }
+  if k == N_BIN {
+    if !rc_bin_op_ok(n.op) { return false; }
+    let bk = n.kids;
+    if len(bk) != 2 { return false; }
+    return rc_expr_ok(get(ref bk, 0), ref known, ref nodes) &&
+           rc_expr_ok(get(ref bk, 1), ref known, ref nodes);
+  }
+  if k == N_CALL {
+    if n.ival != 0 { return false; }
+    let cn = n.kids;
+    if n.name == "peek64" || n.name == "peek8" {
+      return len(cn) == 1 && rc_expr_ok(get(ref cn, 0), ref known, ref nodes);
+    }
+    if n.name == "poke64" || n.name == "poke8" {
+      return len(cn) == 2 &&
+             rc_expr_ok(get(ref cn, 0), ref known, ref nodes) &&
+             rc_expr_ok(get(ref cn, 1), ref known, ref nodes);
+    }
+    return false;
+  }
+  return false;
+}
+
+fn rc_count_vars(id: int, ref locals: Map[string, int],
+                 ref counts: Map[string, int], ref nodes: List[Node]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_VAR {
+    if has(ref locals, n.name) {
+      let c = 0;
+      if has(ref counts, n.name) { c = get(ref counts, n.name); }
+      set(ref counts, n.name, c + 1);
+    }
+    return;
+  }
+  let ks = n.kids;
+  let i = 0;
+  while i < len(ks) {
+    rc_count_vars(get(ref ks, i), ref locals, ref counts, ref nodes);
+    i = i + 1;
+  }
+}
+
+fn rc_stmts_ok_list(ref bks: List[int], ref known: Map[string, int],
+                    ref locals: Map[string, int], ref counts: Map[string, int],
+                    ref nodes: List[Node], allow_let: int) -> bool {
+  let i = 0;
+  while i < len(bks) {
+    if !rc_stmt_ok(get(ref bks, i), ref known, ref locals, ref counts,
+                   ref nodes, allow_let) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn rc_stmt_ok(id: int, ref known: Map[string, int],
+              ref locals: Map[string, int], ref counts: Map[string, int],
+              ref nodes: List[Node], allow_let: int) -> bool {
+  let n = get(ref nodes, id);
+  let k = n.kind;
+  if k == N_LET {
+    if allow_let == 0 || len(n.fields) != 0 { return false; }
+    if has(ref known, n.name) || has(ref g_gvar, n.name) { return false; }
+    let lk = n.kids;
+    if len(lk) != 1 { return false; }
+    if !rc_expr_ok(get(ref lk, 0), ref known, ref nodes) { return false; }
+    rc_count_vars(get(ref lk, 0), ref locals, ref counts, ref nodes);
+    set(ref known, n.name, 1);
+    set(ref locals, n.name, 1);
+    let c0 = 0;
+    if has(ref counts, n.name) { c0 = get(ref counts, n.name); }
+    set(ref counts, n.name, c0);
+    return true;
+  }
+  if k == N_ASSIGN {
+    let ak = n.kids;
+    if len(ak) != 2 { return false; }
+    let tn = get(ref nodes, get(ref ak, 0));
+    if tn.kind != N_VAR || !has(ref known, tn.name) { return false; }
+    if !rc_expr_ok(get(ref ak, 1), ref known, ref nodes) { return false; }
+    rc_count_vars(get(ref ak, 0), ref locals, ref counts, ref nodes);
+    rc_count_vars(get(ref ak, 1), ref locals, ref counts, ref nodes);
+    return true;
+  }
+  if k == N_EXPRSTMT {
+    let ek = n.kids;
+    if len(ek) != 1 { return false; }
+    if !rc_expr_ok(get(ref ek, 0), ref known, ref nodes) { return false; }
+    rc_count_vars(get(ref ek, 0), ref locals, ref counts, ref nodes);
+    return true;
+  }
+  if k == N_UNSAFE || k == N_BLOCK {
+    let uk = n.kids;
+    if len(uk) != 1 { return false; }
+    let inner = get(ref nodes, get(ref uk, 0));
+    if inner.kind != N_BLOCK { return false; }
+    let ik = inner.kids;
+    return rc_stmts_ok_list(ref ik, ref known, ref locals, ref counts,
+                            ref nodes, 0);
+  }
+  return false;
+}
+
+fn rc_register(ref nodes: List[Node], f: Fn) {
+  if g_windows == 1 || g_macos_arm64 == 1 || g_bare == 1 || g_lir == 1 { return; }
+  if f.refmask != 0 { return; }
+  let pt = f.ptypes;
+  let ps = f.params;
+  let known = Map[string, int]();
+  let i = 0;
+  while i < f.nparams {
+    if get(ref pt, i) != "int" { return; }
+    if has(ref g_gvar, get(ref ps, i)) { return; }
+    set(ref known, get(ref ps, i), 1);
+    i = i + 1;
+  }
+  let bn = get(ref nodes, f.body);
+  if bn.kind != N_BLOCK { return; }
+  let bks = bn.kids;
+  let locals = Map[string, int]();
+  let counts = Map[string, int]();
+  if !rc_stmts_ok_list(ref bks, ref known, ref locals, ref counts,
+                       ref nodes, 1) {
+    return;
+  }
+  if len(locals) == 0 { return; }
+  // Seven caller-saved roles stay free inside this subset: rax is the
+  // accumulator, rbx the binary scratch and rcx the poke/shift scratch.
+  // rdx, rsi, rdi, r8..r11 are never touched by the emitted code.
+  let roles = List[int]();
+  push(ref roles, 2);
+  push(ref roles, 6);
+  push(ref roles, 7);
+  push(ref roles, 8);
+  push(ref roles, 9);
+  push(ref roles, 10);
+  push(ref roles, 11);
+  let used = Map[string, int]();
+  let slot_no = 0;
+  while slot_no < len(roles) {
+    let best = "";
+    let best_c = -1;
+    let names = List[string]();
+    // deterministic order: locals map insertion order is not exposed, so walk
+    // declaration order by scanning body top-level lets each time.
+    let bi = 0;
+    while bi < len(bks) {
+      let sn = get(ref nodes, get(ref bks, bi));
+      if sn.kind == N_LET && has(ref locals, sn.name) &&
+         !has(ref used, sn.name) {
+        push(ref names, sn.name);
+      }
+      bi = bi + 1;
+    }
+    let ni = 0;
+    while ni < len(names) {
+      let nm = get(ref names, ni);
+      let c = 0;
+      if has(ref counts, nm) { c = get(ref counts, nm); }
+      if c > best_c { best = nm; best_c = c; }
+      ni = ni + 1;
+    }
+    if len(best) == 0 { return; }
+    set(ref g_rc_role, f.name + "#" + best, get(ref roles, slot_no));
+    set(ref used, best, 1);
+    slot_no = slot_no + 1;
+  }
+}
+
+// -------------------------------------------------------- scalar codegen fast paths
+// A plain int/bool local in a frame slot: no ref pointer, no global, no
+// injected-register sentinel. Returns the encoding or -1.
+fn simple_local_scalar(id: int, ref nodes: List[Node],
+                       ref slots: Map[string, int]) -> int {
+  let n = get(ref nodes, id);
+  if n.kind != N_VAR || !has(ref slots, n.name) { return 0 - 1; }
+  let enc = get(ref slots, n.name);
+  if is_refslot(enc) || is_gslot(enc) || is_r13(enc) { return 0 - 1; }
+  let tag = enc_tag(enc);
+  if tag != 0 && tag != 1 { return 0 - 1; }
+  return enc;
+}
+
+// Loads a frame scalar into `role` without going through rax, mirroring the
+// register-promoted loop encodings load_slot knows about.
+fn load_frame_scalar_to(ref em: Buf, enc: int, role: int) {
+  let rcr = rc_enc_role(enc);
+  if rcr >= 0 {
+    lower_mov(ref em, role, rcr);
+    return;
+  }
+  if g_promote_on == 1 && enc == g_promote_enc {
+    lower_mov(ref em, role, REG_LIVE);
+    return;
+  }
+  if g_promote_on == 1 && enc == g_promote_inv {
+    lower_mov(ref em, role, REG_POOL_A);
+    return;
+  }
+  lower_ld(ref em, role, REG_FP, slot_addr(enc));
+}
+
+// Structural equality of two pure int expression subtrees (variables and
+// integer/bit arithmetic only). Used by the rotate idiom below so a repeated
+// base expression is evaluated once.
+fn pure_expr_same(a: int, b: int, ref nodes: List[Node], depth: int) -> bool {
+  if depth > 12 { return false; }
+  if a == b { return true; }
+  let na = get(ref nodes, a);
+  let nb = get(ref nodes, b);
+  if na.kind != nb.kind || na.op != nb.op || na.ival != nb.ival { return false; }
+  if na.kind == N_INT { return false; }
+  if na.kind == N_VAR { return na.name == nb.name; }
+  if na.kind != N_BIN && na.kind != N_NEG { return false; }
+  let aks = na.kids;
+  let bks = nb.kids;
+  if len(aks) != len(bks) { return false; }
+  let i = 0;
+  while i < len(aks) {
+    if !pure_expr_same(get(ref aks, i), get(ref bks, i), ref nodes,
+                       depth + 1) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn pure_int_expr(id: int, ref nodes: List[Node], depth: int) -> bool {
+  if depth > 12 { return false; }
+  let n = get(ref nodes, id);
+  if n.kind == N_INT { return true; }
+  if n.kind == N_VAR { return true; }
+  let nks = n.kids;
+  if n.kind == N_NEG { return pure_int_expr(get(ref nks, 0), ref nodes, depth + 1); }
+  if n.kind != N_BIN { return false; }
+  let o = n.op;
+  if o != OP_ADD && o != OP_SUB && o != OP_MUL && o != OP_BAND &&
+     o != OP_BOR && o != OP_BXOR && o != OP_SHL && o != OP_SHR {
+    return false;
+  }
+  if len(nks) != 2 { return false; }
+  return pure_int_expr(get(ref nks, 0), ref nodes, depth + 1) &&
+         pure_int_expr(get(ref nks, 1), ref nodes, depth + 1);
+}
+
+// For a binary node that is `base << k` or `base >> k` with a literal k in
+// 1..63, returns k; otherwise -1.
+fn shift_const(id: int, ref nodes: List[Node]) -> int {
+  let n = get(ref nodes, id);
+  let nks = n.kids;
+  if n.kind != N_BIN || len(nks) != 2 { return 0 - 1; }
+  if n.op != OP_SHL && n.op != OP_SHR { return 0 - 1; }
+  let c = get(ref nodes, get(ref nks, 1));
+  if c.kind != N_INT || c.ival < 1 || c.ival > 63 { return 0 - 1; }
+  return c.ival;
+}
+
+// rbx-side immediate shift used by the rotate idiom (no LIR op needed: the
+// accumulator half already records the shift).
+fn emit_rbx_shift(ref em: Buf, is_shl: bool, count: int) {
+  eb(ref em, 0x48); eb(ref em, 0xc1);
+  if is_shl {
+    eb(ref em, 0xe3);   // shl rbx, imm8
+  } else {
+    eb(ref em, 0xeb);   // shr rbx, imm8
+  }
+  eb(ref em, count);
+}
+
+// A right-hand scalar arithmetic expression that can be evaluated directly
+// into rbx without the rax push/pop round trip. Only pure int arithmetic whose
+// leaves are literals or plain frame scalars qualifies.
+fn scalar_imm_ok(v: int) -> bool {
+  return v >= -2147483648 && v <= 2147483647;
+}
+
+fn frame_scalar_only(id: int, ref nodes: List[Node],
+                     ref slots: Map[string, int]) -> int {
+  let enc = simple_local_scalar(id, ref nodes, ref slots);
+  if enc < 0 { return enc; }
+  if g_promote_on == 1 && (enc == g_promote_enc || enc == g_promote_inv) {
+    return 0 - 1;
+  }
+  if rc_enc_role(enc) >= 0 { return 0 - 1; }
+  return enc;
+}
+
+fn scalar_expr_ok(id: int, ref nodes: List[Node],
+                  ref slots: Map[string, int]) -> bool {
+  let n = get(ref nodes, id);
+  if n.kind == N_INT {
+    return scalar_imm_ok(n.ival);
+  }
+  if n.kind == N_VAR {
+    return simple_local_scalar(id, ref nodes, ref slots) >= 0;
+  }
+  if n.kind != N_BIN { return false; }
+  let o = n.op;
+  if o != OP_ADD && o != OP_SUB && o != OP_MUL && o != OP_BAND &&
+     o != OP_BOR && o != OP_BXOR && o != OP_SHL && o != OP_SHR {
+    return false;
+  }
+  let ks = n.kids;
+  if len(ks) != 2 { return false; }
+  if !scalar_expr_ok(get(ref ks, 0), ref nodes, ref slots) { return false; }
+  let rn = get(ref nodes, get(ref ks, 1));
+  if rn.kind == N_INT {
+    if o == OP_BAND && rn.ival == 4294967295 { return true; }
+    if o == OP_SHL || o == OP_SHR {
+      return rn.ival >= 0 && rn.ival <= 63;
+    }
+    return scalar_imm_ok(rn.ival);
+  }
+  if o == OP_SHL || o == OP_SHR { return false; }
+  return frame_scalar_only(get(ref ks, 1), ref nodes, ref slots) >= 0;
+}
+
+// Evaluates a scalar_expr_ok subtree into rbx (REG_DIV).
+fn emit_scalar_rbx(ref em: Buf, id: int, ref nodes: List[Node],
+                   ref slots: Map[string, int]) {
+  let n = get(ref nodes, id);
+  if n.kind == N_INT {
+    lower_movi(ref em, REG_DIV, n.ival, 1);
+    return;
+  }
+  if n.kind == N_VAR {
+    let enc = simple_local_scalar(id, ref nodes, ref slots);
+    load_frame_scalar_to(ref em, enc, REG_DIV);
+    return;
+  }
+  let ks = n.kids;
+  let o = n.op;
+  emit_scalar_rbx(ref em, get(ref ks, 0), ref nodes, ref slots);
+  let rn = get(ref nodes, get(ref ks, 1));
+  if rn.kind == N_INT {
+    let v = rn.ival;
+    if o == OP_BAND && v == 4294967295 {
+      // mov ebx, ebx: low-32 mask in rbx is a zero extension too.
+      eb(ref em, 0x89); eb(ref em, 0xdb);
+      return;
+    }
+    if o == OP_SHL || o == OP_SHR {
+      emit_rbx_shift(ref em, o == OP_SHL, v);
+      return;
+    }
+    if o == OP_MUL {
+      // imul rbx, rbx, imm32
+      eb(ref em, 0x48); eb(ref em, 0x69); eb(ref em, 0xdb); e32(ref em, v);
+      return;
+    }
+    let ext = 0;
+    if o == OP_ADD { ext = 0; }
+    else if o == OP_BOR { ext = 1; }
+    else if o == OP_BAND { ext = 4; }
+    else if o == OP_SUB { ext = 5; }
+    else if o == OP_BXOR { ext = 6; }
+    // ALU rbx, imm32
+    eb(ref em, 0x48); eb(ref em, 0x81);
+    eb(ref em, 0xc3 | (ext << 3)); e32(ref em, v);
+    return;
+  }
+  let renc = frame_scalar_only(get(ref ks, 1), ref nodes, ref slots);
+  let disp = slot_addr(renc);
+  if o == OP_MUL {
+    // imul rbx, [rbp+disp32]
+    eb(ref em, 0x48); eb(ref em, 0x0f); eb(ref em, 0xaf); eb(ref em, 0x9d);
+    e32(ref em, disp);
+    return;
+  }
+  let opc = 0x03;
+  if o == OP_ADD { opc = 0x03; }
+  else if o == OP_BOR { opc = 0x0b; }
+  else if o == OP_BAND { opc = 0x23; }
+  else if o == OP_SUB { opc = 0x2b; }
+  else if o == OP_BXOR { opc = 0x33; }
+  // ALU rbx, [rbp+disp32]
+  eb(ref em, 0x48); eb(ref em, opc); eb(ref em, 0x9d); e32(ref em, disp);
+}
+
 fn emit_expr_binary(ref em: Buf, id: int, ref nodes: List[Node],
                     ref slots: Map[string, int], ref labels: List[int],
                     ref patches: List[int], ref flabels: Map[string, int],
@@ -317,6 +731,54 @@ fn emit_expr_binary(ref em: Buf, id: int, ref nodes: List[Node],
       }
     }
   }
+  // `x & 0xFFFFFFFF` is a 32-bit zero extension. The mask does not fit a
+  // sign-extending imm32, so the generic immediate path cannot take it; mov
+  // eax,eax takes it in one instruction (and is the hot Argon2 mask round).
+  if node.op == OP_BAND {
+    if is_lit_int(get(ref kids, 1), ref nodes) &&
+       lit_value(get(ref kids, 1), ref nodes) == 4294967295 {
+      emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_binop_imm(ref em, OP_BAND, 4294967295);
+      return;
+    }
+    if is_lit_int(get(ref kids, 0), ref nodes) &&
+       lit_value(get(ref kids, 0), ref nodes) == 4294967295 {
+      emit_expr(ref em, get(ref kids, 1), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_binop_imm(ref em, OP_BAND, 4294967295);
+      return;
+    }
+  }
+  // Rotate idiom `(E >> a) | (E << b)` (or swapped) with a+b=64 and pure E:
+  // evaluate E once instead of once per arm.
+  if node.op == OP_BOR && ltag == 0 && rtag == 0 && len(kids) == 2 {
+    let lnode = get(ref nodes, get(ref kids, 0));
+    let rnode = get(ref nodes, get(ref kids, 1));
+    let lks = lnode.kids;
+    let rks = rnode.kids;
+    let la = shift_const(get(ref kids, 0), ref nodes);
+    let rb = shift_const(get(ref kids, 1), ref nodes);
+    if lnode.kind == N_BIN && rnode.kind == N_BIN && la > 0 && rb > 0 &&
+       la + rb == 64 && lnode.op != rnode.op &&
+       pure_expr_same(get(ref lks, 0), get(ref rks, 0),
+                      ref nodes, 0) &&
+       pure_int_expr(get(ref lks, 0), ref nodes, 0) {
+      let base_id = get(ref lks, 0);
+      emit_expr(ref em, base_id, ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      lower_mov(ref em, REG_DIV, REG_ACC);
+      if lnode.op == OP_SHR {
+        lower_binop_imm(ref em, OP_SHR, la);
+        emit_rbx_shift(ref em, true, rb);
+      } else {
+        lower_binop_imm(ref em, OP_SHL, la);
+        emit_rbx_shift(ref em, false, rb);
+      }
+      lower_binop(ref em, OP_BOR);
+      return;
+    }
+  }
   let ov = 0;
   let imm_ok = false;
   // Immediate forms are how a literal operand is encoded, not an optimisation
@@ -367,6 +829,34 @@ fn emit_expr_binary(ref em: Buf, id: int, ref nodes: List[Node],
       lower_binop_imm(ref em, node.op, ov);
     }
     return;
+  }
+  // A right-hand scalar arithmetic expression is evaluated straight into
+  // rbx: no push/pop pair and no rax round trip. Arithmetic only, so
+  // comparison and variable-shift forms keep their existing contracts.
+  let fast_op = node.op == OP_ADD || node.op == OP_SUB || node.op == OP_MUL ||
+      node.op == OP_BAND || node.op == OP_BOR || node.op == OP_BXOR ||
+      node.op == OP_DIV || node.op == OP_MOD;
+  if fast_op {
+    if node.op != OP_DIV && node.op != OP_MOD &&
+       ltag == 0 && rtag == 0 &&
+       scalar_expr_ok(get(ref kids, 1), ref nodes, ref slots) {
+      emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      emit_scalar_rbx(ref em, get(ref kids, 1), ref nodes, ref slots);
+      lower_binop(ref em, node.op);
+      return;
+    }
+    let renc = simple_local_scalar(get(ref kids, 1), ref nodes, ref slots);
+    if renc >= 0 {
+      emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
+                ref patches, ref flabels, rt, ref next_slot);
+      load_frame_scalar_to(ref em, renc, REG_DIV);
+      if node.op == OP_DIV || node.op == OP_MOD {
+        emit_div_zero_check(ref em, ref patches, ref labels);
+      }
+      lower_binop(ref em, node.op);
+      return;
+    }
   }
   emit_expr(ref em, get(ref kids, 0), ref nodes, ref slots, ref labels,
             ref patches, ref flabels, rt, ref next_slot);
@@ -481,6 +971,11 @@ fn emit_expr_value(ref em: Buf, id: int, ref nodes: List[Node],
     return;
   }
   if node.kind == N_VAR {
+    let rrole = rc_role_of(node.name);
+    if rrole >= 0 {
+      lower_mov(ref em, REG_ACC, rrole);
+      return;
+    }
     let enc = slot_of(ref slots, node.name);
     let tag = enc_tag(enc);
     if tag == TAG_ARRAY {
@@ -1375,6 +1870,7 @@ fn inl_walk_ok(id: int, ref nodes: List[Node], cap: int,
 }
 
 pub fn inl_register(ref nodes: List[Node], f: Fn) {
+  rc_register(ref nodes, f);
   // Whitelist one function as an inline candidate. Precondition from the
   // DEVELOPMENT contract: 1..6 int parameters, no ref parameters, an
   // unannotated-int-only body and an int return. The budget is a total on

@@ -517,6 +517,22 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
     }
     let av = get(ref nodes, value);
     let afields = node.fields;
+    let rrole = rc_role_of(node.name);
+    if rrole >= 0 {
+      let rslot = next_slot;
+      slot_bump(ref next_slot, 1);
+      if next_slot > MAX_SLOTS {
+        die("seedc: cached scalar does not fit in the frame");
+      }
+      let renc = rslot * TAG_SCALE;
+      set(ref slots, node.name, renc);
+      let rkey = g_current_fn + "#" + str(renc);
+      set(ref g_rc_enc_role, rkey, rrole);
+      emit_expr(ref em, value, ref nodes, ref slots, ref labels, ref patches,
+                ref flabels, rt, ref next_slot);
+      lower_mov(ref em, rrole, REG_ACC);
+      return;
+    }
     if av.kind == N_CLOSURE {
       // E5.1: snapshot each captured local into a private slot so later
       // assignments in the enclosing scope do not change the closure.
@@ -1215,6 +1231,16 @@ fn emit_stmt_value(ref em: Buf, id: int, ref nodes: List[Node],
   if node.kind == N_ASSIGN {
     let target = get(ref nodes, get(ref kids, 0));
     let value = get(ref nodes, get(ref kids, 1));
+    if target.kind == N_VAR {
+      let rcrole = rc_role_of(target.name);
+      if rcrole >= 0 {
+        let rval_id = get(ref kids, 1);
+        emit_expr(ref em, rval_id, ref nodes, ref slots, ref labels, ref patches,
+                  ref flabels, rt, ref next_slot);
+        lower_mov(ref em, rcrole, REG_ACC);
+        return;
+      }
+    }
     // N5.2 S7: `v = v + expr` inside a reduce body folds into the caller's slot with
     // one locked add. The checker guarantees the shape, so this branch only has to
     // find it. Four workers updating one word is why the add is locked: without it

@@ -148,6 +148,12 @@ fn lir_emit_binop(ref em: Buf, op: int) {
 // when the right operand is a literal the chosen encoding holds — imm8 for
 // the 0x83/0x6B/c1-ib families, imm32 (sign-extending) otherwise.
 fn lir_emit_arithi(ref em: Buf, op: int, v: int) {
+  if op == OP_BAND && v == 4294967295 {
+    // Low-32 mask is a zero extension: mov eax,eax clears the upper half in
+    // one instruction, where movabs+and took two (plus push/pop before).
+    eb(ref em, 0x89); eb(ref em, 0xc0);
+    return;
+  }
   if op == OP_SHL || op == OP_SHR {
     eb(ref em, 0x48); eb(ref em, 0xc1);
     if op == OP_SHL {
