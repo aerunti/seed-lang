@@ -159,12 +159,24 @@ records its current status in `../seed-libs/README.md`.
   translator with the Linux syscall table: the full native corpus passes under
   `qemu-aarch64`, shared objects and a dynamic Seed consumer load under QEMU,
   and `android-arm64` adds the bionic linker and 16 KiB segment alignment.
-- **Android and iOS:** Android arm64 has an early validation slice, not a
-  packaging path: `android-arm64` shared libraries with JNI exports run in the
-  Seed Garden activity on x86-64 and arm64 emulators, and a scalar JNI host
-  prototype runs on the Android x86-64 emulator. The NDK/APK build, full
-  runtime/library matrix and device coverage remain planned; iOS has no host
-  yet. See [docs/PLATFORMS.md](docs/PLATFORMS.md).
+- **Android and iOS:** Android has an early validation and test-packaging
+  slice: `android-arm64` and `android-x86-64` shared libraries with JNI
+  exports carry private Seed arenas (`R_AARCH64_RELATIVE`/`R_X86_64_RELATIVE`)
+  and run in Seed Garden's `SeedBackendActivity`; `package_android.sd` builds
+  test-signed x86_64/arm64 APKs with uncompressed 16 KiB-aligned native
+  libraries loaded directly from the APK (`extractNativeLibs=false`) and
+  emulator install/launch/teardown gates; `package_android_aab.sd` plus
+  `android_aab_gate.sd` add a test-signed dual-ABI AAB validated through
+  bundletool round-trip and universal-APK emulator install/launch/teardown;
+  `package_android.sd ... ndk` compiles `seedgarden_ndk.c` with the NDK Clang
+  API 24 wrappers and `android_ndk_gate.sd` verifies Seed+C JNI calls,
+  `__ANDROID_API__=24` and direct APK loading in `SeedNdkActivity` on x86_64
+  and arm64-v8a 16 KiB AVDs; `package_android_aab.sd`/`android_aab_gate.sd`
+  carry and load `libseedgardenndk.so` in the dual-ABI universal APK on both
+  ABIs. Production signing/store, AAB release signing, broader NDK C
+  app/runtime surface, the full library matrix and device coverage remain
+  planned; iOS has simulator slices only (a Swift/UIKit host and
+  `gui_backend_ios`). See [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 ## Versions used for the reference measurements
 

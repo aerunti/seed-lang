@@ -21,6 +21,33 @@ proceed independently against the same `gui_platform` contract. X11 comes
 first; Wayland is a separate gate. Mobile starts only after the neutral core
 and mobile prerequisites exist.
 
+Correction (2026-12-21): generic GUI first, Sprout second. The normative
+contract is `seed-libs/gui_core/GUI_SPEC.md`: `gui_core`/`gui_text`/
+`gui_platform` are Seed packages; per-target backends are thin translations
+that follow the contract. `sprout_win32.c` is frozen legacy reference only —
+it is not a backend, it must not grow, and product logic must not accumulate
+there. Sprout features land only after the generic contract exists and has a
+headless test.
+
+Restart (2026-12-22): the full workbench was archived as
+`seed-apps/sprout-old` and `seed-apps/sprout` restarted as a small
+cross-platform notepad that grows back toward the workbench scope. The
+app-facing GUI layer moved to `seed-libs/gui_app` (public `gui_*` API plus the
+shared Linux/macOS backend) so the new app does not depend on the archived
+tree; the Windows backend stays with the frozen legacy shim until the neutral
+backend owns region/layout.
+
+Shell layout resolved (2026-12-22): `sprout_win32.c` still owns the workbench
+regions (a region pane must be a direct child of the main window), but layout
+no longer depends on its tree. The workbench shell is arranged by window-level
+grouped stacks: a rows group for top bar, body slot, terminal and status, and a
+columns group inside an invisible layout-only slot for activity, explorer,
+editor, editor split and the right panel. Region sizes are read from the
+`gui_core` model, and the neutral Windows backend measures the shim's main
+window through a raw client-extent query, so the frozen shim is not grown.
+`windows-workbench` validates it; the remaining native gap is replacing the
+shim's region/focus ownership entirely.
+
 ## Boundary
 
 ```text
@@ -39,6 +66,7 @@ Sprout (commands, documents, widgets, events)
 | `sprout/experiments/sprout_gui/seed_gui_backend.sd` | target-resolved backend declarations; `seed_gui_backend/linux.sd` maps to core+platform, `windows.sd` keeps Win32 |
 | `gui_test` | still a planned package; the current headless checks live in `gui_core_test.sd` and backend test hooks |
 | `gui_backend_win32` / `gui_backend_macos` | planned; Windows promotion UI2b, macOS UI4 |
+| `seed-libs/gui_platform/src/gui_backend_android.sd` | pure-Seed UI7 Android backend over `gui_core`/`gui_mobile`: surface/lifecycle/touch/key/IME frame draining, tap focus/activate semantics and tree render checksum |
 | `gui_native_bridge` | planned; folder picker, clipboard, dialogs, later platform services |
 
 There are no callbacks: messages are values and handlers are explicit IDs or a
@@ -195,10 +223,13 @@ Delivered:
 
 Still open in UI3:
 
-- Production IME coverage beyond the UI5C IBus/marked-text gates, real Orca
-  sessions and rich per-run AT-SPI text styling (role/name/state/action,
-  Text/EditableText including clipboard and multi-selection, widget attributes,
-  Cache and text/caret/selection events are delivered in UI5B), full terminal
+- Production IME coverage beyond the UI5C IBus/marked-text gates, further
+  real-content Orca item/tree navigation (button, entry and named list widget
+  focus are delivered) and remaining AT-SPI text attribute coverage
+  (role/name/state/action, Text/EditableText including clipboard and
+  multi-selection, widget attributes including direction/wrap-mode/
+  justification, per-run font/decoration attributes, Cache and
+  text/caret/selection events are delivered in UI5B), full terminal
   parity (PTY/process wiring, scroll regions, selection highlight and remaining
   VT details), RTF preview rendering, the full workbench and packaging;
   Wayland still needs a production compositor/seat and packaging evidence
@@ -251,14 +282,25 @@ dispatches at runtime between X11 and Wayland (`SEED_GUI_PLATFORM=wayland`, or
   recovery write/verify/empty, `dialog_gate.sd` (input `hello`, password
   `s3cret`, select `Three`, quick_open `beta`, cancel empty, picker
   `pick/alpha`), `terminal_gate.sd` (shared terminal surface + key routing)
-  and `editor_gate.sd` (shared editor surface + completion accept key)
-  / `linux-sprout-wayland: ok`.
+  and `editor_gate.sd` (shared editor surface + completion accept key).
+- Wayland multi-window: `tests/wayland_headless.c` records xdg_toplevel titles
+  and accepts title-targeted `focus <title>`, `pointer <title> x y` and
+  `resize <title> w h` control commands (legacy top-window forms still work).
+  `gui_gates.sd wayland` runs `multiwindow_gate.sd` with
+  `SPROUT_MULTI_RESIZE=1`: compositor focus drives `key a`/`key b` into the
+  independently focused windows A/B, title-targeted clicks exercise queued
+  cross-window delivery and close lifecycle, and resizing window A by title
+  (`resize Sprout Multi Window A 500 280`) applies only A's configure
+  (`RESIZE_OK window_a=500x280 probe_a=482 probe_b_unchanged=8`), even though
+  B was mapped last. Evidence: `PASS: multi-window event routing, focus,
+  queueing and close lifecycle` and `linux-sprout-wayland: ok`; the X11
+  multiwindow gate still prints `linux-sprout-multiwindow: ok`. Re-ran after
+  the latest shared updates: `linux-sprout-wayland: ok`.
 
 Still open in UI3b: production compositor builds (Weston was unavailable in
 the Void repo due to a libdisplay-info SONAME mismatch and was replaced by the
-headless compositor with a synthetic virtual-input control FIFO); multi-window
-on Wayland is implemented in the shim but covered only by the X11/macOS
-multiwindow gates; packaging and real compositor evidence remain open.
+headless compositor with a synthetic virtual-input control FIFO); packaging
+and real compositor evidence remain open.
 
 ### UI4 — macOS backend (G4)
 
@@ -277,6 +319,10 @@ Widget clipboard shortcuts (`Ctrl+C/V/X` on editable text widgets, wiring
 the shared model/backend; evidence is `gui_gates.sd gui` and
 `gui_gates.sd recovery` (`macos-sprout-gui: ok`,
 `macos-sprout-recovery: ok` on both `macos-arm64` and `macos-x86-64`).
+Final revalidation on both hosts passed `gui`, `accessibility` and `ime`
+(`macos-sprout-gui: ok`, `macos-sprout-accessibility: ok`,
+`macos-sprout-ime: ok`); per-run bold/italic AX flags use stable
+`AXFontBold`/`AXFontItalic` keys so the shim compiles with the macOS 14 SDK.
 
 Still open in UI4: full VoiceOver/NSAccessibility (external AX
 client/VoiceOver session, notifications and text/selection interfaces),
@@ -375,10 +421,12 @@ Status: **UI5A** headless core, **UI5B** public wrappers/native mappings and
   `org.a11y.atspi.Accessible`/`Action`/`Component`/`Text`/`EditableText`/
   `Application`/`Socket` provider plus `/org/a11y/atspi/cache` `Cache` object
   for the X11 window tree. `portable.sd` syncs semantic role/label/description,
-  states, action bits and (for text/password widgets) the exposed text with
-  masked password content and caret position on create/move/show/focus/label/
-  readonly/typing changes; button `DoAction(0)` queues a native click into the
-  event loop. Evidence:
+  states, action bits, (for text/password widgets) exposed text with masked
+  password content and caret position, and bounded per-run `GuiTextStyle`
+  ranges (family/size/weight/style/underline/strikethrough) on
+  create/move/show/focus/label/readonly/typing/style changes; text replacement
+  clears stale runs. Button
+  `DoAction(0)` queues a native click into the event loop. Evidence:
   `seed-apps/sprout/tests/gui_gates.sd accessibility` runs
   `accessibility_gate.sd` under Xvfb + `dbus-run-session` and drives the real
   accessibility bus from `atspi_probe.sd` (Seed FFI over libatspi/libdbus): finds roles
@@ -386,8 +434,18 @@ Status: **UI5A** headless core, **UI5B** public wrappers/native mappings and
   hides hidden/password text, reads `Text.GetText`/`CharacterCount`/
   `GetCharacterAtOffset` (UTF-8), checks password text is `******`, sets caret,
   checks multi-selection (up to 4 non-overlapping ranges with add/set/remove/
-  overlap rejection), widget text attributes (`family`, `size`, `weight`,
-  `style`, `editable`, `readonly`, `language`), verifies `TextCaretMoved`/
+  overlap rejection), widget-level and per-run text attributes (`family`,
+  `size`, `weight`, `style`, `underline`, `strikethrough`, `text-position`,
+  `fg-color`, `bg-color`, `direction`, `wrap-mode`, `justification`,
+  `editable`, `readonly`, `language`) including
+  `Text.GetAttributes`/`GetAttributeRun`/
+  `Text.GetAttributeValue` boundaries for styled [0,5) vs plain [5,7)
+  (`ATSPI_LAYOUT_ATTRS direction=ltr wrap-mode=word justification=left`,
+  `ATSPI_ATTR_RUN family=DejaVu Sans Mono size=14 weight=700
+  style=italic-underline-strikethrough-superscript underline=single
+  strikethrough=true position=super fg-color=#ff0000 bg-color=#0000ff
+  start=0 end=5 plain_start=5 plain_end=7 plain_weight=400 plain_underline=none
+  plain_strikethrough=false`), verifies `TextCaretMoved`/
   `TextSelectionChanged`/`TextChanged` D-Bus events, invokes
   `EditableText.SetTextContents`/`InsertText`/`DeleteText` and real clipboard
   `CopyText`/`CutText`/`PasteText` (verified with `xclip` and paste at
@@ -398,7 +456,129 @@ Status: **UI5A** headless core, **UI5B** public wrappers/native mappings and
   on separate displays/TMPDIR both pass), checks `Cache` no longer produces
   dbind warnings, then invokes
   `DoAction(0)` and the fixture receives the button click:
-  `linux-sprout-accessibility: ok`.
+  `linux-sprout-accessibility: ok`. List/tab items are now exposed as
+  `list item` child nodes via `gui_platform_window_accessible_items` with
+  names, row bounds, `SELECTABLE`/`SELECTED` states and stable synthetic node
+  paths; containers implement AT-SPI `Selection`
+  (`NSelectedChildren`/`GetSelectedChild`/`IsChildSelected`, plus
+  `SelectChild`/`ClearSelection`/`SelectAll` routed through kind-13 platform
+  requests to the model, `gui_core_list_clear_selection` and
+  `gui_core_list_select_all`), selection updates emit `StateChanged`
+  (`selected`) and `SelectionChanged`, and focused list/tab widgets handle real
+  Up/Down keys
+  plus Enter activation (`GUI_EVENT_LIST_ACTIVATE`). Virtual list items expose
+  AT-SPI Action `activate`; `DoAction(0)` queues kind 14, selects the item,
+  posts `GUI_EVENT_LIST_ACTIVATE` and resyncs. The probe asserts
+  `ATSPI_LIST_ITEMS count=3 names=alpha.txt,beta.md,gamma.rs
+  selected=alpha.txt`, `ATSPI_LIST_SELECTION count=1 name=alpha.txt`,
+  `ATSPI_SELECTION_MUTATION select=beta.md clear=1 restore=alpha.txt` and
+  `ATSPI_LIST_ACTIVATION item=gamma.rs action=activate selected=gamma.rs
+  restore=alpha.txt`, and `ATSPI_LIST_SELECT_ALL count=3
+  names=alpha.txt,beta.md,gamma.rs restore=alpha.txt`. Checkable buttons sync
+  `checkable`/`checked` to AT-SPI states `CHECKABLE` (41)/`CHECKED` (4) with
+  `StateChanged` `checkable`/`checked` details; `DoAction(0)` runs
+  `gui_core_widget_activate`, toggles the native checked state and resyncs
+  accessibility. On Linux the `Option` fixture starts checked, the external
+  probe asserts `ATSPI_TOGGLE role=button name=Option checkable=1 checked=1->0
+  action=click`, and the gate confirms `gui_widget_is_checked` is false:
+  `PASS: native AT-SPI toggle click syncs gui_core checked state`. The same
+  Linux fixture sets `labeled_by`/`described_by`/`flows_to`/`controller_for`
+  relations; `Accessible.GetRelationSet` exposes both directions and the probe
+  validates
+  `ATSPI_RELATIONS labelled_by=Notes field label_for=Notes described_by=Notes help description_for=Notes flows_from=Notes field flows_to=Notes controller_for=Ready status controlled_by=Option`.
+  AT-SPI `Component.GrabFocus` on `Option` queues a kind-12 focus request through
+  `portable_apply_focus_target`, updating `gui_core` focus/native X focus and
+  accessibility state; the probe verifies
+  `ATSPI_FOCUS_ACTION role=button name=Option focused=1`. Component
+  `GetAccessibleAtPoint` resolves the deepest visible node containing a point
+  in screen/window/parent coordinates and returns its D-Bus path; querying the
+  center of `Option` yields
+  `ATSPI_POINT_HIT name=Option role=button`. Component `GetExtents`,
+  `GetPosition`, `Contains` and `GetAccessibleAtPoint` share the
+  screen/window/parent coordinate conversion; a nested fixture panel at
+  (`50,60`) with a `30x10` target at (`10,20`) verifies parent/window/screen
+  geometry, positions, size and inside/outside `Contains` hits:
+  `ATSPI_COMPONENT_GEOMETRY parent=10,20,30,10 window=60,80,30,10 screen_offset=0,0 contains=1`.
+  Synthetic list-item bounds are list-relative (`x=0`, `y=index*18`,
+  `height=18`), fixing double-offset extents and enabling item-level
+  `Component.Contains`/`GetAccessibleAtPoint`; the probe verifies
+  `ATSPI_ITEM_GEOMETRY name=gamma.rs x=list_y+36 height=18 hit=gamma.rs`.
+  `Component.SetPosition`/`SetSize`/`SetExtents` convert the requested frame
+  to parent-relative bounds and queue kind-16/17 requests that update
+  `gui_core_widget_set_bounds`, move the native widget and resync
+  accessibility; moving a label through `PARENT`/`WINDOW` transforms and
+  restoring it yields:
+  `ATSPI_COMPONENT_TRANSFORM position=30,40,25,12 size=30,40,50,22 extents=50,60,35,18 restore=100,10,25,12`.
+  `Component.ScrollTo`/`ScrollToPoint` now scroll text widgets in both axes:
+  `TOP_LEFT` → line 0/column 0, `BOTTOM_RIGHT` → last line/rightmost column,
+  `TOP_EDGE`/`BOTTOM_EDGE` preserve the column, `LEFT_EDGE`/`RIGHT_EDGE`
+  preserve the line, `ANYWHERE` → caret line/column, and `ScrollToPoint` maps
+  the requested frame's x/y to column/line; visible non-text widgets return
+  true as an already-visible no-op and invalid types/frames return false. The
+  probe verifies bottom (`+0`), top (`+64`), point line 3 (`+16`), visible
+  `Option` and invalid arguments:
+  `ATSPI_COMPONENT_SCROLL bottom=0 top=64 point=16 visible=1 invalid=0`.
+  A 36-column `HScroll text` widget (80 px wide, 9 visible columns) verifies
+  `RIGHT_EDGE` (`+24`), `LEFT_EDGE` (`+240`), `ScrollToPoint` column 20
+  (`+64`) and `Text.ScrollSubstringTo` column 30 (`+64`):
+  `ATSPI_TEXT_HSCROLL initial=240 right=24 left=240 point=64 substring=64`.
+  Limits: top-level window transforms are rejected.
+  Text `GetCharacterExtents`/`GetRangeExtents`/`GetOffsetAtPoint` now account for
+  screen/window/parent coordinates with the provider grid, verified by
+  `ATSPI_TEXT_GEOMETRY char=8x16 range=40 offset=2`; extents remain a
+  fixed 8x16 grid approximation rather than shaped font metrics. Text
+  `GetBoundedRanges` groups consecutive character cells intersecting the
+  requested rectangle using `NONE`/`MIN`/`MAX`/`BOTH` clip types and returns
+  `(iisv)` start/end/content ranges; the external probe (raw libdbus because
+  libatspi's wrapper exceeds the six-argument Seed FFI limit) verifies
+  `ATSPI_BOUNDED_RANGES none=0-3:rea min=1-3:ea max=0-2:re both=1-2:e`.
+  Multiline geometry tracks `\n`/`\r\n` lines and provider scroll offsets
+  (`scroll_top`/`scroll_left`). `Text.ScrollSubstringTo`/`ScrollSubstringToPoint`
+  validate range/kind and queue a kind-15 line/column scroll request; the
+  portable backend applies vertical and horizontal scrolling, redraws and
+  resynchronizes the provider. A six-line `Scroll text` widget verifies line 4
+  moving from `+64` to `+16` and back to line 0 at `+0`, with invalid
+  ranges/kinds rejected:
+  `ATSPI_TEXT_SCROLL before=64 after=16 point=0 invalid=0`
+  (`ScrollSubstringToPoint` converts the requested point to widget-local
+  offsets and queues a clamped kind-18 absolute scroll request so the
+  substring start line/column appears at that point; probe verifies
+  `ATSPI_TEXT_SCROLL_POINT x=16 y=0`). `Text.GetStringAtOffset` now computes real `CHAR`/`WORD`/`SENTENCE`/
+  `LINE`/`PARAGRAPH` ranges over a punctuation/newline/blank-line fixture,
+  verified by
+  `ATSPI_TEXT_GRANULARITY char=G word=Gamma sentence=Gamma delta! line=Second line? End paragraph=Third para para0=0:41`.
+  Legacy `GetTextAtOffset`/`GetTextBeforeOffset`/`GetTextAfterOffset` compute
+  real boundary lists for `CHAR`, `WORD_START`/`WORD_END`,
+  `SENTENCE_START`/`SENTENCE_END` and `LINE_START`/`LINE_END`, verified by
+  `ATSPI_TEXT_BOUNDARIES at_word=12:18 before_word=6:12 after_word=18:25 sentence_at=12:25 sentence_before=0:11 after_sentence=25:38 line_at=25:42 line_end=24:41 char=14:15 char_before=13:14 char_after=14:15`.
+  `Accessible.GetAttributes` now returns real object attributes
+  (`toolkit=Seed`, `toolkit-version=1.0`, `id=seed-<xid>`,
+  `class=Seed<Role>`, `role`, `readonly`/`editable` for text/password,
+  `live=polite` for status, configured `language`), verified by
+  `ATSPI_OBJECT_ATTRIBUTES toolkit=Seed class=SeedText role=textbox readonly=false editable=true language=seed status_live=polite password_class=SeedPassword list_class=SeedList`.
+- **Real Orca session (Linux):** `native/linux.c` tracks X `FocusIn`/`FocusOut`
+  and focus requests to mark the top-level window active, and
+  `linux_accessibility.inc` exposes AT-SPI `ACTIVE` plus `StateChanged` events
+  (`active`, `focusable`, `focused`, `showing`, `visible`, `editable`,
+  `read-only`, `selectable`, `enabled`, `sensitive`, `checked`, `checkable`). `gui_gates.sd orca` runs
+  real Orca 48.6 under Xvfb + `dbus-run-session` with `accessibility_gate.sd`:
+  a control file focuses the `Open folder` button, the `Notes` entry and a
+  labeled `Files` list widget, then sends real X11 `Down`, `Up`, `Down` keys
+  (`xdotool`): `alpha.txt` → `beta.md` → `alpha.txt` → `beta.md` (the fixture
+  receives `GUI_EVENT_LIST_SELECTION` and asserts the selected item for each
+  key); after shutdown, the gate validates Orca's flushed speech log. Evidence
+  on `linux-x86_64`: `SPEECH OUTPUT: 'Sprout Accessibility Gate quadro'`,
+  `'Open folder botão.'`, `'Notes entrada readyéか.'`, `'Scratch notes.'`,
+  `'Files Lista com 3 itens'`, `'alpha.txt.'`, `'beta.md.'` (repeated on
+  Up/Down), then sends real `Return`; the fixture receives
+  `GUI_EVENT_LIST_ACTIVATE` and prints `ORCA_ACTIVATED_BETA`; marker
+  `ORCA_SESSION_OK title=1 button=1 notes=1 text=1 list=1 item=beta.md
+  activate=1 up=alpha.txt` and `linux-sprout-orca: ok`. The existing
+  `accessibility` gate still prints `linux-sprout-accessibility: ok`. Limits:
+  the gate drives Down/Up/Return; mutating Selection/list-item activation and
+  multi-selection requests are implemented on Linux X11, macOS and Windows
+  (Windows native ListBox uses `LBS_EXTENDEDSEL` and
+  `backend_list_select_all`/`win32_list_select_all`).
 - **Windows MSAA + UIA provider gate:** `seed_gui_backend/windows.sd`
   implements `backend_test_accessibility_snapshot`/`_press` over the native
   Win32 controls through `sprout_win32.c` probes
@@ -453,7 +633,565 @@ Status: **UI5A** headless core, **UI5B** public wrappers/native mappings and
   `IUIAutomationEventHandler` for TextChanged, sets `uia-text-event`, pumps
   messages until the event arrives and restores the prior text:
   `PASS: external IUIAutomation TextChanged event delivered`,
+  `windows-sprout-accessibility: ok`. Native edit mutations in the shared
+  text-provider subclass (`WM_CHAR`/`WM_PASTE`/`WM_CUT`/`WM_CLEAR`/
+  `WM_UNDO`/`WM_SETTEXT`/`EM_REPLACESEL`/`WM_IME_CHAR` and Backspace/Delete)
+  now compare pre/post text lengths and bounded text and raise both
+  `UIA_Text_TextChangedEventId` and `UIA_ValueValuePropertyId`
+  property-changed events; `ValuePattern.SetValue` shares the `WM_SETTEXT`
+  path. `win32_uia_client_native_edit_probe` sends a real `WM_CHAR` to the
+  edit, registers both handlers, verifies the event value matches the new
+  text and restores via `WM_SETTEXT`:
+  `PASS: external IUIAutomation native edit TextChanged and ValueChanged events`.
+  Providers cache `last_sel_start`/`last_sel_end` and the subclass compares
+  native selection after edit/key/mouse/focus messages, raising
+  `UIA_Text_TextSelectionChangedEventId` on native selection moves; the same
+  probe also registers that event and requires it after `WM_CHAR`:
+  `PASS: external IUIAutomation native edit TextSelectionChanged event`.
+  Limits: text comparison uses a bounded 64 KiB prefix plus length, so
+  same-length replacements beyond that prefix may not raise events.
+  Per-run `GuiTextStyle` runs now sync from `seed_gui_backend/windows.sd`
+  through `gui_platform_window_accessible_styles`/`win32_window_accessible_styles`
+  into the UIA provider; runs are validated against the edit text and stored
+  as UTF-16 offsets, `ITextRangeProvider::GetAttributeValue` returns per-run
+  `FontName`/`FontSize`/`FontWeight`/`IsItalic`/`UnderlineStyle`/`StrikethroughStyle`/`IsSuperscript`/`IsSubscript`/`ForegroundColor`/`BackgroundColor`
+  overrides while plain ranges keep the native control font, and
+  `WM_SETTEXT`/`ValuePattern.SetValue` clear stale runs. The same packed styles
+  are now rendered natively in RichEdit via `CHARFORMAT2W` (font family/size,
+  bold, italic/oblique, underline, strikethrough, superscript/subscript,
+  foreground/background colors) with base-format restore on clear; the Windows
+  GUI smoke paints `RED BLUE` runs and scans `PrintWindow` pixels for red text
+  and blue background:
+  `PASS: native RichEdit per-run text styles and colors rendered`. Secondary
+  ranges from provider-side multi-selection are also painted natively:
+  `seed_uia_apply_secondary_highlights` reapplies base/run styles and applies
+  `COLOR_HIGHLIGHT`/`COLOR_HIGHLIGHTTEXT` `CHARFORMAT2W` to non-primary ranges,
+  restored when selection collapses to one caret or native input/WM_SETTEXT
+  clears multi-selection; the smoke check captures `PrintWindow` pixels before
+  and after clearing:
+  `PASS: native RichEdit secondary multi-selection highlight rendered`.
+  Multi-caret support is now delivered for degenerate selections: when the
+  provider holds only degenerate ranges, `AddToSelection` adds distinct
+  sorted carets (up to 4), `RemoveFromSelection` removes matching carets,
+  printable `WM_CHAR`/`WM_IME_CHAR` and `WM_PASTE` insert at every caret in
+  descending order (`WM_CUT` is a no-op for degenerate carets) and
+  Backspace/Delete remove one character per caret with deduped survivor
+  positions, raising a single `ValueChanged`/`TextChanged` pair per batch;
+  secondary carets are painted during `WM_PAINT`/`WM_PRINTCLIENT`/`WM_PRINT`
+  via `EM_POSFROMCHAR` while the native caret remains primary:
+  `PASS: native RichEdit secondary multi-caret rendered`. The external range
+  probe collapses to a caret, adds a second after `beta`, types `~`, sends
+  `VK_BACK`, sends IME `@` and restores, then snapshots the clipboard, sets
+  `XY`, sends `WM_PASTE` (`XYalpha betaXY...`), verifies `WM_UNDO` restores
+  text and 2 carets, restores the clipboard, types `~` and verifies a second
+  `WM_UNDO` restores the original text/carets:
+  `PASS: external IUIAutomation multi-caret add/type/backspace`,
+  `PASS: external IUIAutomation multi-caret paste/IME`,
+  `PASS: external IUIAutomation multi-caret undo`,
+  `PASS: external IUIAutomation multi-caret redo` (after undo, `EM_REDO`
+  restores `~alpha beta~...`/2 carets and a further `WM_UNDO` restores the
+  original). Arbitrary non-degenerate ranges are also edited in batch:
+  typing/IME/paste replaces each selected range in descending order and
+  collapses selections to carets, while Backspace/Delete removes each
+  selected range (or adjacent char for degenerate carets) through
+  sorted/merged deletion intervals; snapshots store full selection ranges so
+  `WM_UNDO`/`EM_REDO` restore ranges as well. The range probe selects
+  `alpha`+`beta`, types `Z` (`Z Z...`), undoes/redoes/undoes, Backspaces both
+  ranges (` \r\n...`) and undoes back to both ranges:
+  `PASS: external IUIAutomation multi-range replace/remove`.
+  `ITextRangeProvider::GetBoundingRectangles` now computes real per-line
+  screen rectangles for RichEdit using `EM_EXLINEFROMCHAR`/`EM_LINEINDEX`/
+  `EM_LINELENGTH`/`EM_POSFROMCHAR`/`ClientToScreen` and control font line
+  height (non-RichEdit falls back to window rect); the probe verifies the
+  `alpha` range rect is inside the edit, positive-sized and narrower than 80%
+  of the window:
+  `PASS: external IUIAutomation TextPattern bounding rectangles geometry`.
+  `ITextProvider::RangeFromPoint` now converts the screen point via
+  `ScreenToClient`, hit-tests with `EM_CHARFROMPOS`, clamps to text length and
+  returns a degenerate range; the probe uses the center of the `alpha`
+  rectangle, checks the returned range is empty then expands to a character
+  belonging to `alpha`:
+  `PASS: external IUIAutomation TextPattern RangeFromPoint hit test`.
+  `ITextProvider::GetVisibleRanges` computes the actual visible RichEdit
+  viewport from `EM_GETFIRSTVISIBLELINE`/`EM_GETLINECOUNT` and per-line
+  `EM_LINEINDEX`/`EM_POSFROMCHAR` versus client height, converting RichEdit
+  internal collapsed-CRLF offsets to expanded UIA offsets; probe sets 40 lines
+  and checks the visible range contains `line 0`, excludes `line 39` and is
+  shorter than the full text:
+  `PASS: external IUIAutomation TextPattern visible ranges viewport`.
+  `ITextRangeProvider::ScrollIntoView(TRUE)` converts the range start to
+  RichEdit internal coordinates and uses `EM_EXLINEFROMCHAR` +
+  `EM_LINESCROLL` to align the target line to the top; the probe scrolls to
+  `line 30` and verifies the visible viewport starts with `line 30` without
+  `line 0`:
+  `PASS: external IUIAutomation TextPattern ScrollIntoView align_to_top`.
+  `ITextProvider::RangeFromChild` validates the child provider
+  (`SeedUIAEdit`/self accepted, foreign element rejected with `E_INVALIDARG`)
+  and returns the full document range for the edit; probe verifies both
+  accepted and rejected elements:
+  `PASS: external IUIAutomation TextPattern RangeFromChild validation`.
+  RichEdit widgets enable native TSF (`SES_USECTF` + `EM_SETCTFOPENSTATUS`)
+  and observe the focused `ITfContext` through an `ITfTextEditSink`; each
+  write session enumerates `ITfContextComposition`/`ITfCompositionView` ranges
+  and `ITfRangeACP::GetExtent` to update the provider without mutating the
+  document. Text edits implement `ITextEditProvider` (`ITextEditPattern`,
+  `UIA_IsTextEditPatternAvailablePropertyId`): `GetActiveComposition`/
+  `GetConversionTarget` return tracked ranges during composition (NULL when
+  inactive), and the provider raises `UIA_TextEdit_TextChangedEventId` for
+  `Composition`/`CompositionFinalized` plus
+  `UIA_TextEdit_ConversionTargetChangedEventId`. The external
+  `CUIAutomation8`/`IUIAutomation3` probe registers TextEdit event handlers,
+  drives native TSF composition `ka` through
+  `ITfInsertAtSelection`/`StartComposition`/`ITfRange::SetText`, finalizes to
+  `か` with `EndComposition`, and checks finalized document/event and inactive
+  NULL ranges:
+  `PASS: external IUIAutomation TextEditPattern composition and events`,
+  `PASS: external IUIAutomation TextEditPattern native TSF composition and events`.
+  A native TSF candidate fixture registers an `ITfUIElement`/
+  `ITfCandidateListUIElement` with `ITfUIElementMgr`, shows a popup candidate
+  window positioned from the RichEdit caret, validates all candidate-list
+  methods/pages/selection/flags/document manager through `GetUIElement`,
+  observes `ITfUIElementSink` Begin/Update/End callbacks, updates selection
+  with `UpdateUIElement`, commits the selected candidate through the TSF
+  composition and unregisters/hides on end:
+  `PASS: external IUIAutomation TextEditPattern native TSF candidate window`,
+  `PASS: native Windows TSF candidate window and ITfCandidateListUIElement`.
+  Static label widgets now expose UIA Text providers (`SeedUIALabel`,
+  `Label`/`label`, no InvokePattern, non-focusable) and
+  `gui_widget_set_labeled_by`/`gui_core_widget_set_labeled_by` syncs
+  `UIA_LabeledByPropertyId` on Windows so the client resolves the label
+  element. Evidence:
+  `PASS: external IUIAutomation LabeledBy and label provider attributes`.
+  Form-state properties are mutable too: `gui_core_widget_set_form_state`/
+  `gui_widget_set_form_state` sync `UIA_IsRequiredForFormPropertyId` and
+  `UIA_IsDataValidForFormPropertyId` through
+  `win32_widget_set_form_state`, raising On/Off property-changed events; the
+  external probe verifies events and bool values:
+  `PASS: external IUIAutomation IsRequiredForForm/IsDataValidForForm property changed events`.
+  Status widgets now expose a live StatusBar provider
+  (`SeedUIAStatus`, `LiveSetting=Polite`, non-focusable/no Invoke) and raise
+  `UIA_LiveRegionChangedEventId` on text changes; the external probe verifies
+  attributes and sender-named event delivery:
+  `PASS: external IUIAutomation live status provider and LiveRegionChanged event`.
+  Tooltip text also backs `UIA_FullDescriptionPropertyId`, with
+  HelpText+FullDescription property-changed delivery on tooltip changes:
+  `PASS: external IUIAutomation FullDescription property and property changed event`.
+  `gui_widget_set_described_by`/`gui_core_widget_set_described_by` and
+  `win32_widget_set_described_by` link the `Notes help` label; Windows returns
+  `VT_ARRAY|VT_UNKNOWN` provider array for `UIA_DescribedByPropertyId`
+  (`IUIAutomationElementArray` on the client), verified by the external probe:
+  `PASS: external IUIAutomation DescribedBy and description provider attributes`.
+  UIA `Toggle` now posts `WM_SPROUT_TOGGLE_SYNC`; the backend reconciles native
+  `win32_widget_get_checked` into `gui_core`, so the external probe's final
+  Off toggle is observed by `gui_widget_is_checked` before the gate click:
+  `PASS: gui_core checked state synced from UIA Toggle events`.
+  Modern metadata properties are exposed too: `ProviderDescription` includes
+  `Seed Win32 UIA provider`, `IsPeripheral` is true for status widgets and false
+  for normal widgets/items, and `OptimizeForVisualContent` is false:
+  `PASS: external IUIAutomation ProviderDescription/IsPeripheral/visual metadata`.
+  `gui_widget_set_flows_to`/`win32_widget_set_flows_to` links `Notes field` ->
+  `Notes`; Windows exposes `FlowsTo` (label array) and derived `FlowsFrom`
+  (notes array) as client `IUIAutomationElementArray`:
+  `PASS: external IUIAutomation FlowsTo/FlowsFrom element arrays`.
+  `gui_widget_set_controller_for(option, status)` /
+  `win32_widget_set_controller_for` exposes `UIA_ControllerForPropertyId` as a
+  one-element provider array; the probe resolves `Option` to
+  `Ready status`/`SeedUIAStatus`:
+  `PASS: external IUIAutomation ControllerFor element array`.
+  ARIA metadata is exposed via `AriaRole` (textbox/button/listbox/tablist/
+  status/separator/option/tab; empty label) and `AriaProperties`
+  (`checked/disabled/live/multiselectable/readonly/selected` pairs), verified by
+  the external probe:
+  `PASS: external IUIAutomation AriaRole/AriaProperties attributes`.
+  Additional TextPattern attributes now report text flow direction (0 unless
+  `WS_EX_LAYOUTRTL`), horizontal alignment (Left/Center/Right from edit style),
+  CapStyle_None, empty StyleName and StyleId 0, verified on the document range:
+  `PASS: external IUIAutomation text flow/alignment/cap/style attributes`.
+  RichEdit widgets use native TSF composition (the `WM_IME_*` fallback is
+  kept only for non-RichEdit text controls); the test driver creates a real
+  TSF composition (`StartComposition`/`SetText`/`EndComposition`) and the
+  `windows-ime` gate verifies native document transitions `>` -> `>あ` ->
+  `>あx` -> `>あxかな` -> `>あx`, plus a candidate fixture composing `ka`,
+  selecting candidate 2 (`蚊`) and committing it natively to `>蚊`:
+  `PASS: native Windows TSF RichEdit composition pre-edit/commit/cancel`,
+  `PASS: native Windows TSF candidate window and ITfCandidateListUIElement`.
+  Limit: production installed TSF IME engines remain outside the fixture; the
+  fixture exercises the native TSF candidate-window contract. The arm64
+  `macmini` (macOS 26.6.2)
+  `portable_gate` font-width flake (`font family/weight/italic/decoration
+  pixels mismatch`) is fixed by caching `sgp_font_for_run` results and
+  falling back to Menlo/fixed-pitch if `monospacedSystemFontOfSize:` returns
+  nil; `gui_gates_arm64 gui` passed 15/15 runs (`macos-sprout-gui: ok`). Linux
+  x86-64 regressions were re-run locally on the X11 stack: `linux-sprout-gui:
+  ok`, `linux-sprout-accessibility: ok` (AT-SPI actions, list select-all,
+  checkable/checked toggle state sync, relation sets, layout attributes and
+  text runs), `linux-sprout-ime: ok` (IBus test engine)
+  and `linux-sprout-orca: ok` (real Orca speech controls). Headless Wayland
+  also re-ran (`linux-sprout-wayland: ok`), and both macOS hosts passed `gui`,
+  `accessibility` and `ime` (`macos-sprout-*: ok`), including `macbook`
+  x86-64 macOS 14.8.9 after the stable `AXFontBold`/`AXFontItalic` key fix.
+  Remaining blockers: external AXObserver/VoiceOver is blocked by TCC
+  (`SKIP: external AXObserver probe requires macOS Accessibility permission`),
+  production Wayland compositor packaging/evidence remains open, real installed
+  TSF IME engines remain outside the fixture, and `macbook` x86-64 became
+  unreachable again at the final sync of this slice (`No route to host`) after
+  passing its gates earlier in the slice.
+  Each batch pushes
+  8-level undo/redo snapshots (text <=65,535 UTF-16 units plus full
+  selection ranges); `WM_UNDO`/`EM_UNDO` moves current state to redo and
+  `EM_REDO` moves it back to undo, restoring text, provider styles and
+  selections and emitting `ValueChanged`/`TextChanged`; new edits clear redo,
+  and selection/native-input/`WM_SETTEXT`/destroy clear both stacks; internal
+  edits are non-undoable so RichEdit's native undo queue is not polluted.
+  Portable
+  `text` drawing on Linux X11/Wayland and macOS renders full per-run styles:
+  `gui_platform_text_run_width`/`gui_platform_window_text_run` drive Pango
+  (Linux) and AppKit `NSFont`/`NSAttributedString` (macOS) with family, size,
+  weight (bold >=600), italic/oblique, underline/strikethrough and colors;
+  super/subscript scales glyphs to `max(8, 2/3 * size)` and shifts the baseline
+  by -size/2 / +size/2 px across UTF-8 code-point ranges and CRLF lines;
+  logical line heights are `max(16, effective style size)` and row fitting,
+  scrolling and drawing use cumulative heights (size-24 line = 24 px; <=16 px
+  keeps 16 px pitch); background rectangles use the same dynamic height
+  (`max(line_height, layout_size + 2)`), so a 24 px line paints a 24 px
+  background; style updates redraw/resync the widget. Evidence:
+  `portable_gate.sd` scans exact full-block fg/bg/vertical pixels, a styled
+  second line, size 8 vs 16, normal vs bold, italic slant, monospace vs sans
+  family and underline/strikethrough rows, printing
+  `PASS: per-run foreground/background/vertical text pixels` and
+  `PASS: per-run family/size/weight/italic/underline/strike pixels` on
+  `linux-sprout-gui: ok`, `linux-sprout-wayland: ok` and
+  `macos-sprout-gui: ok`. `GuiTextStyle.style`
+  accepts canonical combinations of optional italic/oblique, optional
+  `underline`, optional `strikethrough` and optional superscript/subscript;
+  underline/strikethrough tokens map to `TextDecorationLineStyle_Single` (1),
+  plain to None (0), superscript/subscript tokens set per-run boolean vertical
+  attributes, and `GuiTextStyle.color` (`-1` or `0xRRGGBB`) maps to per-run
+  `ForegroundColor` COLORREF. `uia_probe.sd` runs `win32_uia_client_style_probe`
+  through a real out-of-process `IUIAutomation` client before SetValue and
+  checks the styled `ready` range (`DejaVu Sans Mono`, size 14, weight 700,
+  italic, underline 1, strikethrough 1, subscript true, ForegroundColor red
+  `0xFF`, BackgroundColor blue `0xFF0000`) against plain `か` (weight 400,
+  non-italic, underline 0, strikethrough 0, superscript/subscript false,
+  system colors):
+  `PASS: external IUIAutomation TextPattern per-run font attributes`,
+  `PASS: external IUIAutomation TextPattern per-run underline attribute`,
+  `PASS: external IUIAutomation TextPattern per-run strikethrough attribute`,
+  `PASS: external IUIAutomation TextPattern per-run subscript attribute`,
+  `PASS: external IUIAutomation TextPattern per-run foreground color`,
+  `PASS: external IUIAutomation TextPattern per-run background color`,
+  `windows-sprout-accessibility: ok` on the interactive Windows desktop.
+  `GetAttributeValue` now implements mixed-range semantics: it scans the
+  whole range's effective runs/default and returns
+  `UiaGetReservedMixedAttributeValue` (`VT_UNKNOWN`) when a supported
+  attribute varies, `UiaGetReservedNotSupportedValue` for unsupported IDs,
+  and uniform native values otherwise (`IsHidden` is uniform false; `Culture`
+  returns the Win32 user locale string).
+  `FindAttribute` searches forward/backward and returns the contiguous
+  matching subrange. The out-of-process UIA probe checks all nine mixed
+  font+decoration+vertical+color attributes against the client reserved value,
+  uniform read-only/hidden/superscript, `Culture` matching
+  `GetUserDefaultLocaleName`,
+  reserved-not-supported for unsupported `AnnotationTypes`, and
+  `FindAttribute` for weight 700 (`ready`), 400 backward (`éか`), underline 1
+  forward (`ready`), underline 0 backward (`éか`), strikethrough 1 forward
+  (`ready`) and strikethrough 0 backward (`éか`):
+  `PASS: external IUIAutomation uniform Culture and decoration text attributes`,
+  `PASS: external IUIAutomation mixed-range attributes and FindAttribute`,
   `windows-sprout-accessibility: ok`.
+  `ITextRangeProvider::Move`, `MoveEndpointByUnit` and
+  `ExpandToEnclosingUnit` now implement `Character`, `Format`, `Word`, `Line`,
+  `Paragraph`, `Page` and `Document` boundaries over the live UTF-16 control
+  text (line/page terminators included, word trailing breaks, paragraph blank
+  lines, style-run `Format` boundaries). Real provider-side multi-selection now
+  reports `SupportedTextSelection_Multiple` with up to 4 sorted non-overlapping
+  selections: `GetSelection` returns the full array, `Select` resets to one
+  range, `AddToSelection` inserts disjoint ranges (rejecting overlap with
+  `E_INVALIDARG` and moving the caret for a degenerate range), and
+  `RemoveFromSelection` removes matching ranges/collapses the last to a
+  degenerate caret while raising `TextSelectionChanged`; native mouse/key/edit
+  messages and `WM_SETTEXT` reset the collection to the native control's live
+  single selection. The external probe sets a multi-line/page fixture via
+  ValuePattern, verifies Character/Word/Line/Paragraph/Page `Move` and endpoint
+  movement plus Format runs, then `Select("alpha")`, adds `beta`/`third` to 3
+  ranges, rejects overlapping `lph` add, removes down to `alpha` and collapses
+  the last range, restoring `uia-external`:
+  `PASS: external IUIAutomation range units and multi-selection semantics`,
+  `windows-sprout-accessibility: ok`.
+  List and tab widgets expose `SelectionPattern` (`ISelectionProvider`)
+  and dynamic child `SelectionItemPattern` (`ISelectionItemProvider`)
+  providers: LISTBOX uses `LBS_EXTENDEDSEL` with
+  `LB_GETSELCOUNT`/`LB_GETSELITEMS`/`LB_SETSEL`/`LB_GETSEL` (extended
+  multi-selection, `CanSelectMultiple=true`, `IsSelectionRequired=false`),
+  plus `win32_list_select_all`/`backend_list_select_all` selecting every item;
+  `Select` resets to one item, `AddToSelection` adds an unselected item,
+  `RemoveFromSelection` removes it, and `GetSelection` arrays include all
+  selected items. SysTabControl32 uses `TCM_GETCURSEL`/`TCM_SETCURSEL`
+  (single, required); containers also return matching
+  `UIA_SelectionCanSelectMultiplePropertyId` (true list/false tabs) and
+  `UIA_SelectionIsSelectionRequiredPropertyId` (false list/true tabs) from
+  `GetPropertyValue`, verified by the external selection probe; main providers
+  also serve `GetPropertyValue` bounding rectangles (`VT_ARRAY|VT_R8` screen
+  rects), `ProcessId`, `FrameworkId=Seed`, localized control types
+  (`button`/`edit`/`list`/`tab`/`splitter`), and false dialog/required-for-form
+  flags, with the probe checking list/Password rectangles and attributes;
+  item providers expose Name/ControlType/IsEnabled/IsSelected/
+  SelectionContainer and Select/AddToSelection/RemoveFromSelection raising
+  `ElementSelected`/`ElementRemovedFromSelection` and
+  `Selection_Invalidated`; switching selection now raises
+  `ElementRemovedFromSelection` for the previously selected item as well, and
+  `AddToSelection` raises `ElementAddedToSelection` for a newly selected item.
+  The external selection probe finds sibling list/tab controls, verifies list
+  `alpha->none->alpha->beta->alpha->beta` via retained item providers and
+  SelectionItemPattern, tab Tab One/Tab Two selection, registers
+  `IUIAutomationEventHandler` handlers for `ElementSelected`/
+  `ElementRemovedFromSelection` (`TreeScope_Subtree`) and
+  `Selection_Invalidated` (container), verifies sender names for list
+  `alpha->beta->alpha` and tab `Tab One->Tab Two->Tab One`, tests
+  `AddToSelection` `ElementAddedToSelection` delivery, and registers an
+  automation event handler for `UIA_Invoke_InvokedEventId` on the `Open`
+  button while invoking it (the gate drains that click alongside the splitter
+  sync). Evidence:
+  `PASS: external IUIAutomation SelectionPattern/SelectionItemPattern on list and tabs`,
+  `PASS: external IUIAutomation ItemContainerPattern FindItemByProperty`
+  (list/tab containers implement `IItemContainerProvider`; `FindItemByProperty`
+  supports next-item `propertyId=0` and property matching; the probe resolves
+  `beta.md` at position 2, advances to `gamma.rs`, finds the selected item and
+  verifies missing names return no element),
+  `PASS: external IUIAutomation LegacyIAccessiblePattern properties and default action`
+  (all main/item providers implement `ILegacyIAccessibleProvider` with MSAA
+  roles/states/names/values, `SetValue`, default actions and
+  `DoDefaultAction`; the probe validates button/edit/list-item properties,
+  edit `SetValue` restore and `gamma.rs` default-action selection),
+  `PASS: external IUIAutomation LegacyIAccessiblePattern GetCurrentSelection array`
+  (the legacy selection path returns `IUIAutomationElementArray` with one
+  `gamma.rs`, an empty array for a leaf item, two selected items
+  `alpha.txt`+`gamma.rs` after `SELFLAG_ADDSELECTION`, and one item after
+  restoring default action),
+  `PASS: external IUIAutomation WindowPattern state transitions`
+  (the top-level window provider implements `IWindowProvider` with
+  `UIA_WindowControlTypeId`/`WindowPattern`; the probe verifies
+  `CanMaximize`/`CanMinimize`/`IsModal=false`/`IsTopmost=false`, initial
+  `Normal`/`ReadyForUserInteraction`, `WaitForInputIdle`, native
+  `Maximized`/`Minimized`/`Normal` transitions plus restored properties, and
+  property-changed events for `WindowVisualState`/`WindowInteractionState`
+  yielding
+  `PASS: external IUIAutomation WindowPattern property changed events` and
+  external `ShowWindow` transitions yielding
+  `PASS: external IUIAutomation WindowPattern external ShowWindow events`),
+  `PASS: external IUIAutomation selection events for list and tabs`,
+  `PASS: external IUIAutomation ElementAddedToSelection events for list and tabs`,
+  `PASS: external IUIAutomation SelectionItem IsSelected property changed events`,
+  `PASS: external IUIAutomation InvokePattern on list/tab items`,
+  `PASS: external IUIAutomation Invoke event on button`,
+  `PASS: external IUIAutomation StructureChanged events for list and tabs`
+  (wrapper add/remove/clear raise ChildAdded on the new item provider,
+  ChildRemoved on the container with the removed item runtime ID, and
+  ChildrenInvalidated on clear; `win32_list_remove` now covers LISTBOX
+  `LB_DELETESTRING` and SysTabControl32 `TCM_DELETEITEM`; the external probe
+  registers `IUIAutomationStructureChangedEventHandler` on list/tab and
+  matches added `SeedUIAListItem`/`SeedUIATabItem` and removed
+  `SeedUIAList`/`SeedUIATabs` senders),
+  `PASS: native Windows ListBox SelectAll multi-selection` (gate calls
+  `gui_list_select_all` and requires primary index 0, then the external probe
+  sees 24 selected items before selection/add/remove/restore checks);
+  `windows-sprout-accessibility: ok`, and `windows-sprout-gui: ok` remains
+  green after updating smoke/context list selection to `LB_SETSEL`.
+  Selection switches also raise `UIA_SelectionItemIsSelectedPropertyId`
+  property-changed events (`true->false` on the old item and `false->true` on
+  the new item); the external probe subscribes on the list with
+  `TreeScope_Subtree`, selects `beta.md`, observes both transitions and
+  restores `alpha.txt`.
+  List/tab item providers implement `IInvokeProvider` (`InvokePattern`,
+  `IsInvokePatternAvailable=true`): `Invoke` selects the item through the
+  SelectionItem path (raising selection events) and raises
+  `UIA_Invoke_InvokedEventId`; the external probe invokes `gamma.rs` and
+  `Tab Two`, matches sender names, verifies selected state, and restores
+  `alpha.txt`/`Tab One`.
+  The list/tab providers now expose a real fragment child tree:
+  containers implement `IRawElementProviderFragment`/`FragmentRoot` and items
+  implement `IRawElementProviderFragment` with
+  `Navigate(FirstChild/LastChild/Parent/NextSibling/PreviousSibling)`,
+  `GetRuntimeId` (`UiaAppendRuntimeId` + container/index id),
+  `get_BoundingRectangle` (`LB_GETITEMRECT`/`TCM_GETITEMRECT` mapped to screen),
+  `get_FragmentRoot`, `SetFocus`, and root `GetFocus`/
+  `ElementProviderFromPoint`. The external probe now discovers unselected list
+  and tab items through `FindAll(TreeScope_Children, CreateTrueCondition)`,
+  checks their ControlType/Name/bounds/runtime id, and drives SelectionItem
+  patterns from the discovered children without native selection setup:
+  `windows-sprout-accessibility: ok`.
+  LISTBOX now exposes `IScrollProvider` (`ScrollPattern`) with
+  `LB_GETCOUNT`/`LB_GETITEMHEIGHT`/`LB_GETTOPINDEX`/`LB_SETTOPINDEX`
+  vertical metrics and real horizontal scrollbar metrics from
+  `GetScrollInfo(SB_HORZ)` over `WS_HSCROLL`/`LB_SETHORIZONTALEXTENT` (widest
+  item text measured with `GetTextExtentPoint32W` + scaled padding).
+  Horizontal `HorizontallyScrollable`, `HorizontalViewSize`,
+  `HorizontalScrollPercent` and `Scroll`/`SetScrollPercent` move the scrollbar
+  via `WM_HSCROLL SB_THUMBPOSITION` (`SetScrollInfo` fallback above 16-bit
+  position). The Windows fixture adds 24 list items with item 23 long enough
+  to overflow; the external probe verifies raw TreeWalker First/LastChild,
+  Parent (List/Tab control type), Next/PrevSibling, ScrollPattern
+  `VerticallyScrollable=1`/`HorizontallyScrollable=1`, vertical and horizontal
+  view sizes in (0,100), vertical + horizontal `SetScrollPercent(50)` ->
+  `LargeIncrement` increase -> reset 0, and resized list fragment bounds
+  (`MoveWindow +60/+40` then container/item rectangles remain valid):
+  `PASS: external IUIAutomation fragment navigation, resized bounds and ScrollPattern`,
+  `PASS: external IUIAutomation horizontal ScrollPattern on LISTBOX`,
+  `PASS: external IUIAutomation BoundingRectangle property changed event`
+  (provider tracks last window rect and raises
+  `UIA_AutomationPropertyChangedEventId`/`UIA_BoundingRectanglePropertyId`
+  with old/new `VT_ARRAY|VT_R8` rect from `WM_WINDOWPOSCHANGED`; the external
+  probe registers the handler on the list, resizes it with `MoveWindow
+  +60/+40`, waits for the event and checks new bounds),
+  `PASS: external IUIAutomation Orientation/ItemType/ItemStatus/IsDataValidForForm attributes`
+  (providers expose Orientation Vertical list/Horizontal tabs/splitter axis,
+  ItemType List/Tabs/Edit/Button/Splitter and ListItem/TabItem, ItemStatus
+  empty on containers and selected/unselected on items, and false
+  IsDataValidForForm; probe checks list/tabs and selected/unselected
+  alpha/beta),
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  External point-hit is now verified too: the probe makes the gate window
+  topmost (`SetWindowPos(HWND_TOPMOST)`), calls
+  `IUIAutomation::ElementFromPoint` at the center of the resized list's
+  `beta.md` item and of `Tab Two`, asserts the returned `ListItem`/`TabItem`
+  fragment/name, then restores `HWND_NOTOPMOST`:
+  `PASS: external IUIAutomation ElementFromPoint fragment point-hit`,
+  `windows-sprout-accessibility: ok`.
+  List/tab item providers also implement `IScrollItemProvider`
+  (`ScrollItemPattern`): LISTBOX `ScrollIntoView` computes the visible row
+  window and adjusts `LB_SETTOPINDEX` to expose the target item; tabs return
+  `S_OK`. The probe obtains `item-23` via `FindAll`, resets scroll to 0, calls
+  `ScrollIntoView`, checks vertical percent >0 and the item bounds inside the
+  list container, resets scroll, and calls tab `ScrollIntoView`:
+  `PASS: external IUIAutomation ScrollItemPattern ScrollIntoView`,
+  `windows-sprout-accessibility: ok`.
+  Tab controls now also expose horizontal `IScrollProvider` (`ScrollPattern`)
+  over native SysTabControl32 tab scrolling: metrics cache item spacing,
+  visible columns and maximum scroll units from native item rects by
+  temporarily enabling `TCS_BUTTONS` and moving `TCM_SETCURFOCUS` under
+  `WM_SETREDRAW`, then restore the style so selection is unchanged. The
+  fixture adds an 8-tab `scroll_tabs` control; the external probe verifies
+  horizontal scrollability, view size in (0,100), `SetScrollPercent(50)` ->
+  `LargeIncrement` increase -> reset 0, and `Scroll One` selection preserved:
+  `PASS: external IUIAutomation tab ScrollPattern preserves selection`,
+  `windows-sprout-accessibility: ok`; existing `windows-sprout-gui: ok`
+  remains green.
+  Checkable button providers now implement `IToggleProvider`
+  (`TogglePattern`, `UIA_TogglePatternId=10015`): non-checkable buttons remain
+  Invoke-only while `gui_widget_set_checkable(true)` buttons report
+  `UIA_IsTogglePatternAvailablePropertyId=true`, expose
+  `UIA_ToggleToggleStatePropertyId` as VT_I4 Off(0)/On(1), initialize state
+  from `gui_widget_set_checked`, and raise a toggle-state property-changed
+  event on `Toggle`. The Windows fixture creates an `Option` checkable button
+  (initially checked) and the external probe verifies availability, initial
+  On, property On, and Toggle -> Off -> On. The gate then presses `Option`
+  through the accessibility invoke path and verifies the backend flips
+  `gui_widget_is_checked` to false and resyncs the native provider:
+  `PASS: external IUIAutomation TogglePattern state`,
+  `PASS: checkable button click syncs checked state`,
+  `windows-sprout-accessibility: ok`.
+  Item providers also expose `PositionInSet` (1-based index), `SizeOfSet`
+  (list/tab count) and real `IsOffscreen` (item rect intersected with visible
+  container client rect and root visibility/minimized state); item
+  `HasKeyboardFocus` reports the selected item when its container has focus.
+  The main provider's `IsOffscreen` checks window/root visibility, minimized
+  state and parent-client intersection, and `HelpText` returns the native
+  tooltip text. The external probe verifies list `alpha`/`beta`/`item-23`
+  positions 1/2/24 and size 24, `item-23` offscreen before `ScrollIntoView`
+  and onscreen after, tab items positions 1/2 size 2 and onscreen, and the
+  `Notes` edit `HelpText=Scratch notes`/`IsOffscreen=false`:
+  `PASS: external IUIAutomation PositionInSet/SizeOfSet and IsOffscreen on list/tab items`,
+  `PASS: external IUIAutomation HelpText and IsOffscreen on edit`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  External UIA event delivery is now exercised too: the probe registers a
+  property-changed handler for `UIA_ToggleToggleStatePropertyId` and verifies
+  `Toggle` delivers Off then On events, registers a global focus-changed
+  handler, calls item `SetFocus` on `beta.md`, and waits for
+  `UIA_AutomationFocusChangedEventId` matching the sender name. Fragment
+  `SetFocus` raises that event for list/tab item providers and main providers:
+  `PASS: external IUIAutomation Toggle property changed events (Off/On)`,
+  `PASS: external IUIAutomation AutomationFocusChanged event on list item SetFocus`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  Custom UIA providers also raise `UIA_AutomationPropertyChangedEventId` for
+  `UIA_IsEnabledPropertyId` from native `WM_ENABLE` transitions; the external
+  probe registers an `IsEnabled` property handler, calls `EnableWindow` off/on
+  on the toggle button, verifies the `IsEnabled` property value and waits for
+  Off/On events:
+  `PASS: external IUIAutomation IsEnabled property changed events (Off/On)`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  Non-text providers cache their caption at attach and update it on
+  `WM_SETTEXT`, raising `UIA_NamePropertyId` property-changed only when the
+  text actually changed. The external probe renames the `Option` button via
+  `WM_SETTEXT`, checks the `Name` property and restores it:
+  `PASS: external IUIAutomation Name property changed event`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  `ScrollItemPattern.ScrollIntoView` computes the item's `IsOffscreen` state
+  before/after scrolling and raises `UIA_IsOffscreenPropertyId`
+  property-changed on the item provider when it changes; the probe subscribes
+  on `item_last` before `ScrollIntoView` and observes the Offscreen->Onscreen
+  event:
+  `PASS: external IUIAutomation IsOffscreen property changed event on ScrollIntoView`,
+  container providers handle `WM_SHOWWINDOW` (predicting visibility from
+  `wParam` because the message precedes the style change) and raise
+  `UIA_IsOffscreenPropertyId` property-changed on show/hide; probe subscribes
+  on the hidden button, calls `ShowWindow(SW_SHOW)` then `SW_HIDE`:
+  `PASS: external IUIAutomation IsOffscreen property changed event on ShowWindow`.
+  Providers cache `last_has_focus` from `WM_SETFOCUS`/`WM_KILLFOCUS`, serve
+  `HasKeyboardFocus` from the cache and raise property-changed On/Off; the
+  probe focuses the password edit through UIA then `Option`, verifying
+  On/true then Off/false plus Option true:
+  `PASS: external IUIAutomation HasKeyboardFocus property changed events (On/Off)`,
+  providers cache `last_readonly`, handle `EM_SETREADONLY` and raise
+  `UIA_ValueIsReadOnlyPropertyId` property-changed On/Off; the probe toggles
+  the Notes edit via `EM_SETREADONLY` TRUE/FALSE:
+  `PASS: external IUIAutomation ValueIsReadOnly property changed events (On/Off)`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  `win32_widget_set_tooltip` now raises `UIA_HelpTextPropertyId`
+  property-changed when the tooltip text changes; the external probe
+  subscribes on the `Notes` edit, signals readiness through a temp handshake
+  file consumed by the parent probe loop (which applies `uia-help-event` and
+  restores `Scratch notes`), and waits for the event:
+  `PASS: external IUIAutomation HelpText property changed event`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  Password/hidden semantics are exercised too: the main provider returns
+  `UIA_IsPasswordPropertyId=true` only for text providers with the
+  `ES_PASSWORD` style; the external probe locates the password `Edit` and
+  hidden `Hidden` button and verifies password
+  `IsPassword=true`/`IsOffscreen=false`, hidden button
+  `IsOffscreen=true`/`IsPassword=false`:
+  `PASS: external IUIAutomation IsPassword and hidden IsOffscreen attributes`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  Splitters now expose `IExpandCollapseProvider` over their real collapsed
+  state via a hidden child anchor HWND (`STATIC` `SeedUIAExpander`, Group
+  control type, `SeedUIASplitter` automation id, no Invoke/Toggle).
+  `get_ExpandCollapseState` maps native `SeedSplitter.collapsed` to
+  `Expanded`/`Collapsed`; `Expand`/`Collapse` update the collapsed flag,
+  responsive-splitter flags and relayout the main window, raising
+  `UIA_ExpandCollapseExpandCollapseStatePropertyId` property-changed when
+  changed. The Windows fixture creates a splitter and the external probe
+  verifies availability, initial Expanded, Collapse -> Collapsed, state
+  property updates, Expand -> Expanded and a final Collapse -> Collapsed:
+  `PASS: external IUIAutomation ExpandCollapsePattern on splitter`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  The probe also registers a property-changed handler for
+  `UIA_ExpandCollapseExpandCollapseStatePropertyId` and verifies `Collapse`
+  delivers Collapsed and `Expand` delivers Expanded events:
+  `PASS: external IUIAutomation ExpandCollapse property changed events (Collapsed/Expanded)`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  `Expand`/`Collapse` now post `WM_SPROUT_SPLITTER_SYNC` to the window; the
+  Windows backend drains it as `GUI_EVENT_POLL`, reads the native splitter via
+  `win32_splitter_get_collapsed` and reconciles `gui_core` in
+  `backend_window_next_event` and `backend_splitter_is_collapsed`
+  (`gui_splitter_is_collapsed` is public). The gate verifies the final
+  Collapsed state through `gui_splitter_is_collapsed`, restores expanded via
+  `gui_splitter_set_collapsed`, and requires the sync marker:
+  `PASS: gui_core splitter state synced from UIA ExpandCollapse events`,
+  `windows-sprout-accessibility: ok`; `windows-sprout-gui: ok` remains green.
+  The external probe now treats non-zero probe statuses as failures (including
+  Win32 C `int` negative returns encoded above 2^31), filters native ListBox
+  scrollbar children from ListItem fragment assertions, uses fixed
+  endpoint/style probe expectations, and restores the resized list in
+  parent-client coordinates so the gate enforces every probe check reliably.
   Full accessibility/IME matrix re-run: Linux `accessibility` and `ime`
   (`linux-sprout-accessibility: ok`, `linux-sprout-ime: ok`); macOS arm64 and
   x86-64 `accessibility` and `ime` (`macos-sprout-accessibility: ok`,
@@ -470,6 +1208,123 @@ Status: **UI5A** headless core, **UI5B** public wrappers/native mappings and
   `sgp_test_accessibility_notifications`); the gate changes text and semantic
   label and requires notification counts to increase:
   `PASS: native NSAccessibility value/title notifications posted`.
+  Per-run styles sync through `sgp_window_accessible_styles` into SGView and
+  are exposed by `accessibilityAttributedStringForRange:`
+  (`NSAccessibilityFontTextAttribute` name/family/size, macOS 26 bold/italic
+  attributes, `NSAccessibilityUnderlineTextAttribute`,
+  `NSAccessibilityStrikethroughTextAttribute`,
+  `NSAccessibilitySuperscriptTextAttribute` with `1`/`-1`/`0`,
+  `NSAccessibilityForegroundColorTextAttribute` and
+  `NSAccessibilityBackgroundColorTextAttribute` NSColor for colored runs) and
+  `accessibilityStyleRangeForIndex:` for styled/default UTF-16 boundaries;
+  RTF attributed output also carries
+  `NSUnderlineStyleAttributeName`/`NSStrikethroughStyleAttributeName` plus
+  `NSForegroundColorAttributeName`/`NSBackgroundColorAttributeName`; value replacement
+  clears stale runs. The gate snapshot invokes those methods and verifies
+  styled [0,5) `ready` (`DejaVu Sans Mono`, size 14, bold=1, italic=1,
+  underline=1, strike=1, position=1, color=ff0000, bg=0000ff) against plain
+  [5,7) (size 12, bold=0, italic=0, underline=0, strike=0, position=0,
+  color=000000, bg=ffffff):
+  `PASS: native NSAccessibility per-run text attributes`,
+  `PASS: native NSAccessibility per-run decoration attributes`,
+  `PASS: native NSAccessibility per-run vertical position attribute`,
+  `PASS: native NSAccessibility per-run foreground color`,
+  `PASS: native NSAccessibility per-run background color`,
+  `macos-sprout-accessibility: ok` on `macos-arm64`.
+  SGView overrides `setFrame:` and posts `NSAccessibilityMovedNotification`
+  on origin changes and `NSAccessibilityResizedNotification` on size changes;
+  the accessibility gate resizes and moves the `Multiline` widget and requires
+  both notification counts to increase:
+  `PASS: native NSAccessibility moved/resized notifications posted`,
+  `macos-sprout-accessibility: ok` on `macos-arm64`.
+  SGView also implements the selection/read side:
+  `accessibilityNumberOfCharacters`, `accessibilitySelectedTextRange`/
+  `setAccessibilitySelectedTextRange:`, `accessibilitySelectedText`,
+  `accessibilitySelectedTextRanges`/`setAccessibilitySelectedTextRanges:`,
+  `accessibilityStringForRange:` and `accessibilityRangeForIndex:`
+  (composed-character ranges). Multi-selection ranges accept 1..4 NSValue
+  entries, clamp/sort by location and reject overlapping ranges without state
+  change; singular `accessibilitySelectedTextRange` mirrors the first range.
+  `sgp_window_accessible_text` converts the portable UTF-8 code-point caret to
+  a UTF-16 degenerate selection and value replacement clears it; selection
+  changes post `NSAccessibilitySelectedTextChangedNotification`. The snapshot
+  drives a temporary [0,5) selection probe plus multi-range setter
+  (`[0,2)`, `[4,7)`) and overlapping-range rejection checks, then restores the
+  caret:
+  `axread label=Notes count=7 selection=7,0 selected= probe_selection=0,5
+  probe_text=ready string=ready index_at=5 index_range=5,1 multi_ranges_ok=1
+  multi_overlap_rejected=1`, `PASS: native NSAccessibility selection/read
+  interfaces`, `PASS: native NSAccessibility multi-selection ranges`,
+  `macos-sprout-accessibility: ok` on `macos-arm64`.
+  SGView now also implements `accessibilityVisibleCharacterRange` (union of
+  drawn visible line ranges from `_sgLines` origins and view height),
+  `accessibilityLineForIndex:` (0-based CR/LF/CRLF lines),
+  `accessibilityRangeForLine:` (UTF-16 line range including terminator),
+  `accessibilityBoundsForRange:` (visible per-line local rects using actual
+  styled attributed-run widths and dynamic per-line heights over drawn line
+  origins; scrolled-out lines return zero) and
+  `accessibilityFrameForRange:` (`NSAccessibilityFrameInView` conversion to
+  screen coordinates, or zero for offscreen rects). The snapshot validates
+  line/range methods and local/screen rectangle dimensions:
+  `axrange label=Notes visible=0,7 line_at=5 line=0 line_range=0,7 frame_ok=1`
+  with bounds/frame values, `PASS: native NSAccessibility line/range bounds
+  interfaces`, `macos-sprout-accessibility: ok` on `macos-arm64`.
+  The remaining parameterized interfaces now include `accessibilityRTFForRange:`
+  (RTF data via `NSAttributedString`/`NSRTFTextDocumentType`),
+  `accessibilityRangeForPosition:` (screen point -> composed-character range
+  using the same local text metrics) and `accessibilityInsertionPointLineNumber`
+  (0-based line of the selection/caret); the snapshot verifies the RTF header,
+  character-1 center hit (`position_range=1,1`) and insertion line 0:
+  `PASS: native NSAccessibility RTF/position/insertion interfaces`,
+  `macos-sprout-accessibility: ok` on `macos-arm64`.
+  Multi-line rendering now splits GUI_TEXT on CR/LF/CRLF, draws every logical
+  line (including empty lines) at its own origin, and supports vertical
+  row-window scrolling: `gui_widget_goto_line` scrolls to keep the caret line
+  visible, resize clamps the window, and offscreen rows use sentinel origins
+  so accessibility reports zero bounds for hidden lines. `accessibilityRTFForRange:`
+  builds real `NSFont` family/size/weight/italic runs. The macOS gate adds a
+  10-line CRLF `Multiline` fixture (66 UTF-16 chars) with bold `alpha`, italic
+  `betaé`, and a bold-italic run spanning `epsilon\r\nzeta`; it verifies
+  `visible=0,28`, line ranges (`0,7`/`7,7`/`37,6`/`61,5`, beyond NSNotFound),
+  zero hidden bounds, visible point-hit position, and parsed-back RTF fonts
+  (Menlo bold 16 / italic 13 / bold-italic 14), then scrolls to line 10
+  (`visible=43,23`, `insertion_line=9`), grows to 132px (`visible=14,52`), and
+  shrinks to 50px (`visible=14,14`):
+  `PASS: native NSAccessibility multiline CRLF line/range/bounds/position/RTF`,
+  `PASS: native NSAccessibility multiline scroll visible range and caret`,
+  `PASS: native NSAccessibility multiline resize reflow`,
+  `macos-sprout-accessibility: ok`; macOS `gui`, `editor`, and `terminal`
+  regressions remain green.
+  Metadata/focus attributes are now exposed too: `accessibilityEnabled`
+  (disabled state), `accessibilityFocused` (synced focus bit), recursive
+  `accessibilityFocusedUIElement`, `accessibilityWindow`,
+  `accessibilityRoleDescription`, `accessibilityLanguage` (parsed from packed
+  sync metadata), and help in `axmeta` snapshot rows. `sgSetAccessibleState`
+  posts `NSAccessibilityFocusedUIElementChangedNotification` on focus-bit
+  changes, while metadata-only `sgSetAccessibleRole` calls no longer reset
+  state/actions. The gate disables `Explorer`, focuses `Open folder`, requires
+  the notification count to increase, and checks `axmeta` for
+  button/notes/label (`enabled`/`focused`/`help`/`language=seed`/
+  `role_desc_ok`/`window_ok`) plus `axfocus label=Open folder`:
+  `PASS: native NSAccessibility focus notification posted`,
+  `PASS: native NSAccessibility metadata attributes and focus state`,
+  `macos-sprout-accessibility: ok`; `macos-sprout-gui: ok` remains green.
+  The external focus action is wired too: `setAccessibilityFocused:`/
+  `sgRequestAccessibilityFocus` on `SGView` queues a native focus event (kind
+  12); the portable backend validates visible/enabled/FOCUS-action semantics,
+  updates `gui_core` focus, focuses the native child handle and resyncs AX
+  window state. The gate drives `Notes` through
+  `backend_test_accessibility_focus` (in-process `setAccessibilityFocused:`
+  path), requires the notification count to increase, and verifies Notes
+  `focused=1`, `Open folder` `focused=0`, `axfocus label=Notes`:
+  `PASS: native NSAccessibility external focus action`,
+  `macos-sprout-accessibility: ok`; `macos-sprout-gui: ok` remains green.
+  Disabled controls now advertise no `AXPress` action and reject
+  `accessibilityPerformPress`/focus requests; the gate adds a disabled
+  `Unavailable` button, verifies `enabled=0` metadata and expects both press
+  and focus test hooks to fail:
+  `PASS: native NSAccessibility disabled button rejects press/focus actions`,
+  `macos-sprout-accessibility: ok`; `macos-sprout-gui: ok` remains green.
   An external `ax_probe.sd` process now implements the real AXObserver client
   (`AXUIElementCreateApplication`, recursive AX label lookup,
   `AXObserverAddNotification(kAXValueChangedNotification)`, AX set value and
@@ -478,25 +1333,91 @@ Status: **UI5A** headless core, **UI5B** public wrappers/native mappings and
   by macOS TCC (`AXIsProcessTrusted()==false`, gate prints
   `SKIP: external AXObserver probe requires macOS Accessibility permission for
   the probe binary`); granting Accessibility permission to the probe binary or
-  parent runner is required for the external PASS marker. VoiceOver observer
-  clients remain to be validated;
+  parent runner is required for the external PASS marker. List/tab widgets now
+  sync item labels/selection through `gui_platform_window_accessible_items`
+  (`sgp_window_accessible_items`) and vend virtual `SGAXListItem`
+  `NSAccessibilityElement` children (`AXRow`/`AXRadioButton`, parent, frame,
+  selected), with `accessibilityRows`/`accessibilityRowCount`/
+  `accessibilitySelectedChildren` and `RowCountChanged`/`LayoutChanged`/
+  `SelectedChildrenChanged` notifications; the gate snapshot asserts
+  `axitem role=AXRow label=...` and `axlist label=Files rows=3 selected=1
+  selected_label=beta.md children=3 selected_count=1`, then adds `delta.txt`
+  and selects `alpha.txt` (`PASS: native NSAccessibility list items, selection
+  and row/selection notifications`). Enabled virtual list items also expose
+  `NSAccessibilityPressAction`; `accessibilityPerformPress` queues kind 14 for
+  the parent list/item index, the portable backend selects it and posts
+  `GUI_EVENT_LIST_ACTIVATE`; the gate presses `gamma.rs`, receives event 2 and
+  checks `rows=4 selected=2 selected_label=gamma.rs`:
+  `PASS: native NSAccessibility list item AXPress activation`. Selected sets
+  sync as comma-separated indices into `NSIndexSet`, `accessibilitySelectedChildren`
+  returns all selected items, and the gate's `gui_list_select_all` checks
+  `rows=4 selected=0 ... selected_count=4` with every item `selected=1`:
+  `PASS: native NSAccessibility list SelectAll multi-selection`. Styled AX
+  metrics now measure real per-run fonts (`sgStyledAttributedStringForRange:`),
+  dynamic line heights (`sgLineHeightForRange:`) and styled hit-testing
+  (`sgHitInLine:`); the `BigLine` fixture (Menlo size 24) prints
+  `axstyled label=BigLine ... width_ok=1 height=24.0` and
+  `PASS: native NSAccessibility styled bounds and dynamic line height`.
+  Styled multi-line AX line/range metrics
+  now group spans by logical line and offscreen sentinels remain within
+  platform bounds. VoiceOver observer clients remain to be validated;
   `gui_gates.sd accessibility` verifies
   the native tree (including `AXTextField` + `AXSecureTextField` subrole,
   `value=readyéか`, masked `value=******`, hidden filtering) and presses
   `Open folder` through NSAccessibility: `macos-sprout-accessibility: ok` on
   `macos-arm64` and `macos-x86-64`.
-- **Windows native IMM32 IME gate:** `gui_gates.sd windows-ime` builds
+- **Windows UIA WindowPattern:** the top-level window provider attached to
+  the main HWND implements `IWindowProvider` (`UIA_WindowPatternId`,
+  `UIA_IsWindowPatternAvailablePropertyId`, `UIA_WindowControlTypeId`):
+  `SetVisualState` maps `Normal`/`Maximized`/`Minimized` to native
+  `ShowWindow`, getters report style/exstyle flags, visual/interaction state,
+  and `WaitForInputIdle` reports ready immediately (in-process provider), while
+  `Close` posts `WM_CLOSE`. The provider raises
+  `UIA_WindowWindowVisualStatePropertyId` and
+  `UIA_WindowWindowInteractionStatePropertyId` property-changed events on
+  state changes, both from `SetVisualState` and from external window changes
+  observed through the root subclass (`WM_SIZE`/`WM_SHOWWINDOW`/
+  `WM_WINDOWPOSCHANGED`). The external UIA client validates initial state,
+  property values, all three visual state transitions, emitted state events
+  and direct external `ShowWindow` transitions without closing the fixture:
+  `PASS: external IUIAutomation WindowPattern state transitions`,
+  `PASS: external IUIAutomation WindowPattern property changed events`,
+  `PASS: external IUIAutomation WindowPattern external ShowWindow events`.
+- **Windows UIA LegacyIAccessiblePattern:** main and item providers implement
+  `ILegacyIAccessibleProvider` mapping MSAA role/state/name/value/help,
+  `CurrentDefaultAction`, `DoDefaultAction`, `Select` and `SetValue`; the
+  external UIA client validates button/edit/list-item properties, edit
+  `SetValue` and restore, and list-item default-action selection:
+  `PASS: external IUIAutomation LegacyIAccessiblePattern properties and default action`.
+  `GetCurrentSelection` is validated end-to-end as an
+  `IUIAutomationElementArray`: one selected `gamma.rs`, empty selection for the
+  leaf item, two items (`alpha.txt`,`gamma.rs`) after
+  `Select(SELFLAG_ADDSELECTION)`, and one item again after default-action
+  reset:
+  `PASS: external IUIAutomation LegacyIAccessiblePattern GetCurrentSelection array`.
+- **Windows UIA ItemContainerPattern:** list and tab providers implement
+  `IItemContainerProvider` with `FindItemByProperty` matching next-item and
+  item properties (`Name`, `SelectionItemIsSelected`, `PositionInSet`,
+  `ControlType`). The external UIA client validates availability, resolves
+  `beta.md` at position 2, walks to `gamma.rs`, finds a selected item and
+  verifies missing names return no element:
+  `PASS: external IUIAutomation ItemContainerPattern FindItemByProperty`.
+- **Windows native IMM32/TSF IME gate:** `gui_gates.sd windows-ime` builds
   `sprout_win32.dll`/`libseed_gui_windows.dll`, compiles `ime_gate.sd` and runs
   its Windows branch on the interactive desktop. `win32_test_ime_begin` opens
   and verifies the native IMM32 context (`ImmGetContext`, `ImmSetOpenStatus`,
-  `ImmSetCompositionWindow`/`ImmGetCompositionWindow` point round-trip) while
-  the Seed model tracks pre-edit/cursor; `win32_test_ime_commit` cancels the
-  context and delivers `WM_IME_CHAR` to the edit control (text `>` becomes
-  `>x`); cancel clears the model/composition state. Evidence:
+  `ImmSetCompositionWindow`/`ImmGetCompositionWindow` point round-trip) and
+  starts a native RichEdit TSF composition; `commit` ends the composition and
+  delivers `WM_IME_CHAR` (document `>` -> `>あ` -> `>あx`); cancel removes the
+  composition (`>あxかな` -> `>あx`) and clears the model pre-edit. The gate
+  also composes `ka`, validates the candidate window/`ITfCandidateListUIElement`
+  fixture and selection update, and commits selected candidate 2 (`蚊`) to
+  `>蚊`. Evidence:
   `PASS: native Windows IMM32 context/position round-trip and WM_IME_CHAR commit`,
-  `windows-sprout-ime: ok`. Limitation: without an installed/active system IME
-  engine the HIMC does not retain `ImmSetCompositionString` text, so real
-  engine pre-edit/commit strings remain open.
+  `PASS: native Windows TSF RichEdit composition pre-edit/commit/cancel`,
+  `PASS: native Windows TSF candidate window and ITfCandidateListUIElement`,
+  `windows-sprout-ime: ok`. Limitation: production installed TSF IME engines
+  remain outside the fixture.
 - **UI5C native IME composition + Linux production auto-detection:** Linux
   uses an IBus client in `native/linux_ime.inc`, routing key presses on
   editable widgets through the active IBus engine and queuing bounded
@@ -520,18 +1441,52 @@ Status: **UI5A** headless core, **UI5B** public wrappers/native mappings and
   wrappers are also exercised by the portable GUI gates and `gui_gates text`.
 
 Still open in UI5: production system IME language engines beyond the fixture
-IBus engine and
-macOS marked-text/opt-in `interpretKeyEvents` gate; real
-Orca session and rich per-run text attribute styling (multi-selection is capped
-at 4 non-overlapping ranges; provider attributes are widget-level); full
-NSAccessibility/VoiceOver notifications, text/selection interfaces on macOS and
-an external AX client action; full Windows UI Automation provider mapping
-for full TextPattern range units/attributes/multi-selection/multi-range
-overlap semantics, list/edit patterns and additional UIA events beyond the
-tested button InvokeProvider, edit ValuePattern/ValueChanged/TextChanged,
-TextPattern attributes/selection event and MSAA snapshot; and one real
-assistive-client action per desktop target (Linux external libatspi
-action/text/editing/clipboard/events are met; macOS gate uses the in-process
+IBus engine, the TSF candidate fixture and macOS marked-text/opt-in
+`interpretKeyEvents` gate; further real-content Orca
+item/tree navigation beyond button/entry/list-widget focus, model-mutating
+Selection/clear, Down-key item selection speech, Enter activation,
+Linux/macOS/Windows list-item activation and list multi-select SelectAll
+(native Windows ListBox extended selection plus UIA propagation delivered;
+deeper tree actions remain open), and remaining text
+attribute gaps (native per-run rendering is delivered for Windows RichEdit
+and for portable Linux/macOS family/size/weight/italic/underline/
+strikethrough, foreground/background, scaled super/subscript glyphs,
+dynamic styled line heights and styled macOS AX bounds/hit metrics are
+delivered; widget-level
+direction/wrap-mode/justification; multi-selection is capped at 4
+non-overlapping ranges); full
+NSAccessibility/VoiceOver external notifications and remaining
+text/selection/parameterized interfaces on macOS (list/tab child elements and
+selection/row-count notifications are now delivered; per-run
+attributed-string/style-range, selection/read including provider-side
+multi-selection ranges up to 4 non-overlapping ranges,
+visible-character-range, line/index/range, bounds/frame, moved/resized
+notifications, RTF/position/insertion methods are delivered) and an external
+AX client action; full Windows UI Automation
+provider mapping for native multi-caret rendering/editing (provider-side
+multi-selection collections up to 4 non-overlapping ranges are delivered,
+secondary ranges are highlighted via `CHARFORMAT2W`, and up to 4 degenerate
+carets plus non-degenerate selection ranges support printable/`WM_IME_CHAR`/
+`WM_PASTE`/Backspace/Delete replacement/removal, secondary-caret painting and
+8-level batch `WM_UNDO`/`EM_REDO`), additional
+per-run text
+attributes beyond the model's font runs (per-run underline/strikethrough and
+uniform `Culture` are delivered), richer list/edit
+child control patterns/events
+beyond SelectionPattern/SelectionItemPattern/ScrollPattern/ScrollItemPattern/
+ItemContainerPattern/LegacyIAccessiblePattern/WindowPattern and fragment
+children on list/tabs, and additional UIA events beyond the
+tested button and list/tab item InvokePattern, StructureChanged single
+add/remove on list/tabs (clear ChildrenInvalidated implemented but not
+separately probed), edit
+ValuePattern/ValueChanged/TextChanged, TextPattern
+attributes/selection event/per-run font attributes/mixed-range reserved
+values/FindAttribute/range units/multi-selection, list/tab selection
+patterns/fragment discovery/ScrollPattern/selection item+added+invalidated
+events/Invoke event/SelectionItemIsSelected+IsEnabled+Name+IsOffscreen+HelpText
++BoundingRectangle property-changed events, resized bounds and MSAA snapshot;
+and one real assistive-client action per desktop target (Linux external libatspi
+action/text/editing/clipboard/events and real Orca session are met; macOS gate uses the in-process
 NSAccessibility protocol because SSH lacks AX trust; Windows runs the native
 MSAA default-action gate on the interactive desktop).
 - **Exit:** text/semantics tests pass headlessly plus one real assistive-client
@@ -812,6 +1767,120 @@ keys: the keyring stores raw public keys, which a CRL serial cannot name.
 
 - `gui_backend_android` before `gui_backend_ios`; iOS needs the Xcode slice.
 - **Exit:** Seed Garden renders through the same `gui_core` tree on the named target.
+
+Android slice delivered (2026-12-19): `seed-libs/gui_platform/src/gui_backend_android.sd`
+is a pure-Seed Android backend over the shared `gui_core`/`gui_mobile` model
+(no Java/UIKit-specific raster): it owns surface size/density/slop, binds a
+`gui_core` window, queues validated Android lifecycle events, dispatches
+touch/key/IME events, drains `GuiMobileFrame`s, applies tap focus/activation
+and focused IME pre-edit, and renders the bound `gui_core` tree with the
+deterministic 31-multiplier checksum. `seed-libs/gui_platform/tests/gui_backend_android_test.sd`
+exercises lifecycle refusal/teardown, surface validation, button tap
+focus/activation, text focus/IME pre-edit/cancel, key dispatch, render pixel
+checks and no-window fail-closed rendering (`ok`).
+`seed-apps/seed-garden/tests/android_garden_smoke.sd` builds the real Seed
+Garden board through `gui_core` and feeds lifecycle/touch/key/IME through
+`gui_backend_android`; run as a standalone `android-arm64` Seed ELF on the
+arm64 `macmini` emulator it prints the same frame as the host:
+`android-garden-render board=1 score=900 moves=21 checksum=290078498
+pixels=32270 image=174162038 painted=66 backend_checksum=174162038 ppm=ok`
+and `android-garden-render: ok`. New
+`seed-apps/seed-garden/tests/android_garden_gate.sd` compiles/run the host
+reference, compiles the `android-arm64` ELF, starts and stops the AVD when no
+device is online (`SEED_ANDROID_AVD`), pushes/runs it via adb and compares
+stdout and PPM bytes: on both `seed-avd-arm64` and
+`seed-avd-arm64-16k` it reported
+`seed-garden-android-garden-gate: ok package=seed-garden abi=arm64-v8a
+arch=aarch64 page_size=4096|16384 image=174162038 pixels=32270 painted=66
+ppm_sha256=2dad77cb8fc1928d0710d20274ecf33ac12fc4befcd384d261422e4d70eacab7
+host_equal=1`. The run also fixed `seedc` on macOS hosts: explicit
+`linux-arm64`/`android-arm64` targets no longer fall through to the Darwin
+host-default target and emit an erroneous libc/interpreter dependency.
+Limits: this slice validates a standalone Android ELF executed via adb.
+
+Android Activity/JNI slice delivered (2026-12-19): Android shared ELF
+libraries for arm64 and x86-64 now carry a private 64 MiB Seed arena. The
+arm64 writer emits `R_AARCH64_RELATIVE` relocations (`.rela.dyn`,
+`DT_RELA`/`DT_RELASZ`/`DT_RELAENT`) for the heap cursor/end, desk pointer,
+string descriptors and global buffers, and JNI export prologues point
+`MA_GS`/x29 at the desk slot while publishing the stack floor (`sp - 7 MiB`)
+in the pair's second word. The x86-64 `android-x86-64` mode emits
+`R_X86_64_RELATIVE` entries for the same slots (heap addends patched after
+the final data layout), extends the RW segment for the private arena, uses
+RIP-relative desk/floor loads because Android ART owns `%gs` TLS, and
+publishes the stack floor (`rsp - 7 MiB`) in each export prologue before the
+frame guard.
+`seed-apps/seed-garden/android/libseedgardengui.sd` exports JNI functions that
+use the shared `garden.sd`/`gui_core`/`gui_mobile`/`gui_backend_android`
+model, build the same 96x112 Seed Garden tree and render RGB pixels;
+`SeedBackendActivity.java` hosts a `SeedBackendView` showing that bitmap,
+forwards lifecycle/touch callbacks and logs
+`SeedBackend render 96x112 checksum=174162038 native_checksum=174162038
+painted=66`. `tools/package_android.sd` compiles all Java sources and packages
+`libseedgardengui.so` beside `libseedgarden.so` for both ABIs (descriptor
+`ui_activity`/`ui_library`); the legacy scalar `MainActivity` remains
+unchanged. New `tests/android_backend_activity_gate.sd` accepts an optional
+`[abi]` (default arm64-v8a; `x86_64` selects `seed-avd`), builds/installs/
+launches `.SeedBackendActivity`, verifies the render checksum and a real
+`adb shell input tap 90 535` (`touch action=1 pointer=0 x=8 y=24 rc=0
+count=1`, rerender `touches=1 frame_target=1002`), then force-stops and
+uninstalls. Evidence on the arm64 `macmini` host for both AVDs:
+`seed-garden-android-backend-activity-gate: ok
+package=org.seedlang.seedgarden activity=.SeedBackendActivity abi=arm64-v8a
+arch=aarch64 page_size=4096|16384 image=174162038 painted=66 touches=1
+frame_target=1002 private_arena=1 forced_stop=1 uninstalled=1`; evidence on
+local Android 16 x86_64 `seed-avd`:
+`seed-garden-android-backend-activity-gate: ok
+package=org.seedlang.seedgarden activity=.SeedBackendActivity abi=x86_64
+arch=x86_64 page_size=4096 image=174162038 painted=66 touches=1
+frame_target=1002 private_arena=1 forced_stop=1 uninstalled=1`. Host
+stack-floor gates: `seed-garden-android-x64-stack-floor-gate: ok
+host=Linux/x86_64 ping=42 panic=stack_overflow status=1` and
+`seed-garden-android-arm64-stack-floor-gate: ok host=Linux/qemu-aarch64
+ping=42 panic=stack_overflow status=1`. Local MP5
+regression: `seed-garden-android-package-gate: ok ... lifecycle=resumed
+render=ok teardown=absent`. Limits: the legacy scalar `MainActivity` bridge
+remains on both ABIs; production signing/store, NDK packaging and
+physical-device gates remain open.
+
+iOS slice delivered (2026-12-19): `seed-libs/gui_platform/src/gui_backend_ios.sd`
+is the matching pure-Seed iOS backend over `gui_core`/`gui_mobile`, adding
+view safe-area insets through `gui_lifecycle_set_insets` and exposing
+`safe_width`/`safe_height` alongside the same surface/lifecycle/touch/key/IME
+frame draining, tap focus/activate semantics, IME pre-edit/cancel and tree
+render checksum. `seed-libs/gui_platform/tests/gui_backend_ios_test.sd`
+verifies lifecycle refusal/teardown, surface resize, safe-area insets and
+rejected oversized insets, tap focus/activation, text focus/IME, key events,
+render pixels and no-window fail-closed rendering (`ok`).
+`seed-apps/seed-garden/tests/ios_garden_backend_smoke.sd` builds the real Seed
+Garden tree through `gui_core`, computes `safe=96x96` from insets
+`8/8/0/0`, routes lifecycle/touch/key/IME via `gui_backend_ios` and renders
+the same frame (`image=174162038`, `painted=66`); new
+`seed-apps/seed-garden/tests/ios_garden_backend_gate.sd` compiles host and
+`ios-simulator-arm64` binaries, boots/spawns the simulator device
+(`SEED_IOS_DEVICE`, default `Seed iOS Test`), compares filtered render output,
+checks the simulator PPM size and host PPM SHA-256, removes the device PPM and
+shuts down a simulator it booted. Evidence on `macmini`:
+`seed-garden-ios-backend-gate: ok package=seed-garden abi=ios-simulator-arm64
+device="Seed iOS Test" image=174162038 pixels=32270 painted=66
+ppm_sha256=2dad77cb8fc1928d0710d20274ecf33ac12fc4befcd384d261422e4d70eacab7
+host_equal=1`. Swift/UIKit/CoreGraphics host binding delivered: `ios_garden_lib.sd`
+exports `seed_garden_backend_render(out,width,height,insets)` (builds the same
+`gui_core` tree, applies safe-area insets via `gui_backend_ios`, writes RGBA)
+and `seed_garden_backend_tap(x,y)`; `SeedGardenBackendView: UIView` in
+`ios_garden_app.swift` displays the CoreGraphics image in a real hosted view,
+forwards touches and logs `backend-ui render reason=selfcheck
+view=SeedGardenBackendView hosted=1 size=96x112 checksum=174162038` and
+`backend-ui tap reason=selfcheck x=8 y=24 target=1002`. New
+`tests/ios_garden_uikit_gate.sd` builds dylib + `SeedGarden.app`, installs/
+launches on `Seed iOS Test`, verifies both logs + after-tap rerender +
+screenshot, then terminates/uninstalls and shuts down the simulator:
+`seed-garden-ios-backend-uikit-gate: ok package=org.seedlang.seedgarden
+view=SeedGardenBackendView abi=ios-simulator-arm64 device=Seed iOS Test
+image=174162038 painted=66 hosted=1 target=1002 screenshot=ok terminated=1
+uninstalled=1`. Limits: VoiceOver semantics and production/system IME beyond
+the existing UIKit control/model tests, device signing/store and
+physical-device runs remain open.
 
 ## Non-goals
 

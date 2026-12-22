@@ -15,8 +15,9 @@ consumer". They are restored because two named consumers now exist:
   target-resolved `seed_gui_backend.sd`, while the Win32 adapter still runs
   through `seed_gui_backend/windows.sd`.
 - **Seed Garden** (`../../seed-apps/seed-garden`) — a deterministic match-3
-  core that validates the mobile track. It runs headless today; Android and iOS
-  gates remain planned until the compiler/runtime prerequisites exist.
+  core that validates the mobile track. It runs headless, on Android arm64
+  emulators and on the iOS simulator through a Swift/UIKit host calling the
+  same core; physical-device and store gates remain open.
 
 Rules inherited from the archive, kept deliberately:
 
@@ -35,12 +36,12 @@ with a real consumer. Each track maps its own gate names onto this ladder.
 
 | Track | Status | Consumer | Gate range |
 |---|---|---|---|
-| [GUI native](roadmap-gui-native.md) | active (validation) | Sprout | UI0A–UI7 (`gui_core` + `gui_platform` Linux/macOS fixture slices done; UI2b/UI3b/UI5–UI7 open) |
+| [GUI native](roadmap-gui-native.md) | active (validation) | Sprout | UI0A–UI7 (`gui_core` + `gui_platform` Linux/macOS fixture slices done; UI3b Wayland gates, UI7 Android Activity/JNI private-arena gate on arm64-v8a and x86_64 and iOS Swift/UIKit/CoreGraphics host gate done; UI2b production compositor, UI5–UI6 and VoiceOver/device signing open) |
 | [Desktop WebView](roadmap-desktop.md) | conditional | none yet | D0–D7 |
-| [Game](roadmap-game.md) | active (validation) | Seed Garden | G0–G5 |
-| [Mobile](roadmap-mobile.md) | planned | Seed Garden | MP0–MP5, MF0–MF3 |
+| [Game](roadmap-game.md) | active (G0–G5 Linux x86-64 package slice delivered) | Seed Garden | G0–G5 |
+| [Mobile](roadmap-mobile.md) | active (Android test-signed package/AAB/NDK gates x86_64 + arm64 4K/16K cross-builds + iOS simulator slices) | Seed Garden | MP0–MP5, MF0–MF3 |
 | [Windows](roadmap-windows.md) | supported subset (beta) | Sprout | W0–W6 |
-| [iOS](roadmap-ios.md) | planned | Seed Garden (after Xcode) | IOS0–IOS7 |
+| [iOS](roadmap-ios.md) | active (iOS simulator slice + `gui_backend_ios` gate) | Seed Garden (after Xcode) | IOS0–IOS7 |
 
 ## Ordering decision
 
@@ -90,7 +91,9 @@ Current delivered evidence:
   routing/focus/close) → `linux-sprout-multiwindow: ok` /
   `macos-sprout-multiwindow: ok` on the same targets (cross-window click
   queueing, independent text state, closing one window while the other
-  continues)
+  continues); the Wayland gate also runs this fixture with title-targeted
+  focus, pointer and configure resize (`RESIZE_OK window_a=500x280
+  probe_a=482 probe_b_unchanged=8`)
 - `seed-apps/sprout/tests/gui_gates.sd` (pure-Seed runner using structured
   proc_spawn/proc_wait processes, no shell; `wayland` mode runs UI3b Wayland
   client under the minimal headless compositor with a real
@@ -98,8 +101,40 @@ Current delivered evidence:
   wl_data_device_manager clipboard and modal dialog/picker surfaces) →
   `linux-sprout-wayland: ok` on `linux-x86_64` (portable fixture including
   clipboard Ctrl+C/V/X and xdg-shell resize, recovery phases, shared
-  dialog/picker fixture, terminal gate and editor gate,
-  `SEED_GUI_PLATFORM=wayland`, no DISPLAY)
+  dialog/picker fixture, terminal gate, editor gate and multi-window fixture
+  with title-targeted focus/pointer/configure resize, `SEED_GUI_PLATFORM=wayland`,
+  no DISPLAY)
+- `seed-libs/gui_platform/tests/gui_backend_android_test.sd` and
+  `gui_backend_ios_test.sd` (UI7 pure-Seed mobile backends over
+  `gui_core`/`gui_mobile`: lifecycle/surface, tap focus/activation, IME
+  pre-edit/cancel, key dispatch, render checksum; iOS adds safe-area insets)
+  → `ok` on `linux-x86_64`; `seed-apps/seed-garden/tests/android_garden_gate.sd`
+  compiles host + `android-arm64` Seed Garden smoke and compares stdout/PPM
+  bytes on `macmini` `seed-avd-arm64` and `seed-avd-arm64-16k` →
+  `seed-garden-android-garden-gate: ok ... page_size=4096|16384
+  image=174162038 ppm_sha256=2dad77cb... host_equal=1`;
+  `ios_garden_backend_gate.sd` runs host + `ios-simulator-arm64` on the
+  `Seed iOS Test` simulator with boot/cleanup and prints
+  `seed-garden-ios-backend-gate: ok ... device="Seed iOS Test"
+  image=174162038 ppm_sha256=2dad77cb... host_equal=1`;
+  `android_backend_activity_gate.sd` packages the selected ABI APK
+  (`arm64-v8a` or `x86_64`) with `libseedgardengui.so` + `SeedBackendActivity`,
+  installs/launches it on `macmini` arm64 4 KiB/16 KiB AVDs and local x86_64
+  `seed-avd`, verifies a real tap and teardown →
+  `seed-garden-android-backend-activity-gate: ok ... abi=arm64-v8a
+  arch=aarch64 page_size=4096|16384` / `... abi=x86_64 arch=x86_64
+  page_size=4096 image=174162038 painted=66 touches=1 frame_target=1002
+  private_arena=1 forced_stop=1 uninstalled=1`;
+  `android_x64_stack_floor_gate.sd` and `android_arm64_stack_floor_gate.sd`
+  run shared-library recursion probes on Linux x86_64 and qemu-aarch64 →
+  `seed-garden-android-x64-stack-floor-gate: ok host=Linux/x86_64 ping=42
+  panic=stack_overflow status=1` and
+  `seed-garden-android-arm64-stack-floor-gate: ok host=Linux/qemu-aarch64
+  ping=42 panic=stack_overflow status=1`;
+  `ios_garden_uikit_gate.sd` builds `SeedGarden.app` + dylib and runs it on
+  `Seed iOS Test` → `seed-garden-ios-backend-uikit-gate: ok ...
+  view=SeedGardenBackendView ... image=174162038 painted=66 hosted=1
+  target=1002 screenshot=ok terminated=1 uninstalled=1`
 - `seed-apps/sprout/tests/gui_gates.sd` (`terminal` mode on Linux X11 and
   macOS AppKit; shared backend terminal surface VT subset,
   cells/scrollback/RGB, terminal key input, mouse drag selection and
@@ -114,9 +149,14 @@ Current delivered evidence:
   and `macos-sprout-editor: ok` on `macos-arm64`/`macos-x86-64`
 - `seed-apps/sprout/tests/gui_gates.sd` (`accessibility` mode; UI5 public
   wrappers + real AT-SPI provider driven by external Python GI/libatspi on
-  Linux, native NSAccessibility tree/press action on macOS) →
+  Linux including per-run text attribute ranges, native NSAccessibility
+  tree/press action plus attributed-string/style-range per-run text attributes
+  on macOS; Windows runs native MSAA/UIA with external per-run `ITextPattern`
+  attribute probe via `windows-accessibility`) →
   `linux-sprout-accessibility: ok` on `linux-x86_64`,
-  `macos-sprout-accessibility: ok` on `macos-arm64` and `macos-x86-64`
+  `macos-sprout-accessibility: ok` on `macos-arm64` and `macos-x86-64`;
+  `gui_gates.sd orca` runs real Orca 48.6 over the Linux AT-SPI provider →
+  `linux-sprout-orca: ok` on `linux-x86_64`
 - `seed-apps/sprout/tests/gui_gates.sd` (`ime` mode; UI5C native IBus client +
   isolated daemon/engine with real X11 key events on Linux; NSTextInputClient
   marked text + native keyDown → `interpretKeyEvents` commit on macOS) →
