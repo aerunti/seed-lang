@@ -7,6 +7,12 @@ All notable changes to Seed are recorded here. The project is alpha; the
 
 ### Fixed
 
+- 2026-12-22: Seed modal dialogs in `gui_app`'s Windows backend: input,
+  quick-open and a folder picker are built from the app's own widgets over
+  the event loop, with a test hook (`gui_test_seed_dialogs`/
+  `gui_test_dialog_answer`) so the notepad smoke drives them; the portable
+  backend keeps its native dialogs and reports no Seed dialogs. Evidence:
+  `sprout-notepad: ok` on Linux, macOS and Windows.
 - 2026-12-22: `gui_app`'s Windows backend gained the event loop and input:
   neutral surface events map to app events (clicks focus the target and post
   button events, resize syncs the core layout, close posts the closed event,
